@@ -132,6 +132,7 @@ import { repoOfTicketLink } from './repos.mjs';
 import { repoReadable } from './repos.mjs';
 import { resolveCommit } from './log-sync.mjs';
 import { resolvePane } from './sessions.mjs';
+import { revertedBy } from './graph.mjs';
 import { reviewStats } from './reviews.mjs';
 import { runDir } from './state.mjs';
 import { runPath } from './state.mjs';
@@ -1504,6 +1505,9 @@ export function ticketDoneElsewhere(id) {
   if (landing.own) die(`${landing.own}: that is ${id}'s own work reaching ${R.name}'s ${main} without merge, so none of merge's gates or reviews ran on it, and a close would hide that; land it with merge ${id}`);
   if (landing.no) die(`${landing.no}. What counts as done elsewhere: a commit that another ticket's or a chore's merge in this log brought to ${R.name}'s ${main}${R.settings.forge === 'github' ? `, or a PR GitHub has merged into ${R.settings.main_branch} from a branch other than ticket/${id} (--pr <n>, or --commit with a commit it brought)` : ''}; a direct push or a cherry-pick doesn't. If ${id} has work of its own, land it with merge ${id}`);
   const { commit } = landing;
+  // evidence a standing revert on main has undone did no work that is still there
+  const back = revertedBy(commit, E.mainRef(), E.root);
+  if (back) die(`${commit.slice(0, 12)} was reverted on ${E.name}'s ${E.settings.main_branch} by ${back.slice(0, 12)} "${E.git(['show', '-s', '--format=%s', back]) ?? ''}": its work is no longer there, so it closes nothing; name the commit that brought the work back, if one did`);
   const at = commitDateOf(commit, E.root);
   // a detail question's record names it (PR #961 round 28): the record states the option it ships, and a close
   // at another commit would count that option shipped with work nobody built for it. Once the record is
@@ -1660,7 +1664,15 @@ export function recordsPrLanding(t, R, arg, mainSha) {
   if (!commit || !hMainSha || ancestorOf(commit, hMainSha, H.root) !== true) return { no: `home's PR #${arg}'s merge commit ${String(v.mergeCommit?.oid ?? '(none)').slice(0, 12)} is not on home's ${into} here (fetch it, if the PR just merged)` };
   if (!githubLanded(H, commit, v.headRefOid)) return { no: `home's PR #${arg}'s merge commit ${commit.slice(0, 12)} is not GitHub's merge of its head ${String(v.headRefOid).slice(0, 12)}` };
   const parent = H.resolveCommit(`${commit}^1`);
-  const changed = parent ? (H.git(['diff', '--name-only', parent, commit]) ?? '').split('\n').filter(Boolean) : null;
+  // what the landing changed and, when it has one parent, what the PR's head changed since it left main (or
+  // last took main in): a rebase lands each commit alone, and the last one shows only its own. A merge
+  // shows all of the PR's
+  const head = H.resolveCommit(v.headRefOid);
+  if (!head) return { no: `home's PR #${arg}'s head ${String(v.headRefOid).slice(0, 12)} is not here, so its commits can't be read: fetch it (git fetch origin pull/${arg}/head)` };
+  const base = parent ? H.git(['merge-base', parent, head]) : null;
+  const own = H.resolveCommit(`${commit}^2`) ? '' : base ? H.git(['diff', '--name-only', base, head]) : null;
+  const landed = parent ? H.git(['diff', '--name-only', parent, commit]) : null;
+  const changed = landed !== null && own !== null ? [...new Set(`${landed}\n${own}`.split('\n').filter(Boolean))] : null;
   const outside = (changed ?? []).filter((f) => !inFolder(f, [projectRel]));
   if (!changed || outside.length) return { no: `home's PR #${arg} changed ${changed ? list(outside) : 'files git could not list'} outside ${id}'s records folder` };
   // the records as they landed: the merge commit holds them whether GitHub merged or squashed
