@@ -486,7 +486,9 @@ test('flash saved: refusals, saves and checks on a scratch dashboard', { skip: c
   // kit-1681: a draw held over a press runs after the click, so it must not wipe what the click wrote into a card.
   // Forced, not by load: Q3's peek answer is held, lands with Answer pressed down, and LAST_HTML is forgotten under
   // the press so the held redraw rebuilds the drawer whatever the answer says. Every draw afterPress takes in the
-  // press is counted, queued and run: each runs once, in order, none lost. The second run also rebuilds the drawer
+  // press is counted, queued and run: each runs once, in order, none lost. They are counted through afterPress's own
+  // queue (afterPress.waiting), not by wrapping it: the app's fetchPeek calls its own binding, never the page's
+  // global (views/peeks/wire.ts). The second run also rebuilds the drawer
   // after the click and before the held draws run (as the release's data draw can): what the click wrote is kept
   // as it was written, not read back from the page when the draws run.
   for (const between of [false, true]) await held(`press held: a peek's answer lands mid-press on Answer; the held redraw runs once, after the click, and its field check is still shown${between ? ' (the drawer rebuilt again before the held draws)' : ''}`, async () => {
@@ -502,7 +504,7 @@ test('flash saved: refusals, saves and checks on a scratch dashboard', { skip: c
     const up = await downOn(inPeek(Q3, '[data-answer]'));
     try {
       try {
-        await p.ev(`(() => { ${span}.__before = true; LAST_HTML = null; const q = window.__apq = [], r = window.__apr = []; const ap = window.__ap0 = afterPress; afterPress = (d) => { const i = q.length; q.push(i); return ap(() => { r.push(i); return d(); }); }; return true; })()`);
+        assert.equal(await p.ev(`(() => { ${span}.__before = true; LAST_HTML = null; if (afterPress.waiting?.length) return 'draws already waiting'; const q = window.__apq = [], r = window.__apr = []; class Rec extends Array { push(d) { const i = q.length; q.push(i); return super.push(() => { r.push(i); return d(); }); } } afterPress.waiting = window.__apw = new Rec(); return true; })()`), true, 'setup: nothing waits on afterPress before the press');
         // on window, so after the page's own click handler (on document) has written the check
         if (between) await p.ev(`(() => { window.__between = null; addEventListener('click', () => { window.__between = ${span}?.textContent ?? '(no span)'; LAST_HTML = null; redraw(); }, { once: true }); return true; })()`);
         await letLand('/api/peek');
@@ -518,7 +520,7 @@ test('flash saved: refusals, saves and checks on a scratch dashboard', { skip: c
       assert.equal(await p.ev(`${span}?.__before === undefined`), true, 'setup: the held redraw rebuilt the card after the click');
       assert.equal(await p.ev(`${span}?.textContent ?? '(no span)'`), 'Pick a choice or write an answer.', 'the field check is still shown after the held redraw');
       assert.equal(await p.ev('window.__rf.posts.length'), n, 'nothing posted');
-    } finally { await p.ev('if (window.__ap0) { afterPress = window.__ap0; window.__ap0 = null; } true'); }
+    } finally { await p.ev('if (window.__apw && afterPress.waiting === window.__apw && !window.__apw.length) afterPress.waiting = []; window.__apw = null; true'); }
     await p.ev(`location.hash = '#goals'; true`);
     await soon(`!document.body.classList.contains('peek-open')`, 'the peek closed');
   });
