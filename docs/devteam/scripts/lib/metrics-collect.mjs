@@ -277,6 +277,7 @@ import { workerState } from './graph.mjs';
 import { workersActive } from './holds.mjs';
 import { writeMovesCache } from './move-findings.mjs';
 import { writerClass } from './log.mjs';
+import { writerOfFile } from './log.mjs';
 /* imports end */
 export function logUnsynced() {
   if (!commonDir || !projectInRepo) return null;
@@ -286,7 +287,8 @@ export function logUnsynced() {
   let outside = [];
   try { live = fs.readdirSync(liveLogDir()).filter((f) => f.endsWith('.jsonl') && !isPlanFile(f)); } catch { return null; }
   // an outside folder that can't be listed hides only its own lines: log-sync names it, and the rest still count
-  try { outside = outsideDirs()[0]; } catch {}
+  // only an outside writer's files, as log-sync carries them: a stray's lines never leave this machine
+  try { outside = outsideDirs()[0].filter((f) => writerOfFile(f)); } catch {}
   // an outside file is in no fold, so the end of the file itself is read: its last whole line, which four
   // lines' worth from its end hold, past a half-written one
   const lastOf = (f) => {
