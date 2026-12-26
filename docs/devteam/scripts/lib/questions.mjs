@@ -26,6 +26,7 @@ import { SETTINGS_DEFAULTS } from './settings-defaults.mjs';
 import { SOURCE_FOR } from './state.mjs';
 import { TURN_ID } from './threads.mjs';
 import { UNSAFE_TEXT_ALL } from './links.mjs';
+import { ackFacts } from './acks.mjs';
 import { activeTickets } from './graph.mjs';
 import { ancestorOf } from './base.mjs';
 import { answerIsRun } from './remediation.mjs';
@@ -67,6 +68,7 @@ import { flags } from './state.mjs';
 import { fromSensor } from './sensors.mjs';
 import { ghSpec } from './repos.mjs';
 import { gitReadCache } from './base.mjs';
+import { gitStatus } from './base.mjs';
 import { gitTimed } from './base.mjs';
 import { goalImpact } from './log-sync.mjs';
 import { grantTurnWhy } from './dashboard/data.mjs';
@@ -85,6 +87,7 @@ import { isIncident } from './probes.mjs';
 import { isObj } from './canvas-command.mjs';
 import { isUpkeep } from './holds.mjs';
 import { json } from './base.mjs';
+import { jsonOr } from './probes.mjs';
 import { ladder } from './links.mjs';
 import { landedSha } from './graph.mjs';
 import { latestPerTrack } from './reviews.mjs';
@@ -99,6 +102,7 @@ import { logFileText } from './log-sync.mjs';
 import { logGet } from './log-sync.mjs';
 import { logObjects } from './log-sync.mjs';
 import { logWriter } from './log.mjs';
+import { mainRef } from './log.mjs';
 import { mainRoot } from './state.mjs';
 import { memo } from './graph.mjs';
 import { nameThere } from './log-sync.mjs';
@@ -111,6 +115,7 @@ import { onPath } from './probes.mjs';
 import { out } from './base.mjs';
 import { outsideWrite } from './observe.mjs';
 import { ownEntry } from './canvas-command.mjs';
+import { ownerRuling } from './acks.mjs';
 import { ownerWriter } from './log.mjs';
 import { planners } from './panes.mjs';
 import { positional } from './state.mjs';
@@ -139,6 +144,8 @@ import { rest } from './state.mjs';
 import { reviewApproves } from './world-model.mjs';
 import { reviewDepthNeedsYes } from './ask.mjs';
 import { reviewStats } from './reviews.mjs';
+import { rulingHolds } from './acks.mjs';
+import { runPath } from './state.mjs';
 import { runProbe } from './observe.mjs';
 import { rungFor } from './trust.mjs';
 import { rungHistory } from './trust.mjs';
@@ -169,6 +176,7 @@ import { upkeepOrVirtual } from './holds.mjs';
 import { waitsOf } from './holds.mjs';
 import { warn } from './base.mjs';
 import { writeJson } from './base.mjs';
+import { writeJsonAtomic } from './probes.mjs';
 import { writeLearning } from './scores.mjs';
 import { writeMovesCache } from './move-findings.mjs';
 import { writeText } from './recover.mjs';
@@ -1319,7 +1327,7 @@ export const DOMAIN_OF_KIND = {
   'pane:*': 'telemetry', 'resent-enter': 'telemetry', 'held-dropped': 'telemetry', 'login-continued': 'telemetry', 'other-account-restarted': 'telemetry',
   'limit-restarted': 'telemetry', 'idle-restarted': 'telemetry', 'session-relaunched': 'telemetry',
   // set-asides, resolutions, a check's routine runs and the sensors' daily readings
-  'finding-ack': 'telemetry', 'thread-resolved': 'telemetry', 'sensor-ignored': 'telemetry', 'sensor-unignored': 'telemetry', 'recurring-run': 'telemetry',
+  'finding-ack': 'telemetry', 'set-aside-ended': 'telemetry', 'thread-resolved': 'telemetry', 'sensor-ignored': 'telemetry', 'sensor-unignored': 'telemetry', 'recurring-run': 'telemetry',
   'sensor:reading': 'telemetry', 'sensor:discovery': 'telemetry',
   // what the sensors saw, and an incident's course
   'sensor:*': 'production', down: 'production', up: 'production', slow: 'production', exception: 'production', 'log-error': 'production', 'platform-error': 'production',
@@ -1672,6 +1680,31 @@ export function observeFindings(m) {
       n++;
     } catch (e) { warn(`the ${f.kind} observation on ${String(f.subject).slice(0, 200)} was not written: ${e?.message ?? e}`); } finally { setDieThrows((false)); }
   }
+  // A set-aside with no end date (the owner's Yes until it changes) ends for good once its finding reads
+  // otherwise or is more severe, or is gone from two of these runs in a row: ownerRuling reads the line
+  // written here, one an ending. A git read that failed looks like a finding gone, so the first miss is
+  // only kept (run/cache/set-aside-misses.json), and a run whose checkout or main doesn't read, or with a link
+  // or repo out of reach, counts for nothing. One answered since the run read the log is still among
+  // m.findings as it was asked, so it stands.
+  const standing = logObjects('observation').filter((o) => o.kind === 'finding-ack' && o.source === 'question').map((o) => ({ o, r: ownerRuling(o) })).filter(({ r }) => r && r.until === null);
+  const file = path.join(runPath('cache'), 'set-aside-misses.json');
+  const before = jsonOr(file, {});
+  if (!standing.length && !Object.keys(before ?? {}).length) return n;
+  if ([...m.findings, ...m.acknowledged].some((x) => ['link-unreachable', 'repo-unreachable'].includes(x.kind)) || gitStatus(['ls-files', '-z'], mainRoot).status !== 0 || gitStatus(['rev-parse', '--verify', '--quiet', `${mainRef()}^{commit}`], mainRoot).status !== 0) return n;
+  const misses = {};
+  for (const { o, r } of standing) {
+    const named = (x) => `${x.kind} ${x.subject}` === o.subject;
+    // set aside now, by this answer or another ack, its words are what count: that entry's severity may be the budget's
+    const present = [...m.findings, ...m.acknowledged].filter(named);
+    if (present.some((x) => (x.ack ? ackFacts(x.detail, x.kind, r.severity) === r.facts : rulingHolds(r, x)))) continue;
+    if (!present.length && !before?.[o.id]) { misses[o.id] = nowIso(); continue; }
+    setDieThrows((true));
+    try {
+      appendLog({ type: 'observation', source: 'metrics', kind: 'set-aside-ended', subject: o.subject, detector: 'metrics', severity: 0, valence: 0, detail: `the owner's Yes until it changes (${r.question}) ended: ${present.length ? 'what it says changed, or it grew more severe' : 'it is no longer a finding'}`, source_key: `set-aside-ended:${o.id}`, refs: [o.id, r.question] }, 'supervisor');
+      n++;
+    } catch (e) { warn(`the end of the set-aside of ${String(o.subject).slice(0, 200)} was not written: ${e?.message ?? e}`); if (before?.[o.id]) misses[o.id] = before[o.id]; } finally { setDieThrows((false)); }
+  }
+  try { writeJsonAtomic(file, misses); } catch (e) { warn(`couldn't keep which set-aside findings were missing: ${e?.message ?? e}`); }
   return n;
 }
 // Each resolved-hold (wait-class@1) released, as ticket release releases it: one set line clearing
