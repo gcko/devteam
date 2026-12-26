@@ -366,8 +366,8 @@ export function browserWatchChrome(ctx, chrome, cdp) {
 // load isn't stopped to get a reply, since that fails the page's open requests too, and one that signs itself out
 // on a failed request would do so before the marker.
 // It returns when every marker is there; at until (short of the close's deadline), or on any error, it
-// leaves a note for status that names the handovers in of (one such note at a time, the latest). Back: the
-// cookies as they are with no page left to change them, or null when they weren't read.
+// leaves a note for status that names the handovers in ctx.closing (one such note at a time, the latest).
+// Back: the cookies as they are with no page left to change them, or null when they weren't read.
 const BROWSER_CLOSE_KEPT_MS = 300; // of the close's second, kept for Chrome's own close when a marker isn't seen
 const BROWSER_STORAGE_NOTE = "Closed before Chrome's site storage was seen saved";
 // Whether pid descends from the process top: up its parents. /proc, else ps (macOS). Never true of top itself.
@@ -383,7 +383,7 @@ function browserUnder(pid, top) {
   }
   return false;
 }
-async function browserStorageLanded(ctx, deadline, of) {
+async function browserStorageLanded(ctx, deadline) {
   const until = deadline - BROWSER_CLOSE_KEPT_MS;
   const { cdp } = ctx, dir = path.join(ctx.profile, 'Default', 'Local Storage', 'leveldb');
   let marks = null, failed = !cdp, landed = false, jar;
@@ -403,8 +403,8 @@ async function browserStorageLanded(ctx, deadline, of) {
       const { sessionId } = await cdp.send('Target.attachToTarget', { targetId: t.targetId, flatten: true });
       return Promise.all(framesOf((await cdp.send('Page.getFrameTree', {}, sessionId)).frameTree).map((id) => mark(sessionId, id)));
     })().catch(() => null)])));
-    const { processInfo } = await cdp.send('SystemInfo.getProcessInfo');
-    for (const p of processInfo) if (p.type === 'renderer' && browserUnder(p.id, ctx.chrome.pid)) { try { process.kill(p.id, 'SIGKILL'); } catch {} }
+    const running = (await cdp.send('SystemInfo.getProcessInfo')).processInfo;
+    for (const p of running) if (p.type === 'renderer' && browserUnder(p.id, ctx.chrome.pid)) { try { process.kill(p.id, 'SIGKILL'); } catch {} }
     marks = keys.includes(null) ? null : keys.flat().filter(Boolean); // a tab unmarked: the wait runs out, and the note is left
     jar = await browserCookieJar(cdp);
   })().catch(() => { failed = true; });
@@ -419,7 +419,7 @@ async function browserStorageLanded(ctx, deadline, of) {
     if (landed && jar !== undefined) break;
     await browserSleep(10);
   }
-  if (!landed && !ctx.stopping) ctx.notes = [...ctx.notes.filter((n) => !n.startsWith(BROWSER_STORAGE_NOTE)), `${BROWSER_STORAGE_NOTE} (handover ${of}): a sign-in made just before it ended may be missing.`];
+  if (!landed && !ctx.stopping) ctx.notes = [...ctx.notes.filter((n) => !n.startsWith(BROWSER_STORAGE_NOTE)), `${BROWSER_STORAGE_NOTE} (handover ${ctx.closing.map((h) => h.qid).join(', ')}): a sign-in made just before it ended may be missing.`];
   return jar ?? null;
 }
 // The clean restart a forget and a close share, on the verbs' queue, with ctx.ready already false:
@@ -431,7 +431,7 @@ async function browserStorageLanded(ctx, deadline, of) {
 // meanwhile wins: after each await, ctx.stopping ends it (browserShutdown kills ctx.chrome, whichever
 // it is). Processes that can't be listed, or one left, and any failure stop the daemon (the next start
 // cleans up). True once the fresh Chrome is up; false when it ended.
-export async function browserRelaunch(ctx, { wipe, deadline, of }) {
+export async function browserRelaunch(ctx, { wipe, deadline }) {
   try {
     const old = ctx.chrome;
     old.retired = true; // before Browser.close: its exit and pipe close never stop the daemon
@@ -441,7 +441,7 @@ export async function browserRelaunch(ctx, { wipe, deadline, of }) {
       // a close (kit-877): the cookies read first, then Chrome's own close until the deadline, then a kill
       jar = await browserCookieJar(ctx.cdp);
       const until = deadline ?? Date.now() + 1000;
-      jar = (await browserStorageLanded(ctx, until, of)) ?? jar; // a Chrome already gone too: its note is left
+      jar = (await browserStorageLanded(ctx, until)) ?? jar; // a Chrome already gone too: its note is left
       if (old.pid && browserAlive(old.pid)) {
         ctx.cdp?.send('Browser.close').catch(() => {});
         await browserGone(old.pid, Math.max(0, until - Date.now()));
@@ -512,7 +512,7 @@ export async function browserCloseRestart(ctx, closes) {
   const grace = Number(browserTestEnv('DEVTEAM_TEST_BROWSER_CLOSE_GRACE_MS')) || 1000; // tests: a longer deadline
   const deadline = Math.min(now + grace, Math.max(now, (at.length ? Math.min(...at) : now) + grace));
   try {
-    ctx.closing = true; // until it ends: a socket opened meanwhile is refused with bye
+    ctx.closing = closes; // until it ends: a socket opened meanwhile is refused with bye
     ctx.ready = false;
     const v = ctx.viewer;
     if (v) {
@@ -523,7 +523,7 @@ export async function browserCloseRestart(ctx, closes) {
     const hold = Number(browserTestEnv('DEVTEAM_TEST_BROWSER_CLOSE_DELAY_MS')); // tests: a close held open
     if (hold > 0) { await browserSleep(hold); if (ctx.stopping) return; }
     const reopen = closes.length === 1 && closes[0].outcome === 'done' ? browserNotePages(ctx) : []; // only one done reopens
-    if (!(await browserRelaunch(ctx, { wipe: false, deadline, of: closes.map((h) => h.qid).join(', ') }))) return;
+    if (!(await browserRelaunch(ctx, { wipe: false, deadline }))) return;
     const reopened = reopen.length ? await browserReopen(ctx, reopen) : [];
     if (ctx.stopping) return;
     browserRecordCloses(ctx, closes, reopened);
