@@ -302,6 +302,204 @@ test('DL3 a close at Done still gives Chrome its 1 s', { skip: skipVm }, async (
   assert.ok(ms >= 900 && ms < 1500, `DL3: Chrome killed ${ms} ms after a close at Done`);
 });
 
+// ----- kit-2028: which processes a close may kill, and that finding them ends with the close's wait.
+// browserStorageLanded and browserUnder run under node:vm against a stand-in Chrome: its replies, the
+// process table (as /proc, or as ps on macOS), the clock and process.kill are all this file's, so no
+// real process is looked up or signalled.
+
+// A clock that moves only by what is told to it: sleeps end in time order, each moving it to its own end.
+function standInClock() {
+  const c = { t0: 1_000_000, now: 1_000_000, sleepers: [] };
+  c.sleep = (ms) => new Promise((resolve) => {
+    c.sleepers.push({ at: c.now + ms, resolve });
+    setImmediate(() => {
+      const next = c.sleepers.sort((a, b) => a.at - b.at).shift();
+      c.now = Math.max(c.now, next.at);
+      next.resolve();
+    });
+  });
+  return c;
+}
+
+// The wait on a Chrome whose main process is 500, that reports `processInfo`; `parents` is each pid's
+// parent. The clock moves only by the wait's own sleeps and by `psMs` a ps (cut short by its timeout).
+// `ps` runs in place of that stand-in ps. Back: the kills, the ps calls, and how long the wait took.
+async function closeKills({ processInfo, parents, by, psMs = 0, ps }) {
+  const c = standInClock(), t0 = c.t0, kills = [], calls = [];
+  const replies = { 'Target.getTargets': { targetInfos: [] }, 'SystemInfo.getProcessInfo': { processInfo } };
+  const ctx = { chrome: { pid: 500 }, cdp: { send: async (m) => replies[m] }, profile: '/none', stopping: false, notes: [], closing: [{ qid: 'q-1' }] };
+  const sandbox = vm.createContext({
+    path, crypto: {}, Date: { now: () => c.now },
+    process: { kill: (pid, sig) => { kills.push([pid, sig]); } },
+    fs: {
+      existsSync: () => by === 'proc',
+      readFileSync: (f) => {
+        const pid = /^\/proc\/(\d+)\/stat$/.exec(f)?.[1];
+        if (by !== 'proc' || !(pid in parents)) throw new Error('ENOENT');
+        return `${pid} (a (name) of it) S ${parents[pid]} 1 1`;
+      },
+    },
+    spawnSync: (cmd, args, opts) => {
+      calls.push({ at: c.now - t0, timeout: opts.timeout });
+      if (ps) { const r = ps(opts); c.now += opts.timeout ?? 1e6; return r; }
+      const late = opts.timeout > 0 && psMs > opts.timeout;
+      c.now += late ? opts.timeout : psMs;
+      return { stdout: late ? '' : `${parents[args.at(-1)] ?? ''}\n` };
+    },
+    browserSleep: c.sleep,
+    browserCookieJar: async () => [],
+  });
+  const landed = vm.runInContext(`${cut('const BROWSER_CLOSE_KEPT_MS', '// The clean restart a forget')}\n;browserStorageLanded`, sandbox);
+  await landed(ctx, t0 + 1000);
+  return { kills, calls, took: c.now - t0, notes: ctx.notes };
+}
+
+// 500 is the handover's Chrome; 501 its page, 503 its zygote and 502 a page under that; 504 its GPU
+// process; 599 another Chrome and 600 that one's page; 700 has ended. 500 is also reported as a page.
+const PARENTS = { 500: 1, 501: 500, 502: 503, 503: 500, 504: 500, 599: 1, 600: 599 };
+const REPORTED = [
+  { type: 'browser', id: 500 }, { type: 'renderer', id: 500 }, { type: 'renderer', id: 501 }, { type: 'renderer', id: 502 },
+  { type: 'utility', id: 503 }, { type: 'GPU', id: 504 }, { type: 'renderer', id: 600 }, { type: 'renderer', id: 700 },
+  { type: 'renderer', id: 1 }, { type: 'renderer', id: 0 }, { type: 'renderer', id: -500 },
+];
+for (const by of ['proc', 'ps']) {
+  test(`KR1 a close kills only processes Chrome reports as renderer, under its own main process, never that one (${by})`, async () => {
+    const { kills } = await closeKills({ processInfo: REPORTED, parents: PARENTS, by });
+    const pids = kills.map(([pid]) => pid);
+    assert.ok(!pids.includes(503) && !pids.includes(504), `KR1: the close killed a process not reported as renderer: ${pids}`);
+    assert.ok(!pids.some((p) => [600, 700, 1, 0, -500].includes(p)), `KR1: the close killed a process not under the handover's Chrome: ${pids}`);
+    assert.ok(!pids.includes(500), `KR1: the close killed the browser process itself: ${pids}`);
+    assert.deepEqual(kills, [[501, 'SIGKILL'], [502, 'SIGKILL']], 'KR1: the close\'s own pages, each killed once');
+  });
+}
+
+const pages = (n) => {
+  const ids = Array.from({ length: n }, (_, i) => 1000 + i);
+  return { processInfo: ids.map((id) => ({ type: 'renderer', id })), parents: Object.fromEntries(ids.map((id) => [id, 500])) };
+};
+test('KR2 with many tabs and a slow ps, the close stops looking and killing when its wait ends, and leaves the note', async () => {
+  const { kills, calls, took, notes } = await closeKills({ ...pages(200), by: 'ps', psMs: 30 });
+  assert.ok(took <= 710, `KR2: the wait took ${took} ms of the close's 1000, past its 700 and one 10 ms step`);
+  assert.ok(calls.every((c) => c.at < 700), 'KR2: a ps was started after the wait ended');
+  assert.ok(kills.length > 0 && kills.length < 200, `KR2: ${kills.length} of 200 pages killed`);
+  assert.match(notes.join(), /handover q-1/, 'KR2: the note is left');
+});
+
+test('KR3 a ps that hangs, and ignores SIGTERM, is ended when the wait ends', { skip: process.platform === 'win32' }, async () => {
+  const results = [];
+  const hung = (opts) => {
+    // the timeout asked for is checked below; here 200 ms of it, so the test is short
+    const r = spawnSync('sh', ['-c', 'trap "" TERM; exec sleep 3'], { ...opts, timeout: opts.timeout && Math.min(200, opts.timeout) });
+    results.push(r);
+    return r;
+  };
+  const { kills, calls, took, notes } = await closeKills({ ...pages(3), by: 'ps', ps: hung });
+  assert.ok(calls[0].timeout > 0 && calls[0].timeout <= 700, `KR3: the ps has a timeout of ${calls[0].timeout} ms, not one inside the wait's 700`);
+  assert.deepEqual(results.map((r) => [r.error?.code, r.signal]), [['ETIMEDOUT', 'SIGKILL']], 'KR3: the one hung ps, ended by its timeout');
+  assert.ok(took <= 710, `KR3: the wait took ${took} ms of the close's 1000, past its 700 and one 10 ms step`);
+  assert.deepEqual(kills, [], 'KR3: nothing killed on no answer');
+  assert.match(notes.join(), /handover q-1/, 'KR3: the note is left');
+});
+
+// The whole close (browserCloseRestart down to browserAlive, browserGone and browserProcsOn) at Done on that
+// stand-in Chrome, never answering Browser.close, where every ps takes `psMs` or hangs. Back: what
+// happened in order, each with the time since the close began.
+async function closeOnMac({ psMs }) {
+  let gone = false;
+  const c = standInClock(), t0 = c.t0, log = [], timeouts = [];
+  const say = (what) => log.push([what, c.now - t0]);
+  const { processInfo, parents } = pages(5);
+  const ctx = {
+    chrome: { pid: 500 }, profile: '/none', stopping: false, notes: [], viewer: null,
+    cdp: { close() {}, send: async (m) => {
+      if (m === 'Browser.close') { say('asked'); return new Promise(() => {}); }
+      return m === 'Target.getTargets' ? { targetInfos: [] } : { processInfo };
+    } },
+  };
+  const answers = { ppid: (pid) => parents[pid] ?? '', stat: () => 'S', pid: () => '' };
+  const sandbox = vm.createContext({
+    path, crypto: {}, Date: { now: () => c.now, parse: Date.parse }, setTimeout, clearTimeout,
+    process: { pid: 1, env: {}, getuid: () => 1, kill: (pid, sig) => {
+      if (Math.abs(pid) === 500 && gone) throw new Error('ESRCH');
+      if (sig === 'SIGKILL') { if (pid === -500) { gone = true; say('killed'); } else say(`page ${pid}`); }
+    } },
+    fs: { existsSync: () => false, readFileSync: () => { throw new Error('ENOENT'); } },
+    spawnSync: (cmd, args, { timeout = 0 }) => {
+      timeouts.push(timeout);
+      const late = timeout > 0 && psMs > timeout;
+      c.now += late ? timeout : psMs;
+      if (late) return { status: null, stdout: '', error: { code: 'ETIMEDOUT' } };
+      return { status: 0, stdout: answers[/(ppid|stat|pid)=/.exec(args.join(' '))[1]](args.at(-1)) };
+    },
+    realPath: (p) => p, browserTestEnv: () => undefined, BROWSER_BACK: '',
+    browserSleep: c.sleep,
+    browserOwnerDialogsEnd() {}, browserViewClose() {}, browserNotePages: () => [], browserReopen: async () => [], browserRecordCloses() {},
+    browserCookieJar: async () => [], browserDeleteSession() {}, browserPrepareProfile: async () => {},
+    browserLaunchChrome: async (x) => { say('restarted'); x.stopping = true; x.chrome = { pid: 900 }; return {}; },
+    browserShutdown: (x, why, detail) => { say(`stopped: ${detail}`); x.stopping = true; },
+  });
+  const src = [
+    cut('function browserProcsOn(', '// run/browser (0700)').replace(/const browserSleep = .*/, ''),
+    cut('async function browserKillProfile(', '// A Chrome and its pipe watched'),
+    cut('const BROWSER_CLOSE_KEPT_MS', '// Sign out of everything'),
+    cut('async function browserCloseRestart(', '// The pages a done reopens'),
+  ].join('\n');
+  await vm.runInContext(`${src}\n;browserCloseRestart`, sandbox)(ctx, [{ qid: 'q-1', outcome: 'done', closeAt: new Date(t0).toISOString() }]);
+  return { log, timeouts, at: (what) => log.find(([w]) => w.startsWith(what))?.[1], took: c.now - t0 };
+}
+test('KR4 on a Mac whose ps hangs, the close still asks Chrome to close, gives it the rest of its second, and kills it at the deadline', async () => {
+  const { log, timeouts, at, took } = await closeOnMac({ psMs: 1e6 });
+  assert.ok(at('asked') <= 710, `KR4: Chrome asked to close ${at('asked')} ms after Done: a ps used up the time it has to`);
+  assert.ok(at('killed') <= 1030, `KR4: Chrome killed ${at('killed')} ms after Done, past the close's 1000 (${JSON.stringify(log)})`);
+  assert.ok(at('killed') >= 1000, `KR4: Chrome killed ${at('killed')} ms after Done, short of its second`);
+  assert.ok(timeouts.every((t) => t > 0 && t <= 5000), `KR4: a ps with no time limit, or one over 5 s: ${timeouts}`);
+  assert.match(log.at(-1)[0], /stopped: couldn't list this machine's processes/, 'KR4: nothing restarted on a profile that may be in use');
+  assert.ok(took < 15000, `KR4: the close ended ${took} ms after Done`);
+});
+
+test('KR4b on a Mac whose ps is slow but answers, the close kills Chrome by the deadline and starts the next one', async () => {
+  const { log, at } = await closeOnMac({ psMs: 30 });
+  assert.ok(log.some(([w]) => w === 'page 1000'), `KR4b: the pages killed first: ${JSON.stringify(log)}`);
+  assert.ok(at('killed') >= 1000 - 60 && at('killed') <= 1030, `KR4b: Chrome killed ${at('killed')} ms after Done`);
+  assert.ok(at('restarted') !== undefined, `KR4b: the next Chrome started: ${JSON.stringify(log)}`);
+});
+
+test('KR5 a ps with no answer in time: its limit is at most 5 s and SIGKILL, and nothing is taken as proven', () => {
+  const opts = [];
+  const sandbox = vm.createContext({
+    path, Number, realPath: (p) => p, browserTestEnv: () => undefined,
+    process: { pid: 1, getuid: () => 1, kill() {} },
+    fs: { existsSync: () => false, readFileSync: () => { throw new Error('ENOENT'); } },
+    spawnSync: (cmd, args, o) => { opts.push(o); return { status: null, stdout: '', error: { code: 'ETIMEDOUT' } }; },
+  });
+  const src = [
+    cut('function browserProcsOn(', '// run/browser (0700)'),
+    cut('function browserProofPid(', '// Stop each candidate'), cut('function browserLeads(', '// The CDP client'),
+  ].join('\n');
+  const said = vm.runInContext(`${src}\n;[browserProcsOn('/none'), browserAlive(500), browserProofPid(500, '/none'), browserLeads(500)]`, sandbox);
+  assert.deepEqual([...said], [null, true, null, false], 'KR5: the list unknown, the process alive, its profile unknown, not its group\'s leader');
+  assert.equal(opts.length, 4);
+  for (const o of opts) assert.ok(o.timeout > 0 && o.timeout <= 5000 && o.killSignal === 'SIGKILL', `KR5: a ps run with ${JSON.stringify(o)}`);
+});
+
+// `browser stop` and a start end a dead daemon's Chrome through browserKillChrome. `hangs` says which looks at
+// its command line get no answer: the first (before SIGTERM), or the second (before SIGKILL).
+for (const hangs of [1, 2]) {
+  test(`KR6 a Chrome that ps can't identify in time is refused, not passed over as stopped (look ${hangs})`, async () => {
+    const signals = [];
+    let looks = 0;
+    const sandbox = vm.createContext({
+      Number, Set, process: { pid: 1, kill: (pid, sig) => { if (sig) signals.push(sig); } },
+      browserAlive: () => true, browserGone: async () => false, browserLeads: () => true,
+      fs: { existsSync: () => false, readFileSync: () => { throw new Error('ENOENT'); } },
+      browserPs: () => (++looks === hangs ? { status: null, stdout: '', error: { code: 'ETIMEDOUT' } } : { status: 0, stdout: 'chrome --user-data-dir=/p' }),
+    });
+    const killChrome = vm.runInContext(`${cut('function browserProofPid(', '// The candidates for that')}\n;browserKillChrome`, sandbox);
+    await assert.rejects(killChrome('/p', [500]), /couldn't tell whether process 500 is Chrome on this profile/, 'KR6: the Chrome was passed over');
+    assert.deepEqual(signals, hangs === 1 ? [] : ['SIGTERM'], 'KR6: nothing killed unproven');
+  });
+}
+
 // ----- kit-923 final-1 M1: a start refused with no free view port left takes its last try's preview
 // record with it. browserRetryPort runs under node:vm with every port of a two-port range taken.
 

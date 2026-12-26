@@ -211,8 +211,8 @@ export function browserProcsOn(profile) {
     }
     return pids;
   }
-  const r = spawnSync('ps', ['-axww', '-o', 'pid=,uid=,command='], { encoding: 'utf8' });
-  if (r.status !== 0) return null;
+  const r = browserPs(['-axww', '-o', 'pid=,uid=,command=']);
+  if (r.status !== 0) return null; // one cut short too
   return r.stdout.split('\n').map((l) => /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(l)).filter((m) => m && Number(m[1]) !== process.pid && Number(m[2]) === me && [...want].some((w) => ` ${m[3]} `.includes(` --user-data-dir=${w} `))).map((m) => Number(m[1]));
 }
 export function browserProfiles() {
@@ -233,18 +233,23 @@ export function browserForgetOther(key) {
   fs.rmSync(path.join(browserHome(), key), { recursive: true, force: true });
   out(`forgot profile ${key}: every site in it is signed out`);
 }
+// ps for this file's checks (macOS), ended after ms, 5 s at most: it blocks the daemon, so one that hangs would
+// hold everything. SIGKILL, since it could ignore SIGTERM. Cut short: status null, error ETIMEDOUT, stdout empty.
+const browserPs = (args, ms = 5000) => spawnSync('ps', args, { encoding: 'utf8', timeout: Math.min(5000, Math.max(1, ms)), killSignal: 'SIGKILL' });
 // Alive: kill(pid, 0) works and the process isn't a zombie (a killed one its parent hasn't reaped yet
-// counts as gone). /proc's state field, else ps (macOS).
-export function browserAlive(pid) {
+// counts as gone). /proc's state field, else ps (macOS), for ms at most: no answer in time reads as alive, since
+// kill(pid, 0) found it.
+export function browserAlive(pid, ms) {
   if (!Number.isInteger(pid) || pid < 1) return false;
   try { process.kill(pid, 0); } catch (e) { if (e.code !== 'EPERM') return false; }
   try { const st = fs.readFileSync(`/proc/${pid}/stat`, 'utf8'); return st.slice(st.lastIndexOf(')') + 2)[0] !== 'Z'; } catch {}
   if (fs.existsSync('/proc/self/stat')) return false;
-  const r = spawnSync('ps', ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf8' });
+  const r = browserPs(['-o', 'stat=', '-p', String(pid)], ms);
+  if (r.error?.code === 'ETIMEDOUT') return true;
   return r.status === 0 && !!r.stdout.trim() && !r.stdout.includes('Z');
 }
 export const browserSleep = (ms) => new Promise((r) => setTimeout(r, ms));
-export async function browserGone(pid, ms) { const end = Date.now() + ms; while (browserAlive(pid)) { if (Date.now() > end) return false; await browserSleep(25); } return true; }
+export async function browserGone(pid, ms) { const end = Date.now() + ms; while (browserAlive(pid, end - Date.now())) { if (Date.now() > end) return false; await browserSleep(25); } return true; }
 // run/browser (0700): state.json, the start lock, shots/.
 export const BROWSER_DIR = () => runPath('browser');
 export const browserStateFile = () => path.join(BROWSER_DIR(), 'state.json');
@@ -599,25 +604,32 @@ export function browserHostWords(host) {
   return w.length > 100 ? `${w.slice(0, 100)}…` : w;
 }
 // The proof: one argument of pid's command line is exactly --user-data-dir=<profile>. /proc's cmdline
-// split at NUL, else ps (macOS), matched as a word.
+// split at NUL, else ps (macOS), matched as a word. Null when that ps was cut short: not known.
 export function browserProofPid(pid, profile) {
   const want = `--user-data-dir=${profile}`;
   try { return fs.readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0').includes(want); } catch {}
   if (fs.existsSync('/proc/self/cmdline')) return false;
-  const r = spawnSync('ps', ['-ww', '-o', 'command=', '-p', String(pid)], { encoding: 'utf8' });
+  const r = browserPs(['-ww', '-o', 'command=', '-p', String(pid)]);
+  if (r.error?.code === 'ETIMEDOUT') return null;
   return r.status === 0 && ` ${r.stdout.trim()} `.includes(` ${want} `);
 }
 // Stop each candidate proven to carry the profile: SIGTERM (its group only when it leads one), SIGKILL
-// 2 s later if it is still up and still proven, and a refusal if it outlives that by 3 s.
+// 2 s later if it is still up and still proven, and a refusal if it outlives that by 3 s. A refusal too when
+// ps doesn't say whether it carries the profile: passed over, a running Chrome would be taken as stopped.
 export async function browserKillChrome(profile, pids) {
   let killed = false;
+  const proven = (pid) => {
+    const yes = browserProofPid(pid, profile);
+    if (yes === null) throw new Error(`browser: couldn't tell whether process ${pid} is Chrome on this profile (ps gave no answer in 5 s)`);
+    return yes;
+  };
   for (const pid of new Set(pids.filter((p) => Number.isInteger(p) && p > 0 && p !== process.pid))) {
-    if (!browserAlive(pid) || !browserProofPid(pid, profile)) continue;
+    if (!browserAlive(pid) || !proven(pid)) continue;
     const sig = (s) => { try { process.kill(browserLeads(pid) ? -pid : pid, s); } catch {} };
     killed = true;
     sig('SIGTERM');
     if (await browserGone(pid, 2000)) continue;
-    if (!browserProofPid(pid, profile)) continue;
+    if (!proven(pid)) continue;
     sig('SIGKILL');
     if (!(await browserGone(pid, 3000))) throw new Error(`browser: Chrome (pid ${pid}) on this profile won't stop`);
   }
@@ -689,7 +701,7 @@ export async function browserPrepareProfile(profile, notes, { procs: known } = {
 // closing paren; else ps.
 export function browserLeads(pid) {
   try { const st = fs.readFileSync(`/proc/${pid}/stat`, 'utf8'); return Number(st.slice(st.lastIndexOf(')') + 2).split(' ')[2]) === pid; } catch {}
-  return Number(spawnSync('ps', ['-o', 'pgid=', '-p', String(pid)], { encoding: 'utf8' }).stdout?.trim()) === pid;
+  return Number(browserPs(['-o', 'pgid=', '-p', String(pid)]).stdout?.trim()) === pid;
 }
 // The CDP client, over Chrome's DevTools pipe (--remote-debugging-pipe, kit-316 S2): the daemon
 // writes fd 3 and reads fd 4, each message JSON ended by a NUL byte. There is no port, so nothing
