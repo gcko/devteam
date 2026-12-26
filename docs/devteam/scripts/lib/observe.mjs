@@ -1644,6 +1644,7 @@ export function outsideWriterFor(system, files = outsideLog().files) {
   return nth(n);
 }
 // ===== the weekly learning record (the OODA spec §6) =====
+
 // lifecycle-events@1 at the dispatcher (kit-1621): the events a command fires just before it runs
 // (phase 'before') and once its promise has resolved with no failing exit code (phase 'after', inside
 // the dispatcher's promise chain, after the dashboard's reply). Before, it notes where the log file the
