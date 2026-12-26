@@ -17,6 +17,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { canDrive } from './lib/chrome.mjs';
 import { J, CTRL, X, P, compoundBoxFile, boxes, ownerTurns } from './lib/kit-1207-compound-box.mjs';
+import { cliRead } from './lib/cli-source.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const ON = { skip: canDrive ? false : 'needs Chrome and a Node with WebSocket', timeout: 280000 };
@@ -315,8 +316,11 @@ test('text box paste is a drop: a dropped and a pasted PNG give identical pills 
   });
 
   await t.test('text box paste is a drop: the page never reads the clipboard by itself', async () => {
-    const src = fs.readFileSync(path.join(here, '..', 'docs/devteam/dashboard/index.html'), 'utf8');
-    assert.deepEqual(src.match(/clipboard\s*(\?\.|\.|(\?\.)?\[\s*['"`])\s*read(Text)?\b/g) ?? [], [], "index.html's script names no navigator.clipboard.read or readText");
+    // kit-1766: the page's script is the built app's: every file of its build that a page may load
+    const chunks = path.join(here, '..', 'docs/devteam/apps/dashboard/_next/static/chunks');
+    const src = [path.join(here, '..', 'docs/devteam/apps/dashboard/index.html'), ...fs.readdirSync(chunks).filter((f) => f.endsWith('.js')).sort().map((f) => path.join(chunks, f))].map((f) => fs.readFileSync(f, 'utf8')).join('\n');
+    assert.ok(src.includes(IMAGES_ONLY), "the paste rules' own words are in the script read");
+    assert.deepEqual(src.match(/clipboard\s*(\?\.|\.|(\?\.)?\[\s*['"`])\s*read(Text)?\b/g) ?? [], [], "the app's script names no navigator.clipboard.read or readText");
     assert.deepEqual(await P.p.ev('window.__clipReads'), [], 'no clipboard read was made during the pastes');
   });
 
@@ -364,9 +368,19 @@ test('text box paste sends: in every box with a paperclip a pasted image goes wi
   };
   const posted = (name, p) => `(window.__posts ?? []).some((x) => { const b = JSON.parse(x.body); return (b.files ?? []).some((f) => f.name === ${J(name)} && f.path === ${J(p.path)} && f.bytes === ${p.bytes}); })`;
 
+  // What an earlier press changed reaches the page seconds after its post. A row that lands above the one a test has
+  // aimed at moves it, and the press opens its neighbour (kit-1979). So before these two rows are pressed, the page has
+  // the server's word of the earlier presses whose rows can land above them.
+  const answered = (id) => `(DATA?.ooda?.answered ?? []).some((q) => q.id === ${J(id)})`;
+  const landed = {
+    'the Overrule field': [answered(X.Q.keys), `TL.raw.some((x) => x.id === ${J(X.TR)} && x.status === 'resolved')`],
+    "a lesson's note": [answered(R2)],
+  };
+
   for (const [bname, open, field, button, , press] of filed) {
     if (bname === 'the Inbox answer note') continue;
     await t.test(`text box paste sends: ${bname}`, async () => {
+      for (const word of landed[bname] ?? []) assert.ok(await until(word, 60000), `${bname}: the page has what an earlier press changed (${word})`);
       await open(P);
       await helpers();
       const key = await P.p.ev(`document.querySelector(${J(field)}).closest('.cbox').dataset.drop`);

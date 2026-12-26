@@ -6,8 +6,9 @@
 // hand-over is the real server's. Skipped where Chrome can't be driven, as the kit's other Chrome tests are.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import { canDrive } from './lib/chrome.mjs';
-import { J, VIEWER_UP } from './fixtures/artifact-viewer/harness.mjs';
+import { J, VIEWER_UP, setupWait } from './fixtures/artifact-viewer/harness.mjs';
 import { notes, HTML, AT, ROW, withFrame } from './fixtures/artifact-notes-viewer/kit.mjs';
 
 // kit-938's fake, r01: the hand-over's id (its round), and each note's round and pin
@@ -20,7 +21,15 @@ const KEY_M = `m:${M}`, KEY_OPEN = 'open:pricing:plan-pricing';
 // A box's words as typing puts them: the value, then the input event typing fires, so a compound box grows to its text
 // at once (cbGrow) and not on the frame after some later redraw, which can move its Send under a press (kit-1602)
 const fill = (sel, words) => `(() => { const b = document.querySelector(${J(sel)}); b.value = ${words}; b.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`;
-const region = (name) => { const a = HTML.indexOf(`/* ${name} start */`), b = HTML.indexOf(`/* ${name} end */`); return a < 0 || b < a ? null : HTML.slice(a, b); };
+// (kit-1469, the apps tree: the app's sources. note-rounds is its region in viewer/notes/index.ts; the layer is every
+// file of the views that hold index.html's threads-layer functions, thread/ and threads-panel/)
+const VIEWS = new URL('../apps/dashboard/src/views/', import.meta.url);
+const viewText = (dir) => fs.readdirSync(new URL(`${dir}/`, VIEWS)).filter((f) => /\.tsx?$/.test(f)).sort().map((f) => fs.readFileSync(new URL(`${dir}/${f}`, VIEWS), 'utf8')).join('\n');
+const region = (name) => {
+  if (name === 'threads-layer') return viewText('thread') + viewText('threads-panel');
+  const src = fs.readFileSync(new URL('viewer/notes/index.ts', VIEWS), 'utf8');
+  const a = src.indexOf(`/* ${name} start */`), b = src.indexOf(`/* ${name} end */`); return a < 0 || b < a ? null : src.slice(a, b);
+};
 
 test('one thread per hand-over: the Threads tab rows, the round card, the pins, the stepper and the count (kit-939)', { skip: canDrive ? false : 'needs Chrome and a Node with WebSocket', timeout: 280000 }, async (t) => {
   const X = await notes(t, 'artifact-note-rounds-viewer');
@@ -30,12 +39,17 @@ test('one thread per hand-over: the Threads tab rows, the round card, the pins, 
   const rowsOf = `[...document.querySelectorAll('#tl-list li')].filter((li) => li.querySelector('.th-row')).map((li) => ({ round: li.querySelector('.th-row').dataset.nrRow ?? null, open: li.querySelector('.th-row').dataset.tlOpen, title: li.querySelector('.th-w')?.textContent ?? '', where: li.querySelector('.th-where')?.textContent ?? '', words: li.querySelector('.nr-words')?.textContent ?? null, mark: li.querySelector('.th-st')?.getAttribute('aria-label') ?? null }))`;
   const pricing = (V) => V.p.ev(`${rowsOf}.filter((r) => ${J(Object.values(N))}.includes(r.open))`);
   const card = '#nr-card';
+  // The page's data lists pricing by its title. The dashboard starts before the artifact is made, and one whose builds
+  // take over 5 s answers from its last build and paces the next, so the row can come many seconds after the page; until
+  // then a round is named by its slug, as it should be (kit-1999)
+  const listed = (V) => setupWait(V.p, `DATA.library?.artifacts?.some((a) => a.slug === 'pricing' && a.title === 'Pricing mock')`, "setup: the page's data lists pricing by its title");
   const pinOf = (id) => `(() => { const b = document.querySelector('#av-pins [data-tl-pin="${id}"]'); return b ? { html: b.innerHTML, muted: b.classList.contains('nr-muted'), label: b.getAttribute('aria-label') } : null; })()`;
 
   await sub('V1: the Threads tab shows one row per round, "<title> · <N> notes", its pages and its state; no row per note', async () => {
     const V = await tabOf(R01(), '#library?th=threads');
     await V.soon(`!!document.querySelector('#tl-list .th-row')`, 'setup: the Threads list drawn');
-    // the rows' titles are the Library's once it has loaded (the slug until then)
+    // the rows' titles are the Library's once it lists the artifact (the slug until then)
+    await listed(V);
     await V.settle(`${rowsOf}.filter((r) => ${J(Object.values(N))}.includes(r.open)).every((r) => r.title.startsWith('Pricing mock ·'))`, 4000);
     const rows = await pricing(V);
     assert.deepEqual(rows.map((r) => [r.round, r.title, r.where, r.words]).sort(), [
@@ -65,6 +79,7 @@ test('one thread per hand-over: the Threads tab rows, the round card, the pins, 
     const done = (pin, id) => inM(pin, { ...ROW.C1(), status: 'resolved', resolved_at: `2026-11-26T10:2${pin}:00.000Z`, outcome: `done ${id}` });
     const W = await tabOf({ [N.trial]: done(1, 'a'), [N.plans]: done(2, 'b'), [N.annual]: done(3, 'c') }, '#library?th=resolved');
     await W.soon(`!!document.querySelector('#tl-list .th-row')`, 'setup: the Resolved list drawn');
+    await listed(W);
     await W.settle(`${rowsOf}.filter((r) => ${J(Object.values(N))}.includes(r.open)).every((r) => r.title.startsWith('Pricing mock ·'))`, 4000);
     assert.deepEqual((await pricing(W)).map((r) => [r.round, r.title, r.words]), [[KEY_M, 'Pricing mock · 3 notes', 'Resolved']], 'one resolved row');
     // the resolved row stands for the round's newest resolved note and shows its time (kit-1468): not the first in pin
@@ -79,6 +94,7 @@ test('one thread per hand-over: the Threads tab rows, the round card, the pins, 
 
   await sub('V2: the row opens one card: its notes in pin order, each with the owner\'s words, its state, a reply box and Show or Show me; to check, the mark, its picture and Resolve', async () => {
     const V = await tabOf(R01({ [N.annual]: inM(3, ROW.C12()) }), '#library?th=threads');
+    await listed(V);
     await V.soon(`!!document.querySelector('[data-nr-row="${KEY_M}"]')`, 'setup: the round\'s row');
     await V.p.click(`[data-nr-row="${KEY_M}"]`);
     await V.soon(`${VIEWER_UP} && TS.ready && TS.at === 'plan-pricing'`, 'the viewer opens on the round\'s version');
@@ -166,6 +182,11 @@ test('one thread per hand-over: the Threads tab rows, the round card, the pins, 
     // notes in no round (canvas notes) keep the dock's pin order, after the rounds' notes
     const loose = await V.p.ev(`(() => { const keep = TL.threads; try { const b = avNotes()[0]; const mk = (id, node, at) => ({ ...b, id, round: undefined, status: 'open', created_at: at, subject: { ...b.subject, anchor: { node } } }); TL.threads = [...keep, mk('t-loose-new', 'n2', '2099-01-02T00:00:00.000Z'), mk('t-loose-old', 'n1', '2099-01-01T00:00:00.000Z')]; const ids = avNotes().map((t) => t.id); return [ids.filter((id) => id.startsWith('t-loose-')), ids.slice(-2)]; } finally { TL.threads = keep; } })()`);
     assert.deepEqual(loose, [['t-loose-old', 't-loose-new'], ['t-loose-old', 't-loose-new']], 'notes in no round follow the rounds\' notes, in pin order');
+    // a note on a canvas is in no round (kit-665; kit-1469's check): a node's, and one on an artifact the Library says is a canvas
+    const node = await V.p.ev(`(() => { const b = TL.threads.find((t) => t.id === ${J(N.trial)}); return [nrKey(b), nrKey({ ...b, subject: { ...b.subject, anchor: { node: 'n1' } } })]; })()`);
+    assert.deepEqual(node, [KEY_M, null], 'a canvas node\'s note is in no round');
+    const canvas = await V.p.ev(`(() => { const b = TL.threads.find((t) => t.id === ${J(N.trial)}); const lib = DATA.library.artifacts; const was = nrKey({ ...b, subject: { ...b.subject, slug: 'canvas-x' } }); DATA.library.artifacts = [...lib, { slug: 'canvas-x', at: b.subject.at, canvas: true }]; try { return [was === null ? null : 'keyed', nrKey({ ...b, subject: { ...b.subject, slug: 'canvas-x' } })]; } finally { DATA.library.artifacts = lib; } })()`);
+    assert.deepEqual(canvas, ['keyed', null], 'a note on a canvas is in no round');
     // a thread in no round: its card has no "Note n of N"
     const other = await V.p.ev('TL.threads.find((t) => t.status === \'open\' && !nrKey(t))?.id ?? null');
     assert.ok(other, 'setup: an open thread in no round');
