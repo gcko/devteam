@@ -14,6 +14,7 @@ import { fleetFixture, line } from './lib/kit.mjs';
 import { outsideDoorFake } from './lib/outside-door-fake.mjs';
 import { kitProbe, kitInner, textFns } from './lib/kit-code.mjs';
 import { kitCode } from './lib/kit-line.mjs';
+import { cliRead } from './lib/cli-source.mjs';
 
 const SUP = { DEVTEAM_ROLE: 'supervisor' };
 // the checkout's own kit (a fixture's holds its probe, a second copy of the script)
@@ -247,7 +248,7 @@ test('A14 a door rewritten after its answer counts as unanswered', () => {
   answer(q, 'Yes');
   assert.equal(allowed().ok, true);
   const f = supFile();
-  const text = fs.readFileSync(f, 'utf8');
+  const text = cliRead(fs.readFileSync, fs, f, 'utf8');
   assert.ok(text.includes('in its log?'));
   fs.writeFileSync(f, text.split('\n').map((l) => (l.includes(`"id":"${q}"`) && l.includes('"op":"new"') ? l.replace('in its log?', 'in its log, and mail too?') : l)).join('\n'));
   assert.equal(view(q).rewritten, true);
