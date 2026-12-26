@@ -998,7 +998,7 @@ export function loadSettings({ origin = false, until = null } = {}) {
       // ref is the first of main's refs that holds settings.md, onMain its settings: the defaults where the
       // file has no block, null where the block isn't JSON.
       // answer's git processes are capped (speed.test): origin's HEAD is one git show, the rest one or two
-      // batched reads, and no ref's file is read twice.
+      // batched reads, and a file that has been read is never read again.
       const file = `${projectRel}/settings.md`;
       const head = git(['symbolic-ref', '--short', 'refs/remotes/origin/HEAD']);
       const texts = new Map();
@@ -1017,8 +1017,8 @@ export function loadSettings({ origin = false, until = null } = {}) {
         try { return [r, { ...SETTINGS_DEFAULTS, ...JSON.parse(block[1]) }]; } catch { return [r, null]; }
       };
       let refs = [head].filter((r) => typeof r === 'string' && r);
-      // a show that gives nothing is a missing file or a failed git: the batch asks again, and can tell
-      for (const r of refs) { const text = git(['show', `${r}:${file}`]); if (text !== null) texts.set(r, text); }
+      // a show that gives nothing (a missing file or a failed git) or a folder's listing: the batch asks again, and can tell
+      for (const r of refs) { const text = git(['show', `${r}:${file}`]); if (text !== null && !text.startsWith(`tree ${r}:${file}\n`)) texts.set(r, text); }
       [ref, onMain] = firstHolding(refs);
       if (!ref) {
         const usual = SETTINGS_DEFAULTS.main_branch;

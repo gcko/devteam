@@ -438,4 +438,35 @@ describe('salience-settings-from-main', { concurrency: 3 }, () => {
     git(['symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/trunk']);
     assert.equal((await bars(F)).orient, 0.25, 'origin/HEAD at trunk: trunk\'s');
   });
+
+  test('kit-1898 A19: origin/main is asked before local main: a commit on main not pushed yet names nothing (task-1 F2)', async () => {
+    const F = fixture('unpushed', { salience: { orient: 0.25 } });
+    const git = gitIn(F);
+    edit(F, { main_branch: 'side', salience: { orient: 0.2 } });
+    git(['commit', '-qam', 'local main names side']);
+    git(['branch', '-q', 'side']);
+    noOriginHead(F);
+    assert.equal((await bars(F)).orient, 0.25, 'origin/main\'s bar, not the one local main names');
+  });
+
+  test('kit-1898 A20: a folder named settings.md on main is not settings.md: main holds none, with and without origin/HEAD (task-1 F1)', async () => {
+    const F = fixture('folder', {});
+    const git = gitIn(F);
+    const f = path.join(F.root, SETTINGS);
+    const good = cliRead(fs.readFileSync, fs, f, 'utf8');
+    git(['rm', '-q', SETTINGS]);
+    fs.mkdirSync(f);
+    fs.writeFileSync(path.join(f, 'x.md'), 'x\n');
+    git(['add', '-A']);
+    git(['commit', '-qm', 'a folder']);
+    git(['push', '-q', 'origin', 'HEAD:main']);
+    git(['fetch', '-q', 'origin']);
+    fs.rmSync(f, { recursive: true });
+    fs.writeFileSync(f, good);
+    edit(F, { salience: { orient: 0.2 } });
+    noOriginHead(F);
+    assert.equal((await bars(F)).orient, 0.2, 'no origin/HEAD: not adopted yet, so the checkout\'s bar');
+    git(['symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main']);
+    assert.equal((await bars(F)).orient, 0.2, 'origin/HEAD at origin/main: the same');
+  });
 });
