@@ -504,7 +504,7 @@ test('flash saved: refusals, saves and checks on a scratch dashboard', { skip: c
     const up = await downOn(inPeek(Q3, '[data-answer]'));
     try {
       try {
-        assert.equal(await p.ev(`(() => { ${span}.__before = true; LAST_HTML = null; if (afterPress.waiting?.length) return 'draws already waiting'; const q = window.__apq = [], r = window.__apr = []; class Rec extends Array { push(d) { const i = q.length; q.push(i); return super.push(() => { r.push(i); return d(); }); } } afterPress.waiting = window.__apw = new Rec(); return true; })()`), true, 'setup: nothing waits on afterPress before the press');
+        assert.equal(await p.ev(`(() => { ${span}.__before = true; LAST_HTML = null; if (afterPress.waiting?.length) return 'draws already waiting'; const q = window.__apq = [], r = window.__apr = []; class Rec extends Array { push(d) { const i = q.length; q.push(i); return super.push(() => { r.push(i); return d(); }); } } afterPress.waiting = window.__apw = new Rec(); return true; })()`), true, 'setup: nothing waits on afterPress before the peek\'s answer lands');
         // on window, so after the page's own click handler (on document) has written the check
         if (between) await p.ev(`(() => { window.__between = null; addEventListener('click', () => { window.__between = ${span}?.textContent ?? '(no span)'; LAST_HTML = null; redraw(); }, { once: true }); return true; })()`);
         await letLand('/api/peek');

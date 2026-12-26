@@ -59,7 +59,7 @@ export function holding() {
   return COMPOSING || SENDING > 0 || (typingIn(ae) && !layerField(ae)) || Date.now() - PRESSED < PRESS_HOLD
     || (!!ae?.matches?.('select, input[type=file]') && Date.now() - PICKING < PICK_HOLD);
 }
-// kit-1664: index.html's afterPress (kit-1650), line for line, with types; kit-1681 keeps what the click wrote.
+// kit-1664: the old page's afterPress (kit-1650), ported with types; kit-1681 added keeping what the click wrote.
 // A draw that isn't a data read's (the fleet check's, a peek's): run now, or once the press that is down is over,
 // so its click lands on what was pressed. Over is after the click: a mouse's is made with its pointerup, a touch's
 // comes later, on its own; one asked for from a click handler is over once the page's release timer has run; a
