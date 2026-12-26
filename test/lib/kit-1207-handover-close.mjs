@@ -23,7 +23,7 @@ import { cliRead } from './cli-source.mjs';
 
 
 // The checks run as four chains at once, one per project (each its own daemon), checks in order within
-// a chain: cA's (C23, C15, C20, W1, C21, RF3, KD2, KD5, KD3, KD4, KD9, KD10, KD11, KD11b), cB's (C18, C19, PC1, PC4, PC5, RF4, T4-1, T4-3, KD6, KD6b, KD6d, KD6e, KD6c, PC3, T4-2),
+// a chain: cA's (C23, C15, C20, W1, C21, RF3, KD2, KD5, KD3, KD4, KD9, KD10, KD11, KD11b), cB's (C18, C19, PC1, PC4, PC5, RF4, T4-1, T4-3, KD6, KD6b, KD6d, KD6e, KD6f, KD6c, PC3, T4-2),
 // cC's (C24, T6-3, RF2, RL0, RL1, RL2, KD8, KD8b, RL3) and cD's (C12, C13, C14, KD1, KD7, C16, PC6). onA, onB, onC and onD add a check.
 const cAChecks = [], cBChecks = [], cCChecks = [], cDChecks = [];
 const onA = (name, fn) => cAChecks.push([name, fn]);
@@ -1004,8 +1004,10 @@ onB('T4-3 a close that fails shuts the daemon down, and the offline status says 
 // (/home/<n>, /check/<n>) only reads it and says whether tok-kd6-<n> is there. kit-2026: /signin/<n> and
 // /leaving/<n> write it once the test answers their /go (lsGo). /signin then asks /wrote; /leaving goes on to
 // /hang, whose first load never ends. lsHung counts either request: the token is written. /slow/<n> writes it
-// at once and holds its page 500 ms as it closes; /framed/<n> holds it and a /set of the other site in frames.
-let lsSite, lsSite2, lsHidden = 0, lsFramed = 0, lsHung = 0, lsGo = null;
+// at once; /framed/<n> holds it and a /set of the other site in frames. /signin also asks /logout if its page is
+// ever closed (lsLogouts), and /leaving renews its cookie, one request at a time (lsRenewed; lsCookie is what the
+// last /hang was sent).
+let lsSite, lsSite2, lsLogouts = 0, lsRenewed = 0, lsCookie = null, lsFramed = 0, lsHung = 0, lsGo = null;
 
 // kit-1430: the close keeps a fresh localStorage sign-in when Chrome closes itself before the close's
 // deadline, 1 s after the answer (kit-877 R1). A close the deadline cuts short (Chrome killed while still
@@ -1072,12 +1074,15 @@ async function storageStopped(P, n, label, env, resume, { at = 'signin', stall =
   await ok(P, ['start'], { DEVTEAM_TEST_BROWSER_ALLOW: `${site.port},${lsSite.address().port}`, ...env });
   lsGo = null;
   lsHung = 0;
-  lsHidden = 0;
+  lsLogouts = 0;
+  lsRenewed = 0;
   await ok(P, ['open', `${ls}/${at}/${n}`]);
   const q = await askHandover(P);
   const chrome = readState(P).chrome_pid;
   const pids = fs.readdirSync('/proc').filter((d) => /^\d+$/.test(d)).map(Number).filter((p) => pgOf(p) === chrome && cmdOf(p).includes('storage.mojom.StorageService'));
   assert.equal(pids.length, 1, `${label}: Chrome's one storage service (${pids})`);
+  const pages = fs.readdirSync('/proc').filter((d) => /^\d+$/.test(d)).map(Number).filter((p) => pgOf(p) === chrome && cmdOf(p).includes('--type=renderer'));
+  assert.ok(pages.length, `${label}: the pages' processes`);
   const v = timed ? await viewSocket(P) : null; // told bye as the close starts
   // the owner signs in now, inside the handover: the page writes its token and tells the site. No command runs
   // between the write and the stop, so Chrome's own write, some 5 s later, can't come first and hide a missing wait
@@ -1085,7 +1090,7 @@ async function storageStopped(P, n, label, env, resume, { at = 'signin', stall =
   const wrote = Date.now();
   lsGo.end();
   await until(() => lsHung > 0, 10000, `${label}: the page has written its token`);
-  let tick, goneAt = null, byeAt = null, answerAt, closing = null;
+  let tick, goneAt = null, byeAt = null, answerAt, ended = null;
   try {
     if (stall) process.kill(pids[0], 'SIGSTOP');
     const dir = path.join(P.profile, 'Default', 'Local Storage', 'leveldb');
@@ -1094,13 +1099,15 @@ async function storageStopped(P, n, label, env, resume, { at = 'signin', stall =
     tick = setInterval(() => {
       if (byeAt === null && v?.msgs.some((m) => m.t === 'bye')) byeAt = Date.now();
       if (goneAt === null && !alive(chrome)) goneAt = Date.now();
-      if (resume && (goneAt !== null || Date.now() > answerAt + resume) && pgOf(pids[0]) === chrome) { closing ??= lsHidden > 0; try { process.kill(pids[0], 'SIGCONT'); } catch {} }
+      if (resume && (goneAt !== null || Date.now() > answerAt + resume) && pgOf(pids[0]) === chrome) { ended ??= pages.every((p) => !alive(p)); try { process.kill(pids[0], 'SIGCONT'); } catch {} }
     }, 10);
     const a = await owner(P, ['answer', q, '--choice', 'Done']);
     assert.equal(a.status, 0, a.err || a.out);
     assert.equal((await waitJson(P)).outcome, 'done');
   } finally { clearInterval(tick); thaw(pids, chrome); }
   await thawed(pids, label);
+  // before the reopened page is left: it is the same page, and may log out then
+  const logouts = lsLogouts, renewed = lsRenewed;
   await ok(P, ['open', `${ls}/check/${n}`]);
   const page = (await ok(P, ['snapshot'])).out, kept = page.includes('token present'), status = (await ok(P, ['status'])).out;
   const how = `Done ${answerAt - wrote} ms after the write; the old Chrome gone ${goneAt === null ? 'not seen' : `${goneAt - answerAt} ms`} after the answer; token ${kept ? 'kept' : 'lost'}; note ${storageNote(q).test(status) ? 'shown' : 'not shown'}`;
@@ -1114,7 +1121,7 @@ async function storageStopped(P, n, label, env, resume, { at = 'signin', stall =
     overMs = goneAt - Math.min(byeAt + 1000, Math.max(byeAt, Date.parse(logAt(P, q)) + 1000));
     console.log(`# kit-2026 ${label}: the old Chrome gone ${overMs} ms after the close was due to end`);
   }
-  return { kept, closing, overMs, keys: Number(/keys: (\d+)/.exec(page)?.[1]), noted: storageNote(q).test(status), how, status };
+  return { kept, ended, logouts, renewed, overMs, keys: Number(/keys: (\d+)/.exec(page)?.[1]), noted: storageNote(q).test(status), how, status };
 }
 onB("KD6b a sign-in kept in localStorage outlives a stalled storage service: Chrome isn't closed until it is on disk", async () => {
   // the deadline held far off, so only the wait on the disk is judged; the helper resumes once Chrome is
@@ -1123,7 +1130,7 @@ onB("KD6b a sign-in kept in localStorage outlives a stalled storage service: Chr
   const r = await storageStopped(cB(), 21, 'KD6b', { DEVTEAM_TEST_BROWSER_CLOSE_GRACE_MS: '20000' }, 6000);
   assert.ok(r.kept, `KD6b: the localStorage sign-in was lost: ${r.how}`);
   assert.equal(r.keys, 1, `KD6b: the close left something of its own in the site's storage (keys: ${r.keys})`);
-  assert.ok(r.closing, `KD6b: the page wasn't being closed while the storage service was stopped: its write was left to Chrome's own timer: ${r.how}`);
+  assert.ok(r.ended, `KD6b: the page's process wasn't ended while the storage service was stopped: its write was left to Chrome's own timer: ${r.how}`);
   assert.ok(!r.noted, `KD6b: a saved sign-in reported as maybe missing: ${r.how}`);
 });
 onB("KD6d the close's wait ends only with the sign-in on disk: at the first read that shows every frame's marker, the token is in the same read", async () => {
@@ -1131,8 +1138,8 @@ onB("KD6d the close's wait ends only with the sign-in on disk: at the first read
   await ok(P, ['stop']);
   await ok(P, ['start'], { DEVTEAM_TEST_BROWSER_ALLOW: `${site.port},${lsSite.address().port},${lsSite2.address().port}`, DEVTEAM_TEST_BROWSER_CLOSE_GRACE_MS: '20000' });
   lsFramed = 0;
-  // a sign-in in a frame of the page's own site, whose pagehide holds the page 500 ms (a slow close), and one
-  // in a frame of another site (127.0.0.2), which Chrome runs in a process of its own
+  // a sign-in in a frame of the page's own site, and one in a frame of another site (127.0.0.2), which Chrome
+  // runs in a process of its own
   await ok(P, ['open', `${ls}/framed/23`]);
   await until(() => lsFramed > 1, 10000, 'KD6d: both frames loaded');
   const q = await askHandover(P);
@@ -1158,12 +1165,22 @@ onB("KD6d the close's wait ends only with the sign-in on disk: at the first read
   assert.ok(first, 'KD6d: a marker for the page and each of its two frames was never seen in the storage log');
   assert.ok(first.token && first.other, 'KD6d: the markers were on disk before a sign-in');
 });
-onB('KD6e a tab still loading its next page: its sign-in is kept, its open requests are not failed first, and status says it was not checked', async () => {
+onB('KD6e a tab still loading its next page: its sign-in and its latest cookie are kept, its open requests are not failed first, and status says it was not checked', async () => {
   // Chrome answers nothing about such a tab, so it gets no marker. Its page signs itself out when a request fails,
   // as stopping the load would make it do
   const r = await storageStopped(cB(), 25, 'KD6e', { DEVTEAM_TEST_BROWSER_CLOSE_GRACE_MS: '5000' }, 0, { at: 'leaving', stall: false });
   assert.ok(r.kept, `KD6e: the localStorage sign-in was lost: ${r.how}`);
   assert.ok(r.noted, `KD6e: a tab that was never checked, and status doesn't say so: ${r.how}`);
+  // the page renews its cookie until its process ends, some 2 s into the close; one renewal may be on its way then
+  console.log(`# kit-2026 KD6e: ${r.renewed} renewals; the reopened page sent ${lsCookie}`);
+  assert.ok(r.renewed > 5, `KD6e: the page renewed its cookie during the close (${r.renewed})`);
+  assert.ok(lsCookie >= r.renewed - 1, `KD6e: a cookie renewed during the close was put back: ${r.renewed} renewals, the reopened page sent ${lsCookie}`);
+});
+onB('KD6f a page that logs out as it closes is not signed out by the close', async () => {
+  // the storage service stopped for 1 s, so Chrome is still up when a closing page's request would go out
+  const r = await storageStopped(cB(), 26, 'KD6f', { DEVTEAM_TEST_BROWSER_CLOSE_GRACE_MS: '5000' }, 1000);
+  assert.equal(r.logouts, 0, `KD6f: the page's own closing code ran and logged the person out: ${r.how}`);
+  assert.ok(r.kept && !r.noted, `KD6f: the sign-in kept, with no note: ${r.how}`);
 });
 onB('KD6c a storage service that never answers: the close still ends by its deadline, and status says a sign-in may be missing', async () => {
   const r = await storageStopped(cB(), 22, 'KD6c', {}, 0, { timed: true });
@@ -1579,14 +1596,16 @@ export function closeFile() {
       if (page === 'never') return;
       if (page === 'wrote') { lsHung++; return res.end(); }
       if (page === 'go') { lsGo = res; return; }
+      if (page === 'renew') { res.writeHead(200, { 'set-cookie': `renewed=${++lsRenewed}; path=/; max-age=9999`, 'cache-control': 'no-store' }); return res.end(); }
+      if (page === 'hang') lsCookie = Number(/renewed=(\d+)/.exec(req.headers.cookie ?? '')?.[1] ?? 0);
       if (page === 'hang' && !lsHung++) return; // the first load never ends; the one the close's reopening makes is answered
       res.writeHead(200, { 'content-type': 'text/html', 'cache-control': 'no-store' });
-      if (page === 'hidden') { lsHidden++; return res.end(); }
+      if (page === 'logout') { lsLogouts++; return res.end(); }
       if (page === 'framed') return res.end(`<!doctype html><title>framed</title><iframe src="/slow/${n}"></iframe><iframe src="http://127.0.0.2:${lsSite2.address().port}/set/${Number(n) + 1}"></iframe>`);
-      if (page === 'signin') return res.end(`<!doctype html><title>signin</title><script>addEventListener("pagehide", () => navigator.sendBeacon("/hidden")); fetch("/go").then(() => { localStorage.setItem("signin", ${tok}); fetch("/wrote"); })</script>`);
-      if (page === 'leaving') return res.end(`<!doctype html><title>leaving</title><script>fetch("/go").then(() => { localStorage.setItem("signin", ${tok}); fetch("/never").catch(() => localStorage.removeItem("signin")); setTimeout(() => { location = "/hang/0"; }, 100); })</script>`);
+      if (page === 'signin') return res.end(`<!doctype html><title>signin</title><script>addEventListener("pagehide", () => navigator.sendBeacon("/logout")); fetch("/go").then(() => { localStorage.setItem("signin", ${tok}); fetch("/wrote"); })</script>`);
+      if (page === 'leaving') return res.end(`<!doctype html><title>leaving</title><script>fetch("/go").then(() => { localStorage.setItem("signin", ${tok}); fetch("/never").catch(() => localStorage.removeItem("signin")); const renew = () => fetch("/renew").then(() => setTimeout(renew, 50)); renew(); setTimeout(() => { location = "/hang/0"; }, 100); })</script>`);
       if (page === 'slow' || (page === 'set' && req.socket.localAddress === '127.0.0.2')) lsFramed++;
-      if (page === 'slow') return res.end(`<!doctype html><title>slow</title><script>localStorage.setItem("signin", ${tok}); addEventListener("pagehide", () => { const end = Date.now() + 500; while (Date.now() < end); });</script><h1>token written</h1>`);
+      if (page === 'slow') return res.end(`<!doctype html><title>slow</title><script>localStorage.setItem("signin", ${tok})</script><h1>token written</h1>`);
       if (page === 'set') return res.end(`<!doctype html><title>set</title><script>localStorage.setItem("signin", ${tok})</script><h1>token written</h1>`);
       res.end(`<!doctype html><title>check</title><h1 id="h">?</h1><h2 id="k">?</h2><script>document.getElementById("h").textContent = localStorage.getItem("signin") === ${tok} ? "token present" : "no token"; document.getElementById("k").textContent = "keys: " + localStorage.length</script>`);
     };
