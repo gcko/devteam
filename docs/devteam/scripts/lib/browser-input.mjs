@@ -440,9 +440,9 @@ export async function browserRelaunch(ctx, { wipe, deadline, of }) {
     else {
       // a close (kit-877): the cookies read first, then Chrome's own close until the deadline, then a kill
       jar = await browserCookieJar(ctx.cdp);
+      const until = deadline ?? Date.now() + 1000;
+      jar = (await browserStorageLanded(ctx, until, of)) ?? jar; // a Chrome already gone too: its note is left
       if (old.pid && browserAlive(old.pid)) {
-        const until = deadline ?? Date.now() + 1000;
-        jar = (await browserStorageLanded(ctx, until, of)) ?? jar;
         ctx.cdp?.send('Browser.close').catch(() => {});
         await browserGone(old.pid, Math.max(0, until - Date.now()));
       }

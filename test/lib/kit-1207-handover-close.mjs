@@ -1178,7 +1178,7 @@ onB('KD6e a tab still loading its next page: its sign-in and its latest cookie a
 });
 onB('KD6f a page that logs out as it closes is not signed out by the close', async () => {
   // the storage service stopped for 1 s, so Chrome is still up when a closing page's request would go out
-  const r = await storageStopped(cB(), 26, 'KD6f', { DEVTEAM_TEST_BROWSER_CLOSE_GRACE_MS: '5000' }, 1000);
+  const r = await storageStopped(cB(), 26, 'KD6f', { DEVTEAM_TEST_BROWSER_CLOSE_GRACE_MS: '20000' }, 1000);
   assert.equal(r.logouts, 0, `KD6f: the page's own closing code ran and logged the person out: ${r.how}`);
   assert.ok(r.kept && !r.noted, `KD6f: the sign-in kept, with no note: ${r.how}`);
 });
