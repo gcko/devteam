@@ -37,10 +37,9 @@ const skip = process.platform !== 'linux' && 'reads /proc';
 const NO_RUN = Number(process.versions.node.split('.')[0]) < 22 && 'node --run came in Node 22';
 
 test('R1-R3: a takeover kills a real scheduled-checks run, never another process carrying its script and words', { skip, timeout: 180000 }, async (t) => {
-  const src = fs.readFileSync(path.join(root, SCRIPTS, 'devteam.mjs'), 'utf8');
-  const decl = findDecl(src, 'recurringLock');
-  assert.ok(decl, 'recurringLock is declared in the CLI');
-  const body = decl.text.replace(/^export /, '').replaceAll('fileURLToPath(import.meta.url)', 'ENTRY');
+  const decl = findDecl(fs.readFileSync(path.join(root, SCRIPTS, 'lib', 'chores.mjs'), 'utf8'), 'recurringLock');
+  assert.ok(decl, 'recurringLock is declared in lib/chores.mjs');
+  const body = decl.text.replace(/^export /, '');
 
   const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'recurring-lock-runner-')));
   const HOME = path.join(tmp, 'home');

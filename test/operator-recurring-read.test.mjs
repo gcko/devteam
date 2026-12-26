@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { kit } from './lib/kit.mjs';
+import { cliRead } from './lib/cli-source.mjs';
 
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'devteam-op-recurring-')));
 process.on('exit', () => fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
@@ -49,7 +50,7 @@ test('the operator reads recurring list and recurring show', () => {
 // operator.md's list of the kit reads the operator may run names both, flags after the verb, and each
 // form it names runs for the operator (a doc that names a read the gate refuses would mislead the box)
 test('operator.md tells the operator it may read the recurring jobs, in forms the gate lets through', () => {
-  const doc = fs.readFileSync(path.join(kit, 'process', 'operator.md'), 'utf8');
+  const doc = cliRead(fs.readFileSync, fs, path.join(kit, 'process', 'operator.md'), 'utf8');
   const reads = doc.split('\n').find((l) => l.startsWith('Kit reads you can run in a repo'));
   assert.ok(reads, 'operator.md has its "Kit reads you can run" paragraph');
   const named = [...reads.matchAll(/`(recurring [^`]*)`/g)].map((m) => m[1]);
@@ -101,7 +102,8 @@ test('the operator reads thread show and thread list, and they write nothing', (
   const logDir = path.join(r, 'docs/devteam/run/log');
   const month = new Date().toISOString().slice(0, 7);
   const idAt = (pre, by, ago) => { const d = new Date(Date.now() - ago); return [`${pre}-${d.toISOString().slice(0, 10).replace(/-/g, '')}-${d.toISOString().slice(11, 23).replace(/[:.]/g, '')}-${by}`, d.toISOString()]; };
-  const hand = (by, o, ago) => { const [id, at] = idAt({ thread: 't', turn: 'u' }[o.type], by, ago); fs.appendFileSync(path.join(logDir, `${by}-${month}.jsonl`), `${JSON.stringify({ v: 1, op: 'new', ...(by === 'owner' ? { channel: 'cli' } : {}), ...o, id, at, by })}\n`); return id; };
+  // dated an hour back, before any line the kit wrote here, so none shares its id
+  const hand = (by, o, ago) => { const [id, at] = idAt({ thread: 't', turn: 'u' }[o.type], by, ago + 3600000); const f = path.join(logDir, `${by}-${month}.jsonl`); assert.ok(!fs.existsSync(f) || !cliRead(fs.readFileSync, fs, f, 'utf8').includes(`"id":"${id}"`), `${id}, written by hand, shares its id with another line`); fs.appendFileSync(f, `${JSON.stringify({ v: 1, op: 'new', ...(by === 'owner' ? { channel: 'cli' } : {}), ...o, id, at, by })}\n`); return id; };
   const art = hand('owner', { type: 'thread', title: 'The heading', subject: { kind: 'artifact', slug: 'demo', at: 'draft1', path: 'index.html', point: { x: 10, y: 10 }, fp: 'f'.repeat(16) } }, 5000);
   hand('owner', { type: 'turn', thread: art, text: 'Make the heading smaller' }, 4900);
   const plan = hand('owner', { type: 'thread', title: 'the plan', subject: { kind: 'item', ref: 'planner:pricing' } }, 4000);
