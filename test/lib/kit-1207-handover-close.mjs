@@ -1000,8 +1000,11 @@ onB('T4-3 a close that fails shuts the daemon down, and the offline status says 
   assert.doesNotMatch((await ok(P, ['status'])).out, /last error/);
 });
 
-// kit-877 KD6's site: /set/<n> writes the sign-in token tok-kd6-<n> to localStorage; any other path
-// (/home/<n>, /check/<n>) only reads it and says whether tok-kd6-<n> is there.
+// kit-877 KD6's site: /set/<n> writes the sign-in token tok-kd6-<n> to localStorage; a path not named here
+// (/home/<n>, /check/<n>) only reads it and says whether tok-kd6-<n> is there. kit-2026: /signin/<n> and
+// /leaving/<n> write it once the test answers their /go (lsGo). /signin then asks /wrote; /leaving goes on to
+// /hang, whose first load never ends. lsHung counts either request: the token is written. /slow/<n> writes it
+// at once and holds its page 500 ms as it closes; /framed/<n> holds it and a /set of the other site in frames.
 let lsSite, lsSite2, lsHidden = 0, lsFramed = 0, lsHung = 0, lsGo = null;
 
 // kit-1430: the close keeps a fresh localStorage sign-in when Chrome closes itself before the close's
@@ -1097,6 +1100,7 @@ async function storageStopped(P, n, label, env, resume, { at = 'signin', stall =
     assert.equal(a.status, 0, a.err || a.out);
     assert.equal((await waitJson(P)).outcome, 'done');
   } finally { clearInterval(tick); thaw(pids, chrome); }
+  await thawed(pids, label);
   await ok(P, ['open', `${ls}/check/${n}`]);
   const page = (await ok(P, ['snapshot'])).out, kept = page.includes('token present'), status = (await ok(P, ['status'])).out;
   const how = `Done ${answerAt - wrote} ms after the write; the old Chrome gone ${goneAt === null ? 'not seen' : `${goneAt - answerAt} ms`} after the answer; token ${kept ? 'kept' : 'lost'}; note ${storageNote(q).test(status) ? 'shown' : 'not shown'}`;
