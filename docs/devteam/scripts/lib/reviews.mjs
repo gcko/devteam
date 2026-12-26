@@ -469,10 +469,10 @@ export function oneWayDoorsSection(body) {
 // changes both, so it voids the verdict; a clean merge of main does not.
 // Merges already on main are main's own history, however they were made: only the branch's own
 // merges (V..H, ^main) are judged, each as above, and a commit-and-revert pair never straddles one.
-// dir null: no review records live in this repo (a code repo whose project folder is outside it),
-// so no record is set aside: a non-merge commit V..H voids unless it is a drained session's handoff
-// note or is undone by its exact revert, and merges are judged as above over the whole tree: a clean
-// merge of main keeps it there too.
+// dir null: this repo holds no review records (home, when its project folder is outside it; a
+// repo link always holds its own), so nothing is set aside, a handoff note included: a non-merge
+// commit V..H voids unless its exact revert undoes it, and merges are judged as above over the
+// whole tree, so a clean merge of main keeps the verdict there too.
 // A record edit that only fills in what the record lacked: a "- Reviewer:" line where there was
 // none, a "- Records: <full sha>" line where there was none (only where `records` allows it:
 // verdictHolds allows it on a record written after the verdict's commit), and Disposition cells
@@ -506,6 +506,11 @@ export function fillInOnly(before, after, records = false) {
 }
 // Where a ticket's review records live in repo R, relative to its root, or null when R holds none
 // (its project folder is outside it). A project folder at the repo root (projectRel '') holds them.
+// What check-ticket says when a final's verdict at v doesn't hold at head: the rule, as it applies
+// where this repo holds review records (reviewsDir) or holds none.
+export function verdictRefusal(file, v, head, reviewsDir, main = 'main') {
+  return `${file}: its verdict is at ${(v ?? '').slice(0, 12)}, which does not hold at ${head?.slice(0, 12)}: a verdict holds at its own commit, or at a later head whose only changes are ${reviewsDir ? `newly added review records and clean merges of ${main}` : `clean merges of ${main} (this repo holds none of the project's review records, so every other commit is a change to the work)`}`;
+}
 export const reviewsDirIn = (R, id) => (R.projectInRepo ? `${R.projectRel}/tickets/${id}/reviews/` : R.commonDir && R.projectRel === '' ? `tickets/${id}/reviews/` : null);
 // forge: check-pr on a forge's CI, which reads only the landed log (proofProblem's landedOnly)
 export function verdictHolds(v, head, dir, R = repo('home'), { forge = false } = {}) {
@@ -559,7 +564,8 @@ export function verdictHolds(v, head, dir, R = repo('home'), { forge = false } =
     if (l.startsWith('@')) { commit = l.slice(1); return true; }
     const [st, file] = l.split('\t');
     // a drained session's handoff note is prose about the session, not the work (supervisor.md, Moving the fleet)
-    if (isHandoffFile(file) && (st === 'A' || st === 'M')) return true;
+    // only where this repo holds the project's records: with none here, a handoff path is work
+    if (dir && isHandoffFile(file) && (st === 'A' || st === 'M')) return true;
     if (isRecord(file) && st === 'A') return !isProof(file) || proofOk(file);
     if (isRecord(file) && !isProof(file) && st === 'M' && !!commit && fillInOnly(R.git(['show', `${commit}^:${file}`]), R.git(['show', `${commit}:${file}`]), R.git(['cat-file', '-e', `${v}:${file}`]) === null)) return true;
     return undone(commit);
@@ -825,7 +831,7 @@ export function checkTicket(id, { sha: shaArg, title, body, approvals = true, re
     if (gaps.length) { fails.push(`${r.file} can't be read: ${gaps.slice(0, 3).join('; ')}${gaps.length > 3 ? `; and ${gaps.length - 3} more` : ''}; a new final pass in its track, written so the kit reads it, takes its place`); continue; }
     if (r.verdict === 'CHANGES') fails.push(`${r.file}: the latest final review in its track says CHANGES`);
     else if (r.verdict !== 'APPROVE') fails.push(`${r.file}: no verdict line (Verdict: APPROVE|CHANGES <sha>)`);
-    else if (!codeHolds(r.sha)) fails.push(`${r.file}: its verdict is at ${(r.sha ?? '').slice(0, 12)}, which does not hold at ${sha?.slice(0, 12)}: a verdict holds at its own commit, or at a later head whose only changes are ${reviewsDir ? 'newly added review records and clean merges' : `clean merges (no review records live in ${R.name === 'home' ? 'this repo' : R.name})`} of ${R.settings?.main_branch ?? 'main'}`);
+    else if (!codeHolds(r.sha)) fails.push(verdictRefusal(r.file, r.sha, sha, reviewsDir, R.settings?.main_branch ?? 'main'));
     else if (H && r.recordsMalformed) fails.push(`${r.file}: its "- Records:" line names no full 40-character SHA; a review of a ticket whose records are in home names the home commit of the records it reviewed. A record's own lines can't be corrected in place, so a new final pass in its track, with the line right, takes its place`);
     else if (H && !r.records) fails.push(`${r.file}: no "- Records: <full sha>" line; a review of a ticket whose records are in home names the home commit of the records it reviewed. Add that line to the record on home's ticket/${id} before the records land, naming the home commit the reviewer read, from before the record was committed (the records SHA its - Reviewed: line gives, say), never the branch head; added so, it keeps the verdict`);
     else if (!recordsHold(r)) fails.push(`${r.file}: its records verdict is at ${r.records.slice(0, 12)}, which does not hold at home's ${recSha.slice(0, 12)}: the records changed since the review in more than newly added review records`);

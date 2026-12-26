@@ -22,8 +22,9 @@ function cut(name) {
   assert.ok(i >= 0, `${name} is declared in devteam.mjs`);
   return src.slice(i + 1, src.indexOf('\n', i + 1));
 }
-const fns = vm.runInContext(`${['tableCells', 'disposed', 'fillInOnly', 'verdictHolds'].map(cut).join('\n')}\n;({ fillInOnly, verdictHolds })`, vm.createContext({ isHandoffFile: () => false }));
-const { fillInOnly, verdictHolds } = fns;
+// a handoff note's path as fleet's isHandoffFile matches it, for any project folder
+const fns = vm.runInContext(`${['tableCells', 'disposed', 'fillInOnly', 'verdictHolds', 'verdictRefusal'].map(cut).join('\n')}\n;({ fillInOnly, verdictHolds, verdictRefusal })`, vm.createContext({ isHandoffFile: (f) => /^[^]*\/(tickets|plans)\/[^/]+\/handoff\.md$/.test(f ?? '') }));
+const { fillInOnly, verdictHolds, verdictRefusal } = fns;
 
 const SHA = 'a'.repeat(40);
 const SHA2 = 'b'.repeat(40);
@@ -183,9 +184,10 @@ test('B10: a commit already paired is never the match of a second one', () => {
   assert.equal(refused(), true);
 });
 
-// A code repo that holds none of the project's records (check-ticket's reviewsDir null: home's
-// project folder lives outside its repo). The branch's own commits are all work, so any of them
-// voids; a clean merge of main keeps the verdict, as supervisor.md says (kit-1891, PR #1474).
+// A repo that holds none of the project's records (check-ticket's reviewsDir null: only home, when
+// its project folder lives outside it; a repo link always holds its own). The branch's own commits
+// are all work, so any of them voids; a clean merge of main keeps the verdict, as supervisor.md
+// says. (kit-1891, PR #1474, had a dir: its refusal came from judging main's own merges, L9.)
 let ld, LR, LV, LMAIN0;
 const lg = (...args) => execFileSync('git', args, { cwd: ld, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 const lput = (file, text) => { fs.mkdirSync(path.dirname(path.join(ld, file)), { recursive: true }); fs.writeFileSync(path.join(ld, file), text); };
@@ -368,4 +370,33 @@ test('L13: run from a subfolder, a hand edit to a root file in a merge of main s
   lg('checkout', '-q', '-B', 'case-l13-clean', LV);
   lg('merge', '-q', '--no-ff', '--no-edit', m);
   assert.equal(verdictHolds(LV, lg('rev-parse', 'HEAD'), null, R), true, 'a clean merge still holds from there');
+});
+
+test('L14: with no records here, a handoff note is work too, and voids; where records live, it is exempt', () => {
+  LR = linkR('main');
+  lfrom('case-l14');
+  lput('docs/devteam/project/tickets/x/handoff.md', '# handoff\n');
+  lcommit('a handoff note');
+  assert.equal(lholds(), false);
+  assert.equal(verdictHolds(LV, lg('rev-parse', 'HEAD'), 'docs/devteam/project/tickets/x/reviews/', LR), true, 'exempt where this repo holds records');
+});
+
+test('L15: with records here, a record added in a merge of main is set aside from the work', () => {
+  const m = mainMoves('main-l15', { 'c.js': 'c changed on main\n' });
+  LR = linkR('main-l15');
+  lfrom('case-l15');
+  lg('merge', '-q', '--no-ff', '--no-commit', m);
+  lput('docs/t/reviews/final-2.md', record({ sha: LV }));
+  lcommit('merge main-l15, with a record');
+  assert.equal(verdictHolds(LV, lg('rev-parse', 'HEAD'), 'docs/t/reviews/', LR), true);
+  assert.equal(lholds(), false, 'with none here it is work');
+});
+
+test('L16: the refusal names the rule as it applies, records here or none', () => {
+  const v = 'c'.repeat(40), h = 'd'.repeat(40);
+  const withRecords = verdictRefusal('final-2.md', v, h, 'docs/t/reviews/', 'main');
+  assert.equal(withRecords, `final-2.md: its verdict is at ${v.slice(0, 12)}, which does not hold at ${h.slice(0, 12)}: a verdict holds at its own commit, or at a later head whose only changes are newly added review records and clean merges of main`);
+  const none = verdictRefusal('final-2.md', v, h, null, 'trunk');
+  assert.match(none, /whose only changes are clean merges of trunk \(this repo holds none of the project's review records, so every other commit is a change to the work\)$/);
+  assert.doesNotMatch(none, /newly added review records/);
 });
