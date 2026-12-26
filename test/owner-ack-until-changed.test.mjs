@@ -68,7 +68,7 @@ test('C10: a run that read only part ends nothing; a rise ends it at once; a bad
     const w = { misses: {}, lines: [], bad: '', refuse: false };
     const o = { id: 'o-1', kind: 'finding-ack', source: 'question', subject: 'tracked-runtime-file a' };
     const ctx = vm.createContext({
-      DAY: 864e5, SEV: { high: 3, medium: 2, low: 1 }, dieThrows: false, path, mainRoot: '/x', runPath: (p) => p, mainRef: () => 'origin/main', nowIso: () => now, warn: () => {},
+      DAY: 864e5, SEV: { high: 3, medium: 2, low: 1 }, setDieThrows: () => {}, path, mainRoot: '/x', runPath: (p) => p, mainRef: () => 'origin/main', nowIso: () => now, warn: () => {},
       logObjects: () => [o], fitObservation: (x) => x, jsonOr: (_f, d) => w.misses ?? d, writeJsonAtomic: (_f, v) => { w.misses = JSON.parse(JSON.stringify(v)); },
       gitStatus: (args) => ({ status: args[0] === w.bad ? 128 : 0 }),
       appendLog: (l) => { if (l.kind !== 'set-aside-ended') return; if (w.refuse) throw new Error('refused'); w.lines.push(l); },
