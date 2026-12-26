@@ -17,8 +17,9 @@ after(() => fixtures.forEach((F) => F.done()));
 // lands with the thread and its first turn; a second turn lands on main after it; the checkout stays
 // one commit behind, and the live copy of that file is gone (as on a machine that never wrote it).
 // The kit's git calls go through a shim of the test's, ahead of the real git on PATH: while the file
-// T_GIT_FAIL holds a rule, the calls it names fail (batch: cat-file --batch; show: a show of a file under project/log/), and
-// every call's arguments are appended to T_GIT_CALLS.
+// T_GIT_FAIL holds a rule, the calls it names fail (batch: a cat-file --batch asked for a file under project/log/; show: a
+// show of one), and every call's arguments are appended to T_GIT_CALLS, a batch's with what it was asked for. A batch that
+// asks for no log file is left alone: the launcher reads main's pin of the kit with one before any of the kit runs.
 function project() {
   const F = threadsFixture('parse-kept', { home: true });
   fixtures.push(F);
@@ -33,15 +34,22 @@ function project() {
   F.gitFail = path.join(F.base, 'git-fail');
   F.gitCalls = path.join(F.base, 'git-calls');
   write(path.join(shim, 'git'), `#!/bin/sh
-echo "$*" >> "$T_GIT_CALLS"
+asked=
+if [ "$1 $2" = "cat-file --batch" ]; then
+  asked=$(cat)
+  echo "$* $(printf '%s' "$asked" | tr '\\n' ' ')" >> "$T_GIT_CALLS"
+else
+  echo "$*" >> "$T_GIT_CALLS"
+fi
 if [ -f "$T_GIT_FAIL" ]; then
   while IFS= read -r rule; do
     case "$rule:$1" in
-      batch:cat-file) if [ "$2" = --batch ]; then exit 128; fi ;;
+      batch:cat-file) case "$asked" in *:docs/devteam/project/log/*) exit 128 ;; esac ;;
       show:show) case "$2" in *:docs/devteam/project/log/*) exit 128 ;; esac ;;
     esac
   done < "$T_GIT_FAIL"
 fi
+if [ -n "$asked" ]; then printf '%s\\n' "$asked" | "${REAL_GIT}" "$@"; exit $?; fi
 exec "${REAL_GIT}" "$@"
 `);
   fs.chmodSync(path.join(shim, 'git'), 0o755);
@@ -80,8 +88,8 @@ exec "${REAL_GIT}" "$@"
   return F;
 }
 const FIRST = /First words, landed in this checkout/, SECOND = /Second words, landed on main only/, THIRD = /Third words, landed on main over a kept parse/;
-// the calls that read a log file's text: a batch, or a show of one
-const reads = (calls) => calls.filter((c) => /^cat-file\b/.test(c) || /^show \S*:docs\/devteam\/project\/log\//.test(c));
+// the calls that read a log file's text: a batch asked for one, or a show of one
+const reads = (calls) => calls.filter((c) => /^(?:cat-file|show) .*:docs\/devteam\/project\/log\//.test(c));
 
 test('K1-K2 a parse made while git could not give main\'s text is not kept, and the next read has every landed line', () => {
   const F = project();
