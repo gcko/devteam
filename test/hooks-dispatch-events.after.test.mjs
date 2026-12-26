@@ -71,6 +71,10 @@ test('C5: hookDrainStart is called after a supervisor command and not after a wo
       ok(F.old, ['messages'], { ...SUP, [k]: k === 'DEVTEAM_THREAD' ? 't-20261226-000000000-owner' : k === 'DEVTEAM_FEATURE' ? 'hdd' : 'web-05-d' });
       assert.equal(drains(), 0, `never with ${k} set`);
     }
+    // set at all: an empty one counts (spec-3 F3)
+    fresh();
+    ok(F.old, ['messages'], { ...SUP, DEVTEAM_THREAD: '' });
+    assert.equal(drains(), 0, 'never with DEVTEAM_THREAD set empty');
     fresh();
     F.sup(['feature', 'add', 'hdd', '--json', JSON.stringify({ title: 'Hdd', goals: [F.goal], stories: [{ id: 'HDD-S1', text: 'x', release: 'v1.0.0' }] })]);
     F.sup(['ticket', 'add', 'web-05-d', '--json', JSON.stringify({ title: 'd', feature: 'hdd', component: 'web', kind: 'build', size: 'S', risk: 'normal', serves: ['HDD-S1'], depends_on: [], touches: ['src/**'], done_when: ['its test passes in CI'] })]);
