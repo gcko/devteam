@@ -120,7 +120,7 @@ check('two real dashboards: the second says the first holds the canvas, and serv
   const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'canvas-held-edits-gh-'));
   const [asked, go] = ['asked', 'go'].map((f) => path.join(bin, f));
   fs.writeFileSync(path.join(bin, 'gh'), `#!/bin/sh\n: > '${asked}'\ni=0\nwhile [ ! -e '${go}' ] && [ $i -lt 200 ]; do sleep 0.1; i=$((i + 1)); done\necho PRIVATE\n`, { mode: 0o755 });
-  const P = project('canvas-held-edits', { PATH: `${bin}${path.delimiter}${process.env.PATH}`, DEVTEAM_GH_TIMEOUT_MS: '30000' });
+  const P = project('canvas-held-edits', { PATH: `${bin}${path.delimiter}${process.env.PATH}`, DEVTEAM_TEST: '1', DEVTEAM_GH_TIMEOUT_MS: '30000' });
   const dashes = [];
   try {
     await P.make('demo');
