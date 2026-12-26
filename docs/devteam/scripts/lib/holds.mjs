@@ -6,12 +6,14 @@ import { CHORES } from './state.mjs';
 import { DAY } from './base.mjs';
 import { FULL_SHA } from './base.mjs';
 import { HOLD_RANK } from './panes.mjs';
+import { LINE_MAX } from './log.mjs';
 import { MAIN_LOG_FORMAT } from './repos.mjs';
 import { RECENT_DAYS } from './reviews.mjs';
 import { RECORDS_ONLY_FIX } from './panes.mjs';
 import { RESERVED_LINKS } from './links.mjs';
 import { SCHEMA } from './state.mjs';
 import { STARTING_DIR } from './state.mjs';
+import { UNSAFE_TEXT } from './links.mjs';
 import { UPKEEP_MOVE_SKEW_MS } from './log.mjs';
 import { UPKEEP_MOVE_STALE_HOURS } from './log.mjs';
 import { activeTickets } from './graph.mjs';
@@ -78,6 +80,7 @@ import { landedSha } from './graph.mjs';
 import { lastPhaseOf } from './fleet.mjs';
 import { latestPerTrack } from './reviews.mjs';
 import { levels } from './graph.mjs';
+import { lineFits } from './log-sync.mjs';
 import { linesOfWriter } from './graph.mjs';
 import { listFlag } from './state.mjs';
 import { liveDecision } from './probes.mjs';
@@ -111,8 +114,10 @@ import { planFeature } from './log.mjs';
 import { planners } from './panes.mjs';
 import { plural } from './questions.mjs';
 import { positional } from './state.mjs';
+import { prTexts } from './goals.mjs';
 import { projectRel } from './state.mjs';
 import { pushDeniedWords } from './fleet.mjs';
+import { questionView } from './log-sync.mjs';
 import { questions } from './log-sync.mjs';
 import { readJson } from './base.mjs';
 import { readLog } from './log-sync.mjs';
@@ -1277,7 +1282,7 @@ export function cmdStatus() {
     // suspended while it waits (suspend_idle_minutes): its agent is down on purpose
     const asleep = r.phase && !r.merge_sha && !r.not_started && sessionSuspended(r.id) ? '  [suspended: a line sent to it resumes it]' : '';
     const elsewhere = r.done_elsewhere ? `  [done elsewhere: ${r.done_elsewhere.commit.slice(0, 12)}${r.done_elsewhere.pr ? ` (#${r.done_elsewhere.pr})` : ''}: ${r.done_elsewhere.why}]` : '';
-    out(`${r.stage.padEnd(18)} ${r.id}${r.phase && !r.done_elsewhere ? shown : ''}${asleep}${elsewhere}${r.records_landed ? `  [${RECORDS_ONLY_FIX(r.id)}]` : ''}${r.components ? `  (${r.components.join(', ')})` : ''}`);
+    out(`${r.stage.padEnd(18)} ${r.id}${r.phase && !r.done_elsewhere ? shown : ''}${asleep}${elsewhere}${r.dropped ? `  [dropped: ${r.dropped.why}]` : ''}${r.records_landed ? `  [${RECORDS_ONLY_FIX(r.id)}]` : ''}${r.components ? `  (${r.components.join(', ')})` : ''}`);
   }
   // each repo whose merges the supervisor holds on purpose (merge hold), or whose hold ended unreleased
   for (const h of holds) out(`${'merge hold'.padEnd(18)} ${h.repo}  [${mergeHoldWords(h)}]`);
@@ -1415,6 +1420,7 @@ export function cmdTicket() {
     for (const [dep, w] of Object.entries(dw)) if (typeof w !== 'string' || !w.trim() || w.trim().length > 300) die(`depends_why.${dep} is a why of 1 to 300 characters`);
   };
   if (sub === 'done-elsewhere') return ticketDoneElsewhere(id);
+  if (sub === 'drop') return ticketDrop(id);
   if (sub === 'add' || sub === 'set') dependsWhyGuard(id);
   if (sub !== 'hold' && sub !== 'release') return graphEdit('ticket', SCHEMA['x-id'].keyed.ticket);
   if (!id) die(sub === 'hold' ? 'usage: ticket hold <id> --reason "<why>" --for <cause>… [--until <YYYY-MM-DD>] [--whole "<why>"]' : 'usage: ticket release <id> [--reason "<why>"]');
@@ -1540,6 +1546,87 @@ export function ticketDoneElsewhere(id) {
   out(`closed ${id} as done elsewhere at ${commit.slice(0, 12)}${freed.length ? `; ${freed.join(', ')} no longer wait${freed.length === 1 ? 's' : ''} on it` : ''}`);
   out(`landed by ${landing.via}`);
   out(evidence);
+}
+// The classes an owner's answer cuts scope in, for ticket drop (below)
+export const DROP_SCOPE_CLASSES = ['chore-drop', 'release-scope', 'goal-change'];
+// ticket drop <id> --reason r --refs <id>…: the supervisor closes, for good, a ticket that will never be
+// built (kit-1846): the answer or decision that settled it went the other way. Its superseded_by names
+// the first record in --refs, so every reader that skips a closed ticket (isActive and the others that
+// read superseded_by) skips it; its dropped record keeps why and what settled it. Refused while anything
+// still needs it (an open dependent, its worker, its open PR), for a ticket already closed, and, for a
+// ticket of scope the owner approved (a goal of its feature, or an owner's record it came from), unless
+// --refs names the owner's answer to drop it. Both lines fit, or neither is written. Its hold ends
+// with it. Undone with ticket set <id> --json '{"superseded_by": null, "dropped": null}'.
+export function ticketDrop(id) {
+  const usage = 'usage: ticket drop <id> --reason "<why it will never be built>" --refs <the answer or decision that settled it>…';
+  supervisorOnly('ticket drop');
+  if (!id) die(usage);
+  const reason = flagStr('reason')?.trim();
+  const refs = [...new Set(listFlag('refs').map((r) => String(r).trim()).filter(Boolean))];
+  if (!reason || !refs.length) die(usage);
+  if (reason.length > 500) die('--reason is at most 500 characters');
+  // the reason is printed back (the drop, status, show, history, a later refusal): one line of plain text
+  if (UNSAFE_TEXT.test(reason)) die('--reason is one line of plain text (no line breaks, tabs, or control or bidi characters)');
+  if (refs.length > 10) die('--refs names at most 10 records');
+  const t = logGet(id);
+  if (t?.type !== 'ticket') die(`no ticket ${id}`);
+  for (const r of refs) if (r === id || !logGet(r)) die(`--refs ${r}: no such record in the log${r === id ? ' (a ticket is not settled by itself)' : ''}`);
+  // a ticket that replaces it is a supersede, which readers follow to that ticket (followTicket)
+  for (const r of refs) if (logGet(r)?.type === 'ticket') die(`--refs ${r} is a ticket: a ticket replaced by another is superseded (ticket set ${id} --json '{"superseded_by": "${r}"}'), not dropped`);
+  // dropped: both fields (an older kit's {"superseded_by": null} alone leaves it open, and droppable again)
+  if (t.dropped && t.superseded_by) die(`${id} is already dropped (${t.dropped.why})`);
+  if (!isActive(t)) die(`${id} is superseded by ${t.superseded_by}: nothing to drop`);
+  if (mergeShaFor(id)) die(`${id} is merged: nothing to drop`);
+  if (doneElsewhereSha(id)) die(`${id} is done elsewhere (${doneElsewhereSha(id).slice(0, 12)}): nothing to drop`);
+  // a fix ticket ends with its incident: dropped, the incident would read as being fixed for good
+  if (t.kind === 'fix') die(`${id} is a fix ticket: it ends with its incident (resolve it, or decide its fix again and supersede ${id} by the new ticket), never dropped`);
+  const deps = [...tickets().values()].filter((x) => isActive(x) && !landedSha(x.id) && (x.depends_on ?? []).includes(id)).map((x) => x.id);
+  if (deps.length) die(`${id} has open dependents: ${deps.join(', ')}: they would wait on it for good; drop them first, or set their depends_on without it`);
+  // an ended session keeps its last phase, so it is read from its launch and its end (as done-elsewhere)
+  if (activeWorker(id) && !heldSessionEnded(`worker:${id}`)) die(`${id} has a worker in flight: end it first (worker ${id} --end --reason "…"), then drop it`);
+  // its PR, asked of each repo it can be open in (its own, and home when its records are there) by that
+  // repo's forge, as merge asks: with forge git the PR is its text in home's run/pr/, else gh, killed at
+  // 15 s (DEVTEAM_GH_TIMEOUT_MS under DEVTEAM_TEST); gh giving no answer refuses, never reads as no PR
+  const branch = `ticket/${id}`;
+  const ghMs = process.env.DEVTEAM_TEST ? Math.trunc(Number(process.env.DEVTEAM_GH_TIMEOUT_MS)) : NaN;
+  const ghRead = { timeout: Number.isSafeInteger(ghMs) && ghMs > 0 ? ghMs : 15000, killSignal: 'SIGKILL' };
+  const R = repoOfTicket(t);
+  for (const X of [...new Set([R, recordsInHome(t) ? repo('home') : null].filter(Boolean))]) {
+    if (X.settings.forge === 'git') {
+      if (prTexts().some((p) => p.headRefName === branch)) die(`${id}'s PR is open (run/pr/${branch}.md): close it first (remove that file), then drop it`);
+      continue;
+    }
+    let l = null;
+    try { l = JSON.parse(X.gh(['pr', 'list', '--state', 'open', '--head', branch, '--limit', '100', '--json', 'number,headRefName'], ghRead) ?? 'null'); } catch {}
+    if (!Array.isArray(l)) die(`can't tell whether ${id}'s PR is open in ${X.name} (gh gave no answer): try again once gh can read it`);
+    const open = l.filter((p) => p?.headRefName === branch);
+    if (open.length) die(`${id}'s PR is open in ${X.name} (#${open.map((p) => p.number).join(', #')}): close it first, then drop it`);
+  }
+  // scope the owner approved: a goal of its feature the owner made ready (goal decide approve), or an
+  // owner's record it was made from. Dropping it cuts that scope, so the owner's own yes to this drop
+  // must be among --refs: a question the owner answered as recommended, asked as an owner-decision in a
+  // class that cuts scope, about this ticket (it blocks it, or --ticket), recommending to drop it. An
+  // answer to keep it, a clarification, another class's answer or a record the owner wrote approves no drop.
+  const approved = [
+    ...(t.feature === CHORES ? [] : ticketGoals(t).filter((g) => (g.updates ?? []).some((u) => u.status === 'ready' || u.decision?.verdict === 'approve')).map((g) => g.id)),
+    ...(t.from ?? []).filter((r) => writerClass(logGet(r)?.created_by ?? '') === 'owner'),
+  ];
+  const ownerSettles = (r) => {
+    const o = logGet(r);
+    if (o?.type !== 'question') return false;
+    const v = questionView(o);
+    // the recommendation is the label "Drop it" (as chore drop takes it: choreIdle.said), and the owner's
+    // own answer agrees with it (agreed_by_owner: never the supervisor's reading of their words)
+    return v.kind === 'owner-decision' && DROP_SCOPE_CLASSES.includes(v.class) && v.agreed_by_owner === true && String(v.recommendation ?? '').trim().toLowerCase() === 'drop it' && ((o.blocks ?? []).includes(id) || o.ticket === id);
+  };
+  if (approved.length && !refs.some(ownerSettles)) die(`${id} serves ${approved.join(', ')}, which the owner approved: dropping it cuts that scope, so --refs names the owner's answer that settles it: a question about it (ask --blocks ${id}) in class ${DROP_SCOPE_CLASSES.join(', ')}, recommending "Drop it", that the owner answered so themselves; ${refs.join(', ')} ${refs.length === 1 ? 'is' : 'are'} none`);
+  // both lines are checked before either is written: a drop is whole or not at all
+  const setLine = { type: 'ticket', op: 'set', id, superseded_by: refs[0], dropped: { why: reason, refs }, ...(isHeld(t) ? { held: null, held_for: null, held_until: null } : {}) };
+  const actLine = { type: 'act', decision: citing(), class: 'replan-within-feature', what: `dropped ticket ${id}: ${reason} (settled by ${refs.join(', ')})`, refs: [id, ...refs], reversible: true };
+  if (!lineFits(setLine, 'supervisor') || !lineFits(actLine, 'supervisor')) die(`the drop's log lines would be over ${LINE_MAX} bytes: shorten --reason or name fewer --refs`);
+  appendLog(setLine, 'supervisor');
+  appendLog(actLine, 'supervisor');
+  out(`dropped ${id}: ${reason}`);
 }
 // The landing of a ticket's own records PR in home, for a ticket in a linked repo whose records are in
 // home and whose work is those records alone (a spike): { commit, via }, or why it can't be one, { no }.
@@ -1695,6 +1782,11 @@ export function graphEdit(type, idRe) {
   if (type === 'ticket' && body.superseded_by === id) die('a ticket is not superseded by itself');
   if (type === 'ticket' && body.done_elsewhere !== undefined && body.done_elsewhere !== null) die(`a ticket is closed as done elsewhere with its evidence checked: ticket done-elsewhere ${id} --commit <sha> | --pr <n> --reason "<why>" (only {"done_elsewhere": null}, which reopens it, goes through ticket set)`);
   if (type === 'ticket' && body.done_elsewhere === null && writerClass(by) !== 'supervisor') die(`only the supervisor reopens a ticket closed as done elsewhere`);
+  if (type === 'ticket' && body.dropped !== undefined && body.dropped !== null) die(`a ticket is dropped with its checks: ticket drop ${id} --reason "<why>" --refs <what settled it> (only {"superseded_by": null, "dropped": null}, which reopens it, goes through ticket set)`);
+  if (type === 'ticket' && body.dropped === null && writerClass(by) !== 'supervisor') die('only the supervisor reopens a dropped ticket');
+  // a dropped ticket (both fields: an older kit's {"superseded_by": null} alone leaves it open) leaves that
+  // state whole: reopened with both nulls, or superseded by a ticket with dropped null
+  if (type === 'ticket' && sub === 'set' && (body.dropped === null || (logGet(id)?.dropped && logGet(id)?.superseded_by && body.superseded_by !== undefined)) && !(body.dropped === null && (body.superseded_by === null || (typeof body.superseded_by === 'string' && tickets().has(body.superseded_by))))) die(`reopen ${id} with both: {"superseded_by": null, "dropped": null}, or supersede it by a ticket: {"superseded_by": "<ticket>", "dropped": null}`);
   // a fix ticket carries out an incident-fix decision that names it
   if (type === 'ticket' && (body.kind === 'fix' || (sub === 'set' && logGet(id)?.kind !== 'fix' && body.kind === 'fix'))) {
     const d = flagStr('decision') ? decisionFor(flagStr('decision')) : null;
