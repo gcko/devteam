@@ -13,6 +13,17 @@ import path from 'node:path';
 import { json } from './lib/kit.mjs';
 import { SUP, check, chore, setup, refused, passes } from './fixtures/recurring-registry/shared.mjs';
 import { DAY, HOUR, LOG, OWNER, UID, ANY_ID, A_FLAG, DISK, DISK2, iso, raw, backdate, obs, question, observations, qidOf, plainOf, candidates, propose, ownerThread, askChange, threadAsk, declined, supervisorThread } from './fixtures/recurring-proposals/helpers.mjs';
+import { cliRead } from './lib/cli-source.mjs';
+
+// a line written by hand after a kit write by the same writer, dated after that writer's newest line: an id is its line's ms
+// and its writer, and a second line with an id is dropped unseen. Fails naming the id if another line holds it
+const rawAfter = (T, by, body) => {
+  const lines = () => cliRead(fs.readFileSync, fs, path.join(T.old, LOG, `${by}-${new Date().toISOString().slice(0, 7)}.jsonl`), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
+  raw(T, by, body, Math.max(Date.now(), ...lines().map((l) => Date.parse(l.at) + 1)));
+  const id = lines().at(-1).id;
+  assert.equal(lines().filter((l) => l.id === id).length, 1, `${id}, written by hand, shares its id with another line`);
+  return id;
+};
 
 test('A2: orient lists a signal on 3 distinct days that no job or sensor covers as a recurring candidate, with a draft propose line', () => {
   const T = setup('cand-signal');
@@ -201,11 +212,11 @@ test('A6: a declined change is asked again only in a thread the owner started af
     const supU = UID.exec(T.run(['thread', 'say', supT, 'Yes, ask me'], OWNER).out)[0];
     refused(threadAsk(T, supT, { recurring: { disk: DISK } }, ['--turn', supU]), /the supervisor started|started by the supervisor/);
     const oldT = raw(T, 'owner', { type: 'thread', title: 'Earlier' }, now - 2 * DAY);
-    const oldU = raw(T, 'owner', { type: 'turn', thread: oldT, text: 'Ask me about the disk' }, now + 3000);
+    const oldU = rawAfter(T, 'owner', { type: 'turn', thread: oldT, text: 'Ask me about the disk' });
     refused(threadAsk(T, oldT, { recurring: { disk: DISK } }, ['--turn', oldU]), new RegExp(`${oldT}[^\\n]*before[^\\n]*${no}`));
     // the supervisor's own turn, in an owner thread of its own, so u stays the owed turn in t (F7)
     const third = ownerThread(T, 'The disk again');
-    const mine = raw(T, 'supervisor', { type: 'turn', thread: third.t, text: 'Shall I ask again?' }, now + 4000);
+    const mine = rawAfter(T, 'supervisor', { type: 'turn', thread: third.t, text: 'Shall I ask again?' });
     refused(threadAsk(T, third.t, { recurring: { disk: DISK } }, ['--turn', mine]), new RegExp(`${mine}[^\\n]*the supervisor's`));
     const other = ownerThread(T, 'Something else entirely');
     refused(threadAsk(T, t, { recurring: { disk: DISK } }, ['--turn', other.u]), new RegExp(`${other.u}[^\\n]*${other.t}, not ${t}`));
@@ -399,7 +410,7 @@ test('A12: after a reopen, a re-ask and a second decline, a further re-ask waits
 });
 
 test('A13: supervisor.md documents candidates, proposals and reopening in the Orient step and under Recurring jobs', () => {
-  const md = fs.readFileSync(new URL('../docs/devteam/process/supervisor.md', import.meta.url), 'utf8');
+  const md = cliRead(fs.readFileSync, fs, new URL('../docs/devteam/process/supervisor.md', import.meta.url), 'utf8');
   const orient = md.slice(md.indexOf('**Orient**'), md.indexOf('### Monitoring'));
   assert.match(orient, /Recurring candidates/);
   assert.match(orient, /recurring propose/);
@@ -436,7 +447,7 @@ test('A14: a No is remembered however the kit can record it: an answer starting 
     const dir = path.join(T.old, LOG);
     for (const name of fs.readdirSync(dir).filter((x) => x.startsWith('supervisor-'))) {
       const p = path.join(dir, name);
-      fs.writeFileSync(p, fs.readFileSync(p, 'utf8').split('\n').map((l) => { const o = l ? JSON.parse(l) : null; return o?.type === 'question' && o.op === 'new' && o.id === voided ? JSON.stringify({ ...o, question: 'Should I add this job after all?' }) : l; }).join('\n'));
+      fs.writeFileSync(p, cliRead(fs.readFileSync, fs, p, 'utf8').split('\n').map((l) => { const o = l ? JSON.parse(l) : null; return o?.type === 'question' && o.op === 'new' && o.id === voided ? JSON.stringify({ ...o, question: 'Should I add this job after all?' }) : l; }).join('\n'));
     }
     passes(T.run(['withdraw', voided, '--reason', 'reworded'], SUP));
     refused(askChange(T, { recurring: { dd: own('dd') } }, ['--new-because', 'reworded']), new RegExp(`${voided}[^\\n]*declined`));

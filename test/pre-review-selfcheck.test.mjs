@@ -10,7 +10,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { json, line } from './lib/kit.mjs';
-import { SPEC, PLAN, setup } from './lib/pre-review-selfcheck.mjs';
+import { SPEC, PLAN, RED_1, setup } from './lib/pre-review-selfcheck.mjs';
+import { cliRead } from './lib/cli-source.mjs';
 
 test('A1: a spec draft fails the check its mutant breaks, and passes whole', () => {
   const { F, add, commit, sc, failed } = setup('selfcheck-spec');
@@ -25,8 +26,12 @@ test('A1: a spec draft fails the check its mutant breaks, and passes whole', () 
     commit('sc-01-spec', { 'spec.md': SPEC.replace('## Refusals and edges', '## Notes') });
     assert.deepEqual(failed(sc('sc-01-spec', ['spec']).out), ['refusals-and-edges'], 'no Refusals and edges fails refusals-and-edges');
     // an escaped pipe is a pipe inside a cell (GFM, tableCells), not a border: the columns hold
-    commit('sc-01-spec', { 'spec.md': SPEC.replace('| C1 | it works | the call is removed | node test/x.mjs → AssertionError: expected 1 |', '| C1 | it matches `a\\|b` | the regex is dropped | rg -n "file\\|share" src → src/a.mjs:3: no match |') });
-    assert.deepEqual(failed(sc('sc-01-spec', ['spec']).out), [], 'escaped pipes in a check and a red seen cell keep the columns');
+    const piped = SPEC.replace('| C1 | it works | the call is removed | node test/x.mjs → AssertionError: expected 1 (evidence/red-1.txt) |', '| C1 | it matches `a\\|b` | the regex is dropped | rg -n "file\\|share" src → src/a.mjs:3: no match (evidence/red-1.txt) |');
+    assert.notEqual(piped, SPEC, 'the row is replaced');
+    commit('sc-01-spec', { 'spec.md': piped, 'evidence/red-1.txt': RED_1.replace('  AssertionError: expected 1', '  src/a.mjs:3: no match') });
+    const out = sc('sc-01-spec', ['spec']).out;
+    assert.deepEqual(failed(out), [], 'escaped pipes in a check and a red seen cell keep the columns');
+    assert.equal(out.checks.find((c) => c.check === 'red-evidence').warn, undefined, 'the quoted line after the escaped pipes is read whole');
   } finally { F.done(); }
 });
 
@@ -278,14 +283,14 @@ test('A9: log-check holds the selfcheck fields to their shape', () => {
     assert.equal(sc('sc-20-shape', ['spec', '--tick', '1: ran C1 against main; its red line is in the table']).status, 0);
     F.ok(F.old, ['act', '--class', 'approve-spec', '--refs', 'sc-20-shape', '--', 'spec ok'], SUP);
     const dir = path.join(F.old, 'docs/devteam/run/log');
-    const raw = (re) => { for (const f of fs.readdirSync(dir)) for (const l of fs.readFileSync(path.join(dir, f), 'utf8').split('\n')) if (re.test(l)) return { file: path.join(dir, f), o: JSON.parse(l) }; return null; };
+    const raw = (re) => { for (const f of fs.readdirSync(dir)) for (const l of cliRead(fs.readFileSync, fs, path.join(dir, f), 'utf8').split('\n')) if (re.test(l)) return { file: path.join(dir, f), o: JSON.parse(l) }; return null; };
     const act = raw(/"class":"approve-spec".*"selfcheck"/);
     const phase = raw(/"selfcheck":\{"stage":"spec"/);
     assert.ok(act && phase, 'the act and the check line are in the log');
     // a copy of a line under a fresh id (its milliseconds moved), changed by edit; log-check's verdict on it
     let n = 0;
     const tried = ({ file, o }, edit) => {
-      const before = fs.readFileSync(file, 'utf8');
+      const before = cliRead(fs.readFileSync, fs, file, 'utf8');
       n++;
       const id = o.id.replace(/^(\w-\d{8}-\d{6})(\d{3})/, (_, h, ms) => `${h}${String((Number(ms) + 500 + n) % 1000).padStart(3, '0')}`);
       try { fs.appendFileSync(file, line(edit({ ...o, id }))); const r = F.run(F.old, ['log-check']); return { status: r.status, said: `${r.out}\n${r.err}` }; } finally { fs.writeFileSync(file, before); }
@@ -306,11 +311,11 @@ test('A9: log-check holds the selfcheck fields to their shape', () => {
 });
 
 test('A7: worker.md §4, quality.md §6 and supervisor.md step 8 name the self-check', () => {
-  const md = fs.readFileSync(path.join(path.dirname(new URL(import.meta.url).pathname), '..', 'docs/devteam/process/worker.md'), 'utf8');
+  const md = cliRead(fs.readFileSync, fs, path.join(path.dirname(new URL(import.meta.url).pathname), '..', 'docs/devteam/process/worker.md'), 'utf8');
   assert.match(md, /Then run the self-check on the committed draft, before its review starts: `devteam\.mjs selfcheck <spec\|plan>`/);
   assert.match(md, /`selfcheck spec` passes on the committed draft; review `reviews\/spec-1\.md`/);
   assert.match(md, /`selfcheck plan` passes on the committed draft; review `reviews\/plan-1\.md`/);
-  const doc = (rel) => fs.readFileSync(path.join(path.dirname(new URL(import.meta.url).pathname), '..', 'docs/devteam', rel), 'utf8');
+  const doc = (rel) => cliRead(fs.readFileSync, fs, path.join(path.dirname(new URL(import.meta.url).pathname), '..', 'docs/devteam', rel), 'utf8');
   // quality.md §6: the citation rule's review severity, and the approval's stricter wait beside the TL;DR refusal
   const q = doc('governance/quality.md');
   assert.match(q, /`act --class approve-plan` also waits for a passing `selfcheck plan` on the committed plan \(`worker\.md` §4\), which fails a top-level TL;DR bullet \(at most one space before its marker; two spaces or a tab nest it\) with no `\(Task N…\)` or `\(no task: …\)` citation \(so `\(T3\)` fails it\)/);

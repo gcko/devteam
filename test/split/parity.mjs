@@ -7,11 +7,14 @@
 //   node test/split/parity.mjs report --at <sha> --work <dir>       parity.json and parity.md
 // Options: --repo <dir> (default: this checkout), --split-dir <dir> (passed to split.mjs),
 // --startup-runs n (default 50), --files f,… (only these test files, as one part), --main <ref> (main's
-// tip, for merged tickets and page commits; default origin/main when it exists, else the sha), --json.
-// Exit 0 a clean report, 1 a report that isn't clean, 2 refused (nothing written).
+// tip, for merged tickets and page commits; default origin/main when it exists, else the sha), --json,
+// --limit <minutes> (a part's own time limit, both sides together; default none).
+// The test stage prints each test file as it starts and ends, to stderr. A part past its --limit is stopped:
+// it names the files still running, keeps the results so far in its part file and exits 1.
+// Exit 0 a clean report, 1 a report that isn't clean or a part cut short, 2 refused (nothing written).
 // Node 18+, built-ins only; needs git and tar. It writes only inside its work folder. Run it whole on
 // GitHub's runners, never on a shared machine.
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -25,8 +28,8 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 // test.yml's Node 24 parts, in its order (the test checks them against the file)
 export const PARTS = [
   { part: 'chain', key: 'chain', groups: 'chain', shard: '' },
-  ...[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map((i) => ({ part: `rest ${i}/12`, key: `rest-${i}`, groups: 'rest', shard: `${i}/12`, ...(i === 1 ? { alone: true } : {}) })),
-  ...[1, 2, 3, 4, 5, 6, 7].map((i) => ({ part: `chrome ${i}/7`, key: `chrome-${i}`, groups: 'chrome', shard: `${i}/7` })),
+  ...[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15].map((i) => ({ part: `rest ${i}/15`, key: `rest-${i}`, groups: 'rest', shard: `${i}/15`, ...(i === 1 ? { alone: true } : {}) })),
+  ...[1, 2, 3, 4, 5, 6, 7, 8].map((i) => ({ part: `chrome ${i}/8`, key: `chrome-${i}`, groups: 'chrome', shard: `${i}/8` })),
 ];
 export const FILES_PART = { part: 'files', key: 'files', groups: '', shard: '' };
 export const OLD_PAGES = ['index.html', 'hub.html', 'canvas.html', 'browser.html', 'devteam-ui.js', 'devteam-ui.css'].map((f) => `docs/devteam/dashboard/${f}`);
@@ -103,11 +106,21 @@ export function firstError(yaml, file) {
   const error_at = line ? `${file}:${line}` : null;
   return error === null && error_at === null ? null : { error, error_at };
 }
-export function parseTap(text) {
+// a file's failing tests by name: no parent of one that failed, and not node's entry named after the file
+const failedNames = (tests, file) => {
+  const names = [...new Set(tests.filter((t) => t.file === file && t.status === 'fail' && t.name !== file).map((t) => t.name))];
+  return names.filter((n) => !names.some((m) => m.startsWith(`${n} > `)));
+};
+// cut: null, or the files still running when the run was cut short (kit-1946). That run printed no
+// summary, so a file has no row: it finished only if it wasn't running and its TAP ends with node's totals. Every
+// other one reads as timed out, whatever its tests so far say
+export function parseTap(text, { cut = null } = {}) {
+  const ended = new Set();
   let tests = [];
   const files = new Set();
   const rows = new Map();
   const secs = new Map(); // a file's seconds, from its last summary row
+  const firstFailed = new Map(); // a retried file's tests that failed in its first run, by name
   let file = null, stack = [], inSummary = false;
   // yaml: the failing test whose YAML block is being read, the block's indent, its lines so far
   let yaml = null;
@@ -121,10 +134,11 @@ export function parseTap(text) {
     }
     // runPart joins run.mjs outputs (rest 1/5: alone, then the shard): a file header ends a summary
     const h = FILE_HEAD.exec(line);
-    if (h) { inSummary = false; file = h[1]; files.add(file); stack = []; if (h[2]) tests = tests.filter((t) => t.file !== file); continue; }
+    if (h) { inSummary = false; file = h[1]; files.add(file); ended.delete(file); stack = []; if (h[2]) { firstFailed.set(file, failedNames(tests, file)); tests = tests.filter((t) => t.file !== file); } continue; }
     if (/^summary: \d+ files?, concurrency \d+$/.test(line)) { inSummary = true; file = null; continue; }
     if (inSummary) { const m = ROW.exec(line); if (m) { rows.set(m[1], m[3]); secs.set(m[1], Number(m[2])); files.add(m[1]); } continue; }
     if (!file) continue;
+    if (/^# duration_ms \d/.test(line)) { ended.add(file); continue; }
     const s = SUBTEST.exec(line);
     if (s) { const d = s[1].length / 4; stack.length = d; stack[d] = unescape(s[2]); continue; }
     const r = RESULT.exec(line);
@@ -138,6 +152,7 @@ export function parseTap(text) {
     if (status === 'fail') yaml = { t, ind: `${r[1]}  `, lines: [], open: false };
   }
   if (yaml) endYaml();
+  if (cut) for (const f of new Set([...files, ...cut])) if (cut.includes(f) || (!rows.has(f) && !ended.has(f))) { files.add(f); rows.set(f, 'timed out'); secs.delete(f); }
   for (const [f, result] of rows) {
     if (/^ok(, FLAKY \(first run .*\))?(, near timeout)?$/.test(result)) continue;
     if (!tests.some((t) => t.file === f && t.status === 'fail')) tests.push({ file: f, name: null, status: 'fail', why: result });
@@ -158,7 +173,13 @@ export function parseTap(text) {
   // and has none either
   const timedOutRow = (result) => !/^ok(?:,|$)/.test(result) && result.includes('timed out');
   const seconds = Object.fromEntries([...secs].filter(([f]) => !timedOutRow(rows.get(f))).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
-  return { files: [...files].sort(), tests, timed_out, crashed, seconds };
+  // retried: the files that passed only on their retry (kit-1953): how the first run ended, the tests that failed in
+  // it, and whether test/flaky.json lists them (an unlisted one still fails, above). Information only
+  const retried = [...rows].flatMap(([file, result]) => {
+    const listed = /^ok, FLAKY \(first run (.*)\)(?:, near timeout)?$/.exec(result), unlisted = /^(.*), then passed on its retry: flaky, not listed in test\/flaky\.json(?:, near timeout)?$/.exec(result);
+    return listed || unlisted ? [{ file, first: (listed ?? unlisted)[1], tests: firstFailed.get(file) ?? [], listed: !!listed }] : [];
+  }).sort((a, b) => (a.file < b.file ? -1 : 1));
+  return { files: [...files].sort(), tests, timed_out, crashed, seconds, retried };
 }
 
 // ---- the comparison: failing tests ----
@@ -521,7 +542,29 @@ export function readsOldPage(text) {
   }
   return false;
 }
-export function unportedVm({ source, tree }) {
+// retired: the run's retired tests (readRetired's, so a stale entry gives none); ran: every test either side
+// ran. The tree's text is read without the calls of the retired tests, so a file is listed while anything
+// else in it reads an old page: a live test, or a helper outside the retired test's own call. A call is left
+// out only when it is sure to be the retired test: at the file's top level, its name written out, no subtest
+// of it in the run (one has its own result, and may be live), and as many calls of that name as the run
+// retired (kit-1950).
+export function unportedVm({ source, tree, retired = [], ran = [] }) {
+  const withoutRetired = (text, names) => {
+    const masked = stripComments(text, { mask: true });
+    let code = stripComments(text);
+    const depth = (end) => { let n = 0; for (const c of masked.slice(0, end)) n += '([{'.includes(c) ? 1 : ')]}'.includes(c) ? -1 : 0; return n; };
+    const calls = [];
+    for (const m of masked.matchAll(/(?<![\w$.])(?:test|nodeTest)\s*\(/g)) {
+      const open = m.index + m[0].length - 1, end = open + 1 + callArgs(masked, open).length;
+      const name = /^\s*(['"`])((?:\\.|(?!\1)[^\\])*)\1\s*,/.exec(code.slice(open + 1, end));
+      if (name && masked[end] === ')' && depth(m.index) === 0) calls.push({ name: name[2].replace(/\\(.)/g, '$1'), open, end });
+    }
+    for (const c of calls) {
+      if (calls.filter((x) => x.name === c.name).length !== names.filter((x) => x === c.name).length) continue;
+      code = code.slice(0, c.open + 1) + code.slice(c.open + 1, c.end).replace(/[^\n]/g, ' ') + code.slice(c.end);
+    }
+    return code;
+  };
   const dir = path.join(source, 'test');
   if (!fs.existsSync(dir)) return [];
   return fs.readdirSync(dir).filter((f) => f.endsWith('.test.mjs')).sort().map((f) => `test/${f}`).filter((f) => {
@@ -530,7 +573,8 @@ export function unportedVm({ source, tree }) {
     const b = path.join(tree, f);
     if (!fs.existsSync(b)) return false;
     const c = fs.readFileSync(b, 'utf8');
-    return /\bnode:vm\b/.test(c) && readsOldPage(c);
+    const names = retired.filter((r) => r.file === f && !ran.some((t) => t.file === f && t.name?.startsWith(r.name + ' > '))).map((r) => r.name);
+    return /\bnode:vm\b/.test(c) && readsOldPage(names.length ? withoutRetired(c, names) : c);
   });
 }
 
@@ -750,9 +794,87 @@ export async function pages({ source, tree, apps, chromeLib = path.join(here, '.
   return out;
 }
 
+// ---- watching a run (kit-1946) ----
+// run.mjs prints a file only once it ends, so a file's start is read from the processes: each file is a child of
+// run.mjs, `node --test --test-reporter=tap <file>`. A look every LOOK_MS prints the files that started or ended since
+// the last; one that came and went between two looks is told by its header in run.mjs's output.
+// Past the deadline, or when this process is told to stop or its parent is gone (a cancelled job): the files running are named
+// and run.mjs is sent SIGTERM, on which it stops each one's process tree and prints what it had. If it is still there `grace`
+// seconds later, it and everything under it is killed. A run.mjs that ended by itself before its summary is cut short too:
+// what it left running is killed. cut: { why, running }, or null for a run that ended as it should.
+const WATCH = '--watch-run';
+const LOOK_MS = 1000;
+const OUT_OF_TIME = 'out of time', NONE_RUNNING = 'no test file was running';
+export const GRACE_S = 60;
+async function watchRun({ args, deadline, grace, where }) {
+  const { drain, stopTree } = await import('../run.mjs');
+  const say = (line) => { try { process.stderr.write(`parity: ${where}: ${line}\n`); } catch {} };
+  const parent = process.ppid;
+  const child = spawn(process.execPath, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+  const out = [], err = [];
+  const running = new Map(); // pid: { file, since }
+  const starts = new Map(), headers = new Map(); // how often each file was seen to start, and to be printed
+  const count = (m, f) => { m.set(f, (m.get(f) ?? 0) + 1); return m.get(f); };
+  const secs = (since) => `${Math.round((Date.now() - since) / 1000)} s`;
+  const began = (file) => say(`${file} started${count(starts, file) > 1 ? ' again (a retry)' : ''}`);
+  // every test file's process on the machine, or null when ps fails
+  const tests = () => {
+    // -ww: or COLUMNS, when it is set, cuts the arguments
+    const r = spawnSync('ps', ['-A', '-ww', '-o', 'pid=,ppid=,args='], { encoding: 'utf8', timeout: 5000, maxBuffer: 1 << 28 });
+    if (r.status !== 0) return null;
+    return r.stdout.split('\n').map((l) => /^\s*(\d+)\s+(\d+)\s.* --test --test-reporter=tap (\S+)\s*$/.exec(l)).filter(Boolean).map((m) => ({ pid: Number(m[1]), ppid: Number(m[2]), file: m[3] }));
+  };
+  const look = () => {
+    const all = tests();
+    if (!all) return; // what the last look saw stands
+    // its children, and the files it had running if it died: they live on under another parent
+    const now = new Map(all.filter((p) => p.ppid === child.pid || running.get(p.pid)?.file === p.file).map((p) => [p.pid, p.file]));
+    for (const [pid, { file, since }] of running) if (!now.has(pid)) { running.delete(pid); say(`${file} ended after ${secs(since)}`); }
+    for (const [pid, file] of now) if (!running.has(pid)) { running.set(pid, { file, since: Date.now() }); began(file); }
+  };
+  let rest = '';
+  child.stdout.on('data', (b) => {
+    out.push(b);
+    const lines = (rest + b.toString('latin1')).split('\n');
+    rest = lines.pop();
+    // a header with no start seen for it: a test may print such a line too, so only for a file that is there
+    for (const l of lines) { const f = FILE_HEAD.exec(l)?.[1]; if (f && fs.existsSync(f) && count(headers, f) > (starts.get(f) ?? 0)) { began(f); say(`${f} ended within a second`); } }
+  });
+  child.stderr.on('data', (b) => err.push(b));
+  let cut = null, killer = null;
+  const cutShort = (why) => {
+    cut = { why, running: [...running.values()].map((x) => x.file) };
+    say(`${why}: ${running.size ? `still running: ${[...running.values()].map((x) => `${x.file} (${secs(x.since)})`).join(', ')}` : NONE_RUNNING}`);
+  };
+  const stop = (why) => {
+    if (cut) return;
+    look();
+    cutShort(why);
+    child.kill('SIGTERM');
+    killer = setTimeout(() => { say(`test/run.mjs didn't stop in ${grace} s: killed with all it started`); look(); try { stopTree(child.pid); } catch { child.kill('SIGKILL'); } }, grace * 1000);
+  };
+  const timer = deadline === null ? null : setTimeout(() => stop(OUT_OF_TIME), Math.max(0, deadline - Date.now()));
+  for (const s of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(s, () => stop('stopped'));
+  const looks = setInterval(() => { if (cut) return; if (process.ppid !== parent) stop('stopped'); else look(); }, LOOK_MS);
+  const { status, how } = await new Promise((resolve) => { child.on('exit', (code, signal) => resolve({ status: code, how: signal ?? `exit ${code}` })); child.on('error', (e) => resolve({ status: null, how: e.message })); });
+  clearInterval(looks); clearTimeout(timer); clearTimeout(killer);
+  // bounded: a process a test left behind can hold the pipes open
+  await Promise.all([drain(child.stdout, 10000), drain(child.stderr, 10000)]);
+  child.stdout.destroy(); child.stderr.destroy();
+  // 0 and 1 are its results, and 1 comes after a summary; 2 is a refusal, which runs nothing
+  const text = Buffer.concat(out).toString();
+  if (!cut && (![0, 1, 2].includes(status) || (status === 1 && !/^summary: \d+ files?, /m.test(text)))) cutShort(`test/run.mjs ended early (${how})`);
+  // what a run.mjs that was killed left behind
+  if (cut) for (const p of tests() ?? []) if (running.get(p.pid)?.file === p.file) { try { stopTree(p.pid); } catch {} }
+  if (!cut) for (const { file, since } of running.values()) say(`${file} ended after ${secs(since)}`);
+  fs.writeFileSync(1, JSON.stringify({ status, cut, text, stderr: tail(Buffer.concat(err).toString()) }));
+}
+
 // each run gets an empty HOME of its own under the work folder, removed after, so the tree run can't read what the source run left under HOME
 // (kit-1011's org-access.attribution hub cases); 'h-' is short since a socket path is at most 108 bytes and tests may put sockets under HOME
-export function runPart({ root, part, files, tmp, concurrency }) {
+// deadline: when the part's time limit passes, in ms since the epoch, or null. Past it the run is stopped, and the
+// result has cut: why, and the files still running then; so it has when the run was stopped or run.mjs ended early. side names the run in the lines it prints.
+export function runPart({ root, part, files, tmp, concurrency, deadline = null, grace = GRACE_S, side = path.basename(root) }) {
   const home = fs.mkdtempSync(path.join(tmp, 'h-'));
   try {
     const env = childEnv(home);
@@ -764,20 +886,26 @@ export function runPart({ root, part, files, tmp, concurrency }) {
       // test.yml's RUN_ARGS: every rest shard deals with --carry-alone 4 (rest 1/n runs the alone step too)
       calls.push(['--group', part.groups, ...(part.shard ? ['--shard', part.shard] : []), ...(part.shard && part.groups.split(',').includes('rest') ? ['--carry-alone', '4'] : [])]);
     }
-    let text = '';
+    let text = '', cut = null;
+    const where = `${part.part}, ${side === 'source' ? 'at the source' : 'in the tree'}`;
     for (const a of calls) {
-      const r = spawnSync(process.execPath, [runner, '--concurrency', String(concurrency), ...a], { cwd: root, env, encoding: 'utf8', maxBuffer: 1 << 30 });
-      text += `${r.stdout}\n`;
-      if (r.status === 2) text += `\n# run.mjs refused: ${tail(r.stderr, 5)}\n`;
+      if (deadline !== null && Date.now() >= deadline) { cut = { why: OUT_OF_TIME, running: [] }; process.stderr.write(`parity: ${where}: ${OUT_OF_TIME}: ${NONE_RUNNING}\n`); break; }
+      // spawnSync can't print while it waits, so a process of this file's own watches the run (watchRun) and hands back its output
+      const r = spawnSync(process.execPath, [fileURLToPath(import.meta.url), WATCH, JSON.stringify({ args: [runner, '--concurrency', String(concurrency), ...a], deadline, grace, where })], { cwd: root, env, encoding: 'utf8', maxBuffer: 1 << 30, stdio: ['ignore', 'pipe', 'inherit'] });
+      let w = null; try { w = JSON.parse(r.stdout); } catch {}
+      if (!w) throw new Error(`${where}: the run's watcher ended with no result (${r.error?.message ?? r.signal ?? `exit ${r.status}`})`);
+      text += `${w.text}\n`;
+      if (w.status === 2) text += `\n# run.mjs refused: ${tail(w.stderr, 5)}\n`;
+      if (w.cut) { cut = w.cut; break; }
     }
-    return parseTap(text);
+    return { ...parseTap(text, { cut: cut?.running }), ...(cut ? { cut } : {}) };
   } finally { try { fs.rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch {} }
 }
 
 export function isClean(r) {
   return !!r.split.ok && !!r.verify?.clean && r.stale.length === 0 && r.missing_parts.length === 0 && r.failing.length === 0 && (r.not_compared ?? []).length === 0
     && r.differing.every((d) => d.accepted) && r.unported_vm.length === 0 && !!r.startup?.ok
-    && (r.apps === 'no apps yet' || r.apps.every((a) => a.ok))
+    && [r.apps, r.source_apps ?? 'no apps yet'].every((apps) => apps === 'no apps yet' || apps.every((a) => a.ok))
     && !r.page_commits.why && r.page_commits.unacknowledged.length === 0 && r.page_commits.unported.length === 0
     // a retired test is never 1:1, and a stale entry is a failure until it is reviewed again (parity-retired@1)
     && (r.retired ?? []).length === 0 && (r.retired_stale ?? []).length === 0;
@@ -796,6 +924,8 @@ export function summary(r) {
   L.push(`- Verify: ${!r.split.ok ? `tree not built: ${r.split.error}` : r.verify.clean ? 'clean' : `${r.verify.problems.length} problems`}`);
   L.push(`- Stale items: ${r.stale.length}`);
   L.push(`- Failing tests: ${r.failing.length}${r.missing_parts.length ? ` (missing parts: ${r.missing_parts.join(', ')})` : ''}`);
+  const cutParts = r.cut_parts ?? [], cutLine = (x) => `${x.part} (${x.why}, ${x.side === 'source' ? 'at the source' : 'in the tree'}): ${x.running.length ? `still running ${x.running.map((f) => `\`${f}\``).join(', ')}` : NONE_RUNNING}`;
+  if (cutParts.length) L.push(`- Parts cut short, with only the results so far: ${cutParts.map(cutLine).join('; ')}`);
   L.push(`- Retired tests: ${retired.length}${retired.length ? ` (${retired.length - tool} covered by another test; ${tool} about the split tool, which the package doesn't have)` : ''}`);
   L.push(`- Stale retired entries: ${retiredStale.length}`);
   L.push(`- Left out of the comparison (the split's helpers): ${left.length}`);
@@ -811,6 +941,10 @@ export function summary(r) {
   if (cacheLine) L.push(cacheLine);
   const slow = r.slow ?? [];
   L.push(`- Slower in the tree (over ${SLOW_RATIO} times and over ${SLOW_MORE_S} s more; information only): ${slow.length}`);
+  // each side's files that passed only on a retry; a report made before kit-1953 has none
+  const retried = ['tree', 'source'].flatMap((side) => (r.retried?.[side] ?? []).map((x) => ({ side, ...x })));
+  L.push(`- Passed only on a retry (information only): ${retried.filter((x) => x.side === 'tree').length} in the tree, ${retried.filter((x) => x.side === 'source').length} at the source`);
+  if (r.apps_seconds) L.push(`- Apps built: ${[['at the source', r.source_apps, r.apps_seconds.source], ['in the tree', r.apps, r.apps_seconds.tree]].map(([at, apps, secs]) => (apps === 'no apps yet' ? `no apps yet ${at}` : `${apps.filter((a) => a.ok).length} of ${apps.length} ${at} in ${secs.toFixed(0)} s`)).join(', ')}`);
   if (r.pages === 'no apps yet') L.push('- Pages: no apps yet');
   else for (const p of r.pages) L.push(`- Page ${p.page}: ${p.weight ? `own ${kb(p.weight.own)} vs today ${kb(p.weight.today)} (${pct(p.weight.own_ratio)}), runtime ${kb(p.weight.runtime)}, whole ${pct(p.weight.whole_ratio)}; first data ${typeof p.time === 'object' ? `${p.time.app_ms.toFixed(0)} ms vs today ${p.time.today_ms.toFixed(0)} ms (${pct(p.time.ratio)})` : p.time}` : p.why} (reported, never failing)`);
   const pc = r.page_commits;
@@ -827,9 +961,10 @@ export function summary(r) {
   const where = (s) => (s === 'source' ? 'at the source' : 'in the tree');
   sec('Not compared', late, (x) => `- \`${x.file}\` (${[['ran out of time', x.sides.filter((s) => !x.crashed?.includes(s))], ['crashed', x.crashed ?? []]].filter(([, on]) => on.length).map(([what, on]) => `${what} ${on.map(where).join(' and ')}`).join(', ')})`);
   sec('Slower in the tree, information only', slow, (x) => `- \`${x.file}\`: ${x.tree_s.toFixed(1)} s in the tree, ${x.source_s.toFixed(1)} s at the source${x.ratio == null ? '' : ` (${pct(x.ratio)})`}`);
+  sec('Passed only on a retry, information only', retried, (x) => `- \`${x.file}\` ${where(x.side)}: first run ${x.first}${x.tests.length ? `: ${x.tests.join('; ')}` : ''}${x.listed ? '' : ' (not listed for it in test/flaky.json)'}`);
   sec('Differing tests not accepted', r.differing.filter((d) => !d.accepted), (d) => `- \`${d.file}\` (${d.change}): ${d.why}`);
   sec('Unported node:vm tests', r.unported_vm, (f) => `- \`${f}\``);
-  if (r.apps !== 'no apps yet') sec('Apps not built', r.apps.filter((a) => !a.ok), (a) => `- ${a.app}: ${a.why.split('\n')[0]}`);
+  for (const [title, apps] of [['Apps not built', r.apps], ['Apps not built at the source', r.source_apps ?? 'no apps yet']]) if (apps !== 'no apps yet') sec(title, apps.filter((a) => !a.ok), (a) => `- ${a.app}: ${a.why.split('\n')[0]}`);
   sec('Unacknowledged page commits', pc.unacknowledged, (c) => `- ${c.commit} (${c.pages.join(', ')})`);
   sec('Acknowledged, not ported', pc.unported, (c) => `- ${c.commit}: ${c.open.map((o) => `${o.page} → ${o.ticket}`).join(', ')}`);
   // the summary job appends parity.md to the step's summary, which GitHub caps at 1 MiB: past 512 KiB it is
@@ -844,7 +979,7 @@ export function summary(r) {
 
 // ---- the command ----
 export function parseArgs(argv) {
-  const o = { stage: null, at: null, work: null, part: null, repo: null, splitDir: null, startupRuns: 50, files: null, json: false, main: 'origin/main' };
+  const o = { stage: null, at: null, work: null, part: null, repo: null, splitDir: null, startupRuns: 50, files: null, json: false, main: 'origin/main', limit: null };
   let k = 0;
   if (argv[0] && !argv[0].startsWith('-')) {
     if (!['build', 'test', 'report'].includes(argv[0])) throw new Refusal(`unknown stage ${argv[0]} (build, test or report)`);
@@ -861,6 +996,7 @@ export function parseArgs(argv) {
     else if (a === '--startup-runs') { const v = val(); if (!/^\d+$/.test(v) || +v < 1 || +v > 500) throw new Refusal('--startup-runs wants 1 to 500'); o.startupRuns = +v; }
     else if (a === '--files') o.files = val().split(',').map((f) => f.trim()).filter(Boolean);
     else if (a === '--main') o.main = val();
+    else if (a === '--limit') { const v = val(); if (!/^\d+(\.\d+)?$/.test(v) || +v <= 0 || +v > 1440) throw new Refusal('--limit wants minutes, over 0 and up to 1440'); o.limit = +v; }
     else if (a === '--json') o.json = true;
     else throw new Refusal(`unknown option ${a}`);
   }
@@ -912,20 +1048,35 @@ export async function build({ sha, repo, splitDir, work, startupRuns, files, spl
     result.startup.cache = startupCache({ source, tree, runs: Math.min(startupRuns, CACHE_RUNS), tmp: work });
     snapshot(tree, `parity: the tree at ${sha}`, origin);
     result.verify = vj ? { clean: !!vj.clean, problems: vj.report.flatMap((r) => r.problems) } : { clean: false, problems: [`verify exited ${v.status}: ${tail(v.stderr, 10)}`] };
-    result.apps = buildApps({ tree, home });
+  }
+  // each side is committed before its apps are built: what a build writes is never in the commit, as in test.yml's checkout
+  snapshot(source, `parity: the source at ${sha}`, origin);
+  if (built) {
+    // the apps, by the same commands on both sides, so a test that needs a built app runs on both (kit-1986)
+    result.apps_seconds = {};
+    const timed = (side, root) => { const t0 = performance.now(); const apps = buildApps({ tree: root, home }); result.apps_seconds[side] = (performance.now() - t0) / 1000; return apps; };
+    result.apps = timed('tree', tree);
+    result.source_apps = timed('source', source);
     result.pages = await pages({ source, tree, apps: result.apps });
   }
-  snapshot(source, `parity: the source at ${sha}`, origin);
   writeJson(path.join(work, 'build.json'), result);
   return result;
 }
 
-export function testPart({ work, part }) {
+// limit: the part's own time limit in minutes, both sides together, or null. Cut short, the part has cut: the side it
+// was on, why, and the files still running there; a side not begun has nothing.
+export function testPart({ work, part, limit = null, grace }) {
+  const deadline = limit === null ? null : Date.now() + limit * 60000;
   const b = readJson(path.join(work, 'build.json'));
   const concurrency = Number(process.env.DEVTEAM_TEST_CONCURRENCY) || os.availableParallelism?.() || os.cpus().length;
   const res = { part: part.part };
   // with no tree there is nothing to compare: the report says why (split's error)
-  for (const side of ['source', 'tree']) res[side] = b.split.ok ? runPart({ root: path.join(work, side), part, files: b.files, tmp: work, concurrency }) : { files: [], tests: [] };
+  for (const side of ['source', 'tree']) {
+    if (!b.split.ok || res.cut) { res[side] = { files: [], tests: [] }; continue; }
+    const { cut, ...ran } = runPart({ root: path.join(work, side), part, files: b.files, tmp: work, concurrency, deadline, grace, side });
+    res[side] = ran;
+    if (cut) res.cut = { side, ...cut };
+  }
   fs.mkdirSync(path.join(work, 'parts'), { recursive: true });
   writeJson(path.join(work, 'parts', `${part.key}.json`), res);
   return res;
@@ -936,19 +1087,21 @@ export async function report({ sha, repo, work, mainRef = 'origin/main' }) {
   if (b.sha !== sha) throw new Refusal(`the work folder is for ${b.sha}, not ${sha}`);
   const source = path.join(work, 'source'), tree = path.join(work, 'tree');
   const want = b.files ? [FILES_PART] : PARTS;
-  const all = { source: { files: [], tests: [], timed_out: [], crashed: [], seconds: {} }, tree: { files: [], tests: [], timed_out: [], crashed: [], seconds: {} } };
-  const missing = [];
+  const all = { source: { files: [], tests: [], timed_out: [], crashed: [], seconds: {}, retried: [] }, tree: { files: [], tests: [], timed_out: [], crashed: [], seconds: {}, retried: [] } };
+  const missing = [], cutParts = [];
   for (const p of want) {
     const f = path.join(work, 'parts', `${p.key}.json`);
     if (!fs.existsSync(f)) { missing.push(p.part); continue; }
     const j = readJson(f);
-    for (const side of ['source', 'tree']) { all[side].files.push(...j[side].files); all[side].tests.push(...j[side].tests); all[side].timed_out.push(...(j[side].timed_out ?? [])); all[side].crashed.push(...(j[side].crashed ?? [])); Object.assign(all[side].seconds, j[side].seconds ?? {}); }
+    // cut short: files of it may never have run, so it counts as missing too, whatever it kept (kit-1946)
+    if (j.cut) { missing.push(p.part); cutParts.push({ part: p.part, ...j.cut }); }
+    for (const side of ['source', 'tree']) { all[side].files.push(...j[side].files); all[side].tests.push(...j[side].tests); all[side].timed_out.push(...(j[side].timed_out ?? [])); all[side].crashed.push(...(j[side].crashed ?? [])); Object.assign(all[side].seconds, j[side].seconds ?? {}); all[side].retried.push(...(j[side].retried ?? [])); }
   }
   const git = gitOf(repo);
   const mainline = mainlineOf(git, sha, mainRef);
   const hist = history(git, mainline);
   const read = (rel) => readEntryAt(source, rel);
-  const r = { parity: 1, sha, at: new Date().toISOString(), split: b.split, verify: b.verify ?? null, stale: b.split.stale, missing_parts: missing };
+  const r = { parity: 1, sha, at: new Date().toISOString(), split: b.split, verify: b.verify ?? null, stale: b.split.stale, missing_parts: missing, cut_parts: cutParts };
   r.main = mainline;
   r.failing = b.split.ok ? compare(all.source, all.tree, { partial: missing.length > 0 }) : [];
   // the retired list takes its listed tests out of failing (parity-retired@1)
@@ -966,12 +1119,16 @@ export async function report({ sha, repo, work, mainRef = 'origin/main' }) {
   // the split's helpers differing leaves out (kit-1783): listed apart, never passed or failed
   r.left_out = diff.leftOut ?? [];
   r.differing = diff.map((d) => ({ file: d.file, change: d.change, ...judgeTest({ file: d.file, treeText: d.treeText, sourceText: d.sourceText, read, hist }) }));
-  r.unported_vm = b.split.ok ? unportedVm({ source, tree }) : [];
+  r.unported_vm = b.split.ok ? unportedVm({ source, tree, retired: r.retired, ran: [...all.source.tests, ...all.tree.tests] }) : [];
   r.startup = b.startup ?? null;
   // each file's seconds on each side, and those slower in the tree: information only, never in isClean (kit-1874)
   r.seconds = { source: all.source.seconds, tree: all.tree.seconds };
   r.slow = slowFiles(r.seconds);
+  // the files that passed only on a retry, per side: information only, never in isClean or failing (kit-1953)
+  r.retried = { source: all.source.retried, tree: all.tree.retried };
   r.apps = b.apps ?? 'no apps yet';
+  r.source_apps = b.source_apps ?? 'no apps yet';
+  r.apps_seconds = b.apps_seconds ?? null;
   r.pages = b.pages ?? 'no apps yet';
   r.page_commits = pageCommits({ git, mainline, read, hist });
   r.counts = { stale: r.stale.length, failing: r.failing.length, not_compared: r.not_compared.length, differing_not_accepted: r.differing.filter((d) => !d.accepted).length, unported_vm: r.unported_vm.length, unacknowledged_page_commits: r.page_commits.unacknowledged.length, unported_page_commits: r.page_commits.unported.length, retired: r.retired.length, retired_split_tool: r.retired.filter((x) => x.split_tool).length, retired_stale: r.retired_stale.length, left_out: r.left_out.length };
@@ -1007,9 +1164,9 @@ async function main(argv) {
     if (o.stage === 'build' || !o.stage) work = o.work ? checkWork(o.work) : fs.mkdtempSync(path.join(os.tmpdir(), `devteam-parity-${sha.slice(0, 8)}-`));
     else work = path.resolve(o.work);
     if (o.stage === 'build' || !o.stage) await build({ sha, repo, splitDir: o.splitDir && path.resolve(o.splitDir), work, startupRuns: o.startupRuns, files: o.files });
-    if (o.stage === 'test') { testPart({ work, part }); return 0; }
+    if (o.stage === 'test') return testPart({ work, part, limit: o.limit }).cut ? 1 : 0;
     if (o.stage === 'build') return 0;
-    if (!o.stage) for (const p of o.files ? [FILES_PART] : PARTS) testPart({ work, part: p });
+    if (!o.stage) for (const p of o.files ? [FILES_PART] : PARTS) testPart({ work, part: p, limit: o.limit });
     const r = await report({ sha, repo, work, mainRef: o.main });
     process.stdout.write(o.json ? `${JSON.stringify(r, null, 2)}\n` : `${summary(r)}\nparity.json: ${path.join(work, 'parity.json')}\nparity.md: ${path.join(work, 'parity.md')}\n`);
     return r.clean ? 0 : 1;
@@ -1020,4 +1177,4 @@ async function main(argv) {
 }
 
 const isEntry = () => { try { return fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url)); } catch { return false; } };
-if (isEntry()) process.exitCode = await main(process.argv.slice(2));
+if (isEntry()) { if (process.argv[2] === WATCH) await watchRun(JSON.parse(process.argv[3])); else process.exitCode = await main(process.argv.slice(2)); }
