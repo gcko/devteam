@@ -542,7 +542,7 @@ export function canvasSession({ C, ws, draining = () => false }) {
     const ask = (cmd, args) => new Promise((resolve, reject) => {
       let child = null;
       // resolved by the timer itself: a child of gh's can hold its output open after gh is killed
-      const late = setTimeout(() => { resolve(null); child?.kill('SIGKILL'); child?.stdout?.destroy(); child?.stderr?.destroy(); }, Number(process.env.DEVTEAM_GH_TIMEOUT_MS) || GH_MS);
+      const late = setTimeout(() => { resolve(null); child?.kill('SIGKILL'); child?.stdout?.destroy(); child?.stderr?.destroy(); }, (process.env.DEVTEAM_TEST && Number(process.env.DEVTEAM_GH_TIMEOUT_MS)) || GH_MS);
       late.unref();
       try { child = execFile(cmd, args, { cwd: mainRoot, encoding: 'utf8' }, (e, so) => { clearTimeout(late); resolve(e ? null : so.trim()); }); } catch (e) { clearTimeout(late); reject(e); }
     });
