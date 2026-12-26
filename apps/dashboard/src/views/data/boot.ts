@@ -90,7 +90,7 @@ export function afterPress(draw: () => void) {
       for (const f of waiting.splice(0)) try { f(); } catch (e) { console.error(e); }
       try {
         for (const [id, text] of said) {
-          const el = text && document.getElementById(id);
+          const el = text ? document.getElementById(id) : null;
           if (el?.matches('.err') && !el.textContent) el.textContent = text;
         }
       } catch (e) { console.error(e); }
