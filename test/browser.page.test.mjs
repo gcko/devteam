@@ -13,6 +13,7 @@ import { canDrive } from './lib/chrome.mjs';
 import { schema } from './fixtures/browser/check.mjs';
 import { site, own, standIn, cli, e, a, devWindows, statusJson, valid, lines, ok, snap, refOf, dashLog, dashLines, dashSame, dashboard, browserFile } from './lib/kit-1207-browser.mjs';
 import { until } from './lib/kit.mjs';
+import { cliRead } from './lib/cli-source.mjs';
 
 // CI's Node 22 and 24 jobs have Chrome: there the file must run, never skip.
 const mustRun = !!process.env.CI && Number(process.versions.node.split('.')[0]) >= 22;
@@ -103,7 +104,7 @@ test('S1 help and prompt', opts, async () => {
   const p = run('prompt', 'supervisor');
   assert.equal(p.status, 0, p.stderr);
   // kit-1532: supervisor.md's browser section says what --stdin is for
-  const doc = fs.readFileSync(path.join(e.old, 'docs/devteam/process/supervisor.md'), 'utf8');
+  const doc = cliRead(fs.readFileSync, fs, path.join(e.old, 'docs/devteam/process/supervisor.md'), 'utf8');
   const section = doc.slice(doc.indexOf('## The browser: outside websites'), doc.indexOf('\n## ', doc.indexOf('## The browser: outside websites') + 1) >>> 0);
   assert.ok(section.includes('`type <ref> --stdin` takes long text, or text with quotes, from a pipe or a file, never a secret'), 'supervisor.md\'s browser section says what --stdin is for (kit-1532)');
   // kit-789: the prompt hands the browser over for a login instead of typing the owner's secret
@@ -112,12 +113,20 @@ test('S1 help and prompt', opts, async () => {
   assert.ok(p.stdout.includes('never type a password or one-time code yourself (supervisor.md, The browser: outside websites)'), 'the supervisor prompt says never to type one, citing the section');
 });
 
-// B4 to B6 count the dashboard log's lines. Its last start-up line is its hub's (up, or why not), written
-// after the dashboard has read its kit's version (git calls that can take seconds on a loaded runner), so
-// they count once that line is there, never after a quiet window (kit-1866)
+// B4 to B6 count the dashboard log's lines, so they count once its hub's last start-up line is there: "hub on …",
+// or "hub: <why not>" from a hub that can't start. "hub: in this process (…)" isn't it: the dashboard logs that
+// before it reads its kit's version (git calls that can take seconds on a loaded runner) and starts the hub, so a
+// count taken between the two sees "hub on" arrive as an extra line (kit-1866, kit-2016). Without that line the
+// wait fails 60 s after the dashboard is up, naming the line and showing the log.
+const HUB_SETTLED = /\] hub(?: on http:\/\/127\.0\.0\.1:\d+|: (?!in this process \().*)$/;
 async function dashboardUp() {
   const port = await dashboard();
-  await until(() => dashLog().some((l) => /\] hub(?: on http:\/\/127\.0\.0\.1:\d+|: .*)$/.test(l)), "the dashboard's hub line");
+  const end = Date.now() + 60000;
+  await until(() => {
+    if (dashLog().some((l) => HUB_SETTLED.test(l))) return true;
+    assert.ok(Date.now() < end, `no "hub on" or "hub: <why not>" line in the dashboard's log in 60 s: ${dashLog().join(' | ').slice(-400)}`);
+    return false;
+  }, "the dashboard's hub line");
   return port;
 }
 

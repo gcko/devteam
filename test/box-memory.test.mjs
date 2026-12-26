@@ -9,13 +9,25 @@ import path from 'node:path';
 import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 import { kitDecl, kitDecls } from './lib/kit-code.mjs';
+import { cliRead } from './lib/cli-source.mjs';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const kit = path.join(root, 'docs', 'devteam');
-// the region between the kit's box-memory markers: the memory* and MEMORY_* names, the two checks, and three it
-// names otherwise: recordMemory (one reading, written: the recorder's tick), serveMemory (the hub's /memory route)
-// and cmdMachineMemory (the machine memory command)
-const MEMORY = [/^(?:memory|MEMORY_)/, 'isBytes', 'isCount', 'recordMemory', 'serveMemory', 'cmdMachineMemory'];
+// the box-memory region: exactly the names below, each a declaration between the kit's box-memory markers (a
+// statement that declares several goes by its first). No pattern: a memory* name declared elsewhere (memoryFull,
+// memoryCeilingProblem) is not taken, so a region function that reaches for one throws. A new name in the region is added here.
+const MEMORY = [
+  'MEMORY_KINDS', 'MEMORY_SOURCES', 'MEMORY_READING_KEYS', 'MEMORY_PROJECT_KEYS', 'MEMORY_CEILING_MIN', 'MEMORY_AT',
+  'MEMORY_SUBCOMMAND', 'isBytes', 'isCount', 'memoryIsMap', 'memoryPath', 'memoryShown', 'memoryAtOk', 'memoryIs',
+  'memoryCountsProblem', 'memoryReadingProblem', 'MEMORY_AGENTS', 'MEMORY_BROWSERS', 'MEMORY_INSTALLERS',
+  'MEMORY_INSTALLER_SCRIPTS', 'MEMORY_INSTALLS', 'MEMORY_CMDLINE_MAX', 'MEMORY_HOUR', 'memoryBase', 'memoryKitScript',
+  'memoryWords', 'memoryClassify', 'memoryNameRoots', 'memoryPageSize', 'memoryRootOf', 'memoryOwn', 'memoryObject',
+  'memoryFold', 'memoryQuery', 'memoryThin', 'MEMORY_BATCH', 'memoryFile', 'memorySettings', 'memoryRoots', 'memoryProc',
+  'memoryWalk', 'memoryAppend', 'recordMemory', 'memoryTrim', 'memoryWindow', 'MEMORY_FRESH_MS', 'MEMORY_GIB', 'memoryGB',
+  'memoryWhen', 'memoryWhenMs', 'MEMORY_KIND_WORDS', 'memoryPlural', 'memoryPerSession', 'memorySince', 'memoryPerTicket',
+  'memorySummary', 'memoryLines', 'memoryMost', 'memoryOfProject', 'memoryTail', 'MEMORY_HUB_MAX', 'memoryFromHub',
+  'cmdMachineMemory', 'serveMemory', 'memoryRecorder',
+];
 const region = () => kitDecls(kit, MEMORY);
 const fns = () => vm.runInContext(`${region()}\n;({ memoryReadingProblem, MEMORY_KINDS, MEMORY_CEILING_MIN, MEMORY_CEILING_MAX })`, vm.createContext({}));
 
@@ -32,6 +44,13 @@ const READING = {
 };
 const reading = () => structuredClone(READING);
 const variant = (f) => { const r = reading(); f(r); return r; };
+
+test('the region is its own names: a memory* name from elsewhere in the kit is not defined in it', () => {
+  for (const name of ['memoryCountsCache', 'MEMORY_CEILING_DEFAULT', 'memoryCeilingProblem', 'memoryFull']) {
+    assert.ok(kitDecl(kit, name), `${name} is the kit's`);
+    assert.throws(() => vm.runInContext(`${region()}\n;${name}`, vm.createContext({})), { name: 'ReferenceError', message: `${name} is not defined` });
+  }
+});
 
 test('check 1: a valid reading passes, as text and as an object, and so do its valid variants', () => {
   const { memoryReadingProblem } = fns();
@@ -165,7 +184,7 @@ test('check 3: only shape; the ceiling bounds agree with memoryCeilingProblem', 
 
 // The comment block directly above function memoryReadingProblem: the run of // lines before it.
 const contractComment = () => {
-  const lines = fs.readFileSync(path.join(kit, kitDecl(kit, 'memoryReadingProblem').file), 'utf8').split('\n');
+  const lines = cliRead(fs.readFileSync, fs, path.join(kit, kitDecl(kit, 'memoryReadingProblem').file), 'utf8').split('\n');
   const at = lines.findIndex((l) => /^(?:export )?function memoryReadingProblem\(/.test(l));
   let i = at;
   while (i > 0 && lines[i - 1].startsWith('//')) i--;
@@ -197,7 +216,7 @@ test('check 10: the comment states every field, kind and /memory.json rule', () 
 // ---- The fixture day: test/fixtures/box-memory/readings.jsonl, and the script that makes it.
 const fixDir = path.join(root, 'test', 'fixtures', 'box-memory');
 const readingsPath = path.join(fixDir, 'readings.jsonl');
-const dayBytes = () => fs.readFileSync(readingsPath, 'utf8');
+const dayBytes = () => cliRead(fs.readFileSync, fs, readingsPath, 'utf8');
 const dayLines = () => dayBytes().split('\n').filter((l) => l !== '');
 const dayReadings = () => dayLines().map((l) => JSON.parse(l));
 const t = (r) => Date.parse(r.at);
@@ -317,7 +336,7 @@ test('fixture consistency: the sums on every line agree (the check itself stays 
 const procDir = path.join(fixDir, 'proc');
 const cgroupDir = path.join(procDir, 'cgroup');
 const expectedPath = path.join(fixDir, 'proc-expected.json');
-const expectedText = () => fs.readFileSync(expectedPath, 'utf8');
+const expectedText = () => cliRead(fs.readFileSync, fs, expectedPath, 'utf8');
 const expected = () => JSON.parse(expectedText());
 const SECRET = 'FIXTURE-SECRET-DO-NOT-KEEP';
 const ROOTS = { 'devteam-dev': '/fixture/code/devteam-dev', mothership: '/fixture/code/mothership' };
@@ -325,16 +344,16 @@ const PAGE = 4096;
 const pids = () => fs.readdirSync(procDir).filter((n) => /^\d+$/.test(n)).sort((a, b) => a - b);
 const readProc = () => pids().map((pid) => {
   const d = path.join(procDir, pid);
-  const cmdline = fs.readFileSync(path.join(d, 'cmdline'), 'utf8');
+  const cmdline = cliRead(fs.readFileSync, fs, path.join(d, 'cmdline'), 'utf8');
   const argv = cmdline === '' ? [] : cmdline.split('\0');
   if (argv.at(-1) === '') argv.pop();
   let cwd = null;
   try { cwd = fs.readlinkSync(path.join(d, 'cwd')); } catch (e) { if (e.code !== 'ENOENT') throw e; }
-  const statm = fs.readFileSync(path.join(d, 'statm'), 'utf8');
-  return { pid, cmdline, argv, comm: fs.readFileSync(path.join(d, 'comm'), 'utf8'), cwd, statm, resident: Number(statm.trim().split(' ')[1]) };
+  const statm = cliRead(fs.readFileSync, fs, path.join(d, 'statm'), 'utf8');
+  return { pid, cmdline, argv, comm: cliRead(fs.readFileSync, fs, path.join(d, 'comm'), 'utf8'), cwd, statm, resident: Number(statm.trim().split(' ')[1]) };
 });
-const cgroupStat = () => Object.fromEntries(fs.readFileSync(path.join(cgroupDir, 'memory.stat'), 'utf8').trim().split('\n').map((l) => { const [k, v] = l.split(' '); return [k, Number(v)]; }));
-const cgroupNumber = (f) => Number(fs.readFileSync(path.join(cgroupDir, f), 'utf8').trim());
+const cgroupStat = () => Object.fromEntries(cliRead(fs.readFileSync, fs, path.join(cgroupDir, 'memory.stat'), 'utf8').trim().split('\n').map((l) => { const [k, v] = l.split(' '); return [k, Number(v)]; }));
+const cgroupNumber = (f) => Number(cliRead(fs.readFileSync, fs, path.join(cgroupDir, f), 'utf8').trim());
 const argv0 = (p) => path.basename(p.argv[0] ?? '').split(' ')[0];
 const isScript = (p, name) => p.argv[1]?.endsWith(`/devteam.mjs`) && p.argv[2] === name;
 
@@ -512,6 +531,6 @@ test('the proc generator, imported, gives the committed files and writes nothing
   for (const [rel, f] of Object.entries(files)) {
     const p = path.join(procDir, rel);
     if ('link' in f) assert.equal(fs.readlinkSync(p), f.link, rel);
-    else assert.equal(fs.readFileSync(p, 'utf8'), f.text, rel);
+    else assert.equal(cliRead(fs.readFileSync, fs, p, 'utf8'), f.text, rel);
   }
 });

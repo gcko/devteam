@@ -1,18 +1,23 @@
 name: test-stress
 # A stress run of the kit's tests, for the failures that come only sometimes or only under load.
-# Daily on main it runs the chrome and rest groups three times; dispatched (gh workflow run
+# Daily on main it runs the chrome and rest groups three times, dealt over 10 shards; dispatched (gh workflow run
 # test-stress.yml --ref <branch> -f files=... -f repeat=... -f load=... -f node=...) it runs chosen
 # files, with CPU burners beside them if asked, on the Node major chosen (18 to 24; 24 by default, and on a
-# schedule). The job summary names every file that failed on any repeat. The stress job is never a
-# pull request check.
+# schedule), in one job, or with no files the daily run's shards. Each job's summary names every file that failed
+# on any repeat. The stress jobs are never a pull request check.
 # The release check (kit-1201): dispatched with -f release_nodes=true (gh workflow run test-stress.yml
 # --ref <ref> -f release_nodes=true), and never on a schedule, it runs the whole suite on Node 18, 20 and
 # 22, the majors test.yml no longer runs on every push, in jobs that copy test.yml's kit job; its
 # release-check job is red unless every one succeeded and each major ran every test file once. Such a
-# dispatch runs nothing else. A release ships only when it and test.yml are green at the release commit.
+# dispatch runs nothing else but build-apps, the apps' one build. A release ships only when it and test.yml are
+# green at the release commit.
+# The rehearsal job (kit-1860) runs the whole cutover rehearsal, test/split/rehearsal.mjs with every case, on a
+# push to main that changes test/split/ or test/lib/entry-trace.mjs, and dispatched with -f rehearsal=true
+# (-f rehearsal_at=<sha> rehearses another commit); either runs nothing else. Each failing case is an error
+# annotation and a line of the job summary.
 # The parity jobs (parity@1, test/split/parity.mjs) run daily on main and on pull requests that touch
-# test/split/, apps/ or the root package.json, devteam.mjs or one of the old pages (parity's OLD_PAGES),
-# and on no other pull request: they build the cutover
+# test/split/, apps/ or the root package.json, or the launcher devteam.mjs, and on no other pull request
+# (not on the CLI's modules: a split commit's tree is its own checkout): they build the cutover
 # tree, run test.yml's Node 24 parts in it beside the same parts at the commit, and keep the report
 # (parity.json, parity.md) as the run's parity-report artifact. Until the tree is at 1:1 the report job
 # is red by design. The stress and parity jobs are never required: test.yml is the gate.
@@ -22,7 +27,11 @@ name: test-stress
 # so a fork's pull request can use it for neither, and it never fails, so it never blocks a merge.
 on:
   pull_request:
-    paths: ['test/split/**', 'apps/**', 'package.json', 'docs/devteam/scripts/devteam.mjs', 'docs/devteam/dashboard/index.html', 'docs/devteam/dashboard/hub.html', 'docs/devteam/dashboard/canvas.html', 'docs/devteam/dashboard/browser.html', 'docs/devteam/dashboard/devteam-ui.js', 'docs/devteam/dashboard/devteam-ui.css']
+    paths: ['test/split/**', 'apps/**', 'package.json', 'docs/devteam/scripts/devteam.mjs']
+  # the rehearsal job only: no other job runs on a push
+  push:
+    branches: [main]
+    paths: ['test/split/**', 'test/lib/entry-trace.mjs']
   schedule:
     - cron: '23 6 * * *'
   workflow_dispatch:
@@ -53,21 +62,64 @@ on:
         type: boolean
         required: false
         default: false
+      rehearsal:
+        description: 'Run the cutover rehearsal instead (test/split/rehearsal.mjs, every case), and nothing else'
+        type: boolean
+        required: false
+        default: false
+      rehearsal_at:
+        description: 'The commit to rehearse (a full sha); empty is the dispatched commit'
+        type: string
+        required: false
+        default: ''
 permissions:
   contents: read
 # A newer push to a pull request cancels its older run (keyed on the PR's number, as test.yml). Other
 # runs share one group per ref and never cancel one in progress; GitHub keeps at most one pending
 # run per group, so a newer one replaces a run still waiting. A release check has a group of its own
-# per ref, so it neither waits behind a stress run nor replaces one.
+# per ref, so it neither waits behind a stress run nor replaces one; so has a rehearsal.
 concurrency:
-  group: test-stress-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.ref }}${{ inputs.release_nodes && '-release' || '' }}
+  group: test-stress-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.ref }}${{ inputs.release_nodes && '-release' || (github.event_name == 'push' || inputs.rehearsal) && '-rehearsal' || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
-  stress:
-    if: github.event_name != 'pull_request' && !inputs.release_nodes
+  # the apps (apps@1), built once at the root (DEVTEAM_BASE_PATH empty) for the stress and release jobs, as
+  # test.yml's build-apps builds them for its kit jobs: each app's export (out/) and its library build
+  # (lib-dist/), handed on as one artifact. On the runs those jobs take: never on a pull request or a push, and
+  # not on a rehearsal dispatch unless it is also a release check (the rehearsal job then runs nothing).
+  build-apps:
+    if: github.event_name != 'pull_request' && github.event_name != 'push' && (inputs.release_nodes || !inputs.rehearsal)
     runs-on: ubuntu-latest
-    # a full scheduled run is about 30 to 40 minutes; run.mjs's own watchdog bounds each file
-    timeout-minutes: 240
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - run: |
+          set -euo pipefail
+          for d in apps/*/; do [ -f "$d/package.json" ] || continue; (cd "$d" && npm ci --ignore-scripts && DEVTEAM_BASE_PATH= npm run build) || exit 1; done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apps-build
+          path: |
+            apps/*/out
+            apps/*/lib-dist
+          if-no-files-found: error
+          retention-days: 7
+  stress:
+    if: github.event_name != 'pull_request' && github.event_name != 'push' && !inputs.release_nodes && !inputs.rehearsal
+    # waits for the apps' one build
+    needs: build-apps
+    # the chrome and rest groups dealt over 10 shards, each running its files every repeat (kit-1830: in one job,
+    # three repeats came to 5.7 hours); chosen files run in one job
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(inputs.files && '["1/1"]' || '["1/10","2/10","3/10","4/10","5/10","6/10","7/10","8/10","9/10","10/10"]') }}
+    runs-on: ubuntu-latest
+    # a scheduled shard is about 35 minutes, 52 on a slow runner, and run-deal.test.mjs fails when test/timings.json
+    # puts a slow one past two thirds of its limit; run.mjs's own watchdog stops and names a stuck file. A dispatch may ask for 5 repeats, or load
+    timeout-minutes: ${{ github.event_name == 'schedule' && 90 || 240 }}
     # the kit won't start a worker while the machine's memory is over its ceiling: the tests read a
     # machine of their own (or none), never the runner's (as in test.yml)
     env:
@@ -79,12 +131,29 @@ jobs:
         with:
           # a scheduled run has no inputs: 24
           node-version: ${{ inputs.node || '24' }}
+      # the built apps: each out/ where the kit serves it (docs/devteam/apps/<app>/), lib-dist/ back in
+      # its app (the download lands them at apps/<app>/out and apps/<app>/lib-dist); none placed fails
+      - uses: actions/download-artifact@v4
+        with:
+          name: apps-build
+          path: apps
+      - run: |
+          set -euo pipefail
+          n=0
+          for d in apps/*/; do a=$(basename "$d"); [ -d "$d/out" ] || continue; mkdir -p docs/devteam/apps; rm -rf "docs/devteam/apps/${a:?}"; mv "$d/out" "docs/devteam/apps/$a"; n=$((n + 1)); done
+          [ "$n" -gt 0 ] || { echo "no app build to place: apps-build held no apps/<app>/out" >&2; exit 1; }
+      # each app's dependencies, for the tests that run its own tools (test/lib/ui-forms.mjs's tsc, apps-build's
+      # B8 and apps-design-system's F1 their next); --ignore-scripts, as build-apps installs them
+      - run: |
+          set -euo pipefail
+          for d in apps/*/; do [ -f "$d/package.json" ] || continue; (cd "$d" && npm ci --ignore-scripts) || exit 1; done
       - run: command -v tmux || (sudo apt-get update -q && sudo apt-get install -yq tmux)
       - name: stress
         shell: bash
         # inputs reach the script only here, as environment; on a schedule they are empty
         env:
           FILES: ${{ inputs.files }}
+          SHARD: ${{ matrix.shard }}
           REPEAT: ${{ inputs.repeat || '3' }}
           LOAD: ${{ inputs.load || '0' }}
           NODE: ${{ inputs.node || '24' }}
@@ -98,9 +167,11 @@ jobs:
           case "$REPEAT" in [1-5]) ;; *) echo "::error::repeat must be one of 1 to 5"; exit 2 ;; esac
           case "$LOAD" in [0-8]) ;; *) echo "::error::load must be one of 0 to 8"; exit 2 ;; esac
           case "$FILES" in *$'\n'* | *$'\t'* | *$'\r'*) echo "::error::files is one line of space-separated paths"; exit 2 ;; esac
+          # blank but not empty: the matrix took it for chosen files, so one job would run both groups whole
+          if [[ -n "$FILES" && -z "${FILES// /}" ]]; then echo "::error::files is blank: leave it empty for the chrome and rest groups"; exit 2; fi
           SEL=()
-          if [ -z "${FILES// /}" ]; then
-            SEL=(--group 'chrome,rest')
+          if [ -z "$FILES" ]; then
+            SEL=(--group 'chrome,rest' --shard "$SHARD")
           else
             set -f
             read -ra WORDS <<< "$FILES"
@@ -212,6 +283,8 @@ jobs:
   release:
     name: release (${{ matrix.node }}, ${{ matrix.part }})
     if: github.event_name == 'workflow_dispatch' && inputs.release_nodes
+    # every shard waits for the apps' one build
+    needs: build-apps
     # Shards dealt from test/timings.json's 18, 20 and 22 sections, 12 rest shards a major, at most
     # test.yml's: no push waits on this run (kit-1210). The env and steps are test.yml's kit job's;
     # the alone and test steps keep 25 minutes and the job 30, as before, well over what 12 shards'
@@ -305,6 +378,22 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: ${{ matrix.node }}
+      # the built apps: each out/ where the kit serves it (docs/devteam/apps/<app>/), lib-dist/ back in
+      # its app (the download lands them at apps/<app>/out and apps/<app>/lib-dist); none placed fails
+      - uses: actions/download-artifact@v4
+        with:
+          name: apps-build
+          path: apps
+      - run: |
+          set -euo pipefail
+          n=0
+          for d in apps/*/; do a=$(basename "$d"); [ -d "$d/out" ] || continue; mkdir -p docs/devteam/apps; rm -rf "docs/devteam/apps/${a:?}"; mv "$d/out" "docs/devteam/apps/$a"; n=$((n + 1)); done
+          [ "$n" -gt 0 ] || { echo "no app build to place: apps-build held no apps/<app>/out" >&2; exit 1; }
+      # each app's dependencies, for the tests that run its own tools (test/lib/ui-forms.mjs's tsc, apps-build's
+      # B8 and apps-design-system's F1 their next); --ignore-scripts, as build-apps installs them
+      - run: |
+          set -euo pipefail
+          for d in apps/*/; do [ -f "$d/package.json" ] || continue; (cd "$d" && npm ci --ignore-scripts) || exit 1; done
       # the kit drives workers through tmux; the tests run it on servers of their own, through shims
       # that refuse the machine's default server (test/lib/kit.mjs, test/run.mjs)
       - run: command -v tmux || (sudo apt-get update -q && sudo apt-get install -yq tmux)
@@ -316,8 +405,18 @@ jobs:
           set -euo pipefail
           V=8.30.1
           SHA=551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
-          curl -fsSL --retry 3 -o /tmp/gitleaks.tgz "https://github.com/gitleaks/gitleaks/releases/download/v${V}/gitleaks_${V}_linux_x64.tar.gz"
-          echo "${SHA}  /tmp/gitleaks.tgz" | sha256sum -c -
+          # fetch <name> <sha256> <url> <file>: any error, a stall or a wrong sum is tried again for up to 2 minutes
+          fetch() {
+            local end=$((SECONDS + 120))
+            until curl -fsSL --connect-timeout 10 --speed-limit 1000 --speed-time 15 --max-time "$((end - SECONDS))" -o "$4" "$3" && echo "$2  $4" | sha256sum -c -; do
+              if [ "$((SECONDS + 10))" -gt "$end" ]; then
+                echo "::error title=$1 did not download::$1 could not be downloaded and checked in 2 minutes (the last try's error is above), so no test runs"
+                return 1
+              fi
+              sleep 5
+            done
+          }
+          fetch "gitleaks ${V}" "${SHA}" "https://github.com/gitleaks/gitleaks/releases/download/v${V}/gitleaks_${V}_linux_x64.tar.gz" /tmp/gitleaks.tgz
           sudo tar -xzf /tmp/gitleaks.tgz -C /usr/local/bin gitleaks
           gitleaks version
       # test/secret-sops-key.test.mjs posts through real sops and age: pinned releases, each checked
@@ -329,16 +428,26 @@ jobs:
           SOPS_SHA=e5bec3346a873ae91d871550f3e698c1aad962aff462a080e40f25fde17fef6b
           AGE=1.3.2
           AGE_SHA=cbe24006683f8eb669266162894b9a522a1af52f2665fbc63a4bb032ed26ac10
-          curl -fsSL --retry 3 -o /tmp/sops "https://github.com/getsops/sops/releases/download/v${SOPS}/sops-v${SOPS}.linux.amd64"
-          echo "${SOPS_SHA}  /tmp/sops" | sha256sum -c -
+          # fetch <name> <sha256> <url> <file>: any error, a stall or a wrong sum is tried again for up to 2 minutes
+          fetch() {
+            local end=$((SECONDS + 120))
+            until curl -fsSL --connect-timeout 10 --speed-limit 1000 --speed-time 15 --max-time "$((end - SECONDS))" -o "$4" "$3" && echo "$2  $4" | sha256sum -c -; do
+              if [ "$((SECONDS + 10))" -gt "$end" ]; then
+                echo "::error title=$1 did not download::$1 could not be downloaded and checked in 2 minutes (the last try's error is above), so no test runs"
+                return 1
+              fi
+              sleep 5
+            done
+          }
+          fetch "sops ${SOPS}" "${SOPS_SHA}" "https://github.com/getsops/sops/releases/download/v${SOPS}/sops-v${SOPS}.linux.amd64" /tmp/sops
           sudo install -m 0755 /tmp/sops /usr/local/bin/sops
-          curl -fsSL --retry 3 -o /tmp/age.tgz "https://github.com/FiloSottile/age/releases/download/v${AGE}/age-v${AGE}-linux-amd64.tar.gz"
-          echo "${AGE_SHA}  /tmp/age.tgz" | sha256sum -c -
+          fetch "age ${AGE}" "${AGE_SHA}" "https://github.com/FiloSottile/age/releases/download/v${AGE}/age-v${AGE}-linux-amd64.tar.gz" /tmp/age.tgz
           sudo tar -xzf /tmp/age.tgz -C /usr/local/bin --strip-components=1 age/age age/age-keygen
           sops --version --check-for-updates=false 2>/dev/null || sops --version
           age-keygen --version
       # what this job runs, for release-check's check that each major runs every file once
       - name: list
+        id: list
         run: |
           set -euo pipefail
           : > list.txt
@@ -346,8 +455,7 @@ jobs:
           # shellcheck disable=SC2086 # RUN_ARGS is several words
           node test/run.mjs --list $RUN_ARGS >> list.txt
           cat list.txt
-      - if: always()
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
           name: list-${{ matrix.node }}-${{ matrix.key }}
           path: list.txt
@@ -363,9 +471,10 @@ jobs:
           DEVTEAM_TEST_GITLEAKS: ${{ matrix.gitleaks && '1' || '' }}
           DEVTEAM_TEST_SOPS: ${{ matrix.gitleaks && '1' || '' }}
         run: node test/run.mjs --concurrency "$(nproc)" --group alone
-      # runs after a red alone step too, so one job shows every failure
+      # runs after a red alone step too, so one job shows every failure, but never after a step before the
+      # list failed: without its tools (gitleaks, sops, age) a test fails for a cause that isn't its own
       - name: test
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.list.outcome == 'success' }}
         timeout-minutes: 25
         env:
           DEVTEAM_TEST_GITLEAKS: ${{ matrix.gitleaks && '1' || '' }}
@@ -426,11 +535,11 @@ jobs:
           exit "$bad"
   # ---- parity@1: build the tree once, run each Node 24 part in it and at the commit, then report ----
   parity-build:
-    if: github.event_name != 'workflow_dispatch'
+    if: github.event_name != 'workflow_dispatch' && github.event_name != 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     # tells_only (kit-1784): true on a pull request that changes none of test/split/, apps/ or the root
-    # package.json, so reaches parity only through devteam.mjs or an old page. Then the parity jobs tell and
+    # package.json, so reaches parity only through devteam.mjs. Then the parity jobs tell and
     # never gate: every step after the scope, here, in parity-test and in parity-report, carries
     # continue-on-error and a limit that, summed, stays under its job's, so no check of theirs is red (the
     # merge gate refuses a red check). On any other run, false: the jobs gate as before.
@@ -495,36 +604,44 @@ jobs:
     runs-on: ubuntu-latest
     # one part of test.yml's Node 24 column, twice: in the tree and at the commit. test.yml bounds each
     # of a part's steps at 11 minutes (alone, then the part), so a part here is at most 44 minutes. With
-    # tells_only, every step carries continue-on-error and its limit (2 x 7 + 30 = 44, 6 under 50 for
-    # the runner's own set-up and post steps); a part cut at 30 is a missing part, which the report and the tell name
+    # tells_only, every step carries continue-on-error and its limit (2 x 5 + 3 + 5 + 30 = 48, 2 under 50 for
+    # the runner's own set-up and post steps; 3 and 5 are over the 2 minutes each download has).
+    # A part has its own limit under the test step's (LIMIT, in minutes; it
+    # took 17 at most on 2026-12-24): past it parity.mjs names the files still running, keeps the results so far
+    # and fails, and the report and the tell name the part as missing (kit-1946)
     timeout-minutes: 50
     strategy:
       fail-fast: false
       matrix:
         include:
           - { part: chain, key: chain }
-          - { part: rest 1/12, key: rest-1, gitleaks: true }
-          - { part: rest 2/12, key: rest-2, gitleaks: true }
-          - { part: rest 3/12, key: rest-3, gitleaks: true }
-          - { part: rest 4/12, key: rest-4, gitleaks: true }
-          - { part: rest 5/12, key: rest-5, gitleaks: true }
-          - { part: rest 6/12, key: rest-6, gitleaks: true }
-          - { part: rest 7/12, key: rest-7, gitleaks: true }
-          - { part: rest 8/12, key: rest-8, gitleaks: true }
-          - { part: rest 9/12, key: rest-9, gitleaks: true }
-          - { part: rest 10/12, key: rest-10, gitleaks: true }
-          - { part: rest 11/12, key: rest-11, gitleaks: true }
-          - { part: rest 12/12, key: rest-12, gitleaks: true }
-          - { part: chrome 1/7, key: chrome-1 }
-          - { part: chrome 2/7, key: chrome-2 }
-          - { part: chrome 3/7, key: chrome-3 }
-          - { part: chrome 4/7, key: chrome-4 }
-          - { part: chrome 5/7, key: chrome-5 }
-          - { part: chrome 6/7, key: chrome-6 }
-          - { part: chrome 7/7, key: chrome-7 }
+          - { part: rest 1/15, key: rest-1, gitleaks: true }
+          - { part: rest 2/15, key: rest-2, gitleaks: true }
+          - { part: rest 3/15, key: rest-3, gitleaks: true }
+          - { part: rest 4/15, key: rest-4, gitleaks: true }
+          - { part: rest 5/15, key: rest-5, gitleaks: true }
+          - { part: rest 6/15, key: rest-6, gitleaks: true }
+          - { part: rest 7/15, key: rest-7, gitleaks: true }
+          - { part: rest 8/15, key: rest-8, gitleaks: true }
+          - { part: rest 9/15, key: rest-9, gitleaks: true }
+          - { part: rest 10/15, key: rest-10, gitleaks: true }
+          - { part: rest 11/15, key: rest-11, gitleaks: true }
+          - { part: rest 12/15, key: rest-12, gitleaks: true }
+          - { part: rest 13/15, key: rest-13, gitleaks: true }
+          - { part: rest 14/15, key: rest-14, gitleaks: true }
+          - { part: rest 15/15, key: rest-15, gitleaks: true }
+          - { part: chrome 1/8, key: chrome-1 }
+          - { part: chrome 2/8, key: chrome-2 }
+          - { part: chrome 3/8, key: chrome-3 }
+          - { part: chrome 4/8, key: chrome-4 }
+          - { part: chrome 5/8, key: chrome-5 }
+          - { part: chrome 6/8, key: chrome-6 }
+          - { part: chrome 7/8, key: chrome-7 }
+          - { part: chrome 8/8, key: chrome-8 }
     env:
       SHA: ${{ github.event.pull_request.head.sha || github.sha }}
       PART: ${{ matrix.part }}
+      LIMIT: ${{ needs.parity-build.outputs.tells_only == 'true' && 25 || 40 }}
       # as test.yml: in every rest part the gitleaks and sops tests run for real, never skip
       DEVTEAM_TEST_GITLEAKS: ${{ matrix.gitleaks && '1' || '' }}
       DEVTEAM_TEST_SOPS: ${{ matrix.gitleaks && '1' || '' }}
@@ -548,12 +665,23 @@ jobs:
           set -euo pipefail
           V=8.30.1
           SHA=551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
-          curl -fsSL --retry 3 -o /tmp/gitleaks.tgz "https://github.com/gitleaks/gitleaks/releases/download/v${V}/gitleaks_${V}_linux_x64.tar.gz"
-          echo "${SHA}  /tmp/gitleaks.tgz" | sha256sum -c -
+          # fetch <name> <sha256> <url> <file>: any error, a stall or a wrong sum is tried again for up to 2 minutes
+          fetch() {
+            local end=$((SECONDS + 120))
+            until curl -fsSL --connect-timeout 10 --speed-limit 1000 --speed-time 15 --max-time "$((end - SECONDS))" -o "$4" "$3" && echo "$2  $4" | sha256sum -c -; do
+              if [ "$((SECONDS + 10))" -gt "$end" ]; then
+                echo "::error title=$1 did not download::$1 could not be downloaded and checked in 2 minutes (the last try's error is above), so no test runs"
+                return 1
+              fi
+              sleep 5
+            done
+          }
+          fetch "gitleaks ${V}" "${SHA}" "https://github.com/gitleaks/gitleaks/releases/download/v${V}/gitleaks_${V}_linux_x64.tar.gz" /tmp/gitleaks.tgz
           sudo tar -xzf /tmp/gitleaks.tgz -C /usr/local/bin gitleaks
           gitleaks version
+        id: gitleaks
         continue-on-error: ${{ needs.parity-build.outputs.tells_only == 'true' }}
-        timeout-minutes: ${{ needs.parity-build.outputs.tells_only == 'true' && 2 || 50 }}
+        timeout-minutes: ${{ needs.parity-build.outputs.tells_only == 'true' && 3 || 50 }}
       - if: matrix.gitleaks
         run: |
           set -euo pipefail
@@ -561,27 +689,40 @@ jobs:
           SOPS_SHA=e5bec3346a873ae91d871550f3e698c1aad962aff462a080e40f25fde17fef6b
           AGE=1.3.2
           AGE_SHA=cbe24006683f8eb669266162894b9a522a1af52f2665fbc63a4bb032ed26ac10
-          curl -fsSL --retry 3 -o /tmp/sops "https://github.com/getsops/sops/releases/download/v${SOPS}/sops-v${SOPS}.linux.amd64"
-          echo "${SOPS_SHA}  /tmp/sops" | sha256sum -c -
+          # fetch <name> <sha256> <url> <file>: any error, a stall or a wrong sum is tried again for up to 2 minutes
+          fetch() {
+            local end=$((SECONDS + 120))
+            until curl -fsSL --connect-timeout 10 --speed-limit 1000 --speed-time 15 --max-time "$((end - SECONDS))" -o "$4" "$3" && echo "$2  $4" | sha256sum -c -; do
+              if [ "$((SECONDS + 10))" -gt "$end" ]; then
+                echo "::error title=$1 did not download::$1 could not be downloaded and checked in 2 minutes (the last try's error is above), so no test runs"
+                return 1
+              fi
+              sleep 5
+            done
+          }
+          fetch "sops ${SOPS}" "${SOPS_SHA}" "https://github.com/getsops/sops/releases/download/v${SOPS}/sops-v${SOPS}.linux.amd64" /tmp/sops
           sudo install -m 0755 /tmp/sops /usr/local/bin/sops
-          curl -fsSL --retry 3 -o /tmp/age.tgz "https://github.com/FiloSottile/age/releases/download/v${AGE}/age-v${AGE}-linux-amd64.tar.gz"
-          echo "${AGE_SHA}  /tmp/age.tgz" | sha256sum -c -
+          fetch "age ${AGE}" "${AGE_SHA}" "https://github.com/FiloSottile/age/releases/download/v${AGE}/age-v${AGE}-linux-amd64.tar.gz" /tmp/age.tgz
           sudo tar -xzf /tmp/age.tgz -C /usr/local/bin --strip-components=1 age/age age/age-keygen
           sops --version --check-for-updates=false 2>/dev/null || sops --version
           age-keygen --version
+        id: sops
         continue-on-error: ${{ needs.parity-build.outputs.tells_only == 'true' }}
-        timeout-minutes: ${{ needs.parity-build.outputs.tells_only == 'true' && 2 || 50 }}
+        timeout-minutes: ${{ needs.parity-build.outputs.tells_only == 'true' && 5 || 50 }}
       - uses: actions/download-artifact@v4
         continue-on-error: ${{ needs.parity-build.outputs.tells_only == 'true' }}
         timeout-minutes: ${{ needs.parity-build.outputs.tells_only == 'true' && 2 || 50 }}
         with:
           name: parity-work
           path: ${{ runner.temp }}
+      # with tells_only a failed download is forgiven, so this asks for its outcome: no test runs without its
+      # tool, and the report names the part as missing
       - name: test
+        if: ${{ !matrix.gitleaks || (steps.gitleaks.outcome == 'success' && steps.sops.outcome == 'success') }}
         run: |
           set -euo pipefail
           tar -C "$RUNNER_TEMP" -xf "$RUNNER_TEMP/parity-work.tar"
-          node test/split/parity.mjs test --work "$RUNNER_TEMP/parity" --part "$PART"
+          node test/split/parity.mjs test --work "$RUNNER_TEMP/parity" --part "$PART" --limit "$LIMIT"
         continue-on-error: ${{ needs.parity-build.outputs.tells_only == 'true' }}
         timeout-minutes: ${{ needs.parity-build.outputs.tells_only == 'true' && 30 || 50 }}
       - if: always()
@@ -728,3 +869,54 @@ jobs:
           fi
           node test/split/parity-tell.mjs "${args[@]}" || true
           exit 0
+  # The cutover rehearsal (kit-897) against a scratch copy of the kit: read only, no secret, no publish.
+  rehearsal:
+    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.rehearsal && !inputs.release_nodes)
+    runs-on: ubuntu-latest
+    # about 4 minutes when it passes
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - run: command -v tmux || (sudo apt-get update -q && sudo apt-get install -yq tmux)
+      - name: rehearsal
+        timeout-minutes: 30
+        env:
+          AT: ${{ inputs.rehearsal_at || github.sha }}
+        run: node test/split/rehearsal.mjs --at "$AT" --work "$RUNNER_TEMP/rehearsal"
+      # a timed-out or crashed run has no FAIL line: its last line says where it stopped
+      - name: what failed
+        if: failure() || cancelled()
+        shell: bash
+        run: |
+          set -uo pipefail
+          LOG="$RUNNER_TEMP/rehearsal/rehearsal.log"
+          if [ ! -s "$LOG" ]; then
+            FAILED='the rehearsal wrote no log: see the first failed step'
+          elif ! FAILED=$(grep -E '^(case|stage|rehearsal)\b.*: FAIL ' "$LOG"); then
+            FAILED="no case failed, but the run did not finish; its last line: $(tail -n 1 "$LOG")"
+          fi
+          { echo '## The rehearsal failed'; echo; echo '~~~'; printf '%s\n' "$FAILED"; echo '~~~'; } >> "$GITHUB_STEP_SUMMARY"
+          # GitHub shows at most 10 error annotations a step: 9 lines, then how many more the summary holds
+          n=$(printf '%s\n' "$FAILED" | wc -l)
+          k=0
+          while IFS= read -r line; do
+            k=$((k + 1))
+            if [ "$k" -eq 10 ] && [ "$n" -gt 10 ]; then
+              printf '::error title=rehearsal::and %s more failed lines: see the job summary\n' "$((n - 9))"
+              break
+            fi
+            line=${line//%/%25}
+            printf '::error title=rehearsal::%s\n' "$line"
+          done <<< "$FAILED"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rehearsal-log
+          path: ${{ runner.temp }}/rehearsal/rehearsal.log
+          if-no-files-found: warn
+          retention-days: 30

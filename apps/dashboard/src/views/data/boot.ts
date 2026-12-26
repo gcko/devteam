@@ -1,7 +1,7 @@
 // kit-989: data's hold guard, read and Inbox counts (index.html:12258-12416), and bootData(): the statements
 // index.html ran at load, in its order (8115-12898), which DataClient's effect runs once.
 import { HINT_AFTER, PICK_HOLD, PRESS_HOLD, typingIn } from '../../lib/data-hold';
-import { flash, flashState, unflash } from '../../shared/flash/flash';
+import { flash, flashState, toastState, unflash } from '../../shared/flash/flash';
 import { ownerLesson } from '../../lib/data-inbox';
 import { later } from '../../lib/data-later';
 import { READ_GIVE_UP_MS } from '../../lib/data-load';
@@ -9,6 +9,7 @@ import { GOAL_REFUSAL, holdOverlay } from '../../lib/data-press';
 import { POLL_MS } from '../../shared/poll';
 import { filesWords, markAnswered, putAttach, qcardOf, seenHash, sendable, takeAttach } from '../attachments';
 import { attachmentsState } from '../attachments/state';
+import { ATTACH } from '../attachments/pills';
 import { activeGoalOrder, holdConfirming, moveGoal } from '../goals';
 import { goalsState } from '../goals/state';
 import { helloLoad } from '../overview';
@@ -17,7 +18,7 @@ import { peeksState } from '../peeks/state';
 import { renderReviewPreview, reviewAnswer, reviewDecline } from '../review';
 import { reviewState } from '../review/state';
 import { loadFleet } from '../settings';
-import { esc } from '../shell';
+import { bindTabBar, esc } from '../shell';
 import { $ } from '../shell/page';
 import { shell, viewer } from '../shell/state';
 import { hubRouteStart } from '../../lib/hub-route';
@@ -38,14 +39,13 @@ import { SAVING, answerPress, overlaid, press, redrawNow } from './press';
 import { render, showFailure } from './render';
 import { ROUTE_COLD, leaveReview, loopTab, route, showTab, stampEntry } from './router';
 import { dataState } from './state';
+import { flushFailures } from './failures';
 import { viewerBoot } from './viewer';
 import { onPop } from '../shell/pop';
 // `Loose` is `any`: index.html's values have no declared types. A cast `(x as Loose)` or a `!` is a type only (SWC
 // strips it; spec A5). Many are there because another view's stub returns `never`: the compiler reads the code
 // after a call into one as unreachable and types its names `never`. That view's port makes them unneeded.
 type Loose = any;
-// the page's global toast, looked up on window at call time as press.ts does, so a test's wrap of window.toast sees it
-const toast = (...a: Loose[]) => (window as Loose).toast(...a);
 
 
 export let STALE = false;
@@ -59,17 +59,24 @@ export function holding() {
   return COMPOSING || SENDING > 0 || (typingIn(ae) && !layerField(ae)) || Date.now() - PRESSED < PRESS_HOLD
     || (!!ae?.matches?.('select, input[type=file]') && Date.now() - PICKING < PICK_HOLD);
 }
-// kit-1664: index.html's afterPress (kit-1650), line for line, with types.
+// kit-1664: index.html's afterPress (kit-1650), line for line, with types; kit-1681 keeps what the click wrote.
 // A draw that isn't a data read's (the fleet check's, a peek's): run now, or once the press that is down is over,
 // so its click lands on what was pressed. Over is after the click: a mouse's is made with its pointerup, a touch's
 // comes later, on its own; one asked for from a click handler is over once the page's release timer has run; a
 // release that never comes, or a touch that makes no click, is over at PRESS_HOLD.
 // The draws waiting run in the order they came, each once; each reads the state itself, as it is by then.
+// What the page writes into a field check (an .err with an id) while they wait, as the click's 'Pick a choice or
+// write an answer.', is put back after them into the check of that id a draw rebuilt empty: drawn before the click,
+// it would show (kit-1681). Each text is read as it is written, since a draw may take its element away first.
 export function afterPress(draw: () => void) {
   const waiting: Array<() => void> = ((afterPress as Loose).waiting ??= []);
   const left = () => PRESS_HOLD - (Date.now() - PRESSED);
   if (!waiting.length && left() <= 0) return void draw();
   if (waiting.push(draw) > 1) return;
+  const said = new Map<string, string | null>();
+  const note = (list: MutationRecord[]) => { for (const m of list) { const el = m.target.nodeType === 1 ? m.target as Element : m.target.parentElement; if (el?.id && el.matches('.err')) said.set(el.id, el.textContent); } };
+  const wrote = new MutationObserver(note);
+  wrote.observe(document.documentElement, { childList: true, characterData: true, subtree: true });
   const arm = () => {
     const off = new AbortController();
     const on = (type: string, f: (e: Loose) => void) => window.addEventListener(type, f, { capture: true, signal: off.signal });
@@ -78,7 +85,15 @@ export function afterPress(draw: () => void) {
       off.abort();
       clearTimeout(timer);
       if (left() > 0) return arm(); // the next press is down already
+      try { note(wrote.takeRecords()); } catch (e) { console.error(e); }
+      wrote.disconnect();
       for (const f of waiting.splice(0)) try { f(); } catch (e) { console.error(e); }
+      try {
+        for (const [id, text] of said) {
+          const el = text && document.getElementById(id);
+          if (el?.matches('.err') && !el.textContent) el.textContent = text;
+        }
+      } catch (e) { console.error(e); }
     };
     const soon = () => setTimeout(over, 0); // after the click's own handlers, and the release timer below
     const timer = setTimeout(over, left());
@@ -92,6 +107,8 @@ export function afterPress(draw: () => void) {
 }
 
 export async function sending(f: Loose) { SENDING++; try { return await f(); } finally { SENDING--; } }
+// kit-1675: index.html's top-level `let SENDING`, a carry-over test/flash-dashboard-load.test.mjs's R2 raises and lowers in the page
+if (typeof window !== 'undefined') Object.defineProperty(window, 'SENDING', { get: () => SENDING, set: (v: any) => { SENDING = v; }, configurable: false });
 
 export const drawHeld = () => { if (dataState.HELD && !holding()) drawOrHold(dataState.HELD); };
 
@@ -179,6 +196,7 @@ export async function loadNow() {
     return showFailure(stop.signal.aborted ? `the server did not answer in ${READ_GIVE_UP_MS / 1000} s; trying again` : (e as Loose).message || String(e));
   } finally { clearTimeout((late as Loose)); }
   pageClock.READ_OK = true;
+  flushFailures();
   unflash('data-load');
   $('loading')!.hidden = true;
   document.querySelector('main')!.classList.remove('waiting');
@@ -253,7 +271,7 @@ export function bootData() {
     if (viewerState.AV) leaveArtifact(); else if (reviewState.RV) leaveReview(); else if (peekIsOpen()) closeDrawer(); else thEscapePage();
   });
   document.addEventListener('click', (e: Loose) => { if (e.target.closest('[data-rv-close]')) leaveReview(); });
-  $('loop-tabs')?.addEventListener('click', (e: Loose) => { const b = e.target.closest('[data-tab]'); if (b) loopTab(b.dataset.tab); });
+  bindTabBar($('loop-tabs') as Loose, { onSelect: (id: Loose) => loopTab(id) });
   showTab(dataState.TAB);
   addEventListener('beforeunload', (e: Loose) => { if (SAVING) { e.preventDefault(); e.returnValue = ''; } });
   // queued: index.html adds these after the threads panel's Shift loop (index.html:10274 before :12463), and the
@@ -271,7 +289,61 @@ export function bootData() {
   // The data-held flash's Refresh (drawOrHold) doesn't take focus when pressed, so the field and its caret stay.
   $('flashes')!.addEventListener('mousedown', (e: Loose) => { if (e.target.closest?.('[data-key="data-held"] [data-fl="run"]')) e.preventDefault(); });
   /* reload-wiring start */
-  // Reload is the page-updated flash's action (loadNow)
+  // Reload is the page-updated flash's action (loadNow). An updated page also reloads a tab with nothing
+  // unsent by itself (kit-1537), keeping its address and hash. Something is unsent while a box holds words
+  // (a textarea, or drafts and SECRET_DRAFTS for one not drawn) or a file (ATTACH, a secret's chosen file,
+  // drawn or kept); while a typed field has focus in a tab the owner is looking at; while a save or a send
+  // is on its way (SAVING, SENDING, ASK.busy for a terminal question's answer); while a toast shows (its
+  // Undo would go with the page; one waiting means one shows); while a flash says work wasn't kept
+  // (RELOAD_HOLD: a refusal's "Not saved", a terminal answer's refusal, the review page's progress not on
+  // disk, the data not loading); and while the Library's viewer frames a page, since what is typed there
+  // can't be seen from here. A tab with any of them keeps the flash and reloads once they are gone. It
+  // checks on every flash and toast change and every RELOAD_CHECK_MS, and reloads only once the server
+  // answers for the page and the flash is still up. A viewer tab never reloads by itself, and a tab
+  // reloads by itself at most RELOAD_MAX times in RELOAD_SPAN_MS, so a server whose page keeps changing
+  // can't keep reloading it.
+  // kit-1675: index.html's region (0731575f8) in bootData, as the page ran it at load: VIEWER is viewer(), drafts
+  // shell.drafts, SECRET_DRAFTS and ASK their views' state, AV viewerState.AV; the rest is the page's. check's GET reads
+  // location.pathname raw, not appPath() (apps-src@1 Paths): it asks for this page itself, so its base path stays, as
+  // threads-panel/panel.ts:468's raw read does.
+  (() => {
+    if (viewer()) return;
+    const RELOAD_CHECK_MS = 1000, RELOAD_MAX = 3, RELOAD_SPAN_MS = 600000, KEY = 'devteam-auto-reloads';
+    const RELOAD_HOLD = [/^press:/, /^review-disk$/, /^ask$/, /^data-load$/];
+    const held = (v: Loose) => (typeof v === 'string' ? v.trim() !== '' : v != null);
+    const looked = () => document.visibilityState === 'visible' && document.hasFocus();
+    const updated = () => flashState().list().some((x) => x.key === 'page-updated');
+    const unsent = () => SAVING > 0 || SENDING > 0 || threadState.ASK.busy
+      || Object.values(shell.drafts).some(held) || [...wordsState.SECRET_DRAFTS.values()].some(held)
+      || [...ATTACH.values()].some((l: Loose) => l?.length > 0)
+      || [...document.querySelectorAll('input[type=file][data-secret]')].some((i: Loose) => i.files?.length > 0)
+      || [...document.querySelectorAll('textarea')].some((t) => held(t.value))
+      || (typingIn(document.activeElement) && looked())
+      || !!toastState().current()
+      || flashState().list().some((x) => RELOAD_HOLD.some((r) => r.test(x.key)))
+      || (!!viewerState.AV && !viewerState.AV.upload);
+    // this tab's own reloads in the last RELOAD_SPAN_MS (sessionStorage is per tab)
+    const recent = (): number[] => { try { const n = Date.now(), l = JSON.parse(sessionStorage.getItem(KEY) || '[]'); return Array.isArray(l) ? l.filter((x) => typeof x === 'number' && n - x < RELOAD_SPAN_MS) : []; } catch { return []; } };
+    let asking = false, stopped = false;
+    const check = async () => {
+      if (stopped || asking || !updated() || unsent() || recent().length >= RELOAD_MAX) return;
+      // the server answers for the page first: one restarting would leave the tab on the browser's error page
+      asking = true;
+      let up = false;
+      // only its status: the body is let go, so the page isn't downloaded twice
+      try { const r = await fetch(location.pathname, { cache: 'no-store' }); up = r.ok; r.body?.cancel().catch(() => {}); } catch {} finally { asking = false; }
+      // and nothing changed while it answered: the flash dismissed, words typed
+      if (!up || !updated() || unsent()) return;
+      const r = recent();
+      if (r.length >= RELOAD_MAX) return;
+      // a tab that can't keep its count doesn't reload by itself (it couldn't stop), and checks no more
+      try { sessionStorage.setItem(KEY, JSON.stringify([...r, Date.now()])); } catch { stopped = true; return; }
+      location.reload();
+    };
+    flashState().on(check);
+    toastState().on(check);
+    setInterval(check, RELOAD_CHECK_MS);
+  })();
   /* reload-wiring end */
   document.addEventListener('input', (e: Loose) => {
     const t = e.target;
@@ -359,7 +431,7 @@ export function bootData() {
     if (cp) {
       // the surface is read before the await: the button may be gone by the time the clipboard answers
       const at = cp.closest('#drawer') ? 'peek' : cp.closest('#threads') ? 'threads' : 'page';
-      try { await navigator.clipboard.writeText(cp.dataset.copy); unflash('copy'); toast('Copied', { mono: cp.dataset.copy }); } catch { flash({ key: 'copy', tone: 'info', text: 'Select and copy', detail: cp.dataset.copy, at }); }
+      try { await navigator.clipboard.writeText(cp.dataset.copy); unflash('copy'); (window as Loose).toast('Copied', { mono: cp.dataset.copy }); } catch { flash({ key: 'copy', tone: 'info', text: 'Select and copy', detail: cp.dataset.copy, at }); }
       return;
     }
     // Forget: record an unpublish through the kit's own action, for a publish line the owner won't
@@ -488,7 +560,8 @@ export function bootData() {
       const answer = cant.dataset.dontuse !== undefined ? "Don't use this sensor" : cant.dataset.reply !== undefined ? note : note ? `Can’t right now: ${note}` : 'Can’t right now';
       if (answer.length > Q_WORDS_MAX) { const e = $(`e-${errId}`); if (e) e.textContent = qTooLong('That answer', answer.length, Q_WORDS_MAX); return; }
       const seen = seenHash(id);
-      answerPress(id, card, errId, answer, () => ({ action: 'answer', body: { id, answer, seen } }));
+      // Can't right now goes as the pick, its note apart (kit-1694): the server never reads a pick from the words
+      answerPress(id, card, errId, answer, () => ({ action: 'answer', body: cant.dataset.cant !== undefined ? { id, answer: note, choice: 'Can’t right now', seen } : { id, answer, seen } }));
       return;
     }
     // A named record's own control on an owner-action card: what the Knowledge page and the goal's hold
@@ -545,8 +618,9 @@ export function bootData() {
       if (err) err.textContent = '';
       const goalId = btn.dataset.goalAsk;
       const qv = (shell.DATA as Loose).questions.find((x: Loose) => x.id === id);
-      // a card with choices sends the owner's words and their pick apart (qApart)
-      const apart = qApart(qv);
+      // a card with choices sends the owner's words and their pick apart (qApart); so does an owner-action's
+      // card with Done or Can't right now picked (kit-1694), its note alone the words
+      const apart = qApart(qv) || (isOa(qv) && !!picked);
       // Done on an owner-action whose named records aren't all done: never an answer, however often it is
       // pressed. Each unchanged record says so, and the line above Send says what to do instead.
       if (isOa(qv) && picked === 'Done') {
