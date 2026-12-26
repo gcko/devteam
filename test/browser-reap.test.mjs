@@ -276,6 +276,7 @@ async function closeTimed({ doneAgo, hold = 0 }) {
     browserOwnerDialogsEnd() {}, browserViewClose() {}, browserNotePages: () => [], browserReopen: async () => [], browserRecordCloses() {},
     browserShutdown: (c) => { c.stopping = true; },
     browserCookieJar: async () => [],
+    browserStorageLanded: async () => {}, // kit-2026: its wait ends by the same deadline (KD6c)
     browserKillProfile: async (c, cdp, pid) => { killedAt = Date.now(); killMine(pid); c.stopping = true; },
   });
   const closeRestart = vm.runInContext(`${src}\n;browserCloseRestart`, sandbox);
