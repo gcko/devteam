@@ -1096,6 +1096,8 @@ export function deriveStatus() {
       stage, merge_sha: mergeSha, branch, deps_merged: depsMerged, held: isHeld(t) ? t.held : null,
       // closed as done elsewhere: merge_sha is the commit named for it, and this says so
       ...(landedElsewhere(t.id) ? { done_elsewhere: { ...landedElsewhere(t.id), closed_at: closedElsewhereAt(t.id) ? isoOf(closedElsewhereAt(t.id)) : null } } : {}),
+      // dropped (ticket drop): why, and what settled it
+      ...(t.dropped && t.superseded_by ? { dropped: { why: t.dropped.why, refs: t.dropped.refs } } : {}),
       phase: w?.phase ?? null, task: w?.task ?? null, note: w?.note ?? null, minutes_silent: w?.minutes_silent ?? null, usd: w?.usd ?? null,
       waiting: paneWaiting(t.id),
       // a launch stopped before it ran (stoppedLaunch): the key only on its row
@@ -1216,9 +1218,9 @@ export function cmdValidate() {
     for (const d of t.depends_on ?? []) {
       if (d === id) err(id, 'depends on itself');
       else if (!ts.has(d)) err(id, `depends_on "${d}" does not exist (D3)`);
-      else if (!isActive(ts.get(d)) && isActive(t)) err(id, `depends_on "${d}" is superseded; depend on its replacement`);
+      else if (!isActive(ts.get(d)) && isActive(t)) err(id, ts.get(d).dropped ? `depends_on "${d}", which is dropped (${ts.get(d).dropped.why}): it will never land` : `depends_on "${d}" is superseded; depend on its replacement`);
     }
-    if (t.superseded_by && !ts.has(t.superseded_by)) err(id, `superseded_by "${t.superseded_by}" does not exist`);
+    if (t.superseded_by && !ts.has(t.superseded_by) && !(t.dropped && (t.dropped.refs ?? []).includes(t.superseded_by))) err(id, `superseded_by "${t.superseded_by}" does not exist`);
     if (t.superseded_by === id) err(id, 'a ticket is not superseded by itself');
     if ((t.one_way_doors ?? []).length && t.risk !== 'high') err(id, 'lists a one-way door, so risk must be high (D8)');
     if (t.feature === CHORES && !['chore', 'spike', 'fix'].includes(t.kind)) err(id, `only chore, spike and fix tickets may use the reserved feature "${CHORES}"`);
