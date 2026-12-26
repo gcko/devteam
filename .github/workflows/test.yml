@@ -13,10 +13,33 @@ concurrency:
   group: test-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
+  # the apps (apps@1), built once at the root (DEVTEAM_BASE_PATH empty) for every kit job: each app's
+  # export (out/) and its library build (lib-dist/), handed on as one artifact
+  build-apps:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - run: |
+          set -euo pipefail
+          for d in apps/*/; do [ -f "$d/package.json" ] || continue; (cd "$d" && npm ci --ignore-scripts && DEVTEAM_BASE_PATH= npm run build) || exit 1; done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apps-build
+          path: |
+            apps/*/out
+            apps/*/lib-dist
+          if-no-files-found: error
+          retention-days: 7
   kit:
     # named, so a check reads kit (24, rest 1/8): without a name GitHub joins every include key
     # (key, groups, shard, alone, gitleaks) into it
     name: kit (${{ matrix.node }}, ${{ matrix.part }})
+    # every shard waits for the apps' one build
+    needs: build-apps
     # Every push runs Node 24 alone. Projects run the kit on whatever Node they pin, so Node 18, 20 and
     # 22 run the whole suite too, in test-stress.yml's release check (its release jobs copy this job),
     # dispatched before each release; a release ships only when both are green (kit-1201). Every job
@@ -27,8 +50,9 @@ jobs:
     # else in its job; chrome is every file that imports lib/chrome.mjs; rest is the others. Shards
     # are dealt by the weights in test/timings.json: each group has the fewest shards whose weighed
     # time, its alone step included, is under 225 s, at most 16 a group and 30 kit jobs, and
-    # run-deal.test.mjs fails past 75% of the 11-minute test step. Held at 12 rest and 7 chrome
-    # shards: at 28 kit jobs a job queued over 60 s (kit-1210).
+    # run-deal.test.mjs fails past 75% of the 11-minute test step. Held at 15 rest and 8 chrome
+    # shards: at 28 kit jobs a job queued over 60 s (kit-1210), and at 12 rest or 7 chrome shards a
+    # slow runner took one to within 2 minutes of the limit, or past it (kit-1977).
     # Before Node 22 the Chrome-driven tests skip themselves (no WebSocket), so there (the release
     # check) the chrome files join the rest shards.
     # Every job comes from this include list (no cross product), so none is ever excluded or
@@ -38,25 +62,29 @@ jobs:
       matrix:
         include:
           - { node: 24, part: chain, key: chain, groups: chain, shard: '' }
-          - { node: 24, part: rest 1/12, key: rest-1, groups: rest, shard: 1/12, alone: true, gitleaks: true }
-          - { node: 24, part: rest 2/12, key: rest-2, groups: rest, shard: 2/12, gitleaks: true }
-          - { node: 24, part: rest 3/12, key: rest-3, groups: rest, shard: 3/12, gitleaks: true }
-          - { node: 24, part: rest 4/12, key: rest-4, groups: rest, shard: 4/12, gitleaks: true }
-          - { node: 24, part: rest 5/12, key: rest-5, groups: rest, shard: 5/12, gitleaks: true }
-          - { node: 24, part: rest 6/12, key: rest-6, groups: rest, shard: 6/12, gitleaks: true }
-          - { node: 24, part: rest 7/12, key: rest-7, groups: rest, shard: 7/12, gitleaks: true }
-          - { node: 24, part: rest 8/12, key: rest-8, groups: rest, shard: 8/12, gitleaks: true }
-          - { node: 24, part: rest 9/12, key: rest-9, groups: rest, shard: 9/12, gitleaks: true }
-          - { node: 24, part: rest 10/12, key: rest-10, groups: rest, shard: 10/12, gitleaks: true }
-          - { node: 24, part: rest 11/12, key: rest-11, groups: rest, shard: 11/12, gitleaks: true }
-          - { node: 24, part: rest 12/12, key: rest-12, groups: rest, shard: 12/12, gitleaks: true }
-          - { node: 24, part: chrome 1/7, key: chrome-1, groups: chrome, shard: 1/7 }
-          - { node: 24, part: chrome 2/7, key: chrome-2, groups: chrome, shard: 2/7 }
-          - { node: 24, part: chrome 3/7, key: chrome-3, groups: chrome, shard: 3/7 }
-          - { node: 24, part: chrome 4/7, key: chrome-4, groups: chrome, shard: 4/7 }
-          - { node: 24, part: chrome 5/7, key: chrome-5, groups: chrome, shard: 5/7 }
-          - { node: 24, part: chrome 6/7, key: chrome-6, groups: chrome, shard: 6/7 }
-          - { node: 24, part: chrome 7/7, key: chrome-7, groups: chrome, shard: 7/7 }
+          - { node: 24, part: rest 1/15, key: rest-1, groups: rest, shard: 1/15, alone: true, gitleaks: true }
+          - { node: 24, part: rest 2/15, key: rest-2, groups: rest, shard: 2/15, gitleaks: true }
+          - { node: 24, part: rest 3/15, key: rest-3, groups: rest, shard: 3/15, gitleaks: true }
+          - { node: 24, part: rest 4/15, key: rest-4, groups: rest, shard: 4/15, gitleaks: true }
+          - { node: 24, part: rest 5/15, key: rest-5, groups: rest, shard: 5/15, gitleaks: true }
+          - { node: 24, part: rest 6/15, key: rest-6, groups: rest, shard: 6/15, gitleaks: true }
+          - { node: 24, part: rest 7/15, key: rest-7, groups: rest, shard: 7/15, gitleaks: true }
+          - { node: 24, part: rest 8/15, key: rest-8, groups: rest, shard: 8/15, gitleaks: true }
+          - { node: 24, part: rest 9/15, key: rest-9, groups: rest, shard: 9/15, gitleaks: true }
+          - { node: 24, part: rest 10/15, key: rest-10, groups: rest, shard: 10/15, gitleaks: true }
+          - { node: 24, part: rest 11/15, key: rest-11, groups: rest, shard: 11/15, gitleaks: true }
+          - { node: 24, part: rest 12/15, key: rest-12, groups: rest, shard: 12/15, gitleaks: true }
+          - { node: 24, part: rest 13/15, key: rest-13, groups: rest, shard: 13/15, gitleaks: true }
+          - { node: 24, part: rest 14/15, key: rest-14, groups: rest, shard: 14/15, gitleaks: true }
+          - { node: 24, part: rest 15/15, key: rest-15, groups: rest, shard: 15/15, gitleaks: true }
+          - { node: 24, part: chrome 1/8, key: chrome-1, groups: chrome, shard: 1/8 }
+          - { node: 24, part: chrome 2/8, key: chrome-2, groups: chrome, shard: 2/8 }
+          - { node: 24, part: chrome 3/8, key: chrome-3, groups: chrome, shard: 3/8 }
+          - { node: 24, part: chrome 4/8, key: chrome-4, groups: chrome, shard: 4/8 }
+          - { node: 24, part: chrome 5/8, key: chrome-5, groups: chrome, shard: 5/8 }
+          - { node: 24, part: chrome 6/8, key: chrome-6, groups: chrome, shard: 6/8 }
+          - { node: 24, part: chrome 7/8, key: chrome-7, groups: chrome, shard: 7/8 }
+          - { node: 24, part: chrome 8/8, key: chrome-8, groups: chrome, shard: 8/8 }
     runs-on: ubuntu-latest
     timeout-minutes: 12
     env:
@@ -95,6 +123,22 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: ${{ matrix.node }}
+      # the built apps: each out/ where the kit serves it (docs/devteam/apps/<app>/), lib-dist/ back in
+      # its app (the download lands them at apps/<app>/out and apps/<app>/lib-dist); none placed fails
+      - uses: actions/download-artifact@v4
+        with:
+          name: apps-build
+          path: apps
+      - run: |
+          set -euo pipefail
+          n=0
+          for d in apps/*/; do a=$(basename "$d"); [ -d "$d/out" ] || continue; mkdir -p docs/devteam/apps; rm -rf "docs/devteam/apps/${a:?}"; mv "$d/out" "docs/devteam/apps/$a"; n=$((n + 1)); done
+          [ "$n" -gt 0 ] || { echo "no app build to place: apps-build held no apps/<app>/out" >&2; exit 1; }
+      # each app's dependencies, for the tests that run its own tools (test/lib/ui-forms.mjs's tsc, apps-build's
+      # B8 and apps-design-system's F1 their next); --ignore-scripts, as build-apps installs them
+      - run: |
+          set -euo pipefail
+          for d in apps/*/; do [ -f "$d/package.json" ] || continue; (cd "$d" && npm ci --ignore-scripts) || exit 1; done
       # the kit drives workers through tmux; the tests run it on servers of their own, through shims
       # that refuse the machine's default server (test/lib/kit.mjs, test/run.mjs)
       - run: command -v tmux || (sudo apt-get update -q && sudo apt-get install -yq tmux)
@@ -106,8 +150,18 @@ jobs:
           set -euo pipefail
           V=8.30.1
           SHA=551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
-          curl -fsSL --retry 3 -o /tmp/gitleaks.tgz "https://github.com/gitleaks/gitleaks/releases/download/v${V}/gitleaks_${V}_linux_x64.tar.gz"
-          echo "${SHA}  /tmp/gitleaks.tgz" | sha256sum -c -
+          # fetch <name> <sha256> <url> <file>: any error, a stall or a wrong sum is tried again for up to 2 minutes
+          fetch() {
+            local end=$((SECONDS + 120))
+            until curl -fsSL --connect-timeout 10 --speed-limit 1000 --speed-time 15 --max-time "$((end - SECONDS))" -o "$4" "$3" && echo "$2  $4" | sha256sum -c -; do
+              if [ "$((SECONDS + 10))" -gt "$end" ]; then
+                echo "::error title=$1 did not download::$1 could not be downloaded and checked in 2 minutes (the last try's error is above), so no test runs"
+                return 1
+              fi
+              sleep 5
+            done
+          }
+          fetch "gitleaks ${V}" "${SHA}" "https://github.com/gitleaks/gitleaks/releases/download/v${V}/gitleaks_${V}_linux_x64.tar.gz" /tmp/gitleaks.tgz
           sudo tar -xzf /tmp/gitleaks.tgz -C /usr/local/bin gitleaks
           gitleaks version
       # test/secret-sops-key.test.mjs posts through real sops and age: pinned releases, each checked
@@ -119,16 +173,26 @@ jobs:
           SOPS_SHA=e5bec3346a873ae91d871550f3e698c1aad962aff462a080e40f25fde17fef6b
           AGE=1.3.2
           AGE_SHA=cbe24006683f8eb669266162894b9a522a1af52f2665fbc63a4bb032ed26ac10
-          curl -fsSL --retry 3 -o /tmp/sops "https://github.com/getsops/sops/releases/download/v${SOPS}/sops-v${SOPS}.linux.amd64"
-          echo "${SOPS_SHA}  /tmp/sops" | sha256sum -c -
+          # fetch <name> <sha256> <url> <file>: any error, a stall or a wrong sum is tried again for up to 2 minutes
+          fetch() {
+            local end=$((SECONDS + 120))
+            until curl -fsSL --connect-timeout 10 --speed-limit 1000 --speed-time 15 --max-time "$((end - SECONDS))" -o "$4" "$3" && echo "$2  $4" | sha256sum -c -; do
+              if [ "$((SECONDS + 10))" -gt "$end" ]; then
+                echo "::error title=$1 did not download::$1 could not be downloaded and checked in 2 minutes (the last try's error is above), so no test runs"
+                return 1
+              fi
+              sleep 5
+            done
+          }
+          fetch "sops ${SOPS}" "${SOPS_SHA}" "https://github.com/getsops/sops/releases/download/v${SOPS}/sops-v${SOPS}.linux.amd64" /tmp/sops
           sudo install -m 0755 /tmp/sops /usr/local/bin/sops
-          curl -fsSL --retry 3 -o /tmp/age.tgz "https://github.com/FiloSottile/age/releases/download/v${AGE}/age-v${AGE}-linux-amd64.tar.gz"
-          echo "${AGE_SHA}  /tmp/age.tgz" | sha256sum -c -
+          fetch "age ${AGE}" "${AGE_SHA}" "https://github.com/FiloSottile/age/releases/download/v${AGE}/age-v${AGE}-linux-amd64.tar.gz" /tmp/age.tgz
           sudo tar -xzf /tmp/age.tgz -C /usr/local/bin --strip-components=1 age/age age/age-keygen
           sops --version --check-for-updates=false 2>/dev/null || sops --version
           age-keygen --version
       # what this job runs, for the tests job's check that Node 24 runs every file once
       - name: list
+        id: list
         run: |
           set -euo pipefail
           : > list.txt
@@ -136,8 +200,7 @@ jobs:
           # shellcheck disable=SC2086 # RUN_ARGS is several words
           node test/run.mjs --list $RUN_ARGS >> list.txt
           cat list.txt
-      - if: always()
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
           name: list-${{ matrix.node }}-${{ matrix.key }}
           path: list.txt
@@ -153,9 +216,10 @@ jobs:
           DEVTEAM_TEST_GITLEAKS: ${{ matrix.gitleaks && '1' || '' }}
           DEVTEAM_TEST_SOPS: ${{ matrix.gitleaks && '1' || '' }}
         run: node test/run.mjs --concurrency "$(nproc)" --group alone
-      # runs after a red alone step too, so one job shows every failure
+      # runs after a red alone step too, so one job shows every failure, but never after a step before the
+      # list failed: without its tools (gitleaks, sops, age) a test fails for a cause that isn't its own
       - name: test
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.list.outcome == 'success' }}
         timeout-minutes: 11
         env:
           DEVTEAM_TEST_GITLEAKS: ${{ matrix.gitleaks && '1' || '' }}

@@ -13,6 +13,7 @@ import { threadsFixture, dashboardOnFreePort } from './lib/kit.mjs';
 import { canDrive, cleanup, openChrome } from './lib/chrome.mjs';
 import { measureAt } from './lib/measure.mjs';
 import { startTermFake } from './fixtures/term-fake.mjs';
+import { cliRead } from './lib/cli-source.mjs';
 
 const SKIP = canDrive ? false : 'needs Chrome and a Node with WebSocket';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -160,6 +161,9 @@ async function pickTerm(R, w) {
 }
 const keyPosts = (R, w = R.w) => R.fr.log.filter((e) => e.method === 'POST' && e.path === `/api/term/${w}/keys`).map((e) => ({ ...JSON.parse(e.body), status: e.status, start: e.start, end: e.end }));
 const pastes = (R, w) => keyPosts(R, w).filter((b) => b.paste !== undefined);
+// The key posts from the from-th on, once there is one and each has its answer's status: the front logs a post as it
+// comes in, and its status only when it is answered.
+const answered = (R, from, what) => until(() => { const ps = keyPosts(R).slice(from); return ps.length > 0 && ps.every((p) => p.status !== null) && ps; }, `${what}: answered`);
 const uploads = (R) => R.fr.log.filter((e) => e.path === '/upload');
 const note = (R, w = R.w) => R.p.ev(`(() => { const n = document.querySelector('${BOX(w)} > .term-paste-note'); return n && !n.hidden ? n.querySelector('span').textContent : ''; })()`);
 const asked = (R, w = R.w) => R.p.ev(`!!document.querySelector('${BOX(w)} .term-ask:not([hidden])')`);
@@ -328,13 +332,13 @@ test('terminal paste bound: the post carries the tab and pane of the paste; a pa
   const up2 = await until(() => uploads(R)[b.up]?.json, 'the upload answered');
   await R.soon(`document.querySelector('${BOX('supervisor')} > .term-paste-note span')?.textContent === ${JSON.stringify(`Stored at ${up2.path}, but not sent: the pane changed`)}`, "the note: 'Stored at <path>, but not sent: the pane changed'");
   await sleep(1500);
-  const after = keyPosts(R).slice(b.posts);
+  const after = await answered(R, b.posts, 'the paste post');
   assert.deepEqual(after.map((p) => [p.paste, p.pane, p.status]), [[up2.path, '%1', 423]], 'one post, with the pane of the paste, refused 423 and not retried');
   assert.equal(R.fake.typed('supervisor').slice(b.typed).join(''), '', 'nothing typed into the new pane');
   // and a key typed now goes to the pane on screen, as before
   await R.p.type('y');
-  await until(() => keyPosts(R).length > b.posts + 1, 'the next key post');
-  assert.deepEqual(keyPosts(R).slice(-1).map((p) => [p.data, p.pane, p.status]), [['79', '%7', 200]], 'a key post carries the pane on screen');
+  const next = await answered(R, b.posts + 1, 'the next key post');
+  assert.deepEqual(next.map((p) => [p.data, p.pane, p.status]), [['79', '%7', 200]], 'a key post carries the pane on screen');
 });
 
 test('terminal paste queue: images together are one post; a paste waits behind a key post; a failed or dropped paste says its path', { skip: SKIP, timeout: 120000 }, async (t) => {
@@ -367,7 +371,7 @@ test('terminal paste queue: images together are one post; a paste waits behind a
   const up = await until(() => uploads(R)[b.up]?.json, 'the upload answered');
   await R.soon(`document.querySelector('${BOX('supervisor')} > .term-paste-note span')?.textContent === ${JSON.stringify(`Stored at ${up.path}, but not sent: the terminal is busy. Try again in a moment.`)}`, "a failed paste post: 'Stored at <path>, but not sent: <reason>'");
   await sleep(1500);
-  assert.deepEqual(keyPosts(R).slice(b.posts).map((p) => p.status), [503], 'one post, not retried');
+  assert.deepEqual((await answered(R, b.posts, 'the failed paste post')).map((p) => p.status), [503], 'one post, not retried');
   R.fake.set({ busy: false });
   // a paste queued behind a key post that fails is dropped with the queue, and says its path
   let held = true;
@@ -434,7 +438,7 @@ for (const [label, ans, why] of [
     await R.soon(errNote(), `${label}: the note after the post`);
     assert.equal(await note(R), UNSURE(up.path, why), `a paste post answered with ${label}: the unsure note, with its path`);
     await sleep(800);
-    assert.deepEqual(keyPosts(R).slice(b.posts).map((p) => [p.paste, p.status]), [[up.path, ans.status]], `${label}: one post, the paste, not retried`);
+    assert.deepEqual((await answered(R, b.posts, label)).map((p) => [p.paste, p.status]), [[up.path, ans.status]], `${label}: one post, the paste, not retried`);
   });
 }
 for (const [label, ans, why] of [
@@ -528,10 +532,12 @@ for (const [os, who] of [['Windows', WINDOWS], ['Linux', LINUX]]) {
     await sleep(800);
     assert.ok(keyPosts(R).every((p) => p.paste === 'https://x.test/cat'), `Ctrl+Shift+V: the clipboard's text, as today (${JSON.stringify(keyPosts(R).map((p) => p.paste ?? p.data))})`);
     assert.equal(uploads(R).length, 0, 'Ctrl+Shift+V: nothing uploaded');
-    const n = keyPosts(R).length;
     await key(R, 'c', 'KeyC', 67, 2);
-    await until(() => keyPosts(R).length > n, 'Ctrl+C');
-    assert.equal(keyPosts(R)[n].data, '03', 'Ctrl+C still sends 0x03');
+    // the text can go out as two posts, the second only once the first is answered: Ctrl+C's is the first with data
+    const typed = await until(() => keyPosts(R).find((p) => p.data !== undefined), 'Ctrl+C');
+    assert.equal(typed.data, '03', 'Ctrl+C still sends 0x03');
+    const before = keyPosts(R).slice(0, keyPosts(R).findIndex((p) => p.data !== undefined));
+    assert.ok(before.every((p) => p.paste === 'https://x.test/cat'), `nothing but the text went before Ctrl+C (${JSON.stringify(before.map((p) => p.paste))})`);
   });
 }
 test('terminal paste chord: Linux, Ctrl+V with only text copied pastes the text, and no ^V is sent', { skip: SKIP, timeout: 60000 }, async (t) => {
@@ -561,6 +567,9 @@ test("terminal paste chord: a Mac's Ctrl+V still sends 0x16, and Cmd+V pastes th
 });
 
 test("terminal paste route: the page's script calls no navigator.clipboard.read or readText", () => {
-  const page = fs.readFileSync(new URL('../docs/devteam/dashboard/index.html', import.meta.url), 'utf8');
-  assert.doesNotMatch(page, /clipboard\s*(\?\.|\.)\s*(read|readText)\b|clipboard\s*(\?\.)?\s*\[\s*['"`](read|readText)['"`]\s*\]/, "index.html's script names no navigator.clipboard.read or readText");
+  // kit-1766: the page's script is the built app's: every file of its build that a page may load
+  const built = new URL('../docs/devteam/apps/dashboard/', import.meta.url), chunks = new URL('_next/static/chunks/', built);
+  const page = [new URL('index.html', built), ...fs.readdirSync(chunks).filter((f) => f.endsWith('.js')).sort().map((f) => new URL(f, chunks))].map((f) => fs.readFileSync(f, 'utf8')).join('\n');
+  assert.ok(page.includes(DONE), "the terminal paste's own words are in the script read");
+  assert.doesNotMatch(page, /clipboard\s*(\?\.|\.)\s*(read|readText)\b|clipboard\s*(\?\.)?\s*\[\s*['"`](read|readText)['"`]\s*\]/, "the app's script names no navigator.clipboard.read or readText");
 });
