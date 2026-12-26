@@ -85,9 +85,15 @@ export function logRule(headRef, sha, R = repo('home')) {
   // each changed name with its mode there; -z: a name git would quote is judged too
   const modes = new Map();
   const raw = (git(['diff', '--raw', '--no-renames', '-z', base, sha]) ?? '').split('\0');
-  for (let i = 0; i + 1 < raw.length; i += 2) if (raw[i + 1].startsWith(prefix)) modes.set(raw[i + 1].slice(prefix.length), raw[i].split(' ')[1]);
-  const changed = [...modes.keys()];
   const fails = [];
+  for (let i = 0; i + 1 < raw.length; i += 2) {
+    const mode = raw[i].split(' ')[1];
+    if (raw[i + 1].startsWith(prefix)) modes.set(raw[i + 1].slice(prefix.length), mode);
+    // project/log itself is a folder, which git never lists: a link, a file or a submodule put at its path
+    // (on a main with no log yet, no file under it is deleted to refuse it) would hide the log from every rule below
+    else if (raw[i + 1] === prefix.slice(0, -1) && mode !== '000000') fails.push(`project/log: the log is a folder, not mode ${mode}`);
+  }
+  const changed = [...modes.keys()];
   const branch = headRef.replace(/^refs\/heads\//, '');
   const allowed = (name) => (branch === LOG_BRANCH ? !isPlanFile(name) : branch.startsWith('plan/') ? name === `plan-${branch.slice('plan/'.length)}.jsonl` : false);
   for (const name of changed) {
