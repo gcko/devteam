@@ -16,6 +16,7 @@ import path from 'node:path';
 import { hasTmux, PORTS, startDashboard, threadsFixture, until } from './lib/kit.mjs';
 import { canDrive, openChrome } from './lib/chrome.mjs';
 import { menuPane } from './lib/pane-question-fixture.mjs';
+import { cliRead } from './lib/cli-source.mjs';
 
 // lib/kit.mjs gave this file a block: the hub is its first port, the dashboard the next.
 const HUB = PORTS;
@@ -39,10 +40,10 @@ const MARKUP = 'Ada <img src=x onerror="window.__pwned=1">';
 const gwLogs = [];
 let ttydServer = null;
 let F, gw, pane, dash, label, keys, hanako, ada, odd, broken, longName, owner, cookies, ttydSeen;
-const lines = () => fs.readdirSync(F.logDir).flatMap((f) => fs.readFileSync(path.join(F.logDir, f), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)));
+const lines = () => fs.readdirSync(F.logDir).flatMap((f) => cliRead(fs.readFileSync, fs, path.join(F.logDir, f), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)));
 const ownerLines = (pred) => lines().filter((l) => l.by === 'owner' && pred(l));
-const storeFile = () => [path.join(process.env.HOME, 'operator', 'threads.jsonl'), path.join(process.env.HOME, '.devteam', `operator-${HUB}`, 'threads.jsonl')].find((f) => fs.existsSync(f)) ?? '/nonexistent';
-const store = () => (fs.existsSync(storeFile()) ? fs.readFileSync(storeFile(), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
+const storeFile = () => [path.join(F.home, 'operator', 'threads.jsonl'), path.join(F.home, '.devteam', `operator-${HUB}`, 'threads.jsonl')].find((f) => fs.existsSync(f)) ?? '/nonexistent';
+const store = () => (fs.existsSync(storeFile()) ? cliRead(fs.readFileSync, fs, storeFile(), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
 
 // one request to the gateway, on the box's name or a project's, as the browser sends it
 const viaGateway = (method, route, { on = null, cookie, body, headers = {} } = {}) => new Promise((resolve, reject) => {
@@ -73,7 +74,9 @@ const FORGED = { 'x-devteam-person': header('p-forgedforged', 'Eve'), 'x-devteam
 const ask = (q, env = {}) => F.sup(['ask', '--question', q], env).split('\n')[0].match(/q-\S+/)[0];
 
 before(async () => {
-  F = threadsFixture('attribution');
+  // a HOME of its own: the hub keeps its operator threads there, and a second run in one HOME (run.mjs --repeat)
+  // would read the first run's turns, with the first run's person ids (kit-2018)
+  F = threadsFixture('attribution', { home: true });
   // the gateway's state, as one with an owner and Hanako signed in would be (people@1)
   const dir = path.join(F.base, 'gateway');
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -230,7 +233,7 @@ const BAD_PERSON = { id: 'p bad', name: '' };
 const handTurn = (turn, text) => { const { id, at, by, ...rest } = turn; return F.hand('owner', { ...rest, text, person: BAD_PERSON }, 0); };
 test('org-access A10: the views drop a malformed person a line carries', { timeout: 60000 }, async () => {
   const snap = F.snapLog();
-  const storeWas = fs.readFileSync(storeFile());
+  const storeWas = cliRead(fs.readFileSync, fs, storeFile());
   try {
     handTurn(await dashTurn(), 'A malformed person?');
     const t = await viaGateway('GET', '/api/threads', { on: label, cookie: cookies.hanako });
@@ -343,7 +346,7 @@ test('org-access A10: the terminal\'s socket gets neither the browser\'s person 
 });
 
 // ----- the schema ---------------------------------------------------------------------------------------
-const schemaOf = () => JSON.parse(fs.readFileSync(path.join(F.old, 'docs/devteam/schema/log.schema.json'), 'utf8'));
+const schemaOf = () => JSON.parse(cliRead(fs.readFileSync, fs, path.join(F.old, 'docs/devteam/schema/log.schema.json'), 'utf8'));
 const turnLine = (extra) => ({ type: 'turn', thread: 't-20260101-000000000-owner', text: 'hello', ...extra });
 const threadLine = ['owner', { type: 'thread', id: 't-20260101-000000000-owner', title: 'x', subject: { kind: 'page', view: 'overview' } }];
 
@@ -402,6 +405,12 @@ const shows = async (url, what, expr) => {
   await p.send('Page.navigate', { url });
   return until(() => p.ev(expr).catch(() => false), what);
 };
+// a hub page wait that names its miss after 30 s: until() alone outlasts the case's 120 s limit, and two such
+// misses outlast the file's watchdog, so the second was never named (kit-2018)
+const onHub = (expr, what) => {
+  const end = Date.now() + 30000;
+  return until(async () => { const v = await chromeOpen.p.ev(expr).catch(() => false); if (!v && Date.now() > end) assert.fail(`timed out waiting 30 s for ${what}`); return v; }, what);
+};
 const metas = `(() => { const m = [...document.querySelectorAll('.tl-turn.owner .meta')].map((e) => e.textContent); return m.length ? m : false; })()`;
 
 test('org-access A10: the dashboard\'s thread card names the person on their turn', CHROME, async () => {
@@ -420,9 +429,9 @@ test('org-access A10: the hub\'s operator thread names the person on their turn'
   const turn = await hubTurn();
   const p = await browser();
   await p.send('Page.navigate', { url: `http://127.0.0.1:${HUB}/` });
-  await until(() => p.ev(`typeof tlOpen === 'function' && document.readyState === 'complete'`).catch(() => false), 'the hub');
+  await onHub(`typeof tlOpen === 'function' && document.readyState === 'complete'`, 'the hub');
   await p.ev(`tlOpen(${JSON.stringify(turn.thread)})`);
-  const meta = await until(() => p.ev(metas).catch(() => false), 'the hub\'s turn');
+  const meta = await onHub(metas, 'the hub\'s turn');
   assert.match(meta[0], new RegExp(`^${NAME} · `));
 });
 
@@ -438,9 +447,9 @@ test('org-access A10: a name with markup on the hub\'s operator thread is shown 
   const tid = store().find((l) => l.type === 'turn' && l.text === 'A hub markup name?').thread;
   const p = await browser();
   await p.send('Page.navigate', { url: `http://127.0.0.1:${HUB}/` });
-  await until(() => p.ev(`typeof tlOpen === 'function' && document.readyState === 'complete'`).catch(() => false), 'the hub');
+  await onHub(`typeof tlOpen === 'function' && document.readyState === 'complete'`, 'the hub');
   await p.ev(`tlOpen(${JSON.stringify(tid)})`);
-  const got = await until(() => p.ev(`(() => { const m = document.querySelector('.tl-turn.owner .meta'); return m ? { text: m.textContent, imgs: m.querySelectorAll('img').length, pwned: !!window.__pwned } : false; })()`).catch(() => false), 'the hub\'s markup turn');
+  const got = await onHub(`(() => { const m = document.querySelector('.tl-turn.owner .meta'); return m ? { text: m.textContent, imgs: m.querySelectorAll('img').length, pwned: !!window.__pwned } : false; })()`, 'the hub\'s markup turn');
   assert.deepEqual([got.text.startsWith(`${MARKUP} · `), got.imgs, got.pwned], [true, 0, false], got.text);
 });
 
@@ -454,7 +463,7 @@ test('org-access A10: a name with markup on the Answered card is shown as text, 
 // last: a state from before people (no owner row) is the owner's stand-in, and sends no person
 test('org-access A10: an owner session from before people sends no person header', { timeout: 60000 }, async () => {
   const file = path.join(F.base, 'gateway', 'state.json');
-  const kept = fs.readFileSync(file, 'utf8');
+  const kept = cliRead(fs.readFileSync, fs, file, 'utf8');
   try {
     const s = JSON.parse(kept);
     delete s.people; delete s.peopleSessions; delete s.peopleStamp;

@@ -9,6 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { cliRead } from './lib/cli-source.mjs';
 
 const testDir = path.dirname(fileURLToPath(import.meta.url));
 const lib = path.join(testDir, 'lib');
@@ -62,6 +63,96 @@ test('cli-runner keeps its compile cache in DEVTEAM_TEST_SHARED_TMP', { skip: !m
   }
 });
 
+// kit-2004: run.mjs trims the cache only as one of its own runs starts; a file run by itself has only
+// the runner's check. Sparse files stand in for the entries a head's many calls leave behind. No
+// timing: node's own COMPILE_CACHE debug lines say whether a call used the entry on disk.
+test('cli-runner keeps its compile cache under 200 MB over runs at two kit heads, and a second call still uses it', { skip: !module.enableCompileCache && 'no module.enableCompileCache before Node 22.1' }, () => {
+  const S = fresh('cache-cap');
+  try {
+    const cache = path.join(S, 'devteam-kit-compile-cache');
+    const old = path.join(cache, 'v0-x64-test');
+    fs.mkdirSync(old, { recursive: true });
+    const files = () => fs.readdirSync(cache, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => path.join(e.parentPath, e.name));
+    const bytes = () => files().reduce((a, f) => a + fs.statSync(f).size, 0);
+    let at = 1000;
+    const leave = (head, count) => { for (let i = 0; i < count; i++) { const f = path.join(old, `${head}-${i}`); fs.writeFileSync(f, ''); fs.truncateSync(f, 40e6); fs.utimesSync(f, ++at, at); } };
+    const run = (head) => {
+      const script = path.join(S, head, 'kit.mjs');
+      fs.mkdirSync(path.dirname(script), { recursive: true });
+      fs.writeFileSync(script, `export const f = () => ${JSON.stringify(head)};\nconsole.log(f());\n`);
+      // node writes the entry just after the runner reports its exit, so a later call may come too soon
+      const code = `import { runNode } from ${JSON.stringify(pathToFileURL(path.join(lib, 'cli.mjs')).href)};
+        const used = () => { const c = runNode(${JSON.stringify(script)}, []); const out = c.stdout + c.stderr; return { ran: out.includes(${JSON.stringify(`${head}\n`)}), hit: /\\/${head}\\/kit\\.mjs.* was accepted/.test(out) }; };
+        const first = used(); let later = used();
+        for (let i = 0; i < 20 && !later.hit; i++) { await new Promise((r) => setTimeout(r, 50)); later = used(); }
+        console.log('CALLS ' + JSON.stringify([first, later]));`;
+      const r = spawnSync(process.execPath, ['--input-type=module', '-e', code], { env: nodeEnv({ DEVTEAM_TEST_SHARED_TMP: S, DEVTEAM_TEST_COLD: undefined, NODE_DEBUG_NATIVE: 'COMPILE_CACHE' }), encoding: 'utf8', timeout: 60000 });
+      assert.equal(r.status, 0, r.stderr);
+      const calls = JSON.parse(/^CALLS (.*)$/m.exec(r.stdout)[1]);
+      assert.ok(calls.every((c) => c.ran), `${head} ran`);
+      return calls.map((c) => c.hit);
+    };
+    const stamp = path.join(cache, 'checked');
+    const checkedAt = (ms) => fs.utimesSync(stamp, new Date(ms), new Date(ms));
+    leave('before', 6);
+    assert.deepEqual(run('head-a'), [false, true], "head a's later call uses the entry its first call wrote");
+    assert.ok(bytes() < 200e6, `after head a: ${bytes()} bytes`);
+    assert.ok(fs.existsSync(path.join(old, 'before-5')) && !fs.existsSync(path.join(old, 'before-0')), 'the oldest went first');
+    // 160 MB: past the 150 MB trigger. A check just made is not made again; eleven seconds on, the next runner checks
+    leave('head-a', 3);
+    const t0 = Date.now();
+    checkedAt(t0);
+    run('head-a');
+    // on a machine too slow to make the calls in ten seconds, a second check is right
+    if (Date.now() - t0 < 10_000) assert.ok(fs.existsSync(path.join(old, 'before-5')), 'no second check inside ten seconds');
+    checkedAt(Date.now() - 11_000);
+    assert.deepEqual(run('head-b'), [false, true], "head b's later call uses the entry its first call wrote");
+    assert.ok(bytes() < 150e6, `after head b: ${bytes()} bytes`);
+    // a clock moved back leaves a check dated ahead: it doesn't count
+    leave('head-b', 3);
+    checkedAt(Date.now() + 3600_000);
+    assert.deepEqual(run('head-a'), [true, true], "the trims kept head a's newer entry");
+    assert.ok(bytes() < 150e6, `after a check dated ahead: ${bytes()} bytes`);
+    assert.deepEqual(fs.readdirSync(S).sort(), ['devteam-kit-compile-cache', 'head-a', 'head-b'], 'nothing written beside the cache');
+    // the check's own import of run.mjs is not the one a call on run.mjs itself gets: that call runs its
+    // main, here to a usage error. A folder in the stamp's place can't be stamped, so every runner checks
+    fs.rmSync(stamp);
+    fs.mkdirSync(stamp);
+    checkedAt(1000);
+    const code = `import { runNode } from ${JSON.stringify(pathToFileURL(path.join(lib, 'cli.mjs')).href)};
+      console.log('STATUS ' + runNode(${JSON.stringify(path.join(testDir, 'run.mjs'))}, ['--no-such-flag']).status);`;
+    const r = spawnSync(process.execPath, ['--input-type=module', '-e', code], { env: nodeEnv({ DEVTEAM_TEST_SHARED_TMP: S, DEVTEAM_TEST_COLD: undefined }), encoding: 'utf8', timeout: 60000 });
+    assert.match(r.stdout, /^STATUS 2$/m, `a call on run.mjs runs its main: ${r.stdout}${r.stderr}`);
+  } finally {
+    fs.rmSync(S, { recursive: true, force: true });
+  }
+});
+
+// the cache folder may sit in /tmp, which others write to: a link there is not checked, so nothing the
+// check does (its stamp, a trim) reaches the folder it points at
+test('cli-runner makes no check on a compile cache that is a link', () => {
+  const S = fresh('cache-link');
+  try {
+    const target = path.join(S, 'elsewhere');
+    fs.mkdirSync(target);
+    fs.symlinkSync(target, path.join(S, 'devteam-kit-compile-cache'));
+    const theirs = path.join(target, 'checked');
+    fs.writeFileSync(theirs, 'precious');
+    fs.utimesSync(theirs, 1000, 1000);
+    const script = path.join(S, 'hello.mjs');
+    fs.writeFileSync(script, 'console.log("hello");\n');
+    const code = `import { runNode } from ${JSON.stringify(pathToFileURL(path.join(lib, 'cli.mjs')).href)};
+      console.log(JSON.stringify(runNode(${JSON.stringify(script)}, [])));`;
+    const r = spawnSync(process.execPath, ['--input-type=module', '-e', code], { env: nodeEnv({ DEVTEAM_TEST_SHARED_TMP: S, DEVTEAM_TEST_COLD: undefined }), encoding: 'utf8', timeout: 60000 });
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(JSON.parse(r.stdout).stdout, 'hello\n');
+    assert.equal(cliRead(fs.readFileSync, fs, theirs, 'utf8'), 'precious', "the link's target keeps its own checked file");
+    assert.equal(fs.statSync(theirs).mtimeMs, 1000_000);
+  } finally {
+    fs.rmSync(S, { recursive: true, force: true });
+  }
+});
+
 // kit-950: a warm process reports its exit only after the script's own exit listeners have run. The
 // kit writes run/cache as it ends; a test that reads it once runNode returns must find it written.
 // No timing: each listener looks at its slot (cli.mjs's dt-cli-*/<n> under TMPDIR, the one holding
@@ -103,7 +194,7 @@ setTimeout(() => { process.once('exit', said('b')); process.exitCode = 3; }, 10)
 const R = await import('./run.mjs');
 const root = R.ROOT;
 const runMjs = path.join(testDir, 'run.mjs');
-const src = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
+const src = (rel) => cliRead(fs.readFileSync, fs, path.join(root, rel), 'utf8');
 const allFiles = () => fs.readdirSync(testDir).filter((f) => f.endsWith('.test.mjs')).sort().map((f) => `test/${f}`);
 const runSync = (args, opts = {}) => spawnSync(process.execPath, [runMjs, ...args], { cwd: root, encoding: 'utf8', timeout: 60000, env: nodeEnv(opts.env), ...opts });
 
@@ -127,7 +218,7 @@ test('shards cover each file once and balance', () => {
   const w = new Map(Object.entries({ a: 10, b: 9, c: 5, d: 4, e: 1 }));
   assert.deepEqual(R.shard(['a', 'b', 'c', 'd', 'e'], w, 2), [['a', 'd', 'e'], ['b', 'c']]);
   const files = allFiles();
-  const timings = JSON.parse(fs.existsSync(path.join(testDir, 'timings.json')) ? fs.readFileSync(path.join(testDir, 'timings.json'), 'utf8') : '{"files":{}}');
+  const timings = JSON.parse(fs.existsSync(path.join(testDir, 'timings.json')) ? cliRead(fs.readFileSync, fs, path.join(testDir, 'timings.json'), 'utf8') : '{"files":{}}');
   // files, and every major's section: each deals every file once, at every n --shard takes
   for (const [name, map] of [['files', timings.files], ...Object.entries(timings.majors ?? {}).map(([m, v]) => [`majors.${m}`, v])]) {
     const weights = R.weightsFor(files, map);
@@ -395,7 +486,7 @@ const { PassThrough } = await import('node:stream');
 const fx = (name) => `test/fixtures/run/${name}`;
 // the real tmux, past any shim: under run.mjs the first tmux on PATH is its shim, which refuses -V
 const hasTmux = !!R.realTmux(process.env.PATH);
-const readJson = (f) => JSON.parse(fs.readFileSync(f, 'utf8'));
+const readJson = (f) => JSON.parse(cliRead(fs.readFileSync, fs, f, 'utf8'));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // dead: gone, or a zombie nobody has reaped yet
 const isDead = (pid) => {
@@ -479,7 +570,7 @@ test('per-file temp and the shim', async (t) => {
   assert.ok(first.startsWith(`${e.TMPDIR}/`), `kit's shim first: ${first}`);
   assert.equal(path.dirname(second), S);
   assert.match(path.basename(second), new RegExp(`^devteam-test-tmux-shim-run-${process.getuid()}-[0-9a-f]{12}$`));
-  assert.match(fs.readFileSync(path.join(second, 'tmux'), 'utf8'), /tmux refused: TMUX_TMPDIR/);
+  assert.match(cliRead(fs.readFileSync, fs, path.join(second, 'tmux'), 'utf8'), /tmux refused: TMUX_TMPDIR/);
   assert.equal(fs.statSync(second).mode & 0o777, 0o755);
   assert.equal(fs.statSync(path.join(second, 'tmux')).mode & 0o777, 0o755);
   const again = await runRunner([fx('env.mjs')], { env: { ...env, DEVTEAM_TEST_SHARED_TMP: S } });
@@ -702,7 +793,7 @@ const hangEnv = (t, extra = {}) => {
 };
 // A killed file's port lock is freed: a SIGKILL skips its own exit hook, and a lock whose owner is
 // gone otherwise holds its block for an hour, on every checkout on the machine.
-const locksOf = (S) => { const d = path.join(S, 'devteam-kit-ports'); try { return fs.readdirSync(d).map((f) => Number(fs.readFileSync(path.join(d, f), 'utf8'))); } catch { return []; } };
+const locksOf = (S) => { const d = path.join(S, 'devteam-kit-ports'); try { return fs.readdirSync(d).map((f) => Number(cliRead(fs.readFileSync, fs, path.join(d, f), 'utf8'))); } catch { return []; } };
 const allDead = async (o, S) => {
   for (const p of [o.file, o.detached, ...(o.server ? [o.server] : [])]) assert.ok(await deadSoon(p.pid), `pid ${p.pid} (${p.args}) is dead`);
   if (S) assert.ok(!locksOf(S).includes(o.file.pid), `the killed file's port lock is freed: ${locksOf(S).join(' ')}`);
@@ -966,7 +1057,7 @@ test('openChrome starts Chrome with the lower-memory flags', async () => {
   const a = C.chromeArgs('/p');
   for (const f of ['--renderer-process-limit=2', '--disable-extensions', '--disable-component-update', '--disable-background-networking', '--js-flags=--max-old-space-size=256', '--headless=new', '--user-data-dir=/p', '--remote-debugging-port=0']) assert.ok(a.includes(f), f);
   assert.equal(a.at(-1), 'about:blank');
-  assert.match(fs.readFileSync(path.join(lib, 'chrome.mjs'), 'utf8'), /spawn\(chromePath, chromeArgs\(profile\)/, 'openChrome spawns with the seam');
+  assert.match(cliRead(fs.readFileSync, fs, path.join(lib, 'chrome.mjs'), 'utf8'), /spawn\(chromePath, chromeArgs\(profile\)/, 'openChrome spawns with the seam');
 });
 
 test('pruneCompileCache trims the shared compile cache, oldest first, once it passes its cap', () => {
@@ -1044,7 +1135,7 @@ test('no cpu busy line when /proc/stat is unreadable', async (t) => {
 // CHROME_HALVES are test.yml's rest and chrome values, and its run line takes --concurrency from the
 // larger and --chrome-concurrency from chrome's, never a literal count
 test('the stress step runs at test.yml\'s halves: --concurrency the larger, --chrome-concurrency chrome\'s', { skip: process.platform === 'win32' ? 'bash' : false }, () => {
-  const yml = (f) => fs.readFileSync(path.join(root, '.github', 'workflows', f), 'utf8');
+  const yml = (f) => cliRead(fs.readFileSync, fs, path.join(root, '.github', 'workflows', f), 'utf8');
   const main = /CONCURRENCY_HALVES: \$\{\{ matrix\.groups == 'chrome' && '(\d)' \|\| '(\d)' \}\}/.exec(yml('test.yml'));
   assert.ok(main, 'test.yml has CONCURRENCY_HALVES with a chrome and a rest value');
   const stress = yml('test-stress.yml');

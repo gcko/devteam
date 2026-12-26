@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { chromePath } from './lib/chrome.mjs';
 import { HOSTS, MIDDLE, OTHER, SRC, TMP, body, count, cut, each, fake, openers, lit, near, reached, region, ringAt, said, seenFile, sha256, shotKit, tcp, udp } from './fixtures/artifact-shots/kit.mjs';
+import { cliRead } from './lib/cli-source.mjs';
 
 
 // The network checks' captures, taken together: what the hook said of each.
@@ -32,7 +33,7 @@ const wall = (what) => (walls ??= (async () => {
 // page holds WebRTC open (its fonts are ready only once it has told), the local-network UDP sockets that
 // Chrome's group holds (kit-912: on 5353, mDNS; on 1900, SSDP; or bound or connected to a multicast
 // address); what reaches this file's listeners; and what the page was given.
-const procNet = (f) => { try { return fs.readFileSync(`/proc/net/${f}`, 'utf8').split('\n').slice(1).map((l) => l.trim().split(/\s+/)).filter((c) => c.length > 1); } catch { return []; } };
+const procNet = (f) => { try { return cliRead(fs.readFileSync, fs, `/proc/net/${f}`, 'utf8').split('\n').slice(1).map((l) => l.trim().split(/\s+/)).filter((c) => c.length > 1); } catch { return []; } };
 // /proc/net's hex address, each 32-bit word in host order (little-endian on CI and the box), so a word's
 // first byte is its last two digits: IPv4 224-239, IPv6 ff, or IPv4 inside ::ffff:0:0/96
 const multicast = (hex) => { const v4 = hex.length === 8 ? hex : /^0{16}FFFF0000/.test(hex) ? hex.slice(24) : null; return v4 ? /^[0-9A-F]{6}E/.test(v4) : /^[0-9A-F]{6}FF/.test(hex); };
@@ -43,31 +44,43 @@ function groupSockets(leader) {
   const held = new Set();
   for (const d of fs.readdirSync('/proc').filter((x) => /^\d+$/.test(x))) {
     try {
-      const st = fs.readFileSync(`/proc/${d}/stat`, 'utf8');
+      const st = cliRead(fs.readFileSync, fs, `/proc/${d}/stat`, 'utf8');
       if (Number(st.slice(st.lastIndexOf(')') + 2).split(' ')[2]) !== leader) continue;
       for (const fd of fs.readdirSync(`/proc/${d}/fd`)) { const m = /^socket:\[(\d+)\]$/.exec(fs.readlinkSync(`/proc/${d}/fd/${fd}`)); if (m) held.add(m[1]); }
     } catch {}
   }
   return { lan: ['udp', 'udp6'].flatMap((f) => procNet(f).map((c) => [f, ...c])).filter((c) => held.has(c[10]) && lanSocket(c.slice(1))).map((c) => `${c[0]} ${c[2]} -> ${c[3]}`), tcp: ['tcp', 'tcp6'].flatMap(procNet).filter((c) => held.has(c[9])).length };
 }
+// Chrome 158 hands a connection's certificate to its network thread as a posted task, which a
+// setLocalDescription made soon after can overtake on a busy machine ("Fingerprint provided but no identity
+// available", kit-2020). So the peer sets its answer once its transport has its certificate. It asks only after
+// createAnswer, when that task is posted: Chrome keeps what the first getStats found. The page tells the step
+// it failed at, or was still at after 10 s, inside the picture's own 20 s.
 const RTC_PAGE = `<!doctype html><title>RTC</title><button id="buy">Start trial</button><script>
 let told;
 Object.defineProperty(document, 'fonts', { value: { ready: new Promise((r) => { told = r; }) } });
-(async () => {
+let at = 'the offer';
+Promise.race([(async () => {
   const turn = (urls) => ({ urls, username: 'u', credential: 'c' });
   const pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:127.0.0.1:${udp.address().port}' }, { urls: 'stun:rtc-stun.local:3478' }, turn('turn:127.0.0.1:${tcp.address().port}?transport=tcp'), turn('turn:rtc-turn.local:3478?transport=tcp'), turn('turn:rtc-turn.invalid:3478')] });
   pc.createDataChannel('x');
   await pc.setLocalDescription(await pc.createOffer());
   const peer = new RTCPeerConnection();
+  at = 'the peer taking the offer';
   await peer.setRemoteDescription(pc.localDescription);
-  await peer.setLocalDescription(await peer.createAnswer());
+  const answer = await peer.createAnswer();
+  at = "the peer's certificate";
+  while (![...(await peer.getStats()).values()].some((x) => x.type === 'transport' && x.localCertificateId)) await new Promise((r) => setTimeout(r, 60));
+  at = 'the answer';
+  await peer.setLocalDescription(answer);
   await pc.setRemoteDescription(peer.localDescription);
+  at = 'the candidates';
   let added = 0;
   for (const c of ['udp 2122260223 127.0.0.1 ${udp.address().port} typ host', 'tcp 2122260222 127.0.0.1 ${tcp.address().port} typ host tcptype passive', 'udp 2122260221 rtc-ice.local 9 typ host', 'udp 2122260220 RTC-UP.LOCAL. 9 typ host']) { await pc.addIceCandidate({ candidate: 'candidate:1 1 ' + c, sdpMid: '0' }); added++; }
   await new Promise((r) => setTimeout(r, 2500));
   const shown = [...(await pc.getStats()).values()].filter((x) => x.type === 'local-candidate' && x.address && x.address !== '0.0.0.0' && x.address !== '::').map((x) => x.address);
   fetch('rtc-done-' + added + '-' + pc.localDescription.sdp.split('\\n').filter((l) => l.startsWith('a=candidate')).length + '-' + (shown.join('_') || 'none')).finally(told);
-})().catch((e) => fetch('rtc-done-' + encodeURIComponent(e)).finally(told));
+})(), new Promise((_, no) => setTimeout(() => no('not done after 10 s'), 10000))]).catch((e) => fetch('rtc-done-' + encodeURIComponent('at ' + at + ': ' + e)).finally(told));
 </script>`;
 
 
@@ -86,7 +99,12 @@ test('C7a C7b C7c requests go to the capture and the allowed hosts alone', async
 test('C7d one list of hosts, one set of headers', () => {
   const csp = /const artifactCsp = [\s\S]*?\n};/.exec(SRC)[0];
   assert.ok(csp.includes('ARTIFACT_FONT_HOSTS') && !csp.includes('https://fonts.'));
-  for (const h of ['https://fonts.googleapis.com', 'https://fonts.gstatic.com']) assert.equal(count(SRC.slice(SRC.indexOf('const ARTIFACT_CDNS')), `'${h}'`) , 1, `${h} written once`);
+  // kit-1783 (apps@1 Serving): the tree's CLI text also holds the two page-policy builders (servePage's and
+  // servePageAsset's), which name the shell's font hosts (kit-1033); they are cut out first, and are two
+  const builders = SRC.match(/\/\/ policy builder start\n[\s\S]*?\/\/ policy builder end\n/g) ?? [];
+  assert.equal(builders.length, 2, 'the two policy builders');
+  const rest = builders.reduce((s, b) => s.replace(b, ''), SRC);
+  for (const h of ['https://fonts.googleapis.com', 'https://fonts.gstatic.com']) assert.equal(count(rest.slice(rest.indexOf('const ARTIFACT_CDNS')), `'${h}'`) , 1, `${h} written once`);
   const allowed = body('shotRequestAllowed');
   assert.ok(allowed.includes('ARTIFACT_CDNS') && allowed.includes('ARTIFACT_FONT_HOSTS'));
   assert.ok(body('shotServe').includes('artifactHeaders('), 'the capture server');
@@ -247,7 +265,7 @@ test('K1 a page\'s WebRTC joins no mDNS group and sends nothing round the dead p
   const watch = (async () => {
     while (!over) {
       // no /proc (macOS): no count, the rest is still checked
-      for (const p of linux && fs.existsSync(pids) ? fs.readFileSync(pids, 'utf8').trim().split('\n').map(Number) : []) { const g = groupSockets(p); for (const s of g.lan) held.lan.add(s); held.read ||= g.tcp > 0; }
+      for (const p of linux && fs.existsSync(pids) ? cliRead(fs.readFileSync, fs, pids, 'utf8').trim().split('\n').map(Number) : []) { const g = groupSockets(p); for (const s of g.lan) held.lan.add(s); held.read ||= g.tcp > 0; }
       await new Promise((r) => setTimeout(r, 100));
     }
   })();
