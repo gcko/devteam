@@ -64,6 +64,13 @@ test('C5: hookDrainStart is called after a supervisor command and not after a wo
     fresh();
     ok(F.old, ['observe', '--subject', 'project', '--kind', 'note', '--detail', 'x'], SUP);
     assert.equal(drains(), 1, 'after the supervisor\'s observe, once');
+    // a command that fires no event drains as the environment says, with no git (R5): a session's variable set at all
+    // keeps the drain away, whatever DEVTEAM_ROLE says
+    for (const k of ['DEVTEAM_TICKET', 'DEVTEAM_FEATURE', 'DEVTEAM_THREAD']) {
+      fresh();
+      ok(F.old, ['messages'], { ...SUP, [k]: k === 'DEVTEAM_THREAD' ? 't-20261226-000000000-owner' : k === 'DEVTEAM_FEATURE' ? 'hdd' : 'web-05-d' });
+      assert.equal(drains(), 0, `never with ${k} set`);
+    }
     fresh();
     F.sup(['feature', 'add', 'hdd', '--json', JSON.stringify({ title: 'Hdd', goals: [F.goal], stories: [{ id: 'HDD-S1', text: 'x', release: 'v1.0.0' }] })]);
     F.sup(['ticket', 'add', 'web-05-d', '--json', JSON.stringify({ title: 'd', feature: 'hdd', component: 'web', kind: 'build', size: 'S', risk: 'normal', serves: ['HDD-S1'], depends_on: [], touches: ['src/**'], done_when: ['its test passes in CI'] })]);
