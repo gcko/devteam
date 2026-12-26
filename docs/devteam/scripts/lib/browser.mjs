@@ -234,7 +234,7 @@ export function browserForgetOther(key) {
   out(`forgot profile ${key}: every site in it is signed out`);
 }
 // ps for this file's checks (macOS), ended after ms, 5 s at most: it blocks the daemon, so one that hangs would
-// hold everything. SIGKILL, since it could ignore SIGTERM. Cut short: status null, error ETIMEDOUT, stdout empty.
+// hold everything. SIGKILL, since it could ignore SIGTERM. Cut short: status null, error ETIMEDOUT.
 const browserPs = (args, ms = 5000) => spawnSync('ps', args, { encoding: 'utf8', timeout: Math.min(5000, Math.max(1, ms)), killSignal: 'SIGKILL' });
 // Alive: kill(pid, 0) works and the process isn't a zombie (a killed one its parent hasn't reaped yet
 // counts as gone). /proc's state field, else ps (macOS), for ms at most: no answer in time reads as alive, since

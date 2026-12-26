@@ -305,7 +305,7 @@ test('DL3 a close at Done still gives Chrome its 1 s', { skip: skipVm }, async (
 // ----- kit-2028: which processes a close may kill, and that finding them ends with the close's wait.
 // browserStorageLanded and browserUnder run under node:vm against a stand-in Chrome: its replies, the
 // process table (as /proc, or as ps on macOS), the clock and process.kill are all this file's, so no
-// real process is looked up or signalled.
+// real process is looked up or signalled, but for KR3's own child.
 
 // A clock that moves only by what is told to it: sleeps end in time order, each moving it to its own end.
 function standInClock() {
@@ -476,7 +476,7 @@ test('KR5 a ps with no answer in time: its limit is at most 5 s and SIGKILL, and
     cut('function browserProcsOn(', '// run/browser (0700)'),
     cut('function browserProofPid(', '// Stop each candidate'), cut('function browserLeads(', '// The CDP client'),
   ].join('\n');
-  const said = vm.runInContext(`${src}\n;[browserProcsOn('/none'), browserAlive(500), browserProofPid(500, '/none'), browserLeads(500)]`, sandbox);
+  const said = vm.runInContext(`${src}\n;[browserProcsOn('/none'), browserAlive(500, 10000), browserProofPid(500, '/none'), browserLeads(500)]`, sandbox);
   assert.deepEqual([...said], [null, true, null, false], 'KR5: the list unknown, the process alive, its profile unknown, not its group\'s leader');
   assert.equal(opts.length, 4);
   for (const o of opts) assert.ok(o.timeout > 0 && o.timeout <= 5000 && o.killSignal === 'SIGKILL', `KR5: a ps run with ${JSON.stringify(o)}`);
