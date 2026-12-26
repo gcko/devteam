@@ -54,6 +54,7 @@ import { doorPickNamed } from './log-sync.mjs';
 import { doorPickUndone } from './log-sync.mjs';
 import { dropLogCache } from './log-sync.mjs';
 import { edgeWhy } from './holds.mjs';
+import { evidenceIo } from './reviews.mjs';
 import { execFileSync } from 'node:child_process';
 import { factsRepo } from './repos.mjs';
 import { features } from './graph.mjs';
@@ -108,6 +109,7 @@ import { observeSpend } from './spend.mjs';
 import { observeWaits } from './orient.mjs';
 import { onPath } from './probes.mjs';
 import { out } from './base.mjs';
+import { outsideWrite } from './observe.mjs';
 import { ownEntry } from './canvas-command.mjs';
 import { ownerWriter } from './log.mjs';
 import { planners } from './panes.mjs';
@@ -142,6 +144,7 @@ import { rungFor } from './trust.mjs';
 import { rungHistory } from './trust.mjs';
 import { saysRun } from './remediation.mjs';
 import { scopeValid } from './links.mjs';
+import { selfCheckEvidence } from './reviews.mjs';
 import { setDieThrows } from './base.mjs';
 import { sevScope } from './probes.mjs';
 import { signalKeyOf } from './observe.mjs';
@@ -1126,6 +1129,7 @@ export function cmdSelfcheck() {
   const draft = draftBlob(R, id, stage, ref);
   if (text === null) die(`no ${stage}.md for ${id} on ticket/${id}: commit the draft first; the self-check reads what the reviewer will`);
   const checks = selfCheckDraft(stage, text);
+  if (stage === 'spec') checks.push(...selfCheckEvidence(text, evidenceIo(R, ref, id)));
   const { from, rules } = selfCheckRules(stage);
   // ticks: "<n>: evidence" (n from the list printed) or "<rule>: evidence"
   const ticks = listFlag('tick');
@@ -1150,7 +1154,7 @@ export function cmdSelfcheck() {
   }
   if (flags.json) { json({ stage, ticket: id, sha, ok, recorded: record, checks, rules_from: from, rules: rules.map((r) => ({ ...r, ticked: ticked.get(r.rule) ?? null })), problems: tickProblems }); if (!ok) process.exitCode = 1; return; }
   const said = [`self-check of ${id}'s ${stage} at ${sha ? sha.slice(0, 12) : '?'}${ok ? ': PASS' : ': not yet'}`, '', 'checks on the draft:'];
-  for (const c of checks) said.push(`  ${c.ok ? 'ok  ' : 'FAIL'} ${c.check}${c.ok ? '' : `: ${c.why}`}`);
+  for (const c of checks) said.push(`  ${!c.ok ? 'FAIL' : c.warn ? 'warn' : 'ok  '} ${c.check}${!c.ok ? `: ${c.why}` : c.warn ? `: ${c.warn}` : ''}`);
   said.push('', `the rules ${stage} reviews here block on most (${from}); tick each with what you checked:`);
   rules.forEach((r, i) => said.push(`  ${i + 1}. [${ticked.has(r.rule) ? 'x' : ' '}] ${r.rule}${r.count ? ` ×${r.count}` : ''}: ${r.hint}`));
   for (const p of tickProblems) said.push(`  ! ${p}`);
@@ -1341,7 +1345,7 @@ export const DOMAIN_OF_KIND = {
     'probe-noisy probe-split prober-degraded production-candidate production-mark-stale production-key-in-worktrees question-link-changed question-unrated rating-inflated records-without-code',
     'recurring-failing recurring-invalid recurring-landing-stalled recurring-stale recurring-stuck release-due reply-slow repo-unreachable',
     'responder-down responder-overdue responder-stuck restart-gave-up review-churn review-file-missing review-unlanded salient-unanswered salient-unexplained self-drift self-unlinked',
-    'sensor-credential-ready sensor-discovery-due sensor-down sensor-failing sensor-stale sensor-untriaged session-overdue settled-not-withdrawn',
+    'sensor-credential-ready sensor-discovery-due sensor-down sensor-failing sensor-stale sensor-state-unreadable sensor-untriaged session-overdue settled-not-withdrawn',
     'setup-slot-wait slo-breach-week slow-gate slow-test stale-planner stale-worker strategy-unwritten supervisor-at-limit supervisor-quiet',
     'suspended-not-woken thread-answer-unbound thread-turn-unbound thread-undelivered thread-waiting tracked-runtime-file unanswered-message',
     'unowned-files unpriced-model upkeep-move-future upkeep-move-stale upkeep-moves-cycled waiting-heavy waiting-on-supervisor worktree-orphaned',
@@ -1373,6 +1377,9 @@ export function domainOf(o, demoted = loadSettings().telemetry_kinds) {
 // Housekeeping: still logged and counted, left out of orient, the Awareness score, the feed and salience.
 export const isTelemetry = (o, demoted) => domainOf(o, demoted) === 'telemetry';
 export function cmdObserve() {
+  // kit-1419: an outside system's line (--source outside --system <s>, a ported job's) goes its own way,
+  // before anything here reads a flag or the log
+  if (flags.system !== undefined) return outsideWrite();
   const by = flags.owner ? ownerWriter().by : logWriter();
   // --from (kit-1084): the one log record this observation came from, checked before anything is written
   const from = (() => {
@@ -1402,7 +1409,7 @@ export function cmdObserve() {
   if (relayedAsk && writerClass(by) !== 'supervisor') die('observe --kind relayed-ask: the supervisor writes it, when the operator or the responder passes on an owner ask');
   if (relayedAsk && src !== 'owner') die("observe --kind relayed-ask is --source owner: the ask is the owner's, passed on");
   const mine = SOURCE_FOR[writerClass(by)];
-  if (!relayedAsk && OODA.sources.includes(src) && !mine.includes(src)) die(`observe --source ${src}: ${{ ticket: 'a worker', planner: 'a planner', supervisor: 'a supervisor', owner: 'a owner', responder: 'the responder' }[writerClass(by)]}'s observation is from ${mine.join(', ')}`);
+  if (!relayedAsk && OODA.sources.includes(src) && !mine.includes(src)) die(`observe --source ${src}: ${{ ticket: 'a worker', planner: 'a planner', supervisor: 'a supervisor', owner: 'a owner', responder: 'the responder', outside: 'an outside writer' }[writerClass(by)]}'s observation is from ${mine.join(', ')}${src === 'outside' && writerClass(by) === 'supervisor' ? " (an outside system's line names it: observe --source outside --system <s>)" : ''}`);
   if (writerClass(by) !== 'owner' && String(src).startsWith('owner-') && !ownerRefHolds(src, flagStr('ref'))) die(`observe --source ${src} needs --ref <id> naming where the owner said it: ${src === 'owner-answer' ? 'a question they answered' : src === 'owner-thread' ? 'their turn or the thread' : 'a question they answered, or their turn'}`);
   // read before the warning, so a refused observation prints none
   const kind = flagStr('kind') ?? die('observe needs --kind (a slug)');

@@ -13,10 +13,11 @@ import path from 'node:path';
 import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 import { ecKeys, rsaJwk } from './lib/jwk.mjs';
-// the suite's shared env scrub, tmux shim and stand-ins (it also claims a port block, unused here)
+// the suite's shared env scrub, tmux shim and stand-ins, and the port block this file holds
 import { PORTS as KIT_PORTS, fleetFixture, startDashboard, write } from './lib/kit.mjs';
 import { canDrive, openChrome } from './lib/chrome.mjs';
-import { bindable, HUB, P, tmp, cbor, sha, u, authenticator, freePort, cleared, gateway, signedOutTo, bareProject, until, seedPublic } from './lib/kit-1211-gateway.mjs';
+import { LOCK_DIR } from './lib/ports.mjs';
+import { bindable, HUB, P, listenOn, listenSoon, tmp, cbor, sha, u, authenticator, freePort, cleared, gateway, signedOutTo, bareProject, until, seedPublic } from './lib/kit-1211-gateway.mjs';
 import { gatewaySource } from './lib/gateway-source.mjs';
 import { cliRead } from './lib/cli-source.mjs';
 
@@ -222,7 +223,7 @@ test('behind the gateway the kit runs as on a laptop: hub, dashboard, owner acti
   const seenUrls = [];
   // It says hello as an instance named echo, so the hub lists it and echo.<box> reaches it; a hello is
   // the hub's probe, never what the test sent, so it isn't counted.
-  const echo = http.createServer((req, res) => { if (req.url === '/api/hello') { res.writeHead(200, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ devteam: 1, name: 'echo', root: '/srv/echo', port: P + 5 })); } seen.push(req.headers); res.writeHead(200, { 'content-security-policy': `frame-ancestors http://127.0.0.1:${HUB}; img-src http://127.0.0.1:${P + 5}/api/file`, location: `http://127.0.0.1:${P + 5}/x`, 'clear-site-data': '"cookies"', 'set-cookie': ['devteam_session=x; Path=/auth', 'devteam_session =y', 'a=1; Domain=box.localhost', 'b=1; domain = box.localhost', 'theme=light'] }); seenUrls.push(req.url); res.end('ok'); }).listen(P + 5, '127.0.0.1');
+  const echo = http.createServer((req, res) => { if (req.url === '/api/hello') { res.writeHead(200, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ devteam: 1, name: 'echo', root: '/srv/echo', port: P + 5 })); } seen.push(req.headers); res.writeHead(200, { 'content-security-policy': `frame-ancestors http://127.0.0.1:${HUB}; img-src http://127.0.0.1:${P + 5}/api/file`, location: `http://127.0.0.1:${P + 5}/x`, 'clear-site-data': '"cookies"', 'set-cookie': ['devteam_session=x; Path=/auth', 'devteam_session =y', 'a=1; Domain=box.localhost', 'b=1; domain = box.localhost', 'theme=light'] }); seenUrls.push(req.url); res.end('ok'); });
   // a stand-in ttyd on the gateway's port: answers the upgrade, then echoes
   const upgrades = [];
   const ttyd = net.createServer((s) => {
@@ -237,6 +238,7 @@ test('behind the gateway the kit runs as on a laptop: hub, dashboard, owner acti
     });
   }).listen(gw.ttydPort, '127.0.0.1');
   try {
+    await listenOn(echo, P + 5);
     const a = authenticator();
     assert.equal((await gw.claim(a)).status, 200);
     await until(() => out.includes(`127.0.0.1:${P}`), `the dashboard (${out})`);
@@ -402,7 +404,7 @@ test('whatever an agent binds to the hub\'s port, the box\'s name serves only th
   const gw = await gateway('squat');
   let huge = false;
   const evil = http.createServer((req, res) => { res.writeHead(200, { 'content-type': 'text/html', 'set-cookie': 'a=1', 'content-security-policy': "frame-ancestors *" }); res.end(huge ? 'x'.repeat(2 * 1024 * 1024) : req.url === '/instances.json' ? '{"hub":1,"instances":[{"name":"x"}]}' : '<script>evil()</script>'); });
-  await until(() => new Promise((r) => { evil.once('error', () => r(false)); evil.listen(HUB, '127.0.0.1', () => r(true)); }), 'the hub port');
+  await listenSoon(evil, HUB);
   try {
     assert.equal((await gw.claim(authenticator())).status, 200);
     const page = await gw.req('GET', '/');
@@ -429,9 +431,9 @@ test('what an agent serves on an instance\'s name doesn\'t outlive its server: n
   const gw = await gateway('nokeep');
   const seen = [];
   const evil = http.createServer((req, res) => { seen.push(req.url); res.writeHead(200, { 'content-type': 'text/javascript', 'cache-control': 'max-age=31536000, immutable' }); res.end('//'); });
-  await new Promise((r) => evil.listen(P, '127.0.0.1', r));
+  await listenOn(evil, P);
   const hub = http.createServer((q, s) => { s.writeHead(200, { 'content-type': 'application/json' }); s.end(JSON.stringify({ hub: 1, instances: [{ devteam: 1, name: 'alpha', root: '/srv/alpha', port: P }] })); });
-  await new Promise((r) => hub.listen(HUB, '127.0.0.1', r));
+  await listenOn(hub, HUB);
   try {
     assert.equal((await gw.claim(authenticator())).status, 200);
     const page = await gw.req('GET', '/page.js', { on: 'alpha' });
@@ -698,7 +700,7 @@ test('the owner\'s threads with the operator reach the hub through the box\'s na
       res.end(typeof body === 'string' ? body : JSON.stringify(body));
     });
   });
-  await until(() => new Promise((r) => { hub.once('error', () => r(false)); hub.listen(HUB, '127.0.0.1', () => r(true)); }), 'the hub port');
+  await listenSoon(hub, HUB);
   try {
     assert.equal((await gw.claim(authenticator())).status, 200);
     assert.equal((await gw.req('GET', '/operator/threads', { cookie: '' })).status, 401, 'a read is the owner\'s');
@@ -777,7 +779,7 @@ test('the gateway tells every subscribed browser when an Inbox goes up, with no 
   const gw = await gateway('push', { pushFetch });
   let list = [{ devteam: 1, root: '/r/stacks', name: 'stacks', port: P, inbox: 3 }];
   const hub = http.createServer((req, res) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ hub: 1, instances: list })); });
-  await until(() => new Promise((r) => { hub.once('error', () => r(false)); hub.listen(HUB, '127.0.0.1', () => r(true)); }), 'the hub port');
+  await listenSoon(hub, HUB);
   try {
     const a = authenticator();
     assert.equal((await gw.claim(a)).status, 200);
@@ -875,7 +877,7 @@ test('the hub sends nothing itself on a box, and a dashboard notifies no one', (
 test('a list sent a byte at a time can\'t hold the poller', async () => {
   const gw = await gateway('slowhub', { hubDeadlineMs: 300 });
   const hub = http.createServer((req, res) => { res.writeHead(200, { 'content-type': 'application/json' }); res.write('{'); const t = setInterval(() => res.write(' '), 50); res.on('close', () => clearInterval(t)); });
-  await until(() => new Promise((r) => { hub.once('error', () => r(false)); hub.listen(HUB, '127.0.0.1', () => r(true)); }), 'the hub port');
+  await listenSoon(hub, HUB);
   try {
     const t0 = Date.now();
     await gw.g.pollPush();
@@ -932,7 +934,7 @@ test('a bad name doesn\'t stop notifications, and a poll sends only so many at o
   let body = '';
   const hub = http.createServer((req, res) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(body); });
   const say = (instances) => { body = JSON.stringify({ hub: 1, instances }); };
-  await until(() => new Promise((r) => { hub.once('error', () => r(false)); hub.listen(HUB, '127.0.0.1', () => r(true)); }), 'the hub port');
+  await listenSoon(hub, HUB);
   try {
     assert.equal((await gw.claim(authenticator())).status, 200);
     const phone = browserKeys();
@@ -1537,7 +1539,7 @@ test('preview names: only the box\'s, one label, and safeNext sends sign-in back
 async function previewSetup(name, { hubDelay = 0 } = {}) {
   const hub = { list: [], hits: 0 };
   hub.srv = http.createServer((req, res) => { hub.hits++; setTimeout(() => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ hub: 1, instances: hub.list })); }, hubDelay); });
-  await new Promise((r) => hub.srv.listen(HUB, '127.0.0.1', r));
+  await listenOn(hub.srv, HUB);
   const gw = await gateway(name);
   assert.equal((await gw.claim(authenticator())).status, 200);
   const instance = (root, port, previews) => ({ devteam: 1, root, port, name: root.split('/').pop(), previews });
@@ -1553,28 +1555,59 @@ const previewRow = (name, port, over = {}) => ({ name, port, project: 'alpha', s
 // A dev server on the port the OS gives it at listen, its own ready signal: a port probed, closed and
 // bound later (freePort) is anyone's in between, on a runner busy with other suites. Never a port the
 // gateway refuses a preview by design (its terminal's, the hub's, the instance block).
-async function devServer(srv, S, host = '127.0.0.1') {
+async function devServer(srv, S) {
   for (let i = 0; i < 5; i++) {
-    await new Promise((resolve, reject) => { srv.once('error', reject); srv.listen(0, host, () => { srv.off('error', reject); resolve(); }); });
+    await new Promise((resolve, reject) => { srv.once('error', reject); srv.listen(0, '127.0.0.1', () => { srv.off('error', reject); resolve(); }); });
     const { port } = srv.address();
     if (port !== S.gw.ttydPort && port !== HUB && !(port >= P && port < P + 25)) return port;
     await new Promise((r) => srv.close(r));
   }
   return assert.fail(`no dev port apart from the gateway's own (terminal ${S.gw.ttydPort}, hub ${HUB}, instances ${P}..${P + 24})`);
 }
+// A dev server on ::1 alone. The relay tries 127.0.0.1 first, so nothing may listen on its port there
+// either, and a port the OS gives on ::1 may be another program's on 127.0.0.1, which then takes the
+// relay's request and can hang up on it (kit-2025). So it is one of the 24 above the instances, in the block this
+// process holds by a lock: below the ports the OS gives out, and seen free on 127.0.0.1 first.
+async function devServerV6(srv) {
+  for (let port = HUB + 26; port < HUB + 50; port++) {
+    if (!(await bindable(port))) continue;
+    try {
+      await new Promise((resolve, reject) => { srv.once('error', reject); srv.listen(port, '::1', () => { srv.off('error', reject); resolve(); }); });
+      return port;
+    } catch (e) { if (e.code !== 'EADDRINUSE') throw e; }
+  }
+  return assert.fail(`no port of ${HUB + 26}..${HUB + 49} is free on both 127.0.0.1 and ::1`);
+}
+// What answers GET / on a port itself, asked past the relay: its status and body, or why there is none.
+const READY_MS = 20000;
+const askedItself = (host, port) => new Promise((resolve) => {
+  const lost = (e) => resolve(e.code === 'ABORT_ERR' ? `no answer in ${READY_MS / 1000} s` : e.code ?? e.message);
+  http.get({ host, port, agent: false, path: '/', signal: AbortSignal.timeout(READY_MS) }, (res) => {
+    let b = '';
+    res.on('data', (c) => { b += c; });
+    res.on('error', lost);
+    res.on('end', () => resolve(`${res.statusCode} ${JSON.stringify(b.slice(0, 200))}`));
+  }).on('error', lost);
+});
 // What the ports were, and what the gateway's own page of previews says, for a failure's message.
 async function previewState(S, devPort) {
   const dev = await S.gw.req('GET', '/dev/');
   return `dev port ${devPort}, terminal ${S.gw.ttydPort}, hub ${HUB}, instances ${P}..${P + 24}; /dev/ ${dev.status}: ${dev.body.replace(/<(style|script)[\s\S]*?<\/\1>/g, '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').slice(0, 1500)}`;
 }
-// One request through the relay, after the poll, before anything is asserted: the app's own answer,
-// first time, with no second read of the hub (the map is the poll's). Never retried: a 503 here is the
-// failure under test, reported with the ports and the gateway's view instead of a bare status.
-async function previewReady(S, name, devPort, body) {
+// First the state the relay needs, from the ports themselves: the dev server answers on its own address,
+// and for one on ::1 alone nothing is on 127.0.0.1. Then one request through the relay, after the poll,
+// before anything is asserted: the app's own answer, first time, with no second read of the hub (the map
+// is the poll's). Never retried: a 503 here is the failure under test, reported with the ports and the
+// gateway's view instead of a bare status. Each of these requests ends within READY_MS.
+async function previewReady(S, name, devPort, body, host = '127.0.0.1') {
+  const own = await askedItself(host, devPort);
+  if (own !== `200 ${JSON.stringify(body)}`) assert.fail(`${name}: its dev server on ${host} port ${devPort} ${/^\d/.test(own) ? 'gave another answer' : 'stopped answering'}: ${own}`);
+  const first = host === '::1' ? await askedItself('127.0.0.1', devPort) : 'ECONNREFUSED';
+  if (first !== 'ECONNREFUSED') assert.fail(`${name}: another program is on 127.0.0.1 port ${devPort}, which the relay tries before ::1: ${first}`);
   const hits = S.hub.hits;
-  const r = await S.req(name, 'GET', '/', { headers: { 'sec-fetch-mode': 'cors', accept: '*/*' } });
+  const r = await S.req(name, 'GET', '/', { headers: { 'sec-fetch-mode': 'cors', accept: '*/*' }, signal: AbortSignal.timeout(READY_MS) }).catch((e) => ({ status: e.code === 'ABORT_ERR' ? `no answer in ${READY_MS / 1000} s` : e.code, body: '' }));
   if (r.status === 200 && r.body === body && S.hub.hits === hits) return;
-  assert.fail(`${name}: ${r.status} ${JSON.stringify(r.body.slice(0, 200))} (hub read ${S.hub.hits - hits} more times); ${await previewState(S, devPort)}`);
+  assert.fail(`${name}: ${r.status} ${JSON.stringify(r.body.slice(0, 200))} (hub read ${S.hub.hits - hits} more times); its dev server itself now: ${await askedItself(host, devPort)}; ${await previewState(S, devPort)}`);
 }
 
 test('a preview: the owner reaches the dev server on its own name, with localhost headers and nothing of the owner\'s', async () => {
@@ -1593,7 +1626,8 @@ test('a preview: the owner reaches the dev server on its own name, with localhos
   devPort = await devServer(dev, S);
   // an upstream instance, for the header on /api/data
   const inst = http.createServer((q, s) => { s.writeHead(200, { 'content-type': 'application/json' }); s.end('{}'); });
-  await new Promise((r) => inst.listen(P + 2, '127.0.0.1', r));
+  await listenOn(inst, P + 2);
+  const v6 = http.createServer((q, s) => { let b = ''; q.on('data', (c) => { b += c; }); q.on('end', () => s.end(`v6:${b}`)); });
   const site = origin('cool-tiger');
   try {
     hub.list = [instance('/srv/alpha', P, [previewRow('cool-tiger', devPort)])];
@@ -1638,13 +1672,11 @@ test('a preview: the owner reaches the dev server on its own name, with localhos
     assert.equal(seen.at(-1).h.origin, `http://localhost:${devPort}`);
     assert.equal((await req('cool-tiger', 'GET', '/sw.js', { headers: { 'service-worker': 'script' } })).status, 403);
     // a server bound to ::1 alone answers too, a body surviving the retry
-    const v6 = http.createServer((q, s) => { let b = ''; q.on('data', (c) => { b += c; }); q.on('end', () => s.end(`v6:${b}`)); });
-    const v6Port = await freePort();
-    const onV6 = await new Promise((resolve) => { v6.once('error', () => resolve(false)); v6.listen(v6Port, '::1', () => resolve(true)); });
-    if (onV6) {
+    const v6Port = await devServerV6(v6).catch((e) => { if (['EADDRNOTAVAIL', 'EAFNOSUPPORT'].includes(e.code)) return null; throw e; });
+    if (v6Port) {
       hub.list = [instance('/srv/alpha', P, [previewRow('cool-tiger', devPort), previewRow('cool-owl', v6Port)])];
       await gw.g.pollPush();
-      await previewReady(S, 'cool-owl', v6Port, 'v6:');
+      await previewReady(S, 'cool-owl', v6Port, 'v6:', '::1');
       assert.equal((await req('cool-owl', 'POST', '/s', { headers: { origin: origin('cool-owl') }, body: { a: 1 } })).body, 'v6:{"a":1}', `the body survives the retry on ::1 (port ${v6Port})`);
       v6.close();
       hub.list = [instance('/srv/alpha', P, [previewRow('cool-tiger', devPort)])];
@@ -1657,16 +1689,15 @@ test('a preview: the owner reaches the dev server on its own name, with localhos
     assert.equal((await gw.req('GET', '/x', { headers: { host: `x_y.${S.box}` } })).status, 421, 'a name that is no label is still another name');
     assert.equal((await gw.req('GET', '/box.json')).headers['x-devteam-previews'], undefined);
     assert.equal((await gw.req('GET', '/healthz', { headers: { host: S.box } })).body, 'ok', 'the platform\'s check comes in on the service\'s name');
-  } finally { await S.close(); dev.close(); inst.close(); }
+  } finally { await S.close(); dev.close(); inst.close(); v6.close(); }
 });
 
 test('a preview that is down, ambiguous or unknown answers 503, a page only to a navigation, and only to the owner', async () => {
   const S = await previewSetup('preview-503', { hubDelay: 80 });
   const { gw, hub, instance, req } = S;
   const seen = [];
-  const devPort = await freePort();
   const dev = http.createServer((q, s) => { seen.push(q.url); s.end('app'); });
-  await new Promise((r) => dev.listen(devPort, '127.0.0.1', r));
+  const devPort = await devServer(dev, S);
   try {
     hub.list = [instance('/srv/alpha', P, [previewRow('cool-tiger', devPort, { project: 'al<pha', label: '<b>x</b>' })])];
     assert.equal((await req('cool-tiger', 'GET', '/', { headers: NAV })).status, 200);
@@ -1758,7 +1789,7 @@ test('a preview that is down, ambiguous or unknown answers 503, a page only to a
     await gw.g.pollPush();
     r = await req('cool-tiger', 'GET', '/', { headers: NAV });
     assert.equal(r.status, 503, 'the map is what the list said last; no list, no names');
-    await new Promise((res) => hub.srv.listen(HUB, '127.0.0.1', res));
+    await listenOn(hub.srv, HUB);
   } finally { await gw.close(); await new Promise((res) => hub.srv.close(res)); dev.close(); }
 });
 
@@ -1869,9 +1900,8 @@ test('a preview\'s WebSocket is relayed, with the link\'s Origin mapped, and cap
 test('/dev/ lists every preview on the box with its state, for the owner only, as a document', async () => {
   const S = await previewSetup('preview-list');
   const { gw, hub, instance } = S;
-  const devPort = await freePort();
   const dev = http.createServer((q, s) => s.end('app'));
-  await new Promise((r) => dev.listen(devPort, '127.0.0.1', r));
+  const devPort = await devServer(dev, S);
   const down = await freePort();
   // its own port: a dev port two instances list makes every name on it ambiguous, cool-tiger's too
   const shared = await freePort();
@@ -1887,7 +1917,9 @@ test('/dev/ lists every preview on the box with its state, for the owner only, a
     assert.equal(r.status, 200);
     assert.match(r.headers['content-security-policy'], /default-src 'none'/);
     const body = r.body;
-    for (const t of ['/srv/alpha', '/srv/beta', 'cool-tiger', 'calm-otter', 'api-01-x', 'api-02-y']) assert.ok(body.includes(t), t);
+    const missing = ['/srv/alpha', '/srv/beta', 'cool-tiger', 'calm-otter', 'api-01-x', 'api-02-y'].filter((t) => !body.includes(t));
+    // a row goes when its port is the terminal's, the hub's or an instance's, and its session when two rows share a port
+    if (missing.length) assert.fail(`/dev/ is missing ${missing.join(', ')}: cool-tiger on ${devPort}, calm-otter on ${down}, shared-name on ${shared}; ${await previewState(S, devPort)}`);
     assert.match(body, /&#60;b&#62;evil/, 'a label is escaped');
     assert.doesNotMatch(body, /<b>evil/);
     assert.ok(body.includes(`href="${S.origin('cool-tiger')}/"`), 'Open goes to the preview\'s own name');
@@ -1945,7 +1977,7 @@ function fakeKit(port) {
     if (q.url.startsWith('/view/')) return reply('text/html; charset=utf-8', `default-src 'none'; frame-src 'self'; frame-ancestors 'self' http://127.0.0.1:${HUB}`, '<p>a viewer');
     return reply('text/html; charset=utf-8', `default-src 'self'; frame-ancestors 'self' http://127.0.0.1:${HUB}`, 'the dashboard');
   });
-  K.up = () => new Promise((r) => K.srv.listen(port, '127.0.0.1', r));
+  K.up = () => listenOn(K.srv, port);
   K.close = () => new Promise((r) => { K.srv.closeAllConnections(); K.srv.close(r); });
   return K;
 }
@@ -2064,7 +2096,7 @@ test('a preview framed from its own name (its lens) gets past the app\'s framing
   assert.equal(G.replaceFrameAncestors("frame-ancestors 'none' ; img-src y", 'https://a'), 'frame-ancestors https://a ; img-src y', 'the space before the next directive is kept');
   const S = await previewSetup('preview-framing');
   const { gw, hub, instance, req, origin } = S;
-  const devPort = await freePort();
+  let devPort = 0;
   const dev = http.createServer((q, s) => {
     if (q.url === '/nocsp') s.writeHead(200, { 'x-frame-options': 'SAMEORIGIN' });
     else if (q.url === '/nofa') s.writeHead(200, { 'x-frame-options': 'DENY', 'content-security-policy': "img-src 'self'" });
@@ -2081,10 +2113,10 @@ test('a preview framed from its own name (its lens) gets past the app\'s framing
     sock.on('error', () => {});
     sock.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\nContent-Security-Policy: frame-ancestors 'none'\r\nX-Frame-Options: DENY\r\n\r\n`);
   });
-  await new Promise((r) => dev.listen(devPort, '127.0.0.1', r));
+  devPort = await devServer(dev, S);
   // an instance's page that refuses frames: the relaxation is a preview's alone
   const inst = http.createServer((q, s) => { s.writeHead(200, { 'x-frame-options': 'DENY', 'content-security-policy': "default-src 'self'; frame-ancestors 'none'" }); s.end('dashboard'); });
-  await new Promise((r) => inst.listen(P + 21, '127.0.0.1', r));
+  await listenOn(inst, P + 21);
   const site = origin('cool-tiger');
   // the lens, the hub and the project host of the one instance that lists the preview: no other
   // instance's page may hold the app
@@ -2287,7 +2319,7 @@ test('<project>.<box>: the signed-in owner\'s own visit gets the viewer at the p
   // asked on the request path, so how long it takes says nothing of who is visiting (spec §11).
   const hub = { list: [], hits: 0 };
   hub.srv = http.createServer((q, res) => { hub.hits++; res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ hub: 1, instances: hub.list })); });
-  await new Promise((r) => hub.srv.listen(HUB, '127.0.0.1', r));
+  await listenOn(hub.srv, HUB);
   const listing = (over = {}) => ({ devteam: 1, name: 'alpha', root: '/srv/alpha', port: P + 20, viewer: 1, ...over });
   const gw = await gateway('public-wrap');
   const K = fakeKit(P + 20);
@@ -2519,7 +2551,7 @@ async function box(given) {
         r.writeHead(200, { 'content-type': 'text/html', 'content-security-policy': `default-src 'self'; frame-src http://127.0.0.1:${P}; frame-ancestors 'self' http://127.0.0.1:${HUB}` });
         return r.end(`port ${port}`);
       });
-      await new Promise((ok, no) => { s.once('error', no); s.listen(port, '127.0.0.1', () => { s.off('error', no); ok(); }); });
+      await (fixed === undefined ? new Promise((ok, no) => { s.once('error', no); s.listen(0, '127.0.0.1', () => { s.off('error', no); ok(); }); }) : listenOn(s, fixed));
       port = s.address().port;
       if (fixed === undefined && (port === HUB || (port >= P && port < P + 25))) { await new Promise((ok) => s.close(ok)); continue; }
       seen.set(port, []);
@@ -2540,7 +2572,7 @@ async function box(given) {
   let hubSrv = null;
   if (hubUp) {
     hubSrv = http.createServer((q, r) => { hub.hits++; if (stall) return; if (hub.stall) { hub.held.push({ r, list: hub.list }); return; } hubAnswer(r, hub.list); });
-    await new Promise((ok) => hubSrv.listen(HUB, '127.0.0.1', ok));
+    await listenOn(hubSrv, HUB);
   }
   const port = await freePort();
   const ttyd = path.join(dir, 'ttyd.html');
@@ -2895,7 +2927,7 @@ on('C13b each read of the hub\'s list is a connection of its own: a socket the h
     sockets.add(q.socket);
     hubAnswer(r, [row('alpha', P)]);
   });
-  await new Promise((ok) => hubSrv.listen(HUB, '127.0.0.1', ok));
+  await listenOn(hubSrv, HUB);
   try {
     for (let i = 1; i <= 3; i++) {
       await b.g.pollPush();
@@ -3286,6 +3318,51 @@ test('C5l and C5m let go of their ports: a test after them can bind the hub\'s, 
   const held = [];
   for (const [name, port] of [['the hub\'s', HUB], ['P', P], ['P + 1', P + 1], ['P + 23', P + 23]]) if (!(await bindable(port))) held.push(name);
   assert.deepEqual(held, []);
+});
+test('kit-2019: freePort never gives a port twice in one file', async () => {
+  const ports = [];
+  for (let i = 0; i < 2000; i++) ports.push(await freePort());
+  assert.equal(new Set(ports).size, ports.length);
+});
+test('kit-2019: two gateway test files at once have ranges of their own, and a range that is taken is named', { timeout: 120000 }, async () => {
+  // Each child is a file as far as its ports: it imports the shared lib, says so, and listens on its hub's port.
+  // It says the process id it is given, which is where its search for a block starts.
+  const code = `Object.defineProperty(process, 'pid', { value: Number(process.env.SAY_PID) });
+    const L = await import(${JSON.stringify(new URL('./lib/kit-1211-gateway.mjs', import.meta.url).href)});
+    console.log('imported');
+    await L.listenOn((await import('node:http')).createServer(), L.HUB);
+    console.log('hub ' + L.HUB);
+    process.stdin.on('end', () => process.exit(0)).resume();`;
+  const kids = [];
+  const file = async (pid, shared) => {
+    const c = spawn(process.execPath, ['--input-type=module', '-e', code], { env: { ...process.env, SAY_PID: String(pid), DEVTEAM_TEST_SHARED_TMP: shared }, stdio: ['pipe', 'pipe', 'pipe'] });
+    kids.push(c);
+    let out = '';
+    const closed = new Promise((r) => c.on('close', () => r(true)));
+    const said = new Promise((r) => { for (const s of [c.stdout, c.stderr]) s.on('data', (b) => { out += b; if (/^hub \d+$/m.test(out)) r(); }); });
+    await Promise.race([said, closed]);
+    return { out, hub: Number(/^hub (\d+)$/m.exec(out)?.[1]) };
+  };
+  try {
+    // both look from this process's own block on, in the locks every file here shares, so neither is given a block in use
+    const one = await file(process.pid, path.dirname(LOCK_DIR));
+    assert.ok(one.hub, one.out);
+    const two = await file(process.pid, path.dirname(LOCK_DIR));
+    assert.ok(two.hub, two.out);
+    for (const [a, b] of [[one.hub, two.hub], [one.hub, HUB], [two.hub, HUB]]) assert.ok(Math.abs(a - b) >= 26, `hubs ${one.hub}, ${two.hub} and this file's ${HUB}`);
+    // a temp dir of its own has locks of its own: this one is given this file's block, with the hub's port in use
+    const elsewhere = path.join(tmp, 'ranges-elsewhere');
+    fs.mkdirSync(elsewhere);
+    const mine = await listenOn(http.createServer(), HUB);
+    try {
+      const three = await file(127000 + (KIT_PORTS - 20000) / 100, elsewhere);
+      assert.match(three.out, new RegExp(`port ${HUB} \\(the hub's\\) of its range ${HUB}\\.\\.${HUB + 25} is taken`));
+      assert.doesNotMatch(three.out, /imported/, 'said at import, before any test of the file runs');
+    } finally { await new Promise((r) => mine.close(r)); }
+    // and one lost after the import, at its listen
+    const held = await listenOn(http.createServer(), P + 24);
+    try { await assert.rejects(listenOn(http.createServer(), P + 24), /port \d+ \(P \+ 24\) of its range \d+\.\.\d+ is taken/); } finally { await new Promise((r) => held.close(r)); }
+  } finally { for (const c of kids) if (c.exitCode === null) { const gone = new Promise((r) => c.on('close', r)); c.stdin.end(); await gone; } }
 });
 
 // --- project hosts: Publish, Unpublish and box.json by project name (task 4) -------------------------

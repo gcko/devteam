@@ -132,7 +132,7 @@ RUN case "$(uname -m)" in \
  && echo "$sum  /tmp/uv.tgz" | sha256sum -c - && tar -xzf /tmp/uv.tgz -C /usr/local/bin --strip-components=1 && rm /tmp/uv.tgz
 
 # claude-swap: with it devteam rotates this box's Claude accounts on its own; its logins land in $HOME, on the volume
-ARG CLAUDE_SWAP_VERSION=1.7.0
+ARG CLAUDE_SWAP_VERSION=1.8.0
 RUN UV_PYTHON_INSTALL_DIR=/opt/uv/python UV_TOOL_DIR=/opt/uv/tools UV_TOOL_BIN_DIR=/usr/local/bin uv tool install --python 3.12 "claude-swap==$CLAUDE_SWAP_VERSION" \
  && chmod -R a+rX /opt/uv
 
@@ -158,7 +158,7 @@ COPY --chmod=644 cloud/gateway/ /opt/devteam/gateway/
 # own commands (box-status, box-tell, box-alert, box-thread, box-recover) run /opt/devteam/cli.mjs (the
 # stamp's verified install, else this kit: see the end) against every repo, and need it to be neither: what a repo says about itself comes from that repo's own kit (its help, hello,
 # questions, settings, recover), and this one only reads tmux and the plain files a kit leaves. A
-# repo on a kit older than recover comes back the way the box always brought it back.
+# repo on a kit that would start its supervisor without the kit's guards (any before v0.102.0) is not started.
 COPY docs/devteam /opt/devteam/kit
 RUN ttyd -d 0 -i lo -p 17681 true & p=$!; sleep 1; curl -fsS --compressed -o /opt/devteam/ttyd.html http://127.0.0.1:17681/; r=$?; kill $p; [ $r = 0 ] && grep -q xterm /opt/devteam/ttyd.html \
  && rm -rf /opt/devteam/kit/project /opt/devteam/kit/run \
@@ -756,7 +756,7 @@ devteam box. Window 0 (operator) looks after the box: tell it what you want. Clo
   claude plugin marketplace add obra/superpowers-marketplace && claude plugin install superpowers@superpowers-marketplace
   gh auth login && gh auth setup-git       # GitHub, and git over HTTPS with it
   git config --global user.name '…' && git config --global user.email '…'
-Add a repo:  cd ~/code && gh repo clone <owner/repo> && cd <repo> && claude "Use github.com/sanctuarycomputer/devteam to set up a fleet in this repo"
+Add a repo:  cd ~/code && gh repo clone <owner/repo> && cd <repo> && claude "Use github.com/sanctuarycomputer/devteam to set up a fleet in this repo"; once it is done, /exit it and start the supervisor with its guards: box-recover --force --fresh --only <repo>
 Tools: languages per project with mise (mise install; asdf works too). box-pg 16 starts another Postgres. ~/.box/boot.sh is what starts at boot.
 Figma: in Claude, /mcp, pick figma and log in once; new sessions then have it, with your Figma access. Use an account limited to the files the fleet needs.
 Context7: every session can look up current library docs (a lookup sends Context7 what the session writes). For more than its free rate: a key from context7.com alone on the first line of ~/.box/context7-key (chmod 600), then claude mcp remove -s user context7; rm ~/.box/context7-mcp; the next boot adds it. The key then sits in Claude Code's user config, readable by every agent here.
@@ -1155,7 +1155,7 @@ ENV CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1
 # What this image is, for the gateway's /box.json and box-status: the kit release it was cut at (the
 # release-prep PR sets it, and box-pins verify checks it) and the tools' pins above. Late, so a new
 # stamp rebuilds only what follows: the alpha's install for that release.
-ARG DEVTEAM_RELEASE=v0.128.0
+ARG DEVTEAM_RELEASE=v0.129.0
 ENV DEVTEAM_KIT_RELEASE=$DEVTEAM_RELEASE \
     DEVTEAM_BOX_TOOLS="claude-code=$CLAUDE_CODE_VERSION claude-swap=$CLAUDE_SWAP_VERSION gh=$GH_VERSION ttyd=$TTYD_VERSION mise=$MISE_VERSION uv=$UV_VERSION"
 

@@ -15,6 +15,7 @@ import { approvalOf } from './panes.mjs';
 import { approvedBy } from './panes.mjs';
 import { byTime } from './log-sync.mjs';
 import { canonical } from './settings.mjs';
+import { command } from './state.mjs';
 import { committedComponents } from './repos.mjs';
 import { compileLines } from './graph.mjs';
 import { componentsOf } from './graph.mjs';
@@ -24,6 +25,8 @@ import { coverage } from './graph.mjs';
 import { detachedWorktree } from './pr-checks.mjs';
 import { devteamLine } from './links.mjs';
 import { draftBlob } from './questions.mjs';
+import { draftPath } from './questions.mjs';
+import { execFileSync } from 'node:child_process';
 import { factGet } from './base.mjs';
 import { factSet } from './base.mjs';
 import { factsRepo } from './repos.mjs';
@@ -51,6 +54,8 @@ import { logGet } from './log-sync.mjs';
 import { logObjects } from './log-sync.mjs';
 import { mainRef } from './log.mjs';
 import { mainSha } from './log.mjs';
+import { mdSection } from './questions.mjs';
+import { mdTables } from './questions.mjs';
 import { memo } from './graph.mjs';
 import { mergeShaFor } from './repos.mjs';
 import { out } from './base.mjs';
@@ -933,17 +938,19 @@ export function checkTicket(id, { sha: shaArg, title, body, approvals = true, re
       // touches_components widens only a contract or integration ticket, as in validate
       const tc = t.touches_components ?? [];
       const wide = ['contract', 'integration'].includes(t.kind);
-      if (tc.length && !wide) fails.push(`touches_components is for contract and integration tickets; this ${t.kind ?? ''} ticket's line is ${t.component}'s alone`);
       // components widens only a chore, spike or fix: on any other kind the line is the first one's alone
       // (validate's refusals of a hand-written set, held here too: both fields, or a list that swapped the first)
       const both = !!t.components && logGet(id)?.component !== undefined;
       const born = readLog().lines.find((l) => l.type === 'ticket' && l.id === id && l.op === 'new')?.components?.[0];
       const swapped = !!t.components && (!id.startsWith(`${t.components[0]}-`) || (born !== undefined && born !== t.components[0]));
-      const several = ['chore', 'spike', 'fix'].includes(t.kind) && !both && !swapped;
+      const listsComponents = ['chore', 'spike', 'fix'].includes(t.kind);
+      const several = listsComponents && !both && !swapped;
+      const names = [...(several ? componentsOf(t) : [t.component]), ...(wide ? tc : [])];
+      const lineIs = `this ${t.kind ?? ''} ticket's line is ${names.map((c) => `${c}'s`).join(' and ')} alone`;
+      if (tc.length && !wide) fails.push(`touches_components is for contract and integration tickets; ${lineIs}`);
       if (both) fails.push('has both component and components: a ticket has one of the two');
       if (swapped) fails.push(`its id starts with another component than its first, ${t.components[0]}`);
-      if (t.components && !['chore', 'spike', 'fix'].includes(t.kind)) fails.push(`components is for chore, spike and fix tickets; this ${t.kind ?? ''} ticket's line is ${t.component}'s alone`);
-      const names = [...(several ? componentsOf(t) : [t.component]), ...(wide ? tc : [])];
+      if (t.components && !listsComponents) fails.push(`components is for chore, spike and fix tickets; ${lineIs}`);
       const L = compileLines(comps, R.devteamLine());
       const ownerOf = new Map(changed.map((f) => [f, ownersIn(f, L)]));
       const inLine = (f) => { const o = ownerOf.get(f); return o[0] !== 'devteam' && o.some((n) => names.includes(n)); };
@@ -952,7 +959,13 @@ export function checkTicket(id, { sha: shaArg, title, body, approvals = true, re
         // each file with whose line it is in, and the fixes that fit
         const where = (f) => { const o = ownerOf.get(f); return o[0] === 'devteam' ? "the kit's own line" : o.length ? `${o.join(' and ')}'s line` : 'no line'; };
         const others = [...new Set(off.flatMap((f) => ownerOf.get(f)).filter((n) => n !== 'devteam' && !names.includes(n)))];
-        const fixes = ['drop those changes', ...(others.length ? [`plan them as a contract or integration ticket that lists ${others.join(', ')} in touches_components`] : []), ...(off.some((f) => ownerOf.get(f)[0] === 'devteam') ? ['make kit changes in a chore'] : []), ...(off.some((f) => !ownerOf.get(f).length) ? ['draw a line around unowned files in a chore PR'] : []), 'or split the ticket'];
+        // the field that widens this kind's line; a kind with neither is planned as one that has it. A component
+        // the ticket lists already (a refused list, above) is not suggested again
+        const missing = others.filter((n) => !(listsComponents && t.components?.includes(n)));
+        const byList = `every component in components (${missing.join(', ')} too)`;
+        const byTouch = `${missing.join(', ')} in touches_components`;
+        const widen = listsComponents ? `name ${byList}` : wide ? `list ${byTouch}` : `plan them as a contract or integration ticket that lists ${byTouch}, or as a chore, spike or fix that names ${byList}`;
+        const fixes = ['drop those changes', ...(missing.length ? [widen] : []), ...(off.some((f) => ownerOf.get(f)[0] === 'devteam') ? ['make kit changes in a chore'] : []), ...(off.some((f) => !ownerOf.get(f).length) ? ['draw a line around unowned files in a chore PR'] : []), 'or split the ticket'];
         fails.push(`${OFF_LINE} ${names.join(', ')}: ${off.slice(0, 10).map((f) => `${f} (${where(f)})`).join(', ')}${off.length > 10 ? ` (+${off.length - 10} more)` : ''}; ${fixes.join(', ')}`);
       }
     }
@@ -1200,4 +1213,177 @@ export function generatedRegionChecks(R, sha, changed, ticketId) {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
   return fails;
+}
+// The spec's red runs and citations, checked against files rather than read as text (worker.md §4).
+// Each acceptance row that isn't deferred names a committed evidence file, evidence/red-<row>.txt
+// beside the spec, holding the mutation (a unified diff), the command, and the output it printed; the
+// row's quoted line must be in that output, and be more than a bare "fail" or "error"; the mutation
+// must apply to main. A path:line in Today (sources) of a file main has must be a line it has (a
+// path main has no file for, a gem's or one the ticket makes, is left to the reviewer). Nothing is run. Until RED_EVIDENCE_FROM
+// a gap is a warning, so drafts already in flight when the rule shipped still pass.
+export const RED_EVIDENCE_FROM = '2027-01-04';
+const CITE_RE = /(?<![\w/.-])((?:[\w@.-]+\/)*[\w@.-]+\.[A-Za-z0-9]+):(\d+)(?:-(\d+))?/g;
+const SHAPE_ONLY = /^(?:not ok|fail(?:s|ed|ing|ure)?|errors?|red|x|✗|exit(?: code)? ?\d+|\d+ (?:fail(?:s|ed|ing|ures?)?|errors?))$/i;
+// An evidence file's three sections. A section starts at a column-0 "## Mutation|Command|Output" line
+// outside a code fence and runs to the next column-0 "## " line outside one, so a "# Subtest" in TAP
+// output or a "## " in a diff's context never ends it. A fence opens on three or more ` or ~ and
+// closes only on a line of the same character, at least as many, and nothing else (CommonMark), so a
+// ``` inside a ```` fence, or a ~~~ inside a ``` one, stays in the body. One fence around a section's
+// body is dropped; its lines are kept as written (a diff's blank context line is " ", and git needs
+// it). Line ends are read as LF, except in the mutation, which keeps each line's own (a diff of a
+// CRLF file needs its \r); the applies check tries it as written, then as LF.
+const FENCE_OPEN = /^(`{3,}|~{3,})/;
+const fenceCloses = (open, l) => { const m = l.match(/^(`{3,}|~{3,})\s*$/); return !!m && m[1][0] === open[0] && m[1].length >= open.length; };
+export const evidenceSections = (text) => {
+  const raw = String(text ?? '').split('\n');
+  const got = {};
+  let at = null;
+  let fence = null;
+  for (const r of raw) {
+    const l = r.replace(/\r$/, '');
+    if (fence) { if (fenceCloses(fence, l)) fence = null; } else if (FENCE_OPEN.test(l)) fence = l.match(FENCE_OPEN)[1];
+    const h = !fence && l.match(/^##\s+(\S.*?)\s*$/);
+    if (h) { const k = h[1].toLowerCase().match(/^(mutation|command|output)\b/)?.[1] ?? null; at = k && !(k in got) ? k : null; if (at) got[at] = []; continue; }
+    if (at) got[at].push(at === 'mutation' ? r : l);
+  }
+  const body = (b) => {
+    if (!b) return null;
+    const bare = (x) => x.replace(/\r$/, '');
+    while (b.length && bare(b[0]) === '') b.shift();
+    while (b.length && bare(b[b.length - 1]) === '') b.pop();
+    const open = b.length >= 2 && bare(b[0]).match(FENCE_OPEN)?.[1];
+    if (open && fenceCloses(open, bare(b[b.length - 1]))) b = b.slice(1, -1);
+    return b.join('\n').trim() ? b.join('\n') : null;
+  };
+  return { mutation: body(got.mutation), command: body(got.command), output: body(got.output) };
+};
+// a mutation of "none: <why>": the behaviour is new, and the check was seen red on main as it is
+// (backticks, bold or italics around it are no part of it)
+export const noMutation = (m) => /^\s*none:\s*\S/i.test(String(m ?? '').replace(/[`*_]/g, ''));
+// An evidence file a cell names: evidence/<name>.txt, bare or after the ticket's folder (a folder
+// name that only ends in "evidence", myevidence/, is no evidence folder)
+export const EVIDENCE_REF = /(?<![\w@.-])(?:[\w@.-]+\/)*evidence\/[\w.-]+\.txt\b/;
+// the line a red seen cell quotes: what follows the arrow, less the evidence file it names (bare, by its
+// full path, an absolute or ~/ one) with the backticks and brackets around it, and quotes and backticks
+export const quotedRedLine = (cell) => {
+  // the arrow is →, or -> only where the cell has no → (a command may hold a -> of its own)
+  const c = String(cell ?? '');
+  const m = c.includes('→') ? c.match(/→\s*([\s\S]*)$/) : c.match(/->\s*([\s\S]*)$/);
+  if (!m) return '';
+  return m[1].replace(new RegExp(`\\(?\\s*\`?\\s*(?<![\\w@.~-])(?:~|\\.{1,2})?\\/?(?:[\\w@.~-]+\\/)*evidence\\/[\\w.-]+\\.txt\\b\\s*\`?\\s*\\)?`, 'g'), '').trim().replace(/^[`"'“”]+|[`"'“”]+$/g, '').trim();
+};
+const redSquash = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
+// a path:line or path:from-to; never an absolute path, one above the repo, a host (127.0.0.1:3000) or what a build or install makes
+const citesIn = (s) => [...String(s ?? '').matchAll(CITE_RE)].map((m) => ({ path: m[1], from: Number(m[2]), to: Number(m[3] ?? m[2]), text: m[0] })).map((c) => ({ ...c, path: c.path.replace(/^\.\//, '') })).filter((c) => !c.path.startsWith('../') && !/^[\d.]+$/.test(c.path) && !/(^|\/)(node_modules|dist|build|tmp|coverage)\//.test(c.path));
+// io: { read(rel) → text|null (a file beside the spec in the committed draft), applies(diff) → true|false|null
+// (null: couldn't tell), lineCount(path) → number|null (null: no such file at main) }
+export function selfCheckEvidence(text, io, { now = Date.now() } = {}) {
+  const lines = String(text ?? '').split('\n');
+  const res = [];
+  const warnOnly = now < Date.parse(`${RED_EVIDENCE_FROM}T00:00:00Z`);
+  const add = (check, why) => res.push(!why ? { check, ok: true } : warnOnly ? { check, ok: true, warn: `${why} (a warning until ${RED_EVIDENCE_FROM}, then it fails)` } : { check, ok: false, why });
+  const list = (bad) => (bad.length ? bad.slice(0, 3).join('; ') + (bad.length > 3 ? `; and ${bad.length - 3} more` : '') : null);
+  const acc = mdTables(lines).find((t) => t.header.some((h) => /red seen/.test(h)));
+  if (acc) {
+    const red = acc.header.findIndex((h) => /red seen/.test(h));
+    const bad = [];
+    acc.rows.filter((r) => r.some(Boolean)).forEach((r, n) => {
+      const cell = r[red] ?? '';
+      const row = `row ${n + 1} (${r[0] || '?'})`;
+      if (/^deferred:\s*plan task\s*\d+/i.test(cell) || !/(→|->)\s*\S/.test(cell)) return; // red-seen judges these
+      let named = cell.match(EVIDENCE_REF)?.[0]?.replace(/^(?:\.\/)+/, '');
+      // ../<this ticket>/evidence/… reads from the spec's own folder: resolve it there
+      if (named?.startsWith('../') && io.dir) named = path.posix.normalize(`${io.dir}/${named}`);
+      // a full path names this ticket's folder (io.dir), by its tail or whole; another's is no evidence here
+      // the file is the last evidence/<name>.txt segment (x/myevidence/y/evidence/r.txt is evidence/r.txt)
+      const tail = named?.replace(/^(?:.*\/)?(evidence\/[^/]+)$/, '$1');
+      const own = named && `${io.dir}/${tail}`;
+      if (named && io.dir && named !== tail && !(own === named || own.endsWith(`/${named}`) || named.endsWith(`/${own}`))) return bad.push(`${row} names ${named}, which isn't beside this spec (\`${io.dir}/evidence/\`)`);
+      const file = tail;
+      if (!file) return bad.push(`${row} names no evidence file (\`evidence/red-${n + 1}.txt\`: the mutation, the command, its output)`);
+      const ev = io.read(file);
+      if (ev === null || ev === undefined) return bad.push(`${row}: ${file} isn't committed beside the spec`);
+      const s = evidenceSections(ev);
+      const gap = ['mutation', 'command', 'output'].filter((k) => !s[k]);
+      if (gap.length) return bad.push(`${row}: ${file} has no ${gap.map((k) => `## ${k[0].toUpperCase()}${k.slice(1)}`).join(', ')}`);
+      const q = quotedRedLine(cell);
+      if (!q || SHAPE_ONLY.test(q.replace(/[.:!]+$/, '').trim())) return bad.push(`${row}: "${q}" says only that it failed; quote the assertion's own line`);
+      if (!redSquash(s.output).includes(redSquash(q))) return bad.push(`${row}: its quoted line isn't in ${file}'s output`);
+      if (!noMutation(s.mutation) && io.applies(s.mutation) === false) return bad.push(`${row}: ${file}'s mutation doesn't apply to main`);
+    });
+    add('red-evidence', list(bad));
+  }
+  const today = mdSection(lines, /^##\s+Today\b/i);
+  if (today) {
+    const cited = citesIn(today.join('\n'));
+    const bad = [];
+    for (const c of cited) {
+      // a path main has no file for is no finding here: a gem's or a package's source, a file the
+      // ticket makes, or a name that isn't a path; a line past the end of a file main has is
+      const n = io.lineCount(c.path);
+      if (typeof n !== 'number') continue;
+      if (c.to > n || c.from < 1) bad.push(`Today cites ${c.text}, but ${c.path} has ${n} lines at main`);
+    }
+    add('citations', list([...new Set(bad)]));
+  }
+  return res;
+}
+// The reads selfCheckEvidence needs: files beside the spec on the ticket's branch, and main of the
+// repo the ticket's code is in (its component's), for the mutation and the citations. Read-only: the
+// mutation is checked against a throwaway index of main, never applied to a checkout.
+export function evidenceIo(R, ref, id) {
+  const dir = draftPath(R, id, 'spec').replace(/\/spec\.md$/, '');
+  const C = repoOfTicketId(id);
+  const main = C.mainRef();
+  // every git here runs at a checkout's top: from a folder below it, git apply skips a patch outside that folder and passes
+  const top = (X) => X.root ?? X.git(['rev-parse', '--show-toplevel']);
+  const cwd = top(C);
+  // a file's lines at main, in the ticket's code repo, then home's (records cite both). A spec may cite
+  // a path from the folder its component lives in (lib/x.rb for server/lib/x.rb): a path no file has
+  // whole is matched by its end, and the longest of those files counts. null: no file; undefined: no main.
+  const H = repo('home');
+  const counted = new Map();
+  const trees = new Map();
+  const tree = (X, m) => { if (!trees.has(X)) trees.set(X, (X.git(['ls-tree', '-r', '--name-only', '--full-tree', m], top(X)) ?? '').split('\n').filter(Boolean)); return trees.get(X); };
+  const lineCount = (p) => {
+    if (counted.has(p)) return counted.get(p);
+    let n;
+    for (const X of C === H ? [C] : [C, H]) {
+      const m = X.mainRef();
+      if (!m) continue;
+      n = null;
+      const files = tree(X, m);
+      // a bare file name (x.rb) is matched whole only: by its end it could be any file of that name
+      const hits = files.includes(p) ? [p] : p.includes('/') ? files.filter((f) => f.endsWith(`/${p}`)) : [];
+      // a bare name the code repo has only in a folder (server/package.json for package.json) is no
+      // finding: it is likely that file, cited from its folder, and never home's of the same name
+      if (!hits.length && !p.includes('/') && X === C && C !== H && files.some((f) => f.endsWith(`/${p}`))) { n = undefined; break; }
+      // a name many files end with (index.js) says too little to judge: no finding
+      if (hits.length > 20) { n = undefined; break; }
+      for (const f of hits) { const t = X.git(['show', `${m}:${f}`], top(X)); if (t !== null) n = Math.max(n ?? 0, t.split('\n').length); }
+      if (n !== null) break;
+    }
+    counted.set(p, n);
+    return n;
+  };
+  // --recount, when the diff doesn't apply as written: a diff trimmed or written by hand often has hunk
+  // counts that are off by a line; git counts them again from the hunk itself. A diff with \r in it is tried as written (a CRLF file's
+  // diff), then with LF ends (an evidence file saved with CRLF throughout).
+  const applies = (diff) => {
+    if (!main) return null;
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'devteam-selfcheck-'));
+    try {
+      const env = { ...process.env, GIT_INDEX_FILE: path.join(tmp, 'index'), GIT_OPTIONAL_LOCKS: '0' };
+      execFileSync('git', ['read-tree', main], { cwd, env, stdio: 'ignore', timeout: 60000 });
+      const tries = diff.includes('\r') ? [diff, diff.replace(/\r(?=\n|$)/g, '')] : [diff];
+      return tries.some((d) => {
+        fs.writeFileSync(path.join(tmp, 'm.diff'), d.endsWith('\n') ? d : `${d}\n`);
+        // as written first: --recount misreads some diffs that apply (a plain diff of two files, or two
+        // diffs with a blank line between them), so it is only tried on one that doesn't
+        const ok = (more) => { try { execFileSync('git', ['apply', '--check', '--cached', ...more, path.join(tmp, 'm.diff')], { cwd, env, stdio: 'ignore', timeout: 60000 }); return true; } catch { return false; } };
+        return ok([]) || ok(['--recount']);
+      });
+    } catch { return null; } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+  };
+  return { dir, read: (rel) => (ref ? R.git(['show', `${ref}:${dir}/${rel}`]) : null), applies, lineCount };
 }

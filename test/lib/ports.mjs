@@ -10,11 +10,41 @@
 // hub's list, scans nothing: only its hub port is bound, and that must be in the block.
 // Each file claims its own block, and tests in one file run one at a time, so their offsets may
 // overlap, but a port one test binds is one no test before it in that file can still be holding.
-// Offsets live in a "// Ports:" line at the top of each dashboard.*.test.mjs file; two more are kept here by glob,
-// true for any split of those files:
-// - +10/11 next-step's dashboard (next-step*.test.mjs; pinned)
-// - +70/71..95 accounts (accounts*.test.mjs)
-// The gateway test claims no block: it picks ports of its own, outside 20000..32699.
+// A test file's own offsets live in that file, in a "// Ports:" line at its top or where it sets them: before a
+// shared module takes a new one, grep PORTS in the files that load it. Listed here are the offsets of the modules
+// that test files share, and of the test files that import this one themselves. "+2/3" is a hub at +2 and an
+// instance base at +3, scanned to +27 where the rule above says so.
+// - +0/1, +2/3 lib/kit.mjs: every file's default hub and base; peekFixture's
+// - +0/1 lib/dashboard-goals-reorder-fixture.mjs
+// - +0, +1, +2 lib/permalinks-e2e-fixture.mjs: the hub and two dashboards
+// - +0, +1..25 lib/kit-1206-artifact-close-ask.mjs: the hub, and a dashboard on the first free one
+// - +0, +6 lib/kit-1207-people-page.mjs: the hub and a stand-in instance
+// - +0 lib/presence-relay-fixture.mjs: the hub
+// - +0, +40 lib/org-access-fixture.mjs: the hub, and a preview's record (never bound)
+// - +0/1, +30/31 lib/kit-1205-presence-changed.mjs
+// - +2/3 lib/dashboard-inbox-panel-fixture.mjs, lib/dashboard-pages-fixture.mjs, lib/dashboard-peek-fixture.mjs,
+//   lib/kit-1208-question-thread.mjs, lib/kit-1208-thread-asks.mjs
+// - +3 lib/copy-link-fixture.mjs: a base alone
+// - +40, +41 lib/kit-1211-gateway-paste.mjs: the gateway and its terminal
+// - +41/42 lib/kit-1204-package-sync-e2e.mjs, lib/kit-1204-watch-install.mjs
+// - +48/49 lib/dashboard-overview-goals-fixture.mjs
+// - +50..75 lib/kit-1211-gateway.mjs: the gateway tests' hub (+50) and instance block (+51..75)
+// - +76..99 gateway.test.mjs's dev server on ::1 alone (devServerV6), beside that block
+// - +60 and up lib/canvas-saving-fixture.mjs: a hub for each project a file makes
+// - +62..79 fixtures/artifact-viewer/harness.mjs: the preview relays
+// - +66/67 lib/dashboard-library-fixture.mjs
+// - +0, +70 lib/accounts-fixture.mjs: two hubs' claim files (accounts.rotation.test.mjs binds +70/71..95)
+// - +74/75 fixtures/recurring-e2e/story.mjs
+// - +81 and up lib/operator-threads-fixture.mjs: a hub for each machine a file makes
+// - +86..95 lib/browser-view-fixture.mjs: the preview relays
+// The test files that import this one themselves:
+// - +5, +6 box-health-command.test.mjs: a hub, and a port nothing listens on
+// - +7 box-health-max-workers.test.mjs: a hub
+// - +10, +20, +50, +51 browser-guard.test.mjs: the box's own ports, named to be refused
+// - +30/31, +32, +33, +60 split-apps-serve.test.mjs: the hub and base, the dashboard, two browser views
+// Kept here by glob, true for any split of those files:
+// - +10/11 next-step*.test.mjs: its dashboard (pinned)
+// lib/attachments-fixture.mjs takes none: its ports are below 20000, outside every block.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
