@@ -467,6 +467,9 @@ export function oneWayDoorsSection(body) {
 // aside) is byte-identical at H to what was reviewed at V, or, where main touched the same files,
 // each merge is exactly git's own merge of its parents. A conflict fix that touched the work
 // changes both, so it voids the verdict; a clean merge of main does not.
+// dir null: no review records live in this repo (a code repo whose project folder is elsewhere), so
+// every non-merge commit V..H is a change to the work and voids, save a commit and its exact revert,
+// and merges are judged as above with nothing set aside: a clean merge of main keeps it there too.
 // A record edit that only fills in what the record lacked: a "- Reviewer:" line where there was
 // none, a "- Records: <full sha>" line where there was none (only where `records` allows it:
 // verdictHolds allows it on a record written after the verdict's commit), and Disposition cells
@@ -502,7 +505,7 @@ export function fillInOnly(before, after, records = false) {
 export function verdictHolds(v, head, dir, R = repo('home'), { forge = false } = {}) {
   if (!head || !v || !/^[0-9a-f]{40}$/.test(v)) return false;
   if (v === head) return true;
-  if (!dir || R.git(['merge-base', '--is-ancestor', v, head]) === null) return false;
+  if (R.git(['merge-base', '--is-ancestor', v, head]) === null) return false;
   const main = R.mainRef();
   // the branch's own commits since V: what a merge brought in from main is main's, not the branch's.
   // Each adds a review record, or fills one in mechanically (fillInOnly): an empty Disposition cell
@@ -514,7 +517,7 @@ export function verdictHolds(v, head, dir, R = repo('home'), { forge = false } =
   // test proof and its kept output (proofs/<stamp>-<sha12>.json|.tap, test-proof)
   const proofOf = dir?.match(/(?:^|\/)tickets\/([a-z0-9][a-z0-9-]*)\/reviews\/$/)?.[1] ?? null;
   const isProof = (file) => !!proofOf && !!file?.startsWith(dir) && /^proofs\/\d{8}T\d{9}Z-[0-9a-f]{12}\.(?:json|tap)$/.test(file.slice(dir.length));
-  const isRecord = (file) => file?.startsWith(dir) && (/^(?:[a-z0-9-]+\/)?[a-z]+-\d+(?:-\d+)?[a-z]?\.md$/.test(file.slice(dir.length)) || isProof(file));
+  const isRecord = (file) => !!dir && !!file?.startsWith(dir) && (/^(?:[a-z0-9-]+\/)?[a-z]+-\d+(?:-\d+)?[a-z]?\.md$/.test(file.slice(dir.length)) || isProof(file));
   // A proof added after V keeps it only when it is well formed at head (test-proof verify would not
   // call it broken); the .tap by its record beside it. A proof is never filled in: any edit voids.
   const proofOk = (file) => { const json = path.basename(file).replace(/\.tap$/, '.json'); return !proofProblem(proofOf, json, (f) => showBytes(R, head, `${dir}proofs/${f}`), { landedOnly: forge }).why; };
@@ -556,8 +559,9 @@ export function verdictHolds(v, head, dir, R = repo('home'), { forge = false } =
     const others = (R.git(['rev-list', '--parents', '-n', '1', m]) ?? '').split(' ').slice(2);
     if (!others.length || others.some((p) => R.git(['merge-base', '--is-ancestor', p, main]) === null)) return false;
   }
-  const records = `:(exclude)${dir.replace(/\/$/, '')}`;
-  const own = (x) => R.git(['diff', '--binary', `${main}...${x}`, '--', '.', records]);
+  // the work's paths: the whole tree, review records aside where this repo holds them
+  const work = ['.', ...(dir ? [`:(exclude)${dir.replace(/\/$/, '')}`] : [])];
+  const own = (x) => R.git(['diff', '--binary', `${main}...${x}`, '--', ...work]);
   const a = own(v), b = own(head);
   if (a !== null && a === b) return true;
   // When main also changed a file the work touches, that diff's text moves (blob ids, line
@@ -568,7 +572,7 @@ export function verdictHolds(v, head, dir, R = repo('home'), { forge = false } =
     const parents = (R.git(['rev-list', '--parents', '-n', '1', m]) ?? '').split(' ').slice(1);
     if (parents.length !== 2) return false;
     const tree = R.git(['merge-tree', '--write-tree', '--no-messages', parents[0], parents[1]])?.split('\n')[0];
-    return !!tree && /^[0-9a-f]{40}$/.test(tree) && R.git(['diff', '--quiet', tree, `${m}^{tree}`, '--', '.', records]) !== null;
+    return !!tree && /^[0-9a-f]{40}$/.test(tree) && R.git(['diff', '--quiet', tree, `${m}^{tree}`, '--', ...work]) !== null;
   });
 }
 // The three tree reads every repo needs, over one git function and runner (home's, or a repo link's bound to
@@ -807,7 +811,7 @@ export function checkTicket(id, { sha: shaArg, title, body, approvals = true, re
     if (gaps.length) { fails.push(`${r.file} can't be read: ${gaps.slice(0, 3).join('; ')}${gaps.length > 3 ? `; and ${gaps.length - 3} more` : ''}; a new final pass in its track, written so the kit reads it, takes its place`); continue; }
     if (r.verdict === 'CHANGES') fails.push(`${r.file}: the latest final review in its track says CHANGES`);
     else if (r.verdict !== 'APPROVE') fails.push(`${r.file}: no verdict line (Verdict: APPROVE|CHANGES <sha>)`);
-    else if (!codeHolds(r.sha)) fails.push(`${r.file}: its verdict is at ${(r.sha ?? '').slice(0, 12)}, which does not hold at ${sha?.slice(0, 12)}: a verdict holds at its own commit, or at a later head whose only changes are newly added review records`);
+    else if (!codeHolds(r.sha)) fails.push(`${r.file}: its verdict is at ${(r.sha ?? '').slice(0, 12)}, which does not hold at ${sha?.slice(0, 12)}: a verdict holds at its own commit, or at a later head whose only changes are newly added review records and clean merges of ${R.settings?.main_branch ?? 'main'}`);
     else if (H && r.recordsMalformed) fails.push(`${r.file}: its "- Records:" line names no full 40-character SHA; a review of a ticket whose records are in home names the home commit of the records it reviewed. A record's own lines can't be corrected in place, so a new final pass in its track, with the line right, takes its place`);
     else if (H && !r.records) fails.push(`${r.file}: no "- Records: <full sha>" line; a review of a ticket whose records are in home names the home commit of the records it reviewed. Add that line to the record on home's ticket/${id} before the records land, naming the home commit the reviewer read, from before the record was committed (the records SHA its - Reviewed: line gives, say), never the branch head; added so, it keeps the verdict`);
     else if (!recordsHold(r)) fails.push(`${r.file}: its records verdict is at ${r.records.slice(0, 12)}, which does not hold at home's ${recSha.slice(0, 12)}: the records changed since the review in more than newly added review records`);

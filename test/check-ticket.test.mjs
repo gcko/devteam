@@ -182,3 +182,108 @@ test('B10: a commit already paired is never the match of a second one', () => {
   assert.match(cliRead(fs.readFileSync, fs, path.join(dir, FINAL), 'utf8'), /fine really/);
   assert.equal(refused(), true);
 });
+
+// A code repo that holds none of the project's records (check-ticket's reviewsDir null: home's
+// project folder lives outside its repo). The branch's own commits are all work, so any of them
+// voids; a clean merge of main keeps the verdict, as supervisor.md says (kit-1891, PR #1474).
+let ld, LR, LV, LMAIN0;
+const lg = (...args) => execFileSync('git', args, { cwd: ld, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+const lput = (file, text) => { fs.mkdirSync(path.dirname(path.join(ld, file)), { recursive: true }); fs.writeFileSync(path.join(ld, file), text); };
+const lcommit = (msg) => { lg('add', '-A'); lg('commit', '-qm', msg); return lg('rev-parse', 'HEAD'); };
+const lines = (n, edit = {}) => Array.from({ length: n }, (_, i) => edit[i] ?? `line ${i}`).join('\n') + '\n';
+// main moves on from where the link cases started, on a branch of its own name, then the case
+// branch merges it in, as GitHub's update-branch does (a merge commit, main as the second parent)
+const mainMoves = (name, files) => { lg('checkout', '-q', '-B', name, LMAIN0); for (const [f, t] of Object.entries(files)) lput(f, t); return lcommit(`${name}: main moves on`); };
+const lfrom = (name, sha = LV) => lg('checkout', '-q', '-B', name, sha);
+const lholds = (v = LV) => verdictHolds(v, lg('rev-parse', 'HEAD'), null, LR);
+const linkR = (mainName) => ({ git: gitReadFns(ld).git, mainRef: () => mainName });
+
+before(() => {
+  ld = fs.mkdtempSync(path.join(os.tmpdir(), 'check-ticket-link-'));
+  lg('init', '-q', '-b', 'main');
+  lg('config', 'user.name', 'Test');
+  lg('config', 'user.email', 'test@example.com');
+  lg('config', 'commit.gpgsign', 'false');
+  lput('lib.js', lines(30));
+  lput('c.js', 'c\n');
+  LMAIN0 = lcommit('base');
+  lg('checkout', '-q', '-b', 'ticket/k');
+  lput('lib.js', lines(30, { 2: 'line 2, the work' }));
+  LV = lcommit('work');
+});
+after(() => { if (ld) fs.rmSync(ld, { recursive: true, force: true }); });
+
+test('L1: no records here, a clean merge of main that touched other files keeps the verdict', () => {
+  const m = mainMoves('main-l1', { 'c.js': 'c changed on main\n' });
+  LR = linkR('main-l1');
+  lfrom('case-l1');
+  lg('merge', '-q', '--no-ff', '--no-edit', m);
+  assert.notEqual(lg('rev-parse', 'HEAD'), LV);
+  assert.equal(lholds(), true);
+});
+
+test('L2: no records here, a clean merge of main that touched the same file elsewhere keeps it (git\'s own merge)', () => {
+  const m = mainMoves('main-l2', { 'lib.js': lines(30, { 25: 'line 25, main' }) });
+  LR = linkR('main-l2');
+  lfrom('case-l2');
+  lg('merge', '-q', '--no-ff', '--no-edit', m);
+  // the own diff moved though the work didn't, so it is the merge-tree comparison that keeps it
+  assert.notEqual(lg('diff', '--binary', `main-l2...${LV}`), lg('diff', '--binary', 'main-l2...HEAD'));
+  assert.equal(lholds(), true);
+});
+
+test('L3: no records here, a code commit after the verdict voids it', () => {
+  LR = linkR('main');
+  lfrom('case-l3');
+  lput('lib.js', lines(30, { 2: 'line 2, the work', 10: 'line 10, more work' }));
+  lcommit('more work');
+  assert.equal(lholds(), false);
+});
+
+test('L4: no records here, a file where review records would be is still work, and voids', () => {
+  LR = linkR('main');
+  lfrom('case-l4');
+  lput('docs/t/reviews/final-2.md', record({ sha: LV }));
+  lcommit('a record');
+  assert.equal(lholds(), false);
+});
+
+test('L5: no records here, a merge of main with a hand edit voids', () => {
+  const m = mainMoves('main-l5', { 'c.js': 'c changed on main\n' });
+  LR = linkR('main-l5');
+  lfrom('case-l5');
+  lg('merge', '-q', '--no-ff', '--no-commit', m);
+  lput('lib.js', lines(30, { 2: 'line 2, the work', 20: 'slipped in' }));
+  lcommit('merge main-l5');
+  assert.equal(lholds(), false);
+});
+
+test('L6: no records here, a merge of main with a conflict resolved by hand voids', () => {
+  const m = mainMoves('main-l6', { 'lib.js': lines(30, { 2: 'line 2, main' }) });
+  LR = linkR('main-l6');
+  lfrom('case-l6');
+  assert.throws(() => lg('merge', '-q', '--no-ff', '--no-edit', m), 'the merge conflicts');
+  lput('lib.js', lines(30, { 2: 'line 2, the work and main' }));
+  lcommit('merge main-l6, resolved');
+  assert.equal(lholds(), false);
+});
+
+test('L7: no records here, a clean merge of a branch that is not on main voids', () => {
+  lg('checkout', '-q', '-B', 'other-l7', LMAIN0);
+  lput('d.js', 'from elsewhere\n');
+  const o = lcommit('not main');
+  LR = linkR('main');
+  lfrom('case-l7');
+  lg('merge', '-q', '--no-ff', '--no-edit', o);
+  assert.equal(lholds(), false);
+});
+
+test('L8: no records here, a verdict at a commit that is not an ancestor of the head voids', () => {
+  LR = linkR('main');
+  lfrom('case-l8a');
+  lput('lib.js', lines(30, { 2: 'line 2, another try' }));
+  const elsewhere = lcommit('another try');
+  lfrom('case-l8b');
+  assert.equal(lholds(elsewhere), false);
+  assert.equal(verdictHolds(LV, LV, null, LR), true, 'at its own commit it holds');
+});
