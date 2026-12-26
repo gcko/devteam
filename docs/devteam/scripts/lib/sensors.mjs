@@ -362,7 +362,7 @@ export const seriesAllowed = (() => {
     if (urls(true).some((u) => repoOf(u) !== spec)) return { reason: 'repo-unknown', why: `origin pushes somewhere other than ${spec}, the repo whose visibility would be read` };
     const ghRepo = spec.split('/').length === 2 ? `github.com/${spec}` : spec;
     const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => k !== 'GH_HOST' && k !== 'GH_REPO'));
-    const t = Number(process.env.DEVTEAM_GH_TIMEOUT_MS);
+    const t = process.env.DEVTEAM_TEST ? Number(process.env.DEVTEAM_GH_TIMEOUT_MS) : NaN;
     const ms = Number.isInteger(t) && t > 0 ? t : 5000;
     const r = spawnSync('gh', ['repo', 'view', ghRepo, '--json', 'visibility', '--jq', '.visibility'], { cwd: mainRoot, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: ms, killSignal: 'SIGKILL' });
     if (r.error?.code === 'ETIMEDOUT') return { reason: 'repo-timeout', why: `gh repo view ${spec} didn't answer within ${ms / 1000} s, so ${spec} isn't known to be private` };
