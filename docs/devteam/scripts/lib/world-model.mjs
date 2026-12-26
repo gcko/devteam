@@ -70,7 +70,7 @@ import { strategyState } from './pr-checks.mjs';
 import { supervisorOnly } from './log.mjs';
 import { ticketReviews } from './reviews.mjs';
 import { tickets } from './graph.mjs';
-import { verdictHolds } from './reviews.mjs';
+import { reviewsDirIn, verdictHolds } from './reviews.mjs';
 import { warn } from './base.mjs';
 import { worldDocErrors } from './self-model.mjs';
 import { worldFileFails } from './pr-checks.mjs';
@@ -903,7 +903,8 @@ export function sessionQueueFails(R, mainAt, ghRead, now = Date.now()) {
     let reviewed = false;
     if (tickets().has(id)) {
       const inHome = recordsInHomeId(id, { at: head });
-      const dir = `${projectRel}/tickets/${id}/reviews/`;
+      // a project folder outside the repo holds no records here (git refuses a ../ pathspec): null, as check-ticket
+      const dir = reviewsDirIn(R, id);
       const finals = latestPerTrack(ticketReviews(id, { ref: head, ...(inHome ? { inHome: true } : {}) }), 'final').filter((r) => r.verdict === 'APPROVE');
       reviewed = finals.some((r) => (inHome ? !!r.records && verdictHolds(r.records, head, dir, R) : verdictHolds(r.sha, head, dir, R)));
     }

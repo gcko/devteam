@@ -243,7 +243,8 @@ test('L3: no records here, a code commit after the verdict voids it', () => {
 test('L4: no records here, a file where review records would be is still work, and voids', () => {
   LR = linkR('main');
   lfrom('case-l4');
-  lput('docs/t/reviews/final-2.md', record({ sha: LV }));
+  // "null…": what file.startsWith(dir) would match, were a null dir let through to the record test
+  lput('nullreviews/final-2.md', record({ sha: LV }));
   lcommit('a record');
   assert.equal(lholds(), false);
 });
@@ -269,9 +270,10 @@ test('L6: no records here, a merge of main with a conflict resolved by hand void
 });
 
 test('L7: no records here, a clean merge of a branch that is not on main voids', () => {
+  // an empty commit off main: nothing for the commit walk to refuse, so only the merge-parent rule can
   lg('checkout', '-q', '-B', 'other-l7', LMAIN0);
-  lput('d.js', 'from elsewhere\n');
-  const o = lcommit('not main');
+  lg('commit', '-q', '--allow-empty', '-m', 'not main');
+  const o = lg('rev-parse', 'HEAD');
   LR = linkR('main');
   lfrom('case-l7');
   lg('merge', '-q', '--no-ff', '--no-edit', o);
@@ -286,4 +288,84 @@ test('L8: no records here, a verdict at a commit that is not an ancestor of the 
   lfrom('case-l8b');
   assert.equal(lholds(elsewhere), false);
   assert.equal(verdictHolds(LV, LV, null, LR), true, 'at its own commit it holds');
+});
+
+// main's own history holds a merge git wouldn't make by itself (a conflict resolved by hand), and
+// main also touched the work's file: the branch's clean merge of main is all that is judged
+const mainWithHandMerge = (name) => {
+  lg('checkout', '-q', '-B', `${name}-side`, LMAIN0);
+  lput('c.js', 'c, side\n');
+  const side = lcommit('side');
+  lg('checkout', '-q', '-B', name, LMAIN0);
+  lput('c.js', 'c, main\n');
+  lcommit('main');
+  assert.throws(() => lg('merge', '-q', '--no-ff', '--no-edit', side), 'the merge on main conflicts');
+  lput('c.js', 'c, main and side\n');
+  lcommit(`merge ${name}-side, resolved`);
+  lput('lib.js', lines(30, { 25: 'line 25, main' }));
+  return lcommit('main touches the work\'s file');
+};
+
+test('L9: a conflict-resolved merge already on main is main\'s; the branch\'s clean merge of main keeps the verdict', () => {
+  const m = mainWithHandMerge('main-l9');
+  LR = linkR('main-l9');
+  lfrom('case-l9');
+  lg('merge', '-q', '--no-ff', '--no-edit', m);
+  assert.notEqual(lg('diff', '--binary', `main-l9...${LV}`), lg('diff', '--binary', 'main-l9...HEAD'), 'judged by the merge-tree path');
+  assert.equal(lholds(), true);
+  // with records here too (dir set): the same
+  assert.equal(verdictHolds(LV, lg('rev-parse', 'HEAD'), 'docs/t/reviews/', LR), true);
+});
+
+test('L10: with such a merge on main, the branch\'s own merge of main with a hand edit still voids', () => {
+  const m = mainWithHandMerge('main-l10');
+  LR = linkR('main-l10');
+  lfrom('case-l10');
+  lg('merge', '-q', '--no-ff', '--no-commit', m);
+  lput('d.js', 'slipped in\n');
+  lcommit('merge main-l10');
+  assert.equal(lholds(), false);
+  assert.equal(verdictHolds(LV, lg('rev-parse', 'HEAD'), 'docs/t/reviews/', LR), false);
+});
+
+test('L11: a pick of main\'s change reverted after a merge of main is no pair: it undoes main\'s change, and voids', () => {
+  const c = mainMoves('main-l11', { 'c.js': 'c, main\'s fix\n' });
+  LR = linkR('main-l11');
+  lfrom('case-l11');
+  lg('cherry-pick', c);
+  const pick = lg('rev-parse', 'HEAD');
+  lg('merge', '-q', '--no-ff', '--no-edit', c);
+  lg('revert', '--no-edit', pick);
+  assert.equal(fs.readFileSync(path.join(ld, 'c.js'), 'utf8'), 'c\n', 'main\'s fix is undone at the head');
+  assert.equal(lholds(), false);
+  assert.equal(verdictHolds(LV, lg('rev-parse', 'HEAD'), 'docs/t/reviews/', LR), false, 'with records here too');
+});
+
+test('L12: a code commit and its revert before a clean merge of main still pair, and the verdict holds', () => {
+  const m = mainMoves('main-l12', { 'lib.js': lines(30, { 25: 'line 25, main' }) });
+  LR = linkR('main-l12');
+  lfrom('case-l12');
+  lput('d.js', 'tried\n');
+  lcommit('try');
+  lg('revert', '--no-edit', 'HEAD');
+  lg('merge', '-q', '--no-ff', '--no-edit', m);
+  assert.equal(lholds(), true);
+});
+
+test('L13: run from a subfolder, a hand edit to a root file in a merge of main still voids', () => {
+  const m = mainMoves('main-l13', { 'c.js': 'c changed on main\n' });
+  // git runs in sub/ (untracked, ignored), as home's reads run in the process's folder
+  fs.appendFileSync(path.join(ld, '.git', 'info', 'exclude'), 'sub/\n');
+  fs.mkdirSync(path.join(ld, 'sub'), { recursive: true });
+  const base = gitReadFns(ld).git;
+  const R = { git: (args) => base(args, path.join(ld, 'sub')), mainRef: () => 'main-l13' };
+  lfrom('case-l13');
+  lg('merge', '-q', '--no-ff', '--no-commit', m);
+  lput('lib.js', lines(30, { 2: 'line 2, the work', 20: 'slipped in' }));
+  lcommit('merge main-l13');
+  assert.equal(verdictHolds(LV, lg('rev-parse', 'HEAD'), null, R), false);
+  assert.equal(verdictHolds(LV, lg('rev-parse', 'HEAD'), 'docs/t/reviews/', R), false, 'with records here too');
+  lg('checkout', '-q', '-B', 'case-l13-clean', LV);
+  lg('merge', '-q', '--no-ff', '--no-edit', m);
+  assert.equal(verdictHolds(LV, lg('rev-parse', 'HEAD'), null, R), true, 'a clean merge still holds from there');
 });

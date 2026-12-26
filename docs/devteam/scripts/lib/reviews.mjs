@@ -467,9 +467,12 @@ export function oneWayDoorsSection(body) {
 // aside) is byte-identical at H to what was reviewed at V, or, where main touched the same files,
 // each merge is exactly git's own merge of its parents. A conflict fix that touched the work
 // changes both, so it voids the verdict; a clean merge of main does not.
-// dir null: no review records live in this repo (a code repo whose project folder is elsewhere), so
-// every non-merge commit V..H is a change to the work and voids, save a commit and its exact revert,
-// and merges are judged as above with nothing set aside: a clean merge of main keeps it there too.
+// Merges already on main are main's own history, however they were made: only the branch's own
+// merges (V..H, ^main) are judged, each as above, and a commit-and-revert pair never straddles one.
+// dir null: no review records live in this repo (a code repo whose project folder is outside it),
+// so no record is set aside: a non-merge commit V..H voids unless it is a drained session's handoff
+// note or is undone by its exact revert, and merges are judged as above over the whole tree: a clean
+// merge of main keeps it there too.
 // A record edit that only fills in what the record lacked: a "- Reviewer:" line where there was
 // none, a "- Records: <full sha>" line where there was none (only where `records` allows it:
 // verdictHolds allows it on a record written after the verdict's commit), and Disposition cells
@@ -501,6 +504,9 @@ export function fillInOnly(before, after, records = false) {
   }
   return true;
 }
+// Where a ticket's review records live in repo R, relative to its root, or null when R holds none
+// (its project folder is outside it). A project folder at the repo root (projectRel '') holds them.
+export const reviewsDirIn = (R, id) => (R.projectInRepo ? `${R.projectRel}/tickets/${id}/reviews/` : R.commonDir && R.projectRel === '' ? `tickets/${id}/reviews/` : null);
 // forge: check-pr on a forge's CI, which reads only the landed log (proofProblem's landedOnly)
 export function verdictHolds(v, head, dir, R = repo('home'), { forge = false } = {}) {
   if (!head || !v || !/^[0-9a-f]{40}$/.test(v)) return false;
@@ -525,6 +531,13 @@ export function verdictHolds(v, head, dir, R = repo('home'), { forge = false } =
   // out. Each pairs once, with the oldest later match, so an edit reverted and redone is still judged;
   // a commit adding or deleting a record never pairs, so a dissent added and reverted still voids.
   // Worked out only once a commit would otherwise be refused; a diff git can't make never pairs.
+  // A pair never straddles one of the branch's merges: a pick of main's change reverted after a merge
+  // of main would otherwise pass as nothing, while the branch undoes that change of main's.
+  // The branch's own merges: those already on main are main's history, however they were made.
+  let branchMerges = null;
+  const ownMerges = () => (branchMerges ??= (R.git(['rev-list', '--merges', ...range]) ?? 'x').split('\n').filter(Boolean));
+  const isAnc = (a, b) => R.git(['merge-base', '--is-ancestor', a, b]) !== null;
+  const straddles = (x, y) => ownMerges().some((m) => (isAnc(x, m) && isAnc(m, y)) || (isAnc(y, m) && isAnc(m, x)));
   let paired = null;
   const undone = (c) => {
     if (!paired) {
@@ -537,7 +550,7 @@ export function verdictHolds(v, head, dir, R = repo('home'), { forge = false } =
       const inverseOf = (j) => (j in inverse ? inverse[j] : (inverse[j] = diff(list[j], `${list[j]}^`)));
       for (let i = 0; i < list.length; i++) {
         if (paired.has(list[i]) || !forward[i]) continue;
-        for (let j = i + 1; j < list.length; j++) if (!paired.has(list[j]) && forward[j] !== null && inverseOf(j) === forward[i]) { paired.add(list[i]); paired.add(list[j]); break; }
+        for (let j = i + 1; j < list.length; j++) if (!paired.has(list[j]) && forward[j] !== null && inverseOf(j) === forward[i] && !straddles(list[i], list[j])) { paired.add(list[i]); paired.add(list[j]); break; }
       }
     }
     return !!c && paired.has(c);
@@ -552,15 +565,16 @@ export function verdictHolds(v, head, dir, R = repo('home'), { forge = false } =
     return undone(commit);
   });
   if (!onlyRecords) return false;
-  const merges = (R.git(['rev-list', '--merges', `${v}..${head}`]) ?? 'x').split('\n').filter(Boolean);
+  const merges = ownMerges();
   if (!merges.length) return true;
   if (!main) return false;
   for (const m of merges) {
     const others = (R.git(['rev-list', '--parents', '-n', '1', m]) ?? '').split(' ').slice(2);
     if (!others.length || others.some((p) => R.git(['merge-base', '--is-ancestor', p, main]) === null)) return false;
   }
-  // the work's paths: the whole tree, review records aside where this repo holds them
-  const work = ['.', ...(dir ? [`:(exclude)${dir.replace(/\/$/, '')}`] : [])];
+  // the work's paths: the whole tree, review records aside where this repo holds them; :(top) so
+  // the answer doesn't depend on the folder git runs in
+  const work = [':(top)', ...(dir ? [`:(top,exclude)${dir.replace(/\/$/, '')}`] : [])];
   const own = (x) => R.git(['diff', '--binary', `${main}...${x}`, '--', ...work]);
   const a = own(v), b = own(head);
   if (a !== null && a === b) return true;
@@ -796,7 +810,7 @@ export function checkTicket(id, { sha: shaArg, title, body, approvals = true, re
     if (r.verdict && !r.reviewer && !superseded(r)) fails.push(`${r.file}: no "- Reviewer:" line; an unnamed review does not count`);
   }
   // The latest record in every final track must say APPROVE at a commit that holds at this head.
-  const reviewsDir = R.projectInRepo ? `${R.projectRel}/tickets/${id}/reviews/` : null;
+  const reviewsDir = reviewsDirIn(R, id);
   const codeHolds = (v) => (sha ? verdictHolds(v, sha, reviewsDir, R, { forge }) : false);
   // records in home: the verdict also names the records it reviewed (- Records: <sha>), which must
   // hold at the records head by the same rule, in home
@@ -811,7 +825,7 @@ export function checkTicket(id, { sha: shaArg, title, body, approvals = true, re
     if (gaps.length) { fails.push(`${r.file} can't be read: ${gaps.slice(0, 3).join('; ')}${gaps.length > 3 ? `; and ${gaps.length - 3} more` : ''}; a new final pass in its track, written so the kit reads it, takes its place`); continue; }
     if (r.verdict === 'CHANGES') fails.push(`${r.file}: the latest final review in its track says CHANGES`);
     else if (r.verdict !== 'APPROVE') fails.push(`${r.file}: no verdict line (Verdict: APPROVE|CHANGES <sha>)`);
-    else if (!codeHolds(r.sha)) fails.push(`${r.file}: its verdict is at ${(r.sha ?? '').slice(0, 12)}, which does not hold at ${sha?.slice(0, 12)}: a verdict holds at its own commit, or at a later head whose only changes are newly added review records and clean merges of ${R.settings?.main_branch ?? 'main'}`);
+    else if (!codeHolds(r.sha)) fails.push(`${r.file}: its verdict is at ${(r.sha ?? '').slice(0, 12)}, which does not hold at ${sha?.slice(0, 12)}: a verdict holds at its own commit, or at a later head whose only changes are ${reviewsDir ? 'newly added review records and clean merges' : `clean merges (no review records live in ${R.name === 'home' ? 'this repo' : R.name})`} of ${R.settings?.main_branch ?? 'main'}`);
     else if (H && r.recordsMalformed) fails.push(`${r.file}: its "- Records:" line names no full 40-character SHA; a review of a ticket whose records are in home names the home commit of the records it reviewed. A record's own lines can't be corrected in place, so a new final pass in its track, with the line right, takes its place`);
     else if (H && !r.records) fails.push(`${r.file}: no "- Records: <full sha>" line; a review of a ticket whose records are in home names the home commit of the records it reviewed. Add that line to the record on home's ticket/${id} before the records land, naming the home commit the reviewer read, from before the record was committed (the records SHA its - Reviewed: line gives, say), never the branch head; added so, it keeps the verdict`);
     else if (!recordsHold(r)) fails.push(`${r.file}: its records verdict is at ${r.records.slice(0, 12)}, which does not hold at home's ${recSha.slice(0, 12)}: the records changed since the review in more than newly added review records`);
