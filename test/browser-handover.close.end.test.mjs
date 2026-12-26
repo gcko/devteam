@@ -15,6 +15,6 @@ const mustRun = !!process.env.CI && Number(process.versions.node.split('.')[0]) 
 const skip = canDrive ? false : 'needs Chrome and Node 22+';
 if (mustRun && !canDrive) test('Chrome is needed on CI\'s Node 22+', () => assert.fail('Chrome is needed on CI\'s Node 22+: this file must run there, not skip'));
 
-test('the close on cA, cB, cC and cD, four chains at once (C17: every ledger validates after each check) (part 5 of 7: KD5, KD6)', { skip, timeout: 280000, concurrency: 4 }, async (t) => { await slices(t, {'cA': ['KD5'], 'cB': ['KD6']}); });
+test('the close on cA, cB, cC and cD, four chains at once (C17: every ledger validates after each check) (part 5 of 7: KD5, KD6, KD6b, KD6c, KD6d, KD6e)', { skip, timeout: 280000, concurrency: 4 }, async (t) => { await slices(t, {'cA': ['KD5'], 'cB': ['KD6', 'KD6b', 'KD6c', 'KD6d', 'KD6e']}); });
 test('the close on cA, cB, cC and cD, four chains at once (C17: every ledger validates after each check) (part 6 of 7: PC3, KD8, KD8b)', { skip, timeout: 280000, concurrency: 4 }, async (t) => { await slices(t, {'cB': ['PC3'], 'cC': ['KD8', 'KD8b']}); });
 test('the close on cA, cB, cC and cD, four chains at once (C17: every ledger validates after each check) (part 7 of 7: KD3, KD4, KD9, KD10, KD11, T4-2, RL3)', { skip, timeout: 280000, concurrency: 4 }, async (t) => { await slices(t, {'cA': ['KD3', 'KD4', 'KD9', 'KD10', 'KD11'], 'cB': ['T4-2'], 'cC': ['RL3']}, { last: true }); });
