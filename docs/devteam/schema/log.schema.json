@@ -727,6 +727,14 @@
             "description": "When the supervisor looks again at the hold if it still waits (a date); beside held, null on release.",
             "x-tip": "When the hold is looked at again if it still waits."
           },
+          "judged": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "One judgement of the supervisor's or a planner's: entry:<touches entry> or doc:<name> to { at: the commit of main it was right at, why }. Written by ticket judge alone. The fold keeps only the last line's; every one is read with judgements(t) (test/contracts/claim-fit.md).",
+            "x-tip": "Which name someone said is right as main was then, and why."
+          },
           "from": {
             "type": [
               "array",
@@ -4392,6 +4400,7 @@
           "held",
           "held_for",
           "held_until",
+          "judged",
           "from",
           "notes"
         ],
@@ -4416,6 +4425,7 @@
           "held",
           "held_for",
           "held_until",
+          "judged",
           "from",
           "notes"
         ],
