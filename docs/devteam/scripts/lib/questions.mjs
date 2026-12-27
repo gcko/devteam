@@ -149,6 +149,7 @@ import { runPath } from './state.mjs';
 import { runProbe } from './observe.mjs';
 import { rungFor } from './trust.mjs';
 import { rungHistory } from './trust.mjs';
+import { sameFacts } from './acks.mjs';
 import { saysRun } from './remediation.mjs';
 import { scopeValid } from './links.mjs';
 import { selfCheckEvidence } from './reviews.mjs';
@@ -1531,7 +1532,7 @@ export function observeFindings(m) {
     const named = (x) => `${x.kind} ${x.subject}` === o.subject;
     // set aside now, by this answer or another ack, its words are what count: that entry's severity may be the budget's
     const present = [...m.findings, ...m.acknowledged].filter(named);
-    if (present.some((x) => (x.ack ? ackFacts(x.detail, x.kind, r.severity) === r.facts : rulingHolds(r, x)))) continue;
+    if (present.some((x) => (x.ack ? sameFacts(r.facts, ackFacts(x.detail, x.kind, r.severity)) : rulingHolds(r, x)))) continue;
     if (!present.length && !before?.[o.id]) { misses[o.id] = nowIso(); continue; }
     setDieThrows((true));
     try {
