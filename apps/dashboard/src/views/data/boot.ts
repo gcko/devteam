@@ -96,6 +96,7 @@ export function afterPress(draw: () => void) {
       } catch (e) { console.error(e); }
     };
     const soon = () => setTimeout(over, 0); // after the click's own handlers, and the release timer below
+    (afterPress as Loose).taken = soon;
     const timer = setTimeout(over, left());
     // a press let go whose click is under way (asked from its click handler): the page's release timer, set at its
     // pointerup, runs before this one and ends it, so it draws now, not when PRESS_HOLD runs out
@@ -105,6 +106,9 @@ export function afterPress(draw: () => void) {
   };
   arm();
 }
+// kit-1484: the threads layer took this release, and stops it and its click before afterPress's listeners: over all the
+// same, a finger's or a pen's too, whose click the layer swallows.
+export const pressTaken = () => { (afterPress as Loose).taken?.(); };
 
 export async function sending(f: Loose) { SENDING++; try { return await f(); } finally { SENDING--; } }
 // kit-1675: index.html's top-level `let SENDING`, a carry-over test/flash-dashboard-load.test.mjs's R2 raises and lowers in the page
@@ -286,8 +290,8 @@ export function bootData() {
   bindTabBar($('loop-tabs') as Loose, { onSelect: (id: Loose) => loopTab(id) });
   showTab(dataState.TAB);
   addEventListener('beforeunload', (e: Loose) => { if (SAVING) { e.preventDefault(); e.returnValue = ''; } });
-  // queued: index.html adds these after the threads panel's Shift loop (index.html:10274 before :12463), and the
-  // panel's boot, which runs before this one, queues that loop; a press the loop swallows is then never seen here
+  // queued: after thread's own press listeners, whose boot runs after this one, and before the threads panel's Shift
+  // loop, which its boot queues twice: a press the loop swallows holds a redraw too, until its release (kit-1484)
   queueMicrotask(() => {
     window.addEventListener('pointerdown', (e: Loose) => { PRESSED = Date.now(); if (picker(e)) PICKING = Date.now(); }, true);
     // a timer run late, after the next press began, ends only its own press's hold
