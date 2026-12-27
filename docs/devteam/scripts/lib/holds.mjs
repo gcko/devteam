@@ -863,13 +863,13 @@ export function waitsOf(t, ctx) {
   const iso = (x) => (x == null || x === '' ? null : isoOf(typeof x === 'number' ? x : Date.parse(x)));
   const later = (...xs) => xs.filter(Boolean).map(iso).sort().at(-1) ?? null;
   // when two tickets that shared a file as their edge was added (by path) came to share none: the last line after
-  // which their entries, read by main's parts now, no longer met; the edge's own when they never did. null when
+  // which their code, where main has it now (places), no longer met; the edge's own when it never did. null when
   // they shared no file then
-  const apartSince = (x, edge) => {
+  const apartSince = (x, edge, held) => {
     const mine = touchLines(t), theirs = touchLines(x), rn = repoOfTicketLink(t);
-    const then = (ls, at) => (ls.filter((l) => l.at <= at).at(-1) ?? ls[0]).touches;
-    if (!then(mine, edge).some((a) => then(theirs, edge).some((b) => globsOverlap(touchPath(a), touchPath(b))))) return null;
-    const met = (at) => then(mine, at).some((a) => then(theirs, at).some((b) => touchesOverlap(a, b, rn)));
+    const then = (ls, at) => ls.filter((l) => l.at <= at).at(-1) ?? ls[0];
+    if (!then(mine, edge).touches.some((a) => then(theirs, edge).touches.some((b) => globsOverlap(touchPath(a), touchPath(b))))) return null;
+    const met = (at) => { const a = then(mine, at), b = places(x, held, then(theirs, at)); return places(t, false, a).some((m) => b.some((y) => touchesOverlap(m, y, rn))); };
     let on = met(edge), last = edge;
     for (const at of [...new Set([...mine, ...theirs].map((l) => l.at))].filter((x) => x > edge).sort()) { const m = met(at); if (on && !m) last = at; on = m; }
     return last;
@@ -903,7 +903,7 @@ export function waitsOf(t, ctx) {
   // the overlapping entries of t and another ticket: [[mine, theirs]…]
   const pairsWith = (x, mine = t.touches ?? [], theirs = x.touches ?? []) => { const rn = repoOfTicketLink(t); return repoOfTicketLink(x) !== rn ? [] : mine.flatMap((a) => theirs.filter((b) => touchesOverlap(a, b, rn)).map((b) => [a, b])); };
   // a ticket's entries, and where they went: every place for one that is built (all), else where the kit will rewrite it to
-  const places = (x, all) => [...(x.touches ?? []), ...rowsOf(x).flatMap((r) => (all || (r.certain && r.state === 'moved') ? r.to : []))];
+  const places = (x, all, line = null) => [...((line ?? x).touches ?? []), ...(line ? line.fits() : rowsOf(x)).flatMap((r) => (all || r.certain ? r.to : []))];
   // when a wait made only by whole-folder claims began: once the first of them was written; null when it isn't one
   const wideOnly = (x, pairs) => {
     const a = wideIn(t), b = wideIn(x);
@@ -970,7 +970,7 @@ export function waitsOf(t, ctx) {
         continue;
       }
       // git couldn't say for one of them, or some of what is being built is where no row says: nothing says they share none
-      const apart = pairs.length || [...rowsOf(t), ...rowsOf(dt)].some((r) => r.warning) || (held && rowsOf(dt).some((r) => r.unsure)) ? null : apartSince(dt, edge);
+      const apart = pairs.length || [...rowsOf(t), ...rowsOf(dt)].some((r) => r.warning) || (held && rowsOf(dt).some((r) => r.unsure)) ? null : apartSince(dt, edge, held);
       if (apart) {
         const by = ticketLines(t.id).find((l) => iso(l.at) === edge && (l.depends_on ?? []).includes(d))?.by ?? t.created_by;
         addWait('artificial', 'stale-edge', d, 'supervisor', since3(later(apart, since)), `waits on ${d} for files they no longer share: the supervisor drops it or says why it is real`, dt.feature === t.feature && writerClass(by) === 'planner' ? { planned: true } : {});

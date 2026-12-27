@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { line } from './lib/kit.mjs';
 import { fn, many } from './lib/moving-repo.mjs';
-import { compared, finish, letters, one, project, sec, settled, sinceFile } from './lib/stale-waits.mjs';
+import { compared, finish, letters, one, project, sec, settled, short, sinceFile } from './lib/stale-waits.mjs';
 
 after(finish);
 
@@ -156,11 +156,24 @@ test('S19: a part is to come while a dependency still to land, however deep, add
 test('rules: whose goal, whose edge, which line and which judgement count, and a claim held before the build', async () => {
   const Y = project('stale-waits-rules'), M = Y.M, day = (d) => sec(M.iso(d));
   M.put(0, { type: 'feature', op: 'new', id: 'f-mix', title: 'Feature mix', goals: [Y.goalId(1), Y.goalId(2)], stories: [] });
-  M.commit(0, { 'web/a.mjs': fn('a'), 'web/s.mjs': fn('s'), 'web/j.mjs': fn('j'), 'web/u.mjs': fn('twin') + fn('stay') + fn('more'), 'web/o.mjs': fn('o') });
+  M.commit(0, { 'web/a.mjs': fn('a'), 'web/s.mjs': fn('s'), 'web/j.mjs': fn('j'), 'web/u.mjs': fn('twin') + fn('stay') + fn('more'), 'web/o.mjs': fn('o'), ...Object.fromEntries(['d1', 'd2'].flatMap((d) => ['a', 'b'].map((x) => [`web/${d}/${x}.mjs`, fn(d + x)]))) });
   M.commit(0.5, { 'web/a.mjs': null });
   // goal one was never held; two ran again on day 8; three is parked, after it ran again on day 6
   const made = Y.ticket(1, 'w-01-mix', 'mix', ['web/a.mjs']);
   Y.ticket(1, 'w-02-both', 'both', ['web/a.mjs']);
+  M.put(0, { type: 'goal', op: 'new', id: Y.goalId(4), title: 'Goal met', priority: 4, outcome: 'it ships', horizon: '2027-12-31' });
+  M.put(0, { type: 'feature', op: 'new', id: 'f-met', title: 'Feature met', goals: [Y.goalId(2), Y.goalId(4)], stories: [] });
+  Y.ticket(1, 'w-03-met', 'met', ['web/a.mjs']);
+  Y.owner(4, { type: 'goal', id: Y.goalId(4), status: 'met', evidence: 'it shipped' });
+  // whole folders in the way: of goal two, which ran again on day 8, and of goal one, never held
+  Y.ticket(1, 'w-60-dir', 'one', ['web/d1']);
+  Y.phases(2, 'w-60-dir', 'starting', 'spec', 'plan', 'build');
+  Y.ticket(3, 'w-61-edge', 'two', ['web/d1/a.mjs'], { depends_on: ['w-60-dir'] });
+  Y.ticket(3, 'w-62-claim', 'two', ['web/d1/a.mjs']);
+  Y.ticket(1, 'w-65-two', 'late', ['web/o.mjs']);
+  Y.ticket(1, 'w-66-t', 'one', ['web/d1/a.mjs', 'web/d2/a.mjs'], { depends_on: ['w-65-two'] });
+  const first = Y.set(3, 'w-65-two', { touches: ['web/d1'] });
+  Y.set(10, 'w-65-two', { touches: ['web/d1', 'web/d2'] });
   const goal = (d, n, mode) => Y.owner(d, { type: 'goal', id: Y.goalId(n), hold: mode === 'run' ? { mode } : { mode, reason: 'later' } });
   goal(5, 3, 'park'); goal(6, 3, 'run'); goal(7, 3, 'park'); goal(7, 2, 'park');
   const ran = goal(8, 2, 'run');
@@ -188,9 +201,62 @@ test('rules: whose goal, whose edge, which line and which judgement count, and a
   const W = await settled(Y), since = (id) => one(W, id, id).since;
   assert.equal(since('w-01-mix'), made, 'a goal that was never held moves nothing');
   assert.equal(since('w-02-both'), ran, 'only the goal that runs');
+  assert.equal(since('w-03-met'), ran, 'a met goal does not run');
+  for (const id of ['w-61-edge', 'w-62-claim']) assert.deepEqual([one(W, id, 'w-60-dir').kind, one(W, id, 'w-60-dir').since], ['wide-claim', ran], id);
+  assert.deepEqual([one(W, 'w-66-t', 'w-65-two').kind, one(W, 'w-66-t', 'w-65-two').since], ['wide-claim', first], 'the first of the two folders');
   const across = one(W, 'w-10-t', 'w-10-dep');
   assert.deepEqual([across.kind, across.planned], ['stale-edge', undefined]);
   assert.equal(since('w-20-t'), back, 'the line of its present run');
   assert.equal(since('w-30-t'), again, 'a judgement of its earlier run says nothing of this one');
   assert.equal(one(W, 'w-40-t', 'w-40-dep').kind, 'order-edge');
+});
+
+test('places: a folder that lost some of what it held, a part its dependency added, and code that moved between two lines', async () => {
+  const Y = project('stale-waits-places'), M = Y.M;
+  const css = (n) => `.${n}-first { color: red; }\n.${n}-second { color: blue; }\n`;
+  M.commit(0, {
+    'web/dir/x.mjs': fn('held') + fn('kept') + fn('more'), 'web/dir/o.mjs': fn('o'), 'web/in/x.mjs': fn('inner') + fn('stay'), 'web/in/o.mjs': fn('io'),
+    'web/st/a.css': css('one'), 'web/st/b.css': css('two') + css('three') + css('four'), 'web/st/o.mjs': fn('so'), 'web/a.mjs': fn('a'), 'web/h.mjs': fn('hh') + fn('hrest'), 'web/n.mjs': fn('n'), 'web/t.mjs': fn('tt') + fn('trest'),
+  });
+  const build = (id, touches) => { Y.ticket(1, id, 'two', touches); Y.phases(2, id, 'starting', 'spec', 'plan', 'build'); };
+  build('w-10-dir', ['web/dir']);
+  build('w-20-in', ['web/in']);
+  build('w-30-st', ['web/st']);
+  build('w-40-judged', ['web/dir']);
+  M.judge(1.5, 'w-40-judged', 'entry:web/dir', M.F.g(['rev-parse', 'HEAD'], M.root));
+  build('w-50-h', ['web/h.mjs#hh']);
+  build('w-54-two', ['web/t.mjs#tt']);
+  Y.ticket(2, 'w-11-both', 'one', ['web/dir/o.mjs', 'web/out.mjs']);
+  Y.ticket(2, 'w-12-follows', 'one', ['web/dir/x.mjs#held'], { depends_on: ['w-10-dir'] });
+  Y.ticket(2, 'w-42-follows', 'one', ['web/dir/x.mjs#held'], { depends_on: ['w-40-judged'] });
+  Y.ticket(2, 'w-21-o', 'one', ['web/in/o.mjs']);
+  Y.ticket(2, 'w-31-both', 'one', ['web/st/o.mjs', 'web/moved.css']);
+  Y.ticket(2, 'w-51-t', 'one', ['web/h.mjs#hh'], { depends_on: ['w-50-h'] });
+  Y.ticket(2, 'w-55-t', 'one', ['web/t.mjs#tt'], { depends_on: ['w-54-two'] });
+  Y.ticket(2, 'w-52-t', 'one', ['web/h.mjs#hh'], { depends_on: ['w-53-dep'] });
+  Y.ticket(1, 'w-53-dep', 'two', ['web/h.mjs#hh']);
+  Y.ticket(1, 'w-01-adds', 'one', ['web/a.mjs#+extra']);
+  Y.ticket(1, 'w-02-edits', 'one', ['web/a.mjs#extra']);
+  Y.ticket(2, 'w-03-t', 'one', ['web/a.mjs#+extra'], { depends_on: ['w-01-adds', 'w-02-edits'] });
+  M.land(4, 'w-01-adds', { 'web/a.mjs': fn('a') + fn('extra') });
+  M.commit(4.5, { 'web/dir/x.mjs': fn('kept') + fn('more'), 'web/out.mjs': fn('held'), 'web/in/x.mjs': fn('stay'), 'web/in/new.mjs': fn('inner'), 'web/st/a.css': null, 'web/moved.css': css('one') });
+  M.commit(5, { 'web/h.mjs': fn('hrest'), 'web/h2.mjs': fn('hh'), 'web/t.mjs': fn('trest'), 'web/t1.mjs': fn('tt'), 'web/t2.mjs': fn('tt') });
+  for (const id of ['w-12-follows', 'w-42-follows']) Y.set(6, id, { touches: ['web/out.mjs#held'] });
+  Y.set(6, 'w-51-t', { touches: ['web/h2.mjs#hh'] });
+  Y.set(6, 'w-55-t', { touches: ['web/t1.mjs#tt'] }); // one of the two places the builder's part is in
+  const both = Y.set(12, 'w-55-t', { touches: ['web/n.mjs'] });
+  const left = Y.set(12, 'w-51-t', { touches: ['web/n.mjs'] });
+  // the dependency is rewritten first; the waiter still claims the old place until day 12
+  Y.set(6, 'w-53-dep', { touches: ['web/h2.mjs#hh'] });
+  const went = Y.set(12, 'w-52-t', { touches: ['web/n.mjs'] });
+  const W = await settled(Y);
+  assert.deepEqual(short(W.get('w-11-both')).filter((x) => x.includes('w-10-dir')), ['real claim w-10-dir'], 'what left the folder is where its row does not say');
+  assert.equal(one(W, 'w-12-follows', 'w-10-dir').kind, 'dependency');
+  assert.equal(one(W, 'w-42-follows', 'w-40-judged').kind, 'dependency', 'nor does the row of a folder judged right');
+  assert.equal(one(W, 'w-21-o', 'w-20-in').kind, 'wide-claim', 'a part that moved inside the folder has not left it');
+  assert.equal(one(W, 'w-31-both', 'w-30-st').kind, 'claim', 'a file with no parts left it');
+  assert.equal(one(W, 'w-03-t', 'w-02-edits').kind, 'dependency', 'the kit is to rewrite its entry to the part that one edits');
+  assert.deepEqual([one(W, 'w-51-t', 'w-50-h').kind, one(W, 'w-51-t', 'w-50-h').since], ['stale-edge', left], 'they shared the code until it left it');
+  assert.deepEqual([one(W, 'w-55-t', 'w-54-two').kind, one(W, 'w-55-t', 'w-54-two').since], ['stale-edge', both], 'a builder is at each place its part went');
+  assert.deepEqual([one(W, 'w-52-t', 'w-53-dep').kind, one(W, 'w-52-t', 'w-53-dep').since], ['stale-edge', went], 'at the old place too');
 });
