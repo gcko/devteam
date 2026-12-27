@@ -731,6 +731,8 @@ function partTexts(text, file, want) {
 }
 const FIT_CACHE = 1; // raise it when a rule below changes: what an older rule kept is not read
 const FIT_NEAR = 5; // a name declared in more files than this says nothing about where a part went
+// a person's git settings would add these to each line
+const PLAIN_GREP = ['--no-line-number', '--no-column', '--no-color', '--no-recurse-submodules'];
 const NO_PATH = /[\n\r]/; // git is asked for paths a line each: one with a newline is read as not there
 const fitMemo = new Map();
 const fitFile = (R, what) => path.join(runDir, 'cache', 'claim-fit', `${slug(R.name)}-${what}.json`);
@@ -748,7 +750,7 @@ function fitHistory({ R, main, log: whole }, upto) {
   const was = fitRead(file, head);
   const from = was && pos.has(was.main) && all[was.at]?.sha === was.main ? was : null;
   if (from?.main === main) return seen(Object.entries(from.events));
-  const o = R.git(['-c', 'log.showRoot=true', 'log', '--first-parent', '-m', '--diff-filter=AD', '--name-status', '--no-renames', '-z', '--format=%H', from ? `${from.main}..${main}` : main]);
+  const o = R.git(['-c', 'log.showRoot=true', '-c', 'log.diffMerges=separate', '-c', 'log.showSignature=false', 'log', '--first-parent', '-m', '--ignore-submodules=none', '--diff-filter=AD', '--name-status', '--no-renames', '-z', '--format=%H', from ? `${from.main}..${main}` : main]);
   if (o === null) throw FAILED;
   const events = new Map(from ? Object.entries(from.events) : []);
   const fresh = [];
@@ -787,6 +789,8 @@ function fitReads(R, main, H, named) {
   const grepC = (args) => { const o = spawnSync('git', args, { cwd: R.root, encoding: 'utf8', env: { ...process.env, LC_ALL: 'C' }, stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 256e6 }); if (o.error || (o.status !== 0 && o.status !== 1)) throw FAILED; return o.stdout; };
   const S = {
     tree, sizes, subs, family,
+    // a shallow clone's oldest commit: what its parent had can't be read
+    oldest: shallowOf(R.root) ? H.log[0].sha : null,
     // every path main had at a place in its history, less those it had lost by then
     at: (i) => { if (!alive.has(i)) { const s = new Set(); for (const [p, ev] of H.events) { let on = 0; for (const e of ev) { if (e[0] > i) break; on = e[1]; } if (on) s.add(p); } alive.set(i, s); } return alive.get(i); },
     // { oid } or null for each [commit, path], then each one's digest: { parts: name -> its text's hash, for a name some entry has, else null; n, lines: a file with no parts }
@@ -808,7 +812,11 @@ function fitReads(R, main, H, named) {
     declared: (ns, p) => {
       const x = indexes.get(family(p));
       if (!x) { wantIndex.add(family(p)); throw MORE; }
-      return ns.map((n) => x.get(n) ?? []);
+      const by = ns.map((n) => x.get(n) ?? []);
+      if (family(p) !== 'md') return by;
+      // a line of a code block looks like a heading: only the file itself says
+      const few = [...new Set(by.filter((f) => f.length <= FIT_NEAR).flat())], d = S.digests(few.map((f) => [main, f])), at = new Map(few.map((f, i) => [f, d[i]]));
+      return by.map((fs, i) => (fs.length <= FIT_NEAR ? fs.filter((f) => at.get(f)?.parts.has(ns[i])) : fs));
     },
     // whether a file at main has a part: only one with none is compared by its lines
     parted: (f, p) => { const x = indexes.get(family(p)); if (!x) { wantIndex.add(family(p)); throw MORE; } x.files ??= new Set([...x.values()].flat()); return x.files.has(f); },
@@ -859,14 +867,14 @@ function fitReads(R, main, H, named) {
         // one read of the tree: each file's marks, and its declarations or headings
         // (one pattern: git grep takes ten times as long over two)
         const [re, specs] = fam === 'code'
-          ? ['^((export +(default +)?)?(declare +)?((async +)?function[ *]+|((abstract +)?class|interface|(const +)?enum|type|const|let|var) +)[A-Za-z_$][A-Za-z0-9_$]*|[[:space:]]*(/\\*|<!--|#|//|--)[[:space:]]*[A-Za-z0-9_$.-]+[[:space:]]+start[[:space:]]*(\\*/|-->)?[[:space:]]*$)', ['.', ...exts(md, 'exclude,icase')]]
+          ? ['^((export[ \t]+(default[ \t]+)?)?(declare[ \t]+)?((async[ \t]+)?function[ \t*]+|((abstract[ \t]+)?class|interface|(const[ \t]+)?enum|type|const|let|var)[ \t]+)[A-Za-z_$][A-Za-z0-9_$]*|[[:space:]]*(/\\*|<!--|#|//|--)[[:space:]]*[A-Za-z0-9_$.-]+[[:space:]]+start[[:space:]]*(\\*/|-->)?[[:space:]]*$)', ['.', ...exts(md, 'exclude,icase')]]
           : ['^(#{1,6}[[:space:]]+.*|[[:space:]]*(/\\*|<!--)[[:space:]]*[A-Za-z0-9_$.-]+[[:space:]]+start[[:space:]]*(\\*/|-->)[[:space:]]*$)', exts(md, 'icase')];
         const nameIn = (l, f) => {
           const m = /^\s*(?:\/\*|<!--|#|\/\/|--)\s*([A-Za-z0-9_$.-]+)\s+start\s*(?:\*\/|-->)?\s*$/.exec(l);
           if (m && !(fam === 'md' && l.startsWith('#'))) return m[1];
           return fam === 'md' ? headingSlug(l.replace(/^#+\s+/, '').trimEnd().replace(/#+$/, '').trimEnd()) : hasDecls(f) ? /([A-Za-z_$][\w$]*)$/.exec(l)?.[1] : null;
         };
-        for (const l of grepC(['grep', '-I', '-o', '-z', '-E', re, main, '--', ...specs]).split('\n')) {
+        for (const l of grepC(['grep', '-a', '-o', '-z', '-E', ...PLAIN_GREP, re, main, '--', ...specs]).split('\n')) {
           const z = l.indexOf('\0');
           if (z < 0) continue;
           const f = l.slice(main.length + 1, z), n = nameIn(l.slice(z + 1), f);
@@ -888,6 +896,8 @@ function fitOne(S, H, { entry, base, judged, pending, creates, lands, own }, sam
   const fits = (more) => say('fits', 'at main now', more);
   const commit = (i) => H.log[i].sha;
   const events = H.events.get(whole) ?? [];
+  // a path an entry can name: one with a # or a glob's characters would be read as something else
+  const nameable = (f) => touchPath(f) === f && !hasWild(f);
   // the paths of `now` that weren't there, or didn't hold it, at place i
   const fresh = (files, i, has) => {
     if (i === null) return files;
@@ -898,16 +908,18 @@ function fitOne(S, H, { entry, base, judged, pending, creates, lands, own }, sam
   // where the lost lines of a file with no parts are now: the other such files of its extension that each hold a
   // tenth of them and didn't at place i, when together they hold most. Only lines of 12 characters or more say
   // where they came from. { to, short }: short when some of them are in none of these
-  const tookLines = (gone, i, p = whole) => {
+  const tookLines = (gone, i, p = whole, ours = (f) => f === p) => {
     const ls = [...new Set(gone)].filter((l) => l.length >= 12), ext = path.extname(p);
-    if (!ls.length) return { to: [], short: gone.length > 0 };
+    if (!ls.length) return { to: [], short: gone.length > 0, found: 0, of: 0 };
     const least = ls.reduce((s, l) => s + l.length, 0) / 20;
-    const big = [...S.tree.keys()].filter((f) => f !== p && path.extname(f) === ext && S.sizes.get(f) >= least && !S.parted(f, p));
+    const big = [...S.tree.keys()].filter((f) => !ours(f) && path.extname(f) === ext && S.sizes.get(f) >= least && !S.parted(f, p));
     const d = S.digests(big.map((f) => [main, f])), some = (x) => S.holds(x, ls).length * 10 >= ls.length;
     const held = fresh(big.filter((f, k) => some(d[k])), i, some).map((f) => [f, S.holds(d[big.indexOf(f)], ls)]).sort((a, b) => b[1].length - a[1].length || (a[0] < b[0] ? -1 : 1));
     const all = new Set(held.flatMap(([, h]) => h));
-    return all.size * 2 > ls.length ? { to: held.map(([f]) => f), short: all.size < ls.length } : { to: [], short: true };
+    const most = all.size * 2 > ls.length;
+    return { to: most ? held.map(([f]) => f) : [], short: !most || all.size < ls.length, found: most ? all.size : 0, of: ls.length };
   };
+  const foundIn = ({ to, short }) => ({ to, short });
   // where each of these parts of p went: name -> files that declare it now and didn't at place i
   const wentTo = (ns, p, i) => {
     const by = S.declared(ns, p), went = new Map();
@@ -945,26 +957,51 @@ function fitOne(S, H, { entry, base, judged, pending, creates, lands, own }, sam
     if (gone.length * 2 <= was.n) return { lost };
     const took = tookLines(gone, i);
     if (!took.to.length && now.n * 2 >= was.n) return { lost };
-    return { lost, split: say('split', took.to.length ? `${gone.length} of the ${was.n} lines ${p} had are not in it now, and most are in another file` : `most of ${p} has gone`, { lost, ...took }) };
+    return { lost, split: say('split', took.to.length ? `${gone.length} of the ${was.n} lines ${p} had are not in it now, and most are in another file` : `most of ${p} has gone`, { lost, ...foundIn(took) }) };
+  };
+  // a folder or a glob none of whose files had a part, or only marks that are gone: what it lost by its lines, all
+  // its files taken together: null when that is no split, undefined when it is its parts that say. was its files then, moved those that changed, d and n
+  // what they held and hold
+  const thinned = (was, moved, d, n) => {
+    if (d.some((x) => x && [...x.parts.keys()].some((k) => !x.parts.marks.has(k))) || n.some((x) => x?.parts.size) || now.some((f) => S.parted(f, f))) return undefined;
+    const lined = (fs, sha) => S.digests(fs.map((f) => [sha, f]), true), count = (xs) => xs.reduce((s, x) => s + (x?.n ?? 0), 0);
+    const old = lined(moved, commit(base)), left = new Map();
+    const lost = () => old.map((x) => (x?.lines ?? []).filter((l) => { const k = left.get(l) ?? 0; if (k) left.set(l, k - 1); return !k; }));
+    const present = [...lined(moved.filter((f) => S.tree.has(f)), main), ...lined(now.filter((f) => !S.at(base).has(f)), main)];
+    for (const x of present) for (const l of x?.lines ?? []) left.set(l, (left.get(l) ?? 0) + 1);
+    const gone = lost(), lines = gone.flat().length;
+    if (lines * 2 <= count(old)) return null;
+    const kept = count(lined(was.filter((f) => !moved.includes(f)), main)), all = count(old) + kept;
+    if (lines * 2 <= all) return null;
+    // looked for by extension, as one file's are
+    const byExt = new Map();
+    moved.forEach((f, i) => { const e = path.extname(f); (byExt.get(e) ?? byExt.set(e, { f, ls: [] }).get(e)).ls.push(...gone[i]); });
+    const took = [...byExt.values()].filter((g) => g.ls.length).map((g) => tookLines(g.ls, base, g.f, inIt));
+    const found = took.reduce((s, x) => s + x.found, 0) * 2 > took.reduce((s, x) => s + x.of, 0);
+    if (!found && (count(present) + kept) * 2 >= all) return null;
+    const to = found ? took.flatMap((x) => x.to) : [];
+    return say('split', found ? `${lines} of the ${all} lines in ${entry} are not in it now, and most are in other files` : `most of ${entry} has gone`, { lost: lines / all, to, short: !found || took.some((x) => x.short) });
   };
   // the place a file is judged from: the entry's own; when it wasn't there then, the landing that first made it since
-  const from = (i) => (i === null || (i >= 0 && S.at(i).has(whole)) ? i : events.find((e) => e[1] && e[0] > i)?.[0] ?? i);
-  const at = from(base);
+  const from = (i) => (i === null || (i >= 0 && (S.at(i).has(whole) || (!part && [...S.at(i)].some(inIt)))) ? i : events.find((e) => e[1] && e[0] > i)?.[0] ?? i);
 
-  // a folder or a glob
-  const wild = hasWild(whole), root = whole === '' || whole === '.';
+  // a folder or a glob: an entry with a part names one file, whatever its path looks like
+  const wild = !part && hasWild(whole), root = whole === '' || whole === '.';
   const inIt = (f) => root || (wild ? pathMatches(whole, f) : f.startsWith(`${whole}/`));
-  const now = wild || root || !S.tree.has(whole) ? [...S.tree.keys()].filter(inIt) : [];
+  const at = from(base);
+  const now = part ? [] : wild || root || !S.tree.has(whole) ? [...S.tree.keys()].filter(inIt) : [];
   if (now.length) {
     const was = base !== null && base >= 0 ? [...S.at(base)].filter(inIt) : [];
     if (was.length) {
       const had = S.files(was.map((f) => [commit(base), f]));
       const moved = was.map((f, i) => [f, had[i]?.oid]).filter(([f, oid]) => oid && S.tree.get(f) !== oid);
       const d = S.digests(moved.flatMap(([f]) => [[commit(base), f]])), n = S.digests(moved.map(([f]) => [main, f]).filter(([, f]) => S.tree.has(f)));
+      const fromLines = moved.length ? thinned(was, moved.map(([f]) => f), d, n) : undefined;
+      if (fromLines) return fromLines;
       const still = new Set(n.flatMap((x) => (x ? [...x.parts.keys()] : [])));
       const left = () => d.flatMap((x, i) => (x ? [...x.parts.keys()].filter((k) => !still.has(k)).map((k) => [k, moved[i][0]]) : []));
       const changed = d.reduce((s, x) => s + (x?.parts.size ?? 0), 0);
-      let gone = left();
+      let gone = fromLines === null ? [] : left();
       // a part that moved to a file new to the claim is still in it (read only when it could matter)
       if (gone.length * 2 > changed) {
         for (const x of S.digests(now.filter((f) => !S.at(base).has(f)).map((f) => [main, f]))) for (const k of x?.parts.keys() ?? []) still.add(k);
@@ -990,10 +1027,10 @@ function fitOne(S, H, { entry, base, judged, pending, creates, lands, own }, sam
   }
 
   const atMain = S.tree.has(whole);
-  if (own) return atMain ? fits() : say('new', 'the ticket\'s own folder');
+  if (own) return atMain || [...S.tree.keys()].some(inIt) ? fits() : say('new', 'the ticket\'s own folder');
   // was the path there at the judged commit, or made since
-  const had = at !== null && at >= 0 && (S.at(at).has(whole) || (!events.length && [...S.at(at)].some(inIt)));
-  const deleted = events.some((e) => !e[1]) || (!events.length && [...H.events.keys()].some(inIt));
+  const had = at !== null && at >= 0 && (S.at(at).has(whole) || (!part && [...S.at(at)].some(inIt)));
+  const deleted = events.some((e) => !e[1]) || (!part && [...H.events.keys()].some(inIt));
   // a file main lost: null while it was never there, or was judged since it went
   const goneFile = () => (!deleted || (judged && base !== null && !had) ? null : { had });
 
@@ -1025,11 +1062,13 @@ function fitOne(S, H, { entry, base, judged, pending, creates, lands, own }, sam
     const [d] = S.digests([[commit(at), whole]]);
     const same = d?.n || d?.parts.size || S.subs.has(was.oid) ? [...S.tree].filter(([, oid]) => oid === was.oid).map(([f]) => f) : [];
     const freshSame = same.filter((f) => !S.at(at).has(f));
-    if (same.length === 1 && freshSame.length === 1 && sameLine(whole, same[0])) return say('moved', `its content is now ${same[0]}, unchanged`, { to: same, certain: true });
-    if (freshSame.length) return say('unclear', same.length > 1 ? 'its content is in more than one file' : 'its content is in another component\'s line', { to: freshSame });
-    if (same.length) return say('unclear', 'it has left main, and a file that already had the same content is still there', { to: same });
-    const went = d.parts.size ? wentTo([...d.parts.keys()], whole, at) : null, took = went ? { to: byCount(went), short: went.short } : tookLines(d.lines ?? [], at);
-    return took.to.length ? say('unclear', 'it has left main, and some of what it held is elsewhere', { ...took, ...(went ? { went: Object.fromEntries(went) } : {}) }) : say('gone', 'it has left main, and what it held is nowhere it could be told', { short: took.short });
+    const lone = same.length === 1 && freshSame.length === 1;
+    if (lone && sameLine(whole, same[0]) && nameable(same[0])) return say('moved', `its content is now ${same[0]}, unchanged`, { to: same, certain: true });
+    const went = d.parts.size ? wentTo([...d.parts.keys()], whole, at) : null, where = went ? { went: Object.fromEntries(went) } : {};
+    if (freshSame.length) return say('unclear', !lone ? 'its content is in more than one file' : sameLine(whole, same[0]) ? 'its content is in a file whose path no entry can name' : 'its content is in another component\'s line', { to: freshSame, ...where });
+    if (same.length) return say('unclear', 'it has left main, and a file that already had the same content is still there', { to: same, ...where });
+    const took = went ? { to: byCount(went), short: went.short } : foundIn(tookLines(d.lines ?? [], at));
+    return took.to.length ? say('unclear', 'it has left main, and some of what it held is elsewhere', { ...took, ...where }) : say('gone', 'it has left main, and what it held is nowhere it could be told', { short: took.short });
   }
 
   const name = part.name, named = (f) => `${f}#${name}`;
@@ -1037,7 +1076,8 @@ function fitOne(S, H, { entry, base, judged, pending, creates, lands, own }, sam
   const isThere = !!d?.parts.has(name);
   if (part.added) {
     const by = lands.length ? S.digests(lands.flatMap((c) => [[`${c}^1`, whole], [c, whole]])) : [];
-    const landed = lands.some((c, i) => by[2 * i + 1]?.parts.has(name) && !by[2 * i]?.parts.has(name));
+    const put = lands.filter((c, i) => by[2 * i + 1]?.parts.has(name) && !by[2 * i]?.parts.has(name)), landed = put.length > 0;
+    if (isThere && landed && put.every((c) => c === S.oldest)) return say('unclear', 'main has it already, and whether a ticket this one depends on added it is further back than this clone goes', { to: [named(whole)] });
     if (isThere) return landed ? say('added', 'a ticket this one depends on added it', { to: [named(whole)], certain: true }) : say('unclear', 'main has it already, and no ticket this one depends on added it', { to: [named(whole)] });
     if (landed && !(judged && !lands.some((c) => (H.pos.get(c) ?? -1) > base))) return say('unclear', 'a ticket this one depends on added it, and it has left its file since', { to: fresh(S.declared([name], whole)[0].filter((f) => f !== whole), at, (x) => x?.parts.has(name)).map(named) });
     if (atMain) {
@@ -1048,7 +1088,7 @@ function fitOne(S, H, { entry, base, judged, pending, creates, lands, own }, sam
     if (!goneFile()) return say('new', 'its file is not at main yet');
     const was = had ? S.digests([[commit(at), whole]])[0] : null;
     const went = was?.parts.size ? wentTo([...was.parts.keys()], whole, at) : null;
-    return say('unclear', 'the file it was to be added to has left main', went ? { to: byCount(went), short: went.short } : was ? tookLines(was.lines ?? [], at) : {});
+    return say('unclear', 'the file it was to be added to has left main', went ? { to: byCount(went), short: went.short } : was ? foundIn(tookLines(was.lines ?? [], at)) : {});
   }
   if (isThere) return fits();
   if (pending || (!atMain && creates && !goneFile())) return say('new', 'a ticket this one depends on adds it');
@@ -1060,8 +1100,9 @@ function fitOne(S, H, { entry, base, judged, pending, creates, lands, own }, sam
   if (there && by.length === 1 && cand.length === 1) {
     const [n] = S.digests([[main, by[0]]]);
     if (n?.parts.get(name) && n.parts.get(name) === was.parts.get(name)) {
-      if (sameLine(whole, by[0])) return say('moved', `now in ${by[0]}, its text unchanged`, { to: [named(by[0])], certain: true });
-      return say('unclear', `now in ${by[0]}, which is in another component's line`, { to: [named(by[0])] });
+      const ours = sameLine(whole, by[0]);
+      if (ours && nameable(by[0])) return say('moved', `now in ${by[0]}, its text unchanged`, { to: [named(by[0])], certain: true });
+      return say('unclear', ours ? `now in ${by[0]}, a path no entry can name` : `now in ${by[0]}, which is in another component's line`, { to: [named(by[0])] });
     }
     return say('unclear', `${by[0]} has a ${name} now, with other text`, { to: [named(by[0])] });
   }

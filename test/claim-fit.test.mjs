@@ -314,7 +314,9 @@ const pair = once(() => {
   const M = repoOf('fit-linked', { link: true }), away = (which) => `${M.root}-${which}`;
   const at = M.commit(0, { 'src/a.mjs': fn('x') + fn('y'), 'src/keep.mjs': fn('keep'), 'src/lost.mjs': fn('lost'), 'src/lost2.mjs': fn('lost2') });
   M.commit(5, { 'src/a.mjs': fn('y'), 'src/b.mjs': fn('x'), 'src/lost.mjs': null, 'src/lost2.mjs': null });
-  M.commit(6, { 'src/more.mjs': fn('more') });
+  M.ticket(2, 'console-03-dep', ['src/keep.mjs', 'src/more.mjs']);
+  M.ticket(2, 'console-04-after', ['src/keep.mjs#+keep', 'src/more.mjs#+more'], { depends_on: ['console-03-dep'] });
+  M.land(6, 'console-03-dep', { 'src/more.mjs': fn('more') });
   const last = M.commit(7, { 'src/more2.mjs': fn('more2') });
   M.push();
   // home has console's path too, with the part still in it
@@ -350,7 +352,9 @@ test("C15 what can't be read", () => {
   ]);
 
   const { M, last } = linked('shallow');
-  const got = M.ask({ fits: ['console-02-shallow', 'companion-01-blind'] });
+  const got = M.ask({ fits: ['console-02-shallow', 'console-04-after', 'companion-01-blind'] });
+  // the landing is the clone's oldest commit, so what was there before it can't be seen
+  assert.deepEqual(got['console-04-after'].map(short), [['src/keep.mjs#+keep', 'unclear', ['src/keep.mjs#keep'], false], ['src/more.mjs#+more', 'unclear', ['src/more.mjs#more'], false]]);
   assert.deepEqual(got['console-02-shallow'].map((r) => [r.entry, r.state, r.at, r.warning]), [
     ['src/lost.mjs', 'unclear', null, null],
     ['src/keep.mjs', 'fits', null, null],
@@ -420,6 +424,7 @@ test('C16b any name, commit and earlier main', async () => {
 });
 
 test("a linked repo's ticket is read in that repo", () => {
+  assert.deepEqual(linked('whole').M.ask({ fits: ['console-04-after'] })['console-04-after'].map((x) => [x.entry, x.state]), [['src/keep.mjs#+keep', 'unclear'], ['src/more.mjs#+more', 'added']]);
   const { M, at } = linked('whole');
   assert.deepEqual(M.ask({ fits: ['console-01-a'] })['console-01-a'].map((r) => [...short(r), r.at]), [['src/a.mjs#x', 'moved', ['src/b.mjs#x'], true, at]]);
 });
@@ -478,6 +483,133 @@ test('symlinks and submodules', () => {
   assert.deepEqual(M.ask({ fits: ['w-01-links'] })['w-01-links'].map((r) => [r.entry, r.state, r.to, r.at, r.warning]), Object.entries(want).map(([e, w]) => [e, ...w, asked, null]));
 });
 
+// what a repo may hold and seldom does
+const rare = once(() => {
+  const M = repoOf('fit-rare'), G = (day, ...args) => { const g = spawnSync('git', args, { cwd: M.root, env: { ...process.env, GIT_COMMITTER_DATE: iso(day), GIT_AUTHOR_DATE: iso(day) }, encoding: 'utf8' }); assert.equal(g.status, 0, g.stderr); };
+  const verse = prose(30).replaceAll('line', 'verse'), zone = '// zone start\nrun(1);\n// zone end\n';
+  M.commit(0, {
+    'web/.gitattributes': '*.gen.mjs -diff\n', 'web/[id].mjs': fn('page') + fn('stay1'), 'web/tofold.mjs': fn('tf'),
+    'web/b1.mjs': fn('inbuilt') + fn('stay2'), 'web/b2.mjs': fn('onlybuilt') + fn('stay3'), 'web/b3.mjs': fn('withnul') + fn('stay4'),
+    'web/texts/a.txt': prose(30), 'web/texts/b.txt': verse, 'web/inner/a.txt': prose(30).replaceAll('line', 'inner'), 'web/inner/keep.txt': 'kept\n', 'web/mixed/a.txt': prose(30).replaceAll('line', 'mixed'), 'web/mixed/b.mjs': fn('mixedpart'),
+    'web/data/a.json': times(100, 3), 'web/data/b.json': times(100, 5), 'web/zones/a.mjs': `${zone}${prose(9)}`, 'web/zones/b.mjs': 'run(2);\n',
+    'web/h1.mjs': fn('hashed') + fn('stay5'), 'web/h2.mjs': fn('wholly'), 'web/h3.mjs': fn('globbed') + fn('stay6'),
+    'web/tab.mjs': `export\tfunction\ttabbed() {}\n${fn('stay7')}`, 'web/fence.md': '# Setup\n\nwords\n\n# Rest\n\nmore\n', 'web/list.md': '# Listed\n\nwords\n\n# Rest\n\nmore\n',
+    'web/was': 'a file\n', 'web/twice.mjs': fn('t1') + fn('t2'), 'web/older.mjs': fn('o1') + fn('o2'), 'web/older2.mjs': fn('o1') + fn('o2'), 'web/merged.mjs': fn('merged'),
+  });
+  M.commit(1, { 'web/was': null });
+  const at = M.commit(1.5, { 'web/was/x.mjs': fn('wasx') });
+  const T = {
+    'w-01-parts': ['web/[id].mjs#page', 'web/[id].mjs#neverwas', 'web/[id].mjs#+soon', 'web/tofold.mjs#tf'],
+    'w-02-built': ['web/b1.mjs#inbuilt', 'web/b2.mjs#onlybuilt', 'web/b3.mjs#withnul'],
+    'w-03-folders': ['web/texts', 'web/texts/**', 'web/inner', 'web/mixed', 'web/data', 'web/zones'],
+    'w-04-hash': ['web/h1.mjs#hashed', 'web/h2.mjs', 'web/h3.mjs#globbed'],
+    'w-05-odd': ['web/tab.mjs#tabbed', 'web/fence.md#setup', 'web/was'],
+    'w-06-went': ['web/twice.mjs', 'web/older.mjs'],
+    'w-07-set': ['web/list.md#listed', 'web/merged.mjs', 'web/b1.mjs#inbuilt'],
+  };
+  for (const [id, touches] of Object.entries(T)) M.ticket(2, id, touches);
+  for (const e of T['w-03-folders']) M.judge(2.5, 'w-03-folders', `entry:${e}`, at);
+  G(3, 'checkout', '-qb', 'side');
+  M.commit(3, { 'web/merged.mjs': null });
+  G(3, 'checkout', '-q', 'main');
+  M.commit(3.5, { 'web/while.mjs': fn('meanwhile') });
+  G(4, 'merge', '-q', '--no-ff', '-m', 'merge side', 'side');
+  M.commit(5, { 'web/tofold.mjs': null });
+  M.commit(6, {
+    'web/[id].mjs': fn('stay1'), 'web/moved.mjs': fn('page'), 'web/tofold.mjs/index.mjs': fn('index'), 'web/tf2.mjs': fn('tf'),
+    'web/b1.mjs': fn('stay2'), 'web/b1a.mjs': fn('inbuilt'), 'web/b1b.gen.mjs': fn('inbuilt'), 'web/b2.mjs': fn('stay3'), 'web/b2.gen.mjs': fn('onlybuilt'), 'web/b3.mjs': fn('stay4'), 'web/b3a.mjs': fn('withnul'), 'web/b3b.mjs': `const nul = '\0';\n${fn('withnul')}`,
+    'web/texts/a.txt': 'stub\n', 'web/texts/b.txt': 'stub\n', 'web/else/a.txt': prose(30), 'web/else/b.txt': verse, 'web/inner/a.txt': 'stub\n', 'web/inner/a2.txt': prose(30).replaceAll('line', 'inner'), 'web/mixed/a.txt': 'stub\n', 'web/else/m.txt': prose(30).replaceAll('line', 'mixed'),
+    'web/data/a.json': times(100, 7), 'web/data/b.json': times(100, 11), 'web/zones/a.mjs': `run(1);\n${prose(9)}`,
+    'web/h1.mjs': fn('stay5'), 'web/c#/h.mjs': fn('hashed'), 'web/h2.mjs': null, 'web/h#2.mjs': fn('wholly'), 'web/h3.mjs': fn('stay6'), 'web/[h].mjs': fn('globbed'),
+    'web/tab.mjs': fn('stay7'), 'web/tab2.mjs': 'export\tfunction\ttabbed() {}\n', 'web/fence.md': '# Rest\n\nmore\n', 'web/fence2.md': '# Other\n\n```\n# setup\n```\n', 'web/list.md': '# Rest\n\nmore\n', 'web/list2.md': '# Listed\n\nwords\n',
+    'web/was/x.mjs': null, 'web/is/x.mjs': fn('wasx'), 'web/twice.mjs': null, 'web/twice1.mjs': fn('t1') + fn('t2'), 'web/twice2.mjs': fn('t1') + fn('t2'), 'web/older.mjs': null,
+  });
+  return { M, all: M.ask({ fits: Object.keys(T) }) };
+});
+
+test('a part is judged by itself, whatever its path looks like', () => {
+  assert.deepEqual(rare().all['w-01-parts'].map(short), [
+    ['web/[id].mjs#page', 'moved', ['web/moved.mjs#page'], true],
+    ['web/[id].mjs#neverwas', 'gone', [], false],
+    ['web/[id].mjs#+soon', 'new', [], false],
+    ['web/tofold.mjs#tf', 'moved', ['web/tf2.mjs#tf'], true],
+  ]);
+});
+
+test('a part in a file git holds to be binary is still found', () => {
+  assert.deepEqual(rare().all['w-02-built'].map(short), [
+    ['web/b1.mjs#inbuilt', 'unclear', ['web/b1a.mjs#inbuilt', 'web/b1b.gen.mjs#inbuilt'], false],
+    ['web/b2.mjs#onlybuilt', 'moved', ['web/b2.gen.mjs#onlybuilt'], true],
+    ['web/b3.mjs#withnul', 'unclear', ['web/b3a.mjs#withnul', 'web/b3b.mjs#withnul'], false],
+  ]);
+});
+
+test('a folder of files with no parts is compared by its lines', () => {
+  assert.deepEqual(rare().all['w-03-folders'].map(short), [
+    ['web/texts', 'split', ['web/else/a.txt', 'web/else/b.txt'], false],
+    ['web/texts/**', 'split', ['web/else/a.txt', 'web/else/b.txt'], false],
+    ['web/inner', 'fits', [], false], // what moved inside it hasn't left
+    ['web/mixed', 'fits', [], false], // it has a part, and that is still there
+    ['web/data', 'fits', [], false], // refreshed
+    ['web/zones', 'fits', [], false], // a mark taken out
+  ]);
+  assert.ok(rare().all['w-03-folders'][0].lost > 0.9);
+});
+
+test("a place no entry could name isn't certain", () => {
+  assert.deepEqual(rare().all['w-04-hash'].map(short), [
+    ['web/h1.mjs#hashed', 'unclear', ['web/c#/h.mjs#hashed'], false],
+    ['web/h2.mjs', 'unclear', ['web/h#2.mjs'], false],
+    ['web/h3.mjs#globbed', 'unclear', ['web/[h].mjs#globbed'], false],
+  ]);
+});
+
+test('tabs in a declaration, a # in a code fence, and a folder where a file was', () => {
+  assert.deepEqual(rare().all['w-05-odd'].map(short), [
+    ['web/tab.mjs#tabbed', 'moved', ['web/tab2.mjs#tabbed'], true],
+    ['web/fence.md#setup', 'gone', [], false],
+    ['web/was', 'unclear', ['web/is/x.mjs'], false],
+  ]);
+});
+
+test('a file that left main says where each part went, though its content is whole elsewhere', () => {
+  const [twice, older] = rare().all['w-06-went'], both = ['web/twice1.mjs', 'web/twice2.mjs'];
+  assert.deepEqual([twice.state, twice.to, twice.went], ['unclear', both, { t1: both, t2: both }]);
+  assert.deepEqual([older.state, older.to, older.went], ['unclear', ['web/older2.mjs'], {}]); // they were there before
+});
+
+test("a person's git settings change no answer", () => {
+  const { M, all } = rare(), id = 'w-07-set';
+  assert.deepEqual(all[id].map((r) => r.state), ['moved', 'gone', 'unclear']);
+  const set = { 'grep.lineNumber': 'true', 'grep.column': 'true', 'color.ui': 'always', 'log.diffMerges': 'dense-combined', 'submodule.recurse': 'true', 'diff.ignoreSubmodules': 'all', 'log.showSignature': 'true' };
+  const env = { GIT_CONFIG_COUNT: String(Object.keys(set).length) };
+  Object.entries(set).forEach(([k, v], i) => { env[`GIT_CONFIG_KEY_${i}`] = k; env[`GIT_CONFIG_VALUE_${i}`] = v; });
+  cold(M);
+  assert.deepEqual(M.ask({ fits: [id] }, { env })[id], all[id]);
+});
+
+test('kept rows give way to a newer main, a landing and changed component lines', () => {
+  const M = repoOf('fit-kept'), id = 'w-02-asks', states = () => M.ask({ fits: [id] })[id].map((r) => r.state);
+  M.commit(0, { 'web/a.mjs': fn('a') + fn('b'), 'web/gone.mjs': fn('g'), 'web/s.mjs': fn('s') });
+  M.ticket(2, 'w-01-dep', ['web/s.mjs']);
+  M.ticket(2, id, ['web/a.mjs#a', 'web/gone.mjs', 'web/s.mjs#+x'], { depends_on: ['w-01-dep'] });
+  assert.deepEqual(states(), ['fits', 'fits', 'new']);
+  M.commit(3, { 'web/a.mjs': fn('b'), 'web/a2.mjs': fn('a'), 'web/gone.mjs': null });
+  const did = M.commit(4, { 'web/s.mjs': fn('s') + fn('x') });
+  assert.deepEqual(states(), ['moved', 'gone', 'unclear']);
+  // main stays, and the ticket this one waits on is said to have landed
+  M.put(5, { op: 'set', id: 'w-01-dep', done_elsewhere: { commit: did, pr: null, why: 'landed with another', landed_at: iso(4) } });
+  assert.deepEqual(states(), ['moved', 'gone', 'added']);
+
+  // a linked repo's main stays while home changes whose line its files are in
+  const { M: L } = linked('whole'), place = () => L.ask({ fits: ['console-01-a'] })['console-01-a'].map((r) => r.state);
+  assert.deepEqual(place(), ['moved']);
+  L.F.edit((j) => { j.components.console = { link: 'console', owns: ['src/a.mjs'] }; j.components.other = { link: 'console', owns: ['src/b.mjs'] }; });
+  L.F.g(['commit', '-qam', 'two lines'], L.F.old);
+  L.F.g(['push', '-q', 'origin', 'main'], L.F.old);
+  assert.deepEqual(place(), ['unclear']);
+});
+
 test('edges', async () => {
   const { M, c } = world();
   M.ticket(2, 'w-40-none', null);
@@ -505,7 +637,7 @@ const judged = async (M, args, role) => { const r = await judging(M, args, role)
 const refused = async (M, cases) => {
   const before = M.logBytes();
   const got = await Promise.all(cases.map(([args, , role, opts]) => judging(M, args, role, opts)));
-  cases.forEach(([args, words], i) => { assert.equal(got[i].code, 1, `${args.join(' ')}: ${got[i].text}`); assert.ok(got[i].text.includes(words), `${args.join(' ')} says "${words}": ${got[i].text}`); });
+  cases.forEach(([args, words], i) => { assert.equal(got[i].code, 1, `${args.join(' ')}: ${got[i].text}`); assert.match(got[i].text.trim(), /^devteam: /, 'said, not thrown'); assert.ok(got[i].text.includes(words), `${args.join(' ')} says "${words}": ${got[i].text}`); });
   assert.deepEqual(M.logBytes(), before, 'nothing is written');
 };
 const logged = (M, want) => {
@@ -640,11 +772,22 @@ test('each refusal says its own words', async () => {
 
 test('a git call that fails is no answer', async () => {
   const { M } = court();
-  for (const call of ['--diff-filter', 'ls-tree', 'grep']) {
-    cold(M);
+  const blind = (call) => {
     const s = M.shim();
     s.fail(call);
-    await refused(M, ['web/dead.mjs#deadfn', 'web/keep.mjs#+soon'].map((e) => [['w-02-parts', e, ...WHY], "or its main can't be read", SUP, { env: s.env }]));
+    return refused(M, ['web/dead.mjs#deadfn', 'web/keep.mjs#+soon'].map((e) => [['w-02-parts', e, ...WHY], "or its main can't be read", SUP, { env: s.env }]));
+  };
+  for (const call of ['--diff-filter', 'ls-tree', 'grep']) {
+    cold(M);
+    await blind(call);
+  }
+  cold(M);
+  await blind('--batch-check'); // read for the ticket's own row alone: main has the file as it was asked
+  // with that row kept, only the question about main fails
+  for (const call of ['ls-tree', 'grep']) {
+    cold(M);
+    M.ask({ fits: ['w-02-parts'] });
+    await blind(call);
   }
 });
 
