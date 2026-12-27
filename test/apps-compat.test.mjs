@@ -216,7 +216,7 @@ test('C3 each route of each built app hydrates its root view under its hashed po
         assert.equal(await p.ev(`document.querySelector('[data-view="${view}"]') !== null`), true, `${a}${route} renders the ${view} view (ported)`);
         assert.equal(await p.ev(hydrated(view, true)), true, `${a}${route}: React owns [data-view="${view}"] (ported)`);
       }
-      assert.equal(await p.ev("document.querySelector('#alpha-back, #alpha-link') === null && typeof window.alphaLink"), 'undefined', `${a}${route}: no link to or from the alpha, and no alphaLink global`);
+      assert.equal(await p.ev("document.querySelector('[id^=alpha-]') === null && Object.keys(window).filter((k) => /^alpha/.test(k)).join()"), '', `${a}${route}: no link to or from the alpha, and no global of it`);
       assert.deepEqual(await p.ev('window.__cspv'), [], `${a}${route}: no policy violation`);
       const globals = globalsOf(md, page);
       // the page's own: a top-level declaration or expose() is on window itself, never only inherited (window.when is EventTarget's)
