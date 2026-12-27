@@ -21,16 +21,19 @@
       "reason": "Only the session itself writes its phases, one command at a time. Two at once would record one phase twice."
     },
     "cmdGate": {
-      "kind": "plain",
-      "why": "It records something this command has just done or seen, and that stays true."
+      "kind": "decides",
+      "reads": "for a gate that runs validate, the graph of tickets, goals and questions it judged, before and after",
+      "reason": "The line names the graph the gate ran on, and leaves it out when that graph moved during the run. A line that lands after the last look changes nothing of what was tested."
     },
     "cmdTestProof": {
-      "kind": "plain",
-      "why": "It records something this command has just done or seen, and that stays true."
+      "kind": "decides",
+      "reads": "for a gate that runs validate, the graph of tickets, goals and questions it judged, before and after",
+      "reason": "The line names the graph the gate ran on, and leaves it out when that graph moved during the run. A line that lands after the last look changes nothing of what was tested."
     },
     "gateAll": {
-      "kind": "plain",
-      "why": "It records something this command has just done or seen, and that stays true."
+      "kind": "decides",
+      "reads": "for a gate that runs validate, the graph of tickets, goals and questions it judged, before and after",
+      "reason": "The line names the graph the gate ran on, and leaves it out when that graph moved during the run. A line that lands after the last look changes nothing of what was tested."
     },
     "endSession": {
       "kind": "decides",

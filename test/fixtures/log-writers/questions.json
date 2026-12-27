@@ -29,8 +29,9 @@
       "reason": "A correction is never taken back, so the check stays true."
     },
     "cmdObserve": {
-      "kind": "plain",
-      "why": "It records something this command has just done or seen, and that stays true."
+      "kind": "decides",
+      "reads": "for an observation from the owner's answer, whether the question it names is answered",
+      "reason": "An answer that lands in that moment leaves one refusal, and the command run again goes on. A question written anew in that moment is asked about again whenever the line is read (provenanceOf)."
     },
     "cmdObserveLink": {
       "kind": "plain",
