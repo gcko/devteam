@@ -254,7 +254,7 @@ export function check(o, root = process.cwd()) {
       const problem = depsProblem(packed);
       if (problem) refuse(problem);
       if (!isDeepStrictEqual(packed, { ...treePkg, version })) refuse('the packed package.json isn\'t the tree\'s with the tag\'s version');
-    } else if (rel.startsWith('docs/devteam/alpha/')) {
+    } else if (`${rel}/`.startsWith('docs/devteam/alpha/')) {
       refuse(`the tarball holds ${rel}: the package carries no docs/devteam/alpha/`);
     } else if (rel.startsWith('docs/devteam/apps/')) {
       const src = staged.get(rel.slice('docs/devteam/apps/'.length));

@@ -136,6 +136,10 @@ test('R14 package-check refuses bad usage, a bad --out or --apps, --alpha, the w
   assert.match(r1.err, /docs\/devteam\/apps\/ exists before the apps are staged/, 'R14 apps already staged: says so');
   // the second build's folder, in the tree or left in the checkout: the pack carries it, so it is refused
   const committed = fixtureRepo('alpha-committed', { extra: { 'docs/devteam/alpha/x/index.html': 'x' } });
+  const plain = fixtureRepo('alpha-plain', { extra: { 'docs/devteam/alpha': 'x' } });
+  const rp = check(plain, []);
+  assert.equal(rp.status, 1, `R14 a plain file docs/devteam/alpha: refused (${rp.err})`);
+  assert.match(rp.err, /^package-check: refusing: the tarball holds docs\/devteam\/alpha: the package carries no docs\/devteam\/alpha\/$/m, 'R14 a plain file docs/devteam/alpha: says so');
   const left = fixtureRepo('alpha-left');
   fs.mkdirSync(path.join(left.repo, 'docs', 'devteam', 'alpha'));
   fs.writeFileSync(path.join(left.repo, 'docs', 'devteam', 'alpha', 'index.html'), 'x');
