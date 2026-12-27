@@ -18,6 +18,7 @@ import { bootFeed } from './feed';
 import { bootQuestion } from './question';
 import { threadsPanelState } from './state';
 import { TERM } from '../terminal/term';
+import { pressTaken } from '../data/boot';
 // `Loose` is `any`: index.html's values have no declared types.
 type Loose = any;
 
@@ -56,14 +57,15 @@ export function bootThreadsPanel() {
     tlShow(e.clientX, e.clientY);
   }, true);
   // A click while the pin shows starts a thread and is the layer's alone: neither the browser's own
-  // Shift+click (a new window, a longer selection) nor the page's handlers (the press that holds a
-  // redraw among them) see it. A mouse starts on its click; a finger or a pen on lifting, and the
-  // click the browser makes of that lift is swallowed.
+  // Shift+click (a new window, a longer selection) nor the page's handlers see it, but for the press
+  // that holds a redraw (data's boot). A mouse starts on its click; a finger or a pen on lifting, and
+  // the click the browser makes of that lift is swallowed.
   // queued, as the Escape above is: its click must come after attachments' image close (index.html registers it
   // later in the page), so a Shift+click on the image's close closes the image (kit-1004 ask 2, m-20261129-032942738);
-  // its pointerdown and pointerup come after thread's and before data's press listeners, which bootData queues after
-  // this (index.html:10274 before :12463), so a press it swallows never sets PRESSED
-  queueMicrotask(() => {
+  // queued twice, so its pointerdown and pointerup come after data's press listeners too, which bootData queues once: a
+  // press it swallows still sets PRESSED, and a redraw waits for its release. Drawn mid-press, the card pressed would be
+  // replaced, no click would come, and no thread would start (kit-1484)
+  queueMicrotask(() => queueMicrotask(() => {
     for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click', 'auxclick', 'dblclick', 'contextmenu']) window.addEventListener(type, (e: Loose) => {
       if (tlOwn(e.target) || e.target?.closest?.('#av-over')) return;
       if (type === 'pointerdown') { threadsPanelState.TL.via = e.pointerType; if (threadsPanelState.TL.pin && e.pointerType !== 'mouse') tlShow(e.clientX, e.clientY); }
@@ -71,6 +73,7 @@ export function bootThreadsPanel() {
       if (!tlShowing() && !swallow) return;
       e.preventDefault();
       e.stopImmediatePropagation();
+      if (type === 'pointerup') pressTaken(); // what waits for the press to be over (data's afterPress)
       if (!tlShowing()) return;
       const lift = type === 'pointerup' && e.pointerType !== 'mouse';
       if (!lift && !(type === 'click' && threadsPanelState.TL.via === 'mouse')) return;
@@ -80,7 +83,7 @@ export function bootThreadsPanel() {
       tlHide();
       if (hit) tlStart(hit);
     }, true);
-  });
+  }));
   // A peek's Start a thread (and a lesson's Retire it): a thread pinned to the record, as a Shift+click on
   // its card starts, placed at the button; it posts nothing (kit-88 spec §2.2, §2.3).
   document.addEventListener('click', (e: Loose) => {

@@ -172,8 +172,9 @@ test('IT-2 lane: a shift-click in the viewer, sent from the composer through the
   const [cn, cv] = owner.split('=');
   // the owner's session on the project's name and the preview's (as the gateway's Domain cookie is, on the box)
   for (const h of [alpha, `${pname}.${host}`]) await p.send('Network.setCookie', { name: cn, value: cv, url: `http://${h}/` });
-  // what the frames' pages say about where their elements are (the lens's words), and the page's polls fast
-  await p.send('Page.addScriptToEvaluateOnNewDocument', { source: "(() => { if (window !== top) return; window.__own = []; addEventListener('message', (e) => { if (e.data && e.data.own === 'at') window.__own.push(e.data); }); const si = window.setInterval; window.setInterval = (f, ms, ...r) => si(f, ms === 10000 ? 300 : ms, ...r); })()" });
+  // what the frames' pages say about where their elements are (the lens's words), the page's polls fast, and a
+  // release ending what keeps a press newly made (shiftOn)
+  await p.send('Page.addScriptToEvaluateOnNewDocument', { source: "(() => { if (window !== top) return; window.__own = []; addEventListener('pointerup', () => clearInterval(window.__fresh), true); addEventListener('message', (e) => { if (e.data && e.data.own === 'at') window.__own.push(e.data); }); const si = window.setInterval; window.setInterval = (f, ms, ...r) => si(f, ms === 10000 ? 300 : ms, ...r); })()" });
   const soon = async (expr, what, ms = 30000) => { const end = Date.now() + ms; let last; for (;;) { try { const x = await p.ev(expr); if (x) return x; } catch (e) { last = e; } if (Date.now() > end) assert.fail(`timed out: ${what}${last ? `; last: ${last.message}` : ''}; the dashboard said: ${d.out().slice(-800)}`); await new Promise((r) => setTimeout(r, 100)); } };
   await p.send('Page.navigate', { url: `http://${alpha}/#artifact/main/viewer-a` });
   await soon("typeof TL === 'object' && TL.have > 0", "the page loaded through the gateway, its threads read");
@@ -277,60 +278,36 @@ test('IT-2 lane: a shift-click in the viewer, sent from the composer through the
     await within(SESSION_TYPED_MS, () => typed().includes(words), `the turn on ${what} typed into its session`);
     return u;
   };
-  // A Shift+click on sel that drafts a thread on want, pressed again when the page changes under the press (kit-1471,
-  // the ticket card's flake in CI): the third press that misses on its own fails (the fifth with jolt). Something
-  // entering above the card moves it from under the still pointer, and the press's own move finds what slid there (the
-  // Board's section): that draft is let go. (Under flash@1 a flash bar did it; under flash@2 a bar moves nothing, kit-1479.)
-  // A data redraw between the press and its release replaces the pressed card, so no click comes and nothing is
-  // drafted: the layer's press doesn't hold a redraw (kit-1484).
-  // jolt: a spacer put in above the card before the first press, and the card's node swapped for a copy inside the
-  // second (as a redraw swaps it), so both misses are pressed past every time, whether or not a redraw is held by then.
-  const shiftOn = async (sel, want, { jolt = false } = {}) => {
-    const drew = [];
-    for (let i = 0; ; i++) {
-      await soon(`!!document.querySelector(${J(sel)})?.getClientRects().length`, `${sel} drawn`);
-      await p.ev(`document.querySelector(${J(sel)}).scrollIntoView({ block: 'center' }); void 0`);
-      const at = await p.at(sel);
-      await p.hold('Shift', true);
-      try {
-        await p.move(at.x, at.y, 8);
-        await soon("!document.getElementById('tl-cursor').hidden", `the pin over ${sel}`);
-        if (jolt && i === 0) {
-          // the spacer is the card's height and 8 px more, so the card moves down past the pointer whatever the page's height.
-          // It goes above the Board's columns, outside what a redraw rewrites: the page's polls (every 300 ms here) redraw
-          // #planners and #board-cols, and a spacer inside them was gone by the check or the press under load (kit-1592)
-          await p.ev(`(() => { const c = document.querySelector(${J(sel)}); const h = Math.round(c.getBoundingClientRect().height) + 8; document.getElementById('board-cols').before(Object.assign(document.createElement('div'), { id: 'lane-jolt', style: \`height:\${h}px\` })); })(); void 0`);
-          await soon(`document.querySelector(${J(sel)}).getBoundingClientRect().top > ${at.y} - 1`, `${sel} pushed down past the pointer`);
-        }
-        if (jolt && i === 1) {
-          await p.move(at.x, at.y, 8);
-          await p.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: at.x, y: at.y, modifiers: 8, button: 'left', buttons: 1, clickCount: 1 });
-          await p.ev(`(() => { const c = document.querySelector(${J(sel)}); c.replaceWith(c.cloneNode(true)); })(); void 0`);
-          await p.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: at.x, y: at.y, modifiers: 8, button: 'left', buttons: 0, clickCount: 1 });
-        } else await p.clickAt(at.x, at.y, 8);
-      } finally { await p.hold('Shift', false); }
-      if (jolt && i === 0) {
-        await p.ev("document.getElementById('lane-jolt')?.remove(); void 0");
-        await soon("!document.getElementById('lane-jolt')", 'the spacer gone');
-      }
-      // the press drafts a thread (TL.draft) within 5 s: on want, done; on anything else, let go; none, pressed again
-      const end = Date.now() + 5000;
-      let got = null;
-      while (!(got = await p.ev('TL.draft?.subject ?? null')) && Date.now() < end) await new Promise((r) => setTimeout(r, 100));
-      if (got && (await p.ev(want))) {
-        // the jolt's two presses are its forced misses: one that drafts the card means the miss no longer happens
-        assert.ok(!jolt || i >= 2, `the jolt's press ${i + 1} drafted the card: the miss it forces no longer happens`);
-        return;
-      }
-      drew.push(got);
-      if (i + 1 >= (jolt ? 5 : 3)) assert.fail(`the Shift+click on ${sel} drafted no thread on it (pressed ${i + 1} times; each drafted: ${J(drew)})`);
-      if (got) await p.ev('tlClose(); void 0');
-    }
+  // A Shift+click on sel, pressed once, drafts a thread on want.
+  // redraw: the page's data is drawn again between the press and its release, as a poll that lands there draws it.
+  // The press holds it (kit-1484), so the card pressed is still there for the click; the release then lets it be drawn.
+  // Once the page counts the press, it is kept newly made until its release, so a slow runner can't outlast PRESS_HOLD.
+  const shiftOn = async (sel, want, { redraw = false } = {}) => {
+    await soon(`!!document.querySelector(${J(sel)})?.getClientRects().length`, `${sel} drawn`);
+    await p.ev(`document.querySelector(${J(sel)}).scrollIntoView({ block: 'center' }); void 0`);
+    const at = await p.at(sel);
+    let mid = null;
+    await p.hold('Shift', true);
+    try {
+      await p.move(at.x, at.y, 8);
+      await soon("!document.getElementById('tl-cursor').hidden", `the pin over ${sel}`);
+      if (redraw) {
+        await p.ev('window.__fresh = setInterval(() => { if (PRESSED) PRESSED = Date.now(); }, 100); void 0');
+        await p.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: at.x, y: at.y, modifiers: 8, button: 'left', buttons: 1, clickCount: 1 });
+        mid = await p.ev(`(() => { const c = window.__pressed = document.querySelector(${J(sel)}); drawOrHold(RAW); return { held: HELD !== null, there: c.isConnected }; })()`);
+        await p.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: at.x, y: at.y, modifiers: 8, button: 'left', buttons: 0, clickCount: 1 });
+      } else await p.clickAt(at.x, at.y, 8);
+    } finally { await p.hold('Shift', false); }
+    await soon(want, `the Shift+click on ${sel} drafts its thread${mid ? ` (the redraw mid-press: ${J(mid)})` : ''}`);
+    if (!redraw) return;
+    assert.deepEqual(mid, { held: true, there: true }, 'the redraw mid-press was held, the pressed card left in place');
+    await soon('PRESSED === 0 && !window.__pressed.isConnected', 'the release ends the hold, and the page draws again');
+    assert.ok(await p.ev(want), "the redraw after the press leaves the draft on the card");
   };
   const lineOf = (u) => typed().split(/\r\n|\r|\n/).find((l) => l.includes(u.text));
   // 4. the ticket's card on the Board
   await p.ev("tlClose(); location.hash = '#board'; void 0");
-  await shiftOn(`#board [data-subject="ticket:${TICKET}"]`, `TL.draft?.subject?.ref === ${J(`ticket:${TICKET}`)}`, { jolt: true });
+  await shiftOn(`#board [data-subject="ticket:${TICKET}"]`, `TL.draft?.subject?.ref === ${J(`ticket:${TICKET}`)}`, { redraw: true });
   const u3 = await startOn('the ticket card', `TL.draft?.subject?.ref === ${J(`ticket:${TICKET}`)}`, 'ship this card');
   assert.equal(lineOf(u3), `[devteam thread ${u3.thread} turn ${u3.id} from owner on ticket ${TICKET}] ship this card (whole) — devteam.mjs thread show ${u3.thread}`);
   // the panel's This thread tab follows the open card: now this thread's session, never the first one's
