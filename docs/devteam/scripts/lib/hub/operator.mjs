@@ -638,9 +638,9 @@ export function operatorStart() {
     const installed = realOrSelf(self).split(path.sep).includes('node_modules');
     const script = installed && fs.existsSync(path.join(mainRoot, 'docs', 'devteam', 'project')) && fs.existsSync(kitAt(mainRoot)) ? kitAt(mainRoot) : path.join(path.dirname(self), 'devteam.mjs');
     // the prompt is the operator.md beside that script, so it names that kit's commands, never a newer hub's
-    // (kit-1810); this kit's own only where that tree has none
-    const beside = path.join(path.dirname(script), '..', 'process', 'operator.md');
-    const doc = fs.existsSync(beside) ? beside : path.join(kitDir, 'process', 'operator.md');
+    // (kit-1810); this kit's own where that one is missing, can't be read or is empty
+    const own = path.join(kitDir, 'process', 'operator.md');
+    const doc = [path.join(path.dirname(script), '..', 'process', 'operator.md'), own].find((f) => { try { return fs.readFileSync(f, 'utf8').trim() !== ''; } catch { return false; } }) ?? own;
     const claude = /^claude(\s|$)/.test(cmd);
     const promptFile = path.join(dir, 'operator-prompt.txt');
     fs.writeFileSync(promptFile, claude ? `${OPERATOR_OPENING}\n` : `${readText(doc) ?? ''}\n\n${OPERATOR_OPENING}\n`);

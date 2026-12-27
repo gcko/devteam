@@ -101,3 +101,28 @@ test("operator.md says whose its commands and its own text are, as the code has 
   assert.match(line, /That folder can be behind the project's pin, and the project can sync while you run, so when a command is refused as unknown, go by that kit's own `help`/);
   assert.doesNotMatch(laptop, /the kit that started you/);
 });
+
+// a file that is there but gives no text: unreadable (root reads anything, so not as root), a folder, empty
+const useless = {
+  unreadable: (doc) => fs.chmodSync(doc, 0o000),
+  'a folder': (doc) => { fs.rmSync(doc); fs.mkdirSync(doc); },
+  empty: (doc) => fs.writeFileSync(doc, '\n'),
+};
+for (const [what, spoil] of Object.entries(useless)) {
+  test(`a project whose operator.md is ${what}: the hub's own, for either kind of agent`, { skip: !hasTmux ? 'needs tmux' : what === 'unreadable' && process.getuid?.() === 0 ? 'root reads any file' : false }, async () => {
+    const other = path.join(bin, 'codexish');
+    fs.copyFileSync(path.join(bin, 'claude'), other);
+    fs.chmodSync(other, 0o755);
+    for (const agent of ['claude', 'codexish']) {
+      const M = machine({ project: true });
+      const doc = docAt(M.kit);
+      const kept = read(doc);
+      spoil(doc);
+      try {
+        const { script, told } = await started(M, hubInstall(M.home), rootOf(M.kit), { DEVTEAM_OPERATOR_COMMAND: agent });
+        assert.equal(fs.realpathSync(script), fs.realpathSync(M.kit), "DEVTEAM_KIT is still the project's");
+        assert.ok(told.includes("# You are this machine's operator") && told.includes(NEWER), `${agent} is told who it is, from the hub's operator.md`);
+      } finally { end(M); fs.rmSync(doc, { recursive: true, force: true }); write(doc, kept); }
+    }
+  });
+}
