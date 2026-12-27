@@ -218,8 +218,8 @@ test('send error: a refused first Send in a new thread, and a Send on its way', 
   await t.test('send error E7: in a named thread, words corrected and taken clear the refusal shown when they were sent, though another Send was still on its way', async () => {
     await inThread('thread for E7');
     await refuse(REASON, null, null);
-    // each POST held by itself: the first let go and refused while the second waits
-    await p.ev("(() => { const S = window.__rf; S.gos = []; const next = () => { S.hold = new Promise((r) => { S.gos.push(r); }); }; next(); S.step = () => { const g = S.gos.at(-1); next(); g(); return true; }; return true; })()");
+    // each POST held by itself: the first let go and refused while the second waits (LET_GO lets every one go)
+    await p.ev("(() => { const S = window.__rf; S.gos = []; const next = () => { S.hold = new Promise((r) => { S.gos.push(r); }); }; next(); S.step = () => { const g = S.gos.at(-1); next(); g(); return true; }; S.go = () => { for (const g of S.gos) g(); }; return true; })()");
     await send('first words');
     await send('second words');
     await soon('TL.pend.filter((x) => !x.confirmed).length === 2', 'both on their way');
@@ -227,7 +227,7 @@ test('send error: a refused first Send in a new thread, and a Send on its way', 
     await soon(`(${SAID}).length === 1`, 'the first refused, the second still on its way');
     assert.deepEqual(await p.ev(SAID), [no(REASON)]);
     await send('first words, corrected');
-    await p.ev("(() => { const g = window.__rf.gos.at(-1); window.__rf.hold = null; g(); return true; })()");
+    await p.ev(LET_GO);
     await settled();
     assert.deepEqual(await p.ev(SAID), [], 'everything taken, nothing says "Not saved"');
   });

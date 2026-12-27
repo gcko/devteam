@@ -217,7 +217,7 @@ export function tlSend() {
       // (the shared unflash, the page's global: a lib module imports no code, kit-1005)
       const { unflash } = globalThis as Loose;
       if (!t) unflash('press:tl:pending-*');
-      // kit-1648: the refusals shown when this was pressed, their words back in the box by then
+      // kit-1648: the refusals shown when this was pressed (a refused Send's words were back in the box by then)
       const now = shown();
       for (const e of seen) if (now.includes(e)) unflash(e.key);
       // (no answer: a failure after a read showed the Send saved, press's landed)
