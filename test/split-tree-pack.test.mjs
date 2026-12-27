@@ -1,7 +1,7 @@
 // The generated tree's layout-2 pack carries the built apps (kit-1427; kit-897 F5, DIST-S3, cutover-tree@1,
-// alpha-build@1). The tree is generated once at this checkout's HEAD with the whole overlay, committed as a git
+// apps-build@1). The tree is generated once at this checkout's HEAD with the whole overlay, committed as a git
 // repo, and packed by its own test/release/package-check.mjs with the real npm (no network, no publish): the
-// committed alpha-build fixture's export, known types only, is staged as --alpha and --apps, as release.yml's
+// committed app-build fixture's export, known types only, is staged as --apps, as release.yml's
 // check job stages the build job's. Before the pack, one untracked file is planted for each pattern of the
 // tree's docs/devteam/.gitignore but apps/. Checks are numbered as in the ticket's spec (A1, A2).
 // apps-serve's gitignore.patch adds apps/ to that .gitignore, and npm pack honours a nested .gitignore, so
@@ -25,7 +25,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const splitSrc = path.join(root, 'test', 'split');
 const tool = path.join(splitSrc, 'split.mjs');
-const AB = path.join(root, 'test', 'fixtures', 'alpha-build');
+const AB = path.join(root, 'test', 'fixtures', 'app-build');
 const KNOWN = ['html', 'js', 'css', 'txt', 'json', 'svg', 'png', 'ico', 'webp', 'woff2'];
 // CI set: npm skips its update check (a registry fetch per call) off CI too
 const env = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(GIT_|DEVTEAM_|npm_config_)/i.test(k))), CI: 'true' };
@@ -112,10 +112,9 @@ async function packOnce() {
   g('-c', 'tag.gpgsign=false', 'tag', 'v1.2.3');
   const planted = plant();
   const apps = built('apps');
-  const alpha = built('alpha');
   const out = path.join(tmp, 'out');
   const check = path.join(repo, 'test', 'release', 'package-check.mjs');
-  const r = run(process.execPath, [check, '--tag', 'v1.2.3', '--out', out, '--alpha', alpha, '--apps', apps], { cwd: repo, env: { ...env, HOME: home }, timeout: 80_000 });
+  const r = run(process.execPath, [check, '--tag', 'v1.2.3', '--out', out, '--apps', apps], { cwd: repo, env: { ...env, HOME: home }, timeout: 80_000 });
   // the split's 200 s and this 80 s stay under CI's 300 s file watchdog (task-1 F2)
   // the tarball npm made, whether or not the check accepted it (a refused one keeps npm's name)
   const tgzs = fs.existsSync(out) ? fs.readdirSync(out).filter((f) => f.endsWith('.tgz')) : [];

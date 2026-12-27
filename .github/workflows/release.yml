@@ -2,13 +2,12 @@
 # GitHub release's assets (kit-1051), and the same pack on npm once the owner turns that on (kit-954). Only on
 # this repository (a fork does nothing) and only a full release: a prerelease publishes nothing.
 #
-# Building and publishing are separate jobs, so nothing that installs or builds can publish (alpha-build@1):
+# Building and publishing are separate jobs, so nothing that installs or builds can publish (apps-build@1):
 # - build, with contents: read and no secrets, builds each apps/<app>/ present (npm ci --ignore-scripts,
-#   then npm run build with DEVTEAM_BASE_PATH=/next) and hands only its out/ on, as the artifact alpha.
-#   From layout 2 it builds each app again with DEVTEAM_BASE_PATH empty and hands that out/ on as the
-#   artifact apps, which the package carries in docs/devteam/apps/<app>/, served at the root.
+#   then npm run build) once and hands only its out/ on, as the artifact apps, which the package carries in
+#   docs/devteam/apps/<app>/, served at the root.
 # - publish, in the npm-publish environment, installs and builds nothing: it runs
-#   test/release/package-check.mjs on the tag's checkout (the alpha's and the apps' types, no dependencies,
+#   test/release/package-check.mjs on the tag's checkout (the apps' types, no dependencies,
 #   the bin layout 2 names, every kit file byte for byte the tag's, the version from the tag), names the tarball that check packed as npm pack
 #   names it, attests it with actions/attest-build-provenance (a Sigstore bundle signed by this run's OIDC
 #   identity), and hands the pack and <pack>.sigstore.json on as the artifact signed. It no longer publishes
@@ -84,23 +83,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/alpha" "$RUNNER_TEMP/apps"
+          mkdir -p "$RUNNER_TEMP/apps"
           for pj in apps/*/package.json; do
             [ -f "$pj" ] || continue
             app=$(basename "$(dirname "$pj")")
-            (cd "apps/$app" && npm ci --ignore-scripts && DEVTEAM_BASE_PATH=/next npm run build)
-            cp -R "apps/$app/out" "$RUNNER_TEMP/alpha/$app"
-            # layout 2: the same app at the root, from a fresh out/
-            rm -rf "apps/$app/out"
-            (cd "apps/$app" && DEVTEAM_BASE_PATH= npm run build)
+            (cd "apps/$app" && npm ci --ignore-scripts && npm run build)
             cp -R "apps/$app/out" "$RUNNER_TEMP/apps/$app"
           done
-      - uses: actions/upload-artifact@v4
-        with:
-          name: alpha
-          path: ${{ runner.temp }}/alpha/
-          if-no-files-found: ignore
-          retention-days: 1
       - uses: actions/upload-artifact@v4
         with:
           name: apps
@@ -125,11 +114,6 @@ jobs:
           package-manager-cache: false
       - uses: actions/download-artifact@v4
         with:
-          pattern: alpha
-          merge-multiple: true
-          path: ${{ runner.temp }}/alpha
-      - uses: actions/download-artifact@v4
-        with:
           pattern: apps
           merge-multiple: true
           path: ${{ runner.temp }}/apps
@@ -137,7 +121,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          node test/release/package-check.mjs --tag v0.0.0 --tree HEAD --alpha "$RUNNER_TEMP/alpha" --apps "$RUNNER_TEMP/apps" --out "$RUNNER_TEMP/pack" --min-npm 11.5.1
+          node test/release/package-check.mjs --tag v0.0.0 --tree HEAD --apps "$RUNNER_TEMP/apps" --out "$RUNNER_TEMP/pack" --min-npm 11.5.1
           { echo '### Packed files'; echo; echo '```'; cat "$RUNNER_TEMP/pack/files.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
   publish:
     if: github.event_name == 'release' && github.repository == 'sanctuarycomputer/devteam' && !github.event.release.prerelease
@@ -163,11 +147,6 @@ jobs:
           package-manager-cache: false
       - uses: actions/download-artifact@v4
         with:
-          pattern: alpha
-          merge-multiple: true
-          path: ${{ runner.temp }}/alpha
-      - uses: actions/download-artifact@v4
-        with:
           pattern: apps
           merge-multiple: true
           path: ${{ runner.temp }}/apps
@@ -177,7 +156,7 @@ jobs:
           TAG: ${{ github.event.release.tag_name }}
         run: |
           set -euo pipefail
-          node test/release/package-check.mjs --tag "$TAG" --alpha "$RUNNER_TEMP/alpha" --apps "$RUNNER_TEMP/apps" --out "$RUNNER_TEMP/pack" --min-npm 11.5.1
+          node test/release/package-check.mjs --tag "$TAG" --apps "$RUNNER_TEMP/apps" --out "$RUNNER_TEMP/pack" --min-npm 11.5.1
           { echo '### Packed files'; echo; echo '```'; cat "$RUNNER_TEMP/pack/files.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - name: Name the pack
         id: pack
