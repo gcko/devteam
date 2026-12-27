@@ -1154,29 +1154,29 @@ ENV CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1
 
 # What this image is, for the gateway's /box.json and box-status: the kit release it was cut at (the
 # release-prep PR sets it, and box-pins verify checks it) and the tools' pins above. Late, so a new
-# stamp rebuilds only what follows: the alpha's install for that release.
+# stamp rebuilds only what follows: the package's install for that release.
 ARG DEVTEAM_RELEASE=v0.130.0
 ENV DEVTEAM_KIT_RELEASE=$DEVTEAM_RELEASE \
     DEVTEAM_BOX_TOOLS="claude-code=$CLAUDE_CODE_VERSION claude-swap=$CLAUDE_SWAP_VERSION gh=$GH_VERSION ttyd=$TTYD_VERSION mise=$MISE_VERSION uv=$UV_VERSION"
 
-# The alpha hub (alpha@1): the stamped release's package, installed and checked by the kit's one install
-# step (kit-install@2) into /opt/devteam/alpha, which the gateway serves at the box's /next/ only while
-# its verified.json says both checks passed and names this stamp. It never fails the build: a release not
-# yet published (the release-prep PR's own build), a source that can't be reached or any refusal leaves
-# no folder, the install's line in the build log says why, and the gateway answers no-install. Run with no
-# DEVTEAM_HOME and outside any repo, so the package's name and upstream are the kit's own. Then root's and
-# readable by all, gw included; a folder that can't be made so is removed. After the stamp, so each stamp
-# installs its own release (a redeploy of the same stamp may reuse this layer: clear the build cache).
+# The kit's package: the stamped release, installed and checked by the kit's one install step
+# (kit-install@2) into /opt/devteam/package. The hub, the box's commands and the gateway's hub page run from
+# it (below). It never fails the build: a release not yet published (the release-prep PR's own build), a
+# source that can't be reached or any refusal leaves no folder, the install's line in the build log says why,
+# and the box runs the image's own kit. Run with no DEVTEAM_HOME and outside any repo, so the package's name
+# and upstream are the kit's own. Then root's and readable by all, gw included; a folder that can't be made so
+# is removed. After the stamp, so each stamp installs its own release (a redeploy of the same stamp may reuse
+# this layer: clear the build cache).
 # --source github (kit-install@2): until npm is set up, the package and its signed provenance come from the
 # release's GitHub files, checked by the kit as it checks npm's (the owner's one-way door names the box);
 # there is no fallback to npm. kit-1059 takes the flag out once npm has a release.
-RUN node /opt/devteam/kit/scripts/devteam.mjs package install --version "$DEVTEAM_RELEASE" --into /opt/devteam/alpha --source github \
- || echo "alpha: not installed; the gateway answers no-install"; \
- if [ -d /opt/devteam/alpha ]; then { chown -R root:root /opt/devteam/alpha && chmod -R u=rwX,go=rX /opt/devteam/alpha; } || rm -rf /opt/devteam/alpha; fi
+RUN node /opt/devteam/kit/scripts/devteam.mjs package install --version "$DEVTEAM_RELEASE" --into /opt/devteam/package --source github \
+ || echo "package: not installed; the box runs the image's kit"; \
+ if [ -d /opt/devteam/package ]; then { chown -R root:root /opt/devteam/package && chmod -R u=rwX,go=rX /opt/devteam/package; } || rm -rf /opt/devteam/package; fi
 
 # What the box runs (kit-package-dist's C5): /opt/devteam/cli.mjs, a link that the hub's window, the
 # minute loop and the box's commands (box-recover, box-status, box-tell, box-alert, box-thread) run. It
-# names the alpha's install above when its verified.json is v1, says both checks passed, and names this
+# names the package's install above when its verified.json is v1, says both checks passed, and names this
 # stamp and the kit's package: that package's scripts/cli.mjs for layout 2, its scripts/devteam.mjs (the
 # whole script) for layout 1, a file inside the install. Anything else names the kit's own entry,
 # scripts/cli.mjs where it is a file (the tree's; its devteam.mjs becomes the launcher, kit-966), else
@@ -1185,16 +1185,16 @@ RUN node /opt/devteam/kit/scripts/devteam.mjs package install --version "$DEVTEA
 # own folder is the one the link names a file in.
 # The gateway's hub page is that install's hub app (DEVTEAM_HUB_APP); with no install, or one with no
 # hub app (layout 1), the gateway serves its notice.
-ENV DEVTEAM_HUB_APP=/opt/devteam/alpha/node_modules/@sanctuarycomputer/devteam/docs/devteam/apps/hub
+ENV DEVTEAM_HUB_APP=/opt/devteam/package/node_modules/@sanctuarycomputer/devteam/docs/devteam/apps/hub
 RUN <<'EOF'
 set -e
 entry=$(DEVTEAM_STAMP="$DEVTEAM_RELEASE" /usr/local/bin/node <<'JS'
 const fs = require('fs'), path = require('path');
-const A = '/opt/devteam/alpha', NAME = '@sanctuarycomputer/devteam';
+const A = '/opt/devteam/package', NAME = '@sanctuarycomputer/devteam';
 const stamp = String(process.env.DEVTEAM_STAMP ?? '').replace(/^v/, '');
 const why = (w) => { console.error(`box: no verified install of ${NAME}@${stamp} to run (${w}); the box runs the kit`); };
 let v;
-try { v = JSON.parse(fs.readFileSync(path.join(A, 'verified.json'), 'utf8')); } catch (e) { why(e.code === 'ENOENT' ? 'no /opt/devteam/alpha/verified.json' : `verified.json: ${e.message}`); process.exit(0); }
+try { v = JSON.parse(fs.readFileSync(path.join(A, 'verified.json'), 'utf8')); } catch (e) { why(e.code === 'ENOENT' ? 'no /opt/devteam/package/verified.json' : `verified.json: ${e.message}`); process.exit(0); }
 if (!v || typeof v !== 'object' || v.v !== 1 || v.integrity_ok !== true || v.provenance_ok !== true) why('verified.json does not say both checks passed');
 else if (v.name !== NAME) why(`verified.json names ${JSON.stringify(v.name)}`);
 else if (v.version !== stamp) why(`verified.json names ${JSON.stringify(v.version)}, not the stamp`);

@@ -1,6 +1,6 @@
 // page-seam@1 (kit-983): every page the CLI's servers send goes through servePage, pageVersion and
 // servePageAsset, with what each sends unchanged from the base it was recorded at (BASE, below), and
-// serveAppFiles serves a folder by alpha-build@1's serving table (test/fixtures/alpha-serving.json).
+// serveAppFiles serves a folder by apps-build@1's serving table (test/fixtures/app-serving.json).
 // Ports: +50 the dashboard's hub (the dashboard itself is pinned on a free port outside the block)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -17,8 +17,8 @@ import { cliRead } from './lib/cli-source.mjs';
 
 const SCRIPT = path.join(kit, 'scripts', 'devteam.mjs');
 const src = cliRead(fs.readFileSync, fs, SCRIPT, 'utf8');
-const SERVING = path.join(testDir, 'fixtures', 'alpha-serving.json');
-const AB = path.join(testDir, 'fixtures', 'alpha-build');
+const SERVING = path.join(testDir, 'fixtures', 'app-serving.json');
+const AB = path.join(testDir, 'fixtures', 'app-build');
 const HUB = PORTS + 50;
 // DEVTEAM_TEST_PAGE_SEAM_RECORD=1 prints what the servers answer, in BASE's shape, instead of comparing
 const RECORD = process.env.DEVTEAM_TEST_PAGE_SEAM_RECORD === '1';
@@ -95,18 +95,16 @@ async function tableServer(t, root, base, policyFor = POLICY) {
   assert.equal(typeof serveAppFiles, 'function', 'devteam.mjs has serveAppFiles');
   return listen(t, (req, res) => { if (serveAppFiles(root, base, req, res, policyFor) === NEXT) { res.writeHead(599); res.end('not mine'); } });
 }
-// a case of the table, at base ('/next' as written, or '' with /next cut off)
-const at = (c, base) => (base === '/next' ? c.path : c.path.slice('/next'.length));
-const loc = (c, base) => (base === '/next' ? c.location : c.location.slice('/next'.length));
+// a case of the table, at base ('' as written, or '/next' put before it)
+const at = (c, base) => `${base}${c.path}`;
+const loc = (c, base) => `${base}${c.location}`;
 
 for (const base of ['/next', '']) {
-  test(`S1 serveAppFiles passes every case of alpha-serving.json on both apps, at ${base || 'the root'}`, async (t) => {
+  test(`S1 serveAppFiles passes every case of app-serving.json on both apps, at ${base || 'the root'}`, async (t) => {
     for (const app of ['dashboard', 'hub']) {
       const { T, root } = served(t, app, base);
       const port = await tableServer(t, root, base);
       for (const c of T.cases) {
-        // at the root, bare /next is not the base: that case is dropped (designs/kit-package-apps.md)
-        if (base === '' && c.path === '/next') continue;
         const p = at(c, base);
         const r = await ask(port, p);
         const what = `S1 ${app} at ${base || '/'}: ${c.name} (${p.slice(0, 80)})`;
@@ -121,6 +119,8 @@ for (const base of ['/next', '']) {
         }
         if (c.status === 404) assert.ok(!r.body.includes(T.outside.text.trim()), `${what}: nothing of the file outside`);
       }
+      // the bare base moves to its slash
+      if (base) { const b = await ask(port, base); assert.deepEqual([b.status, b.headers.location], [301, `${base}/`], `S1 ${app}: bare ${base}`); }
       // HEAD: the same answer, no body
       const h = await ask(port, `${base}/`, { method: 'HEAD' });
       assert.equal(h.status, 200, `S1 ${app}: HEAD ${base}/`);

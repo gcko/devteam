@@ -38,7 +38,7 @@ fs.mkdirSync(process.env.HOME);
 process.env.DEVTEAM_HUB_PORT = String(HUB);
 process.env.DEVTEAM_PORT_BASE = String(BASE_PORT);
 process.env.DEVTEAM_GATEWAY_DIR = path.join(scratch, 'gateway');
-for (const k of ['DEVTEAM_HUB_PAGE', 'DEVTEAM_ALPHA', 'DEVTEAM_ALPHA_DIR', 'DEVTEAM_KIT_RELEASE', 'DEVTEAM_BOX_TOOLS', 'DEVTEAM_PUBLIC_URL']) delete process.env[k];
+for (const k of ['DEVTEAM_HUB_PAGE', 'DEVTEAM_KIT_RELEASE', 'DEVTEAM_BOX_TOOLS', 'DEVTEAM_PUBLIC_URL']) delete process.env[k];
 const G = await import('../cloud/gateway.mjs');
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -58,7 +58,7 @@ const hubFile = (name, { chunk = false } = {}) => {
   if (chunk) { fs.mkdirSync(path.join(d, '_next', 'static', 'chunks'), { recursive: true }); fs.writeFileSync(path.join(d, '_next', 'static', 'chunks', 'app.js'), 'app();'); }
   return d;
 };
-// alphaCsp's rule written out: hubCsp with script-src 'self' and the build's hash, style-src with 'self'
+// staticCsp's rule written out: hubCsp with script-src 'self' and the build's hash, style-src with 'self'
 // first, font-src 'self' after img-src
 const withHashes = (csp) => csp.split('; ').flatMap((d) => (d.startsWith('script-src ') ? [`script-src 'self' '${FAKE_H1}'`] : d.startsWith('style-src ') ? ["style-src 'self' 'unsafe-inline'"] : d.startsWith('img-src ') ? [d, "font-src 'self'"] : [d])).join('; ');
 // BASE as the tree answers with that build: the hub route's six GETs under the hashed policy, with
@@ -79,7 +79,7 @@ function treeBase(b) {
   return out;
 }
 
-// --- a software authenticator (as test/gateway-alpha.test.mjs has it: a claim needs one) ----------
+// --- a software authenticator (as test/gateway.test.mjs has it: a claim needs one) ----------
 function cbor(v) {
   const head = (mt, n) => (n < 24 ? Buffer.from([(mt << 5) | n]) : n < 256 ? Buffer.from([(mt << 5) | 24, n]) : n < 65536 ? Buffer.from([(mt << 5) | 25, n >> 8, n & 255]) : (() => { const b = Buffer.alloc(5); b[0] = (mt << 5) | 26; b.writeUInt32BE(n, 1); return b; })());
   if (v === false || v === true || v === null) return Buffer.from([v === false ? 0xf4 : v === true ? 0xf5 : 0xf6]);
@@ -109,7 +109,8 @@ function authenticator() {
 // --- the stand-in hub (one listed project, proj, on BASE_PORT) and that project's dashboard ---------
 const hub = http.createServer((req, res) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ hub: 1, instances: [{ devteam: 1, root: '/srv/proj', port: BASE_PORT, name: 'proj' }] })); });
 await new Promise((r) => hub.listen(HUB, '127.0.0.1', r));
-const dash = http.createServer((req, res) => { res.writeHead(200, { 'content-type': 'text/plain' }); res.end(`the project's dashboard: ${req.url}`); });
+let dashSeen = 0;
+const dash = http.createServer((req, res) => { dashSeen++; res.writeHead(200, { 'content-type': 'text/plain' }); res.end(`the project's dashboard: ${req.url}`); });
 await new Promise((r) => dash.listen(BASE_PORT, '127.0.0.1', r));
 after(() => Promise.all([hub, dash].map((s) => new Promise((r) => { s.closeAllConnections?.(); s.close(r); }))));
 
@@ -259,7 +260,7 @@ test('S4: serveGatewayHub(req, res, hub, policy) writes 200, the gateway\'s own 
   const req = { method: 'GET', url: '/', headers: {} };
   for (const hsts of [{}, { 'strict-transport-security': 'max-age=31536000' }]) {
     const { res, calls } = fakeRes();
-    // kit-1783 (apps@1 Serving): the hub is a build, sent under alphaCsp(policy.csp, its hashes), with content-length
+    // kit-1783 (apps@1 Serving): the hub is a build, sent under staticCsp(policy.csp, its hashes), with content-length
     G.serveGatewayHub(req, res, { dir: hubFile(`s4-${Object.keys(hsts).length}`) }, { csp: "default-src 'none'; script-src x; the policy as given", hsts });
     assert.deepEqual(calls.map((c) => c[0]), ['writeHead', 'end'], 'S4 one writeHead, one end');
     assert.equal(calls[0][1], 200, 'S4 status 200');
@@ -326,6 +327,135 @@ test('S6: the three are top-level declarations, and createGateway calls each whe
   assert.doesNotMatch(gatewayFn, /send\([^\n]*\bhubPage\b/, 'S6 no send() of the hub page');
   assert.equal(count(gatewayFn, 'serveGatewayAsset('), 1, 'S6 serveGatewayAsset is called once');
   assert.match(gatewayFn, /\n {6}if \(req\.method === 'GET' && serveGatewayAsset\(req, res, hubPage, \{ csp: hubCsp\(\), hsts \}\)\) return;\n {6}return send\(res, 404, 'text\/plain', 'not found'\);\n {4}\} catch \(e\) \{\n/, 'S6 for a GET on the box\'s name, with the hub route\'s policy, just before its last 404');
+});
+
+// ---- kit-2034: one build of the hub, at the root ----
+const NEXT_MOVES = [
+  ['/next', '/'], ['/next/', '/'], ['/next?x=1', '/?x=1'], ['/next/?_rsc=a1b2c', '/?_rsc=a1b2c'],
+  ['/next/threads/one/', '/threads/one/'], ['/next/threads/one?x=/next/y', '/threads/one?x=/next/y'], ['/next/_next/static/chunks/app.js', '/_next/static/chunks/app.js'],
+  ['/next/next/x', '/next/x'], ['/next/..', '/..'],
+  // never another host: the rest's leading slashes and backslashes are dropped, and an encoded one stays encoded
+  ['/next//evil.example/x', '/evil.example/x'], ['/next/\\evil.example', '/evil.example'], ['/next/\\/\\evil.example', '/evil.example'], ['/next/%2f%2fevil.example', '/%2f%2fevil.example'],
+];
+
+for (const scheme of ['http', 'https']) {
+  test(`S7 (${scheme}): <box>/next and /next/... answer 308 to the same path at the root, behind the session; no /alpha.json`, async (t) => {
+    const gw = await gateway(t, { scheme, hubApp: hubFile(`hub-next-${scheme}`, { chunk: true }) });
+    await gw.req('GET', '/'); // the list read once, as the hub page does
+    const plain = await gw.req('GET', '/nope', { headers: FETCH });
+    for (const method of ['GET', 'HEAD']) for (const [from, to] of NEXT_MOVES) {
+      const r = await gw.req(method, from, { headers: NAV });
+      assert.deepEqual([r.status, r.headers.location], [308, to], `S7 ${method} ${from} moves to ${to}`);
+      assert.equal(new URL(r.headers.location, gw.publicUrl).host, gw.box, `S7 ${from}: on this host`);
+      assert.equal(r.body, '', `S7 ${from}: no body`);
+      assert.deepEqual(['cache-control', 'x-content-type-options', 'x-frame-options', 'referrer-policy', 'strict-transport-security'].map((h) => r.headers[h]), ['no-store', 'nosniff', 'DENY', 'no-referrer', scheme === 'https' ? 'max-age=31536000' : undefined], `S7 ${from}: its headers`);
+    }
+    // the address it moves to is the hub's own page and file
+    assert.ok((await gw.req('GET', '/', { headers: NAV })).raw.equals(HUB_BYTES), 'S7 / is the hub page');
+    assert.equal((await gw.req('GET', '/_next/static/chunks/app.js', { headers: FETCH })).body, 'app();', 'S7 and its file');
+    for (const route of ['/alpha.json', '/nextfoo', '/next.html', '/nextx/', '/x/next/']) {
+      const r = await gw.req('GET', route, { headers: FETCH });
+      assert.deepEqual([r.status, r.body], [404, plain.body], `S7 ${route}: the box's plain 404`);
+    }
+    for (const m of ['POST', 'PUT', 'DELETE']) assert.equal((await gw.req(m, '/next/', { headers: FETCH })).status, 404, `S7 ${m} /next/ isn't moved`);
+    // signed out: as the hub page answers, before any move
+    for (const [from] of NEXT_MOVES) {
+      const nav = await gw.req('GET', from, { headers: NAV, signedIn: false });
+      assert.deepEqual([nav.status, nav.headers.location], [302, `${gw.publicUrl}/auth/login?next=${encodeURIComponent(`${gw.publicUrl}${from}`)}`], `S7 signed out ${from}, a page: sign-in, then back to it`);
+      const f = await gw.req('GET', from, { headers: FETCH, signedIn: false });
+      assert.deepEqual([f.status, f.body], [401, 'sign in with your passkey'], `S7 signed out ${from}, a fetch: 401`);
+    }
+    // a project's own /next/ is its dashboard's to answer
+    if (scheme === 'http') {
+      const host = `proj.${gw.box}`;
+      const p = await gw.req('GET', '/next/threads/one/', { headers: { ...FETCH, host } });
+      assert.deepEqual([p.status, p.body], [200, "the project's dashboard: /next/threads/one/"], "S7 a project's /next/ reaches its dashboard");
+      const seen = dashSeen;
+      const [out, root] = [await gw.req('GET', '/next/', { headers: { ...NAV, host }, signedIn: false }), await gw.req('GET', '/', { headers: { ...NAV, host }, signedIn: false })];
+      assert.deepEqual([out.status, out.body], [401, root.body], "S7 signed out: the project host's signed-out page, as for /");
+      assert.equal(dashSeen, seen, 'S7 and nothing reached its dashboard');
+    }
+  });
+}
+
+test('S8: nextRedirect keeps an address with raw control characters on this host, in a location a header can carry', () => {
+  for (const [from, to] of [...NEXT_MOVES, ['/next/\t/evil.example', '/evil.example'], ['/next\t//evil.example', '/evil.example'], ['/next/\r\nx: y', '/x: y'], ['/next/a\fb\x7f?q\0=1', '/ab?q=1']]) {
+    const got = G.nextRedirect(from);
+    assert.equal(got, to, `S8 ${JSON.stringify(from)}`);
+    http.validateHeaderValue('location', got);
+  }
+  for (const url of ['/', '/nextish', '/x/next', '/NEXT/', '//next/', '/%6eext/', '', undefined]) assert.equal(G.nextRedirect(url), null, `S8 ${JSON.stringify(url)} isn't moved`);
+});
+
+// The gateway's copy of the static rules, run on its own at the root and under a base (page-seam@1 keeps both)
+const TABLE = JSON.parse(cliRead(fs.readFileSync, fs, path.join(here, 'fixtures', 'app-serving.json'), 'utf8'));
+const buildCopy = (name) => {
+  const d = path.join(scratch, name, 'out');
+  fs.cpSync(path.join(here, 'fixtures', 'app-build', 'hub', 'out'), d, { recursive: true });
+  fs.writeFileSync(path.resolve(d, TABLE.outside.at), TABLE.outside.text);
+  for (const c of TABLE.cases) if (c.symlink) fs.symlinkSync(c.symlink.to, path.join(d, c.symlink.at));
+  return d;
+};
+test('S9: staticServe passes every case of app-serving.json at the root and under a base', () => {
+  const dir = buildCopy('s9');
+  const csp = (route) => `policy of ${route}`;
+  // two files that are there, the request path of one over 2048 bytes
+  const deep = Array.from({ length: 11 }, (_, i) => `${String(i).padStart(2, '0')}${'d'.repeat(198)}`);
+  const near = `/${deep.slice(0, 10).join('/')}/near.txt`, far = `/${deep.join('/')}/far.txt`;
+  fs.mkdirSync(path.join(dir, ...deep), { recursive: true });
+  for (const p of [near, far]) fs.writeFileSync(path.join(dir, p), 'there\n');
+  for (const base of ['', '/base']) {
+    const get = (url, method = 'GET') => { const { res, calls } = fakeRes(); const took = G.staticServe(dir, base, { method, url }, res, csp, { 'x-frame-options': 'DENY' }); return { took, status: calls[0]?.[1], headers: calls[0]?.[2] ?? {}, body: calls[1]?.[1] }; };
+    for (const c of TABLE.cases) {
+      const r = get(`${base}${c.path}`);
+      const what = `S9 at ${base || 'the root'}: ${c.name}`;
+      assert.deepEqual([r.took, r.status, r.headers['content-type'] ?? null], [true, c.status, c.type], `${what}: status and type`);
+      if (c.location) assert.equal(r.headers.location, `${base}${c.location}`, `${what}: location`);
+      if (c.file) assert.ok(r.body.equals(cliRead(fs.readFileSync, fs, path.join(dir, c.file))), `${what}: the file's bytes`);
+      assert.equal(r.headers['content-security-policy'], c.file?.endsWith('.html') ? csp(c.file === 'index.html' ? '/' : `/${path.posix.dirname(c.file)}/`) : undefined, `${what}: a page's policy, only on a page`);
+      assert.deepEqual([r.headers['cache-control'], r.headers['x-content-type-options'], r.headers['x-frame-options']], ['no-store', 'nosniff', 'DENY'], `${what}: its headers`);
+    }
+    assert.ok(Buffer.byteLength(`${base}${near}`) <= 2048 && Buffer.byteLength(far) > 2048, 'S9 the two paths are either side of 2048 bytes');
+    assert.equal(get(`${base}${near}`).status, 200, 'S9 a deep path of 2048 bytes or less is served');
+    assert.equal(get(`${base}${far}`).status, 404, 'S9 a path over 2048 bytes is a 404, though its file is there');
+    const head = get(`${base}/`, 'HEAD');
+    assert.deepEqual([head.took, head.status, head.body], [true, 200, undefined], 'S9 no body to a HEAD');
+    assert.equal(get(`${base}/`, 'POST').took, false, 'S9 a POST is not its');
+  }
+  const { res, calls } = fakeRes();
+  assert.equal(G.staticServe(dir, '/base', { method: 'GET', url: '/base' }, res, csp), true, 'S9 the bare base');
+  assert.deepEqual([calls[0][1], calls[0][2].location], [301, '/base/'], 'S9 the bare base moves to its slash');
+  assert.equal(G.staticServe(dir, '/base', { method: 'GET', url: '/basement/' }, fakeRes().res, csp), false, 'S9 a path outside the base is not its');
+});
+
+test('S10: staticHashes trusts only a small regular csp-hashes.json whose every source is a sha256; else the page is a 500 with no policy', () => {
+  const good = JSON.parse(cliRead(fs.readFileSync, fs, path.join(here, 'fixtures', 'app-build', 'hub', 'out', 'csp-hashes.json'), 'utf8')).pages;
+  const put = (d, o) => fs.writeFileSync(path.join(d, 'csp-hashes.json'), JSON.stringify(o));
+  const BAD = [
+    ['missing', (d) => fs.rmSync(path.join(d, 'csp-hashes.json'))],
+    ["another route's source that isn't a hash", (d) => put(d, { v: 1, pages: { ...good, '/x/': ["unsafe-inline' 'unsafe-eval"] } })],
+    ['v 2', (d) => put(d, { v: 2, pages: good })],
+    ['over 1 MiB', (d) => put(d, { v: 1, pages: { ...good, ...Object.fromEntries(Array.from({ length: 20000 }, (_, i) => [`/pad/${i}/`, good['/']])) } })],
+    ['a symlink', (d) => { fs.renameSync(path.join(d, 'csp-hashes.json'), path.join(d, '..', 'elsewhere.json')); fs.symlinkSync('../elsewhere.json', path.join(d, 'csp-hashes.json')); }],
+  ];
+  for (const [i, [what, change]] of BAD.entries()) {
+    const dir = buildCopy(`s10-${i}`);
+    change(dir);
+    assert.throws(() => G.staticHashes(dir, '/'), undefined, `S10 ${what}: refused`);
+    const { res, calls } = fakeRes();
+    G.staticServe(dir, '', { method: 'GET', url: '/threads/one/' }, res, (route) => G.staticCsp("default-src 'none'; script-src x", G.staticHashes(dir, route)));
+    assert.deepEqual([calls[0][1], calls[0][2]['content-security-policy']], [500, undefined], `S10 ${what}: a 500, no policy`);
+    const js = fakeRes();
+    G.staticServe(dir, '', { method: 'GET', url: '/_next/static/chunks/app.js' }, js.res, () => { throw new Error('a file that is no page asks for no policy'); });
+    assert.equal(js.calls[0][1], 200, `S10 ${what}: a file that is no page is served all the same`);
+  }
+  const dir = buildCopy('s10-good');
+  assert.deepEqual([G.staticHashes(dir, '/'), G.staticHashes(dir, '/not-listed/')], [good['/'], []], "S10 a listed route's hashes, and none for one it doesn't list");
+});
+
+test('S11: nothing of the second build is left in the gateway: no name, route, setting or folder of it', () => {
+  assert.deepEqual(Object.keys(G).filter((k) => /alpha/i.test(k)), [], 'S11 no such export');
+  assert.doesNotMatch(SRC.replaceAll('alpha.box.example.com', ''), /alpha/i, "S11 no such word in the gateway's text, a project's example name aside");
 });
 
 // --- BASE: main's answers before the change (recorded at the base with GATEWAY_SEAM_RECORD) ---

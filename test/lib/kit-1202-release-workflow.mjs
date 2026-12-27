@@ -13,7 +13,7 @@ const FROM = new URL('../release-workflow.test.mjs', import.meta.url).href;
 
 const REPO = path.resolve(path.dirname(fileURLToPath(FROM)), '..');
 const CHECK = path.join(REPO, 'test', 'release', 'package-check.mjs');
-const AB = path.join(REPO, 'test', 'fixtures', 'alpha-build');
+const AB = path.join(REPO, 'test', 'fixtures', 'app-build');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'dt-release-'));
 after(() => fs.rmSync(tmp, { recursive: true, force: true }));
 let n = 0;
@@ -95,13 +95,12 @@ const runs = (job) => job.steps.map((s) => s.run ?? '').join('\n');
 // what R3 and W1 hold (a check that can't stop the publish, something run before it, a file swapped in).
 const SETUP = [
   { uses: 'actions/setup-node@v5', with: { 'node-version': '24', 'check-latest': 'true', 'package-manager-cache': 'false' } },
-  { uses: 'actions/download-artifact@v4', with: { pattern: 'alpha', 'merge-multiple': 'true', path: '${{ runner.temp }}/alpha' } },
 ];
 const SUMMARY = `{ echo '### Packed files'; echo; echo '\`\`\`'; cat "$RUNNER_TEMP/pack/files.txt"; echo '\`\`\`'; } >> "$GITHUB_STEP_SUMMARY"\n`;
 const CHECK_STEPS = [
   { uses: 'actions/checkout@v5', with: { 'persist-credentials': 'false' } },
   ...SETUP,
-  { name: 'Check the package', shell: 'bash', run: `set -euo pipefail\nnode test/release/package-check.mjs --tag v0.0.0 --tree HEAD --alpha "$RUNNER_TEMP/alpha" --out "$RUNNER_TEMP/pack" --min-npm 11.5.1\n${SUMMARY}` },
+  { name: 'Check the package', shell: 'bash', run: `set -euo pipefail\nnode test/release/package-check.mjs --tag v0.0.0 --tree HEAD --out "$RUNNER_TEMP/pack" --min-npm 11.5.1\n${SUMMARY}` },
 ];
 
 // ---- R7 to R12: package-check against fixtures ---------------------------------------------------
@@ -125,10 +124,10 @@ function fixtureRepo(name, { apps = [], extra = {}, before } = {}) {
   fs.mkdirSync(home);
   return { d, repo, home };
 }
-// the alpha-build fixture's out/ folders (all, or `apps`) as the build job stages them, without the
+// the app-build fixture's out/ folders (all, or `apps`) as the build job stages them, without the
 // unknown-type files
-function alphaDir(d, { keepUnknown = false, apps = fs.readdirSync(AB) } = {}) {
-  const a = path.join(d, 'alpha');
+function appsDir(d, { keepUnknown = false, apps = fs.readdirSync(AB) } = {}) {
+  const a = path.join(d, 'apps');
   for (const app of apps) fs.cpSync(path.join(AB, app, 'out'), path.join(a, app), { recursive: true });
   if (!keepUnknown) {
     const walk = (dir) => { for (const e of fs.readdirSync(dir, { withFileTypes: true })) { const f = path.join(dir, e.name); if (e.isDirectory()) walk(f); else if (!KNOWN.includes(path.extname(e.name).slice(1))) fs.rmSync(f); } };
@@ -161,4 +160,4 @@ function tgz(entries) {
   return zlib.gzipSync(Buffer.concat([...blocks, Buffer.alloc(1024)]));
 }
 
-export { AB, alphaDir, check, CHECK, CHECK_STEPS, env, fixtureRepo, read, REPO, runs, scratch, SETUP, SUMMARY, tgz, wf, wfText };
+export { AB, appsDir, check, CHECK, CHECK_STEPS, env, fixtureRepo, read, REPO, runs, scratch, SETUP, SUMMARY, tgz, wf, wfText };

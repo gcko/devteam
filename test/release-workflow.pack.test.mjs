@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { alphaDir, check, CHECK_STEPS as MAIN_CHECK_STEPS, env, fixtureRepo, read, REPO, runs, scratch, SETUP, SUMMARY, tgz, wf } from './lib/kit-1202-release-workflow.mjs';
+import { appsDir, check, CHECK_STEPS as MAIN_CHECK_STEPS, env, fixtureRepo, read, REPO, runs, scratch, SETUP, SUMMARY, tgz, wf } from './lib/kit-1202-release-workflow.mjs';
 import { untar } from './release/package-check.mjs';
 import { cliRead } from './lib/cli-source.mjs';
 
@@ -18,14 +18,14 @@ const PUBLISH_STEPS = [
   { uses: 'actions/checkout@v5', with: { 'fetch-depth': '0', 'persist-credentials': 'false' } },
   ...SETUP,
   APPS_DOWNLOAD,
-  { name: 'Check the package', shell: 'bash', env: { TAG: '${{ github.event.release.tag_name }}' }, run: `set -euo pipefail\nnode test/release/package-check.mjs --tag "$TAG" --alpha "$RUNNER_TEMP/alpha" --apps "$RUNNER_TEMP/apps" --out "$RUNNER_TEMP/pack" --min-npm 11.5.1\n${SUMMARY}` },
+  { name: 'Check the package', shell: 'bash', env: { TAG: '${{ github.event.release.tag_name }}' }, run: `set -euo pipefail\nnode test/release/package-check.mjs --tag "$TAG" --apps "$RUNNER_TEMP/apps" --out "$RUNNER_TEMP/pack" --min-npm 11.5.1\n${SUMMARY}` },
 ];
 // layout 2: the check job's steps stage the apps as publish's do
 const CHECK_STEPS = [
   MAIN_CHECK_STEPS[0],
   ...SETUP,
   APPS_DOWNLOAD,
-  { name: 'Check the package', shell: 'bash', run: `set -euo pipefail\nnode test/release/package-check.mjs --tag v0.0.0 --tree HEAD --alpha "$RUNNER_TEMP/alpha" --apps "$RUNNER_TEMP/apps" --out "$RUNNER_TEMP/pack" --min-npm 11.5.1\n${SUMMARY}` },
+  { name: 'Check the package', shell: 'bash', run: `set -euo pipefail\nnode test/release/package-check.mjs --tag v0.0.0 --tree HEAD --apps "$RUNNER_TEMP/apps" --out "$RUNNER_TEMP/pack" --min-npm 11.5.1\n${SUMMARY}` },
 ];
 
 // ---- W1 to W6: publish attests, assets attaches, npm publishes behind NPM_PUBLISH (kit-1051) ------
@@ -119,15 +119,16 @@ process.stdout.write(out); process.stderr.write(r.stderr); process.exit(r.status
     assert.match(r.err, /, outside package\/$/m, `R15 an entry ${bad}: says so`);
     assert.ok(!fs.existsSync(path.join(fx.d, 'out', 'package.tgz')), `R15 an entry ${bad}: no tarball at the publish path`);
   }
-  // an alpha file the alpha staged, with other bytes; and one it never staged (final-1 F1)
+  // an app file the apps staged, with other bytes; one they never staged (final-1 F1); and the second build's folder
   for (const [i, [what, entry, says]] of [
-    ['an alpha file whose bytes differ', { name: 'package/docs/devteam/alpha/dashboard/index.html', body: 'not the staged bytes' }, /^package-check: refusing: the tarball's docs\/devteam\/alpha\/dashboard\/index\.html differs from the alpha's$/m],
-    ['an alpha file the alpha didn\'t stage', { name: 'package/docs/devteam/alpha/dashboard/extra.html', body: 'x' }, /^package-check: refusing: the tarball holds docs\/devteam\/alpha\/dashboard\/extra\.html, which the alpha didn't stage$/m],
+    ['an app file whose bytes differ', { name: 'package/docs/devteam/apps/dashboard/index.html', body: 'not the staged bytes' }, /^package-check: refusing: the tarball's docs\/devteam\/apps\/dashboard\/index\.html differs from the apps'$/m],
+    ['an app file the apps didn\'t stage', { name: 'package/docs/devteam/apps/dashboard/extra.html', body: 'x' }, /^package-check: refusing: the tarball holds docs\/devteam\/apps\/dashboard\/extra\.html, which the apps didn't stage$/m],
+    ['a file under docs/devteam/alpha/', { name: 'package/docs/devteam/alpha/dashboard/index.html', body: 'x' }, /^package-check: refusing: the tarball holds docs\/devteam\/alpha\/dashboard\/index\.html: the package carries no docs\/devteam\/alpha\/$/m],
   ].entries()) {
-    const fx = fixtureRepo(`alpha-swap-${i}`, { apps: ['dashboard'] });
+    const fx = fixtureRepo(`apps-swap-${i}`, { apps: ['dashboard'] });
     const swap = path.join(fx.d, 'swap.tgz');
     fs.writeFileSync(swap, tgz([entry]));
-    const r = check(fx, ['--alpha', alphaDir(fx.d, { apps: ['dashboard'] }), '--apps', alphaDir(path.join(fx.d, 'root-build'), { apps: ['dashboard'] })], { extraEnv: { PATH: hostile.PATH, FAKE_NPM_TGZ: swap } });
+    const r = check(fx, ['--apps', appsDir(fx.d, { apps: ['dashboard'] })], { extraEnv: { PATH: hostile.PATH, FAKE_NPM_TGZ: swap } });
     assert.equal(r.status, 1, `R15 ${what}: refused (${r.err})`);
     assert.match(r.err, says, `R15 ${what}: says so`);
     assert.ok(!fs.existsSync(path.join(fx.d, 'out', 'package.tgz')), `R15 ${what}: no tarball at the publish path`);
@@ -144,11 +145,11 @@ test('W1 publish: contents: read, id-token: write and attestations: write only, 
   assert.deepEqual(Object.keys(p).sort(), ['environment', 'if', 'needs', 'outputs', 'permissions', 'runs-on', 'steps', 'timeout-minutes'], 'W1 nothing else in the job');
   const attest = p.steps.find((s) => s.uses?.startsWith('actions/attest-build-provenance@'));
   assert.match(attest?.uses ?? '', PIN, 'W1 attest-build-provenance pinned by a 40-hex commit');
-  assert.deepEqual(p.steps, [...PUBLISH_STEPS.slice(0, 5), ...SIGNED_STEPS], 'W1 the publish job\'s steps, exactly');
+  assert.deepEqual(p.steps, [...PUBLISH_STEPS, ...SIGNED_STEPS], 'W1 the publish job\'s steps, exactly');
   assert.doesNotMatch(runs(p), /npm publish/, 'W1 publish no longer publishes to npm');
   assert.doesNotMatch(runs(p), /npm (ci|install|i|run|exec|rebuild)\b|npx |DEVTEAM_BASE_PATH/, 'W1 no npm ci and no build (R5)');
   assert.equal(p.steps.find((s) => s.uses?.startsWith('actions/checkout@'))?.with?.['fetch-depth'], '0', 'W1 the tag is fetched (R5)');
-  assert.deepEqual(p.steps.filter((s) => s.uses?.startsWith('actions/download-artifact@')).map((s) => s.with), [{ pattern: 'alpha', 'merge-multiple': 'true', path: '${{ runner.temp }}/alpha' }, { pattern: 'apps', 'merge-multiple': 'true', path: '${{ runner.temp }}/apps' }], 'W1 it downloads only the alpha and the apps (R5)');
+  assert.deepEqual(p.steps.filter((s) => s.uses?.startsWith('actions/download-artifact@')).map((s) => s.with), [{ pattern: 'apps', 'merge-multiple': 'true', path: '${{ runner.temp }}/apps' }], 'W1 it downloads only the apps (R5)');
 });
 
 test('W1b Name the pack, run as Actions runs it: npm pack\'s name for package.json\'s name at the tag\'s version, the checked bytes, and the name as an output', () => {
