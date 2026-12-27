@@ -261,7 +261,7 @@ test("C5 policyFor's sources are the kit's own policy builder's, and neither nam
 // In the tree the app serves xterm itself (kit-1966): the files are its vendored public/vendor/xterm/, served here.
 test("C6 index.html's xterm.js loads, integrity-checked, under the tree's dashboard policy and policyFor's, with no violation", { skip: canDrive ? false : 'no Chrome here', timeout: 60000 }, async (t) => {
   // kit-1782: in the tree the pins are the dashboard app's (views/terminal/term.ts loads them); kit-1966: each file is
-  // the app's own vendored copy (termLib() puts the base path before it), under the integrity it had on jsdelivr
+  // the app's own vendored copy, under the integrity it had on jsdelivr
   const page = cliRead(fs.readFileSync, fs, path.join(ROOT, 'apps', 'dashboard', 'src', 'lib', 'terminal-defs.ts'), 'utf8');
   const m = /\nexport const TERM_LIB = \{\n {2}js: '([^']+)', jsSri: '([^']+)',\n {2}css: '([^']+)', cssSri: '([^']+)',/.exec(page);
   assert.ok(m, "the app's TERM_LIB names xterm.js and its CSS, each with its integrity");

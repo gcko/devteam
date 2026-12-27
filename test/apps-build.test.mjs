@@ -2,9 +2,10 @@
 // logic. Always: each app's files, its pinned dev-only dependencies (the same in both apps), its config, the
 // hub's @shared import, the hash step (apps/dashboard/scripts/csp-hashes.mjs) on HTML it must read as a
 // browser does, APPS.md and the root view stubs. On a built app only (the parity run's tree, or after
-// `npm ci --ignore-scripts && npm run build` in apps/<app>): the export against alpha-build@1 at the root and
-// under /next (built here, in a scratch copy), lib-dist/ importing on this Node, and every locked package's
-// publish date at least 7 days back where the registry answers. With nothing built it skips, saying so.
+// `npm ci --ignore-scripts && npm run build` in apps/<app>): the export against alpha-build@1, and again as
+// built here in a scratch copy with DEVTEAM_BASE_PATH=/next set, which changes nothing; lib-dist/ importing on this
+// Node, and every locked package's publish date at least 7 days back where the registry answers. With nothing
+// built it skips, saying so.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
@@ -249,7 +250,7 @@ const walk = (d, rel = '') => fs.readdirSync(path.join(d, rel), { withFileTypes:
 // the test's own reading of a page's inline scripts, apart from the hash step's
 const inlineScripts = (h) => [...h.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi)].filter((m) => !/\ssrc\s*=/i.test(m[1])).map((m) => m[2]);
 
-// One export against alpha-build@1, at a base path.
+// One export against alpha-build@1, at the root.
 function checkExport(out, a) {
   const files = walk(out);
   for (const f of files) {
@@ -268,6 +269,9 @@ function checkExport(out, a) {
     const assets = [...h.matchAll(/(?:src|href)="([^"]*\/_next\/[^"]*)"/g)].map((x) => x[1]);
     assert.ok(assets.length, `${a}: ${r} loads files from _next/`);
     for (const u of assets) assert.ok(u.startsWith('/_next/'), `${a}: ${r} loads ${u} at the root`);
+    // a relative stylesheet would load on / and be lost on /view/artifact/<id>, the same page at a deeper path
+    const sheets = [...h.matchAll(/<link\b[^>]*>/g)].map((x) => x[0]).filter((l) => /\srel="stylesheet"/.test(l));
+    for (const l of sheets) assert.match(l, /\shref="\/(?!\/)/, `${a}: ${r}'s stylesheet is linked from the root: ${l}`);
     assert.doesNotMatch(h, /alpha-(?:link|back)/, `${a}: ${r} has no link to or from the alpha`);
     if (r === '/browser/') assert.doesNotMatch(h, /<style\b|\sstyle\s*=/i, `${a}: the browser view's route has no inline style (its policy is style-src 'self')`);
   }
@@ -300,15 +304,15 @@ test('B7 each built app\'s export is alpha-build@1\'s', { skip: skipUnbuilt }, (
 
 const before24 = Number(process.versions.node.split('.')[0]) < 24;
 const installed = APP_NAMES.every((a) => fs.existsSync(app(a, 'node_modules', '.bin', 'next')));
-// The apps build on Node 24 (APPS.md's Build), so before 24 the /next build skips, in CI too: the release check
-// runs the suite on Node 18, 20 and 22 with the apps built. On Node 24 or later in CI a built tree must check /next
+// The apps build on Node 24 (APPS.md's Build), so before 24 B8's build skips, in CI too: the release check
+// runs the suite on Node 18, 20 and 22 with the apps built. On Node 24 or later in CI a built tree must run it
 // (so each app must be installed); elsewhere it says why it can't.
 const skipNext = !built ? NOT_BUILT
-  : before24 ? `the /next build runs on Node 24 or later (apps/dashboard/APPS.md); this is Node ${process.versions.node}`
-  : installed || process.env.CI ? false : 'the /next build needs apps/<app>/node_modules (not installed)';
+  : before24 ? `B8's build runs on Node 24 or later (apps/dashboard/APPS.md); this is Node ${process.versions.node}`
+  : installed || process.env.CI ? false : 'B8 builds with apps/<app>/node_modules (not installed)';
 
 test('B8 both apps build at the root with DEVTEAM_BASE_PATH=/next set, in a scratch copy, into alpha-build@1\'s export', { skip: skipNext, timeout: 200000 }, () => {
-  assert.ok(installed, `on Node 24 or later in CI the /next build runs: it needs each app installed (Node ${process.versions.node}, installed: ${installed})`);
+  assert.ok(installed, `on Node 24 or later in CI this build runs: it needs each app installed (Node ${process.versions.node}, installed: ${installed})`);
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'apps-build-next-'));
   try {
     const to = path.join(tmp, 'apps');
@@ -321,7 +325,7 @@ test('B8 both apps build at the root with DEVTEAM_BASE_PATH=/next set, in a scra
     const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('DEVTEAM_')));
     for (const a of APP_NAMES) {
       const r = spawnSync('npm', ['run', 'build'], { cwd: path.join(to, a), env: { ...env, DEVTEAM_BASE_PATH: '/next', NEXT_TELEMETRY_DISABLED: '1' }, encoding: 'utf8', timeout: 90000, maxBuffer: 1 << 26 });
-      assert.equal(r.status, 0, `npm run build in apps/${a} with /next:\n${`${r.stdout}\n${r.stderr}`.slice(-3000)}`);
+      assert.equal(r.status, 0, `npm run build in apps/${a} with DEVTEAM_BASE_PATH=/next:\n${`${r.stdout}\n${r.stderr}`.slice(-3000)}`);
       checkExport(path.join(to, a, 'out'), a);
     }
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }

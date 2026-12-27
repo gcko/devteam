@@ -48,10 +48,9 @@ function startHubPresence() {
 // ---- who else is here, on the hub (presence@1 §9 and §11; kit-639) ----
 // The top bar: the shell's own page-bar faces (dashboard-shell@6 §11), in a page bar of their own inside the
 // hub's header, so the header keeps its class, its look and its children's places: the View only badge its last
-// child, right after the tabs (kit-250). The bar is drawn with flex
-// order 1, after the tabs, and kept first in the header's DOM. Inline styles put back what the shell's .pagebar
-// rule and the hub's header rule would set on it. Made here, before presConnect() starts the client, whose
-// faces() finds header.pagebar and draws the faces, their label and their popover there.
+// child, right after the tabs (kit-250). The bar is drawn with flex order 1, after the tabs, and kept first
+// in the header's DOM. Inline styles put back what the shell's .pagebar rule and the hub's header rule would
+// set on it. Made here, before presConnect() starts the client, whose faces() finds header.pagebar and draws the faces, their label and their popover there.
 // Each welcome also repaints the Overview, so its cards' faces appear once the hub knows which face is its own.
 (() => {
   const head = document.querySelector('body > header');

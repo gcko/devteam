@@ -2,7 +2,7 @@
 
 - Version: 1
 - Between: the contract (this file, both app skeletons, `COMPAT.md`) and every port of a view of `index.html`, `hub.html`, `canvas.html` or `browser.html` into `apps/dashboard` and `apps/hub`.
-- Inside: `apps@1` (the apps' place in the package) and the build's own contract, `test/fixtures/`'s (what `npm run build` leaves in `out/`).
+- Inside: `apps@1` (the apps' place in the package) and the build's own contract, written in `test/package-contract.test.mjs` (what `npm run build` leaves in `out/`).
 - Checked by: `test/apps-build.test.mjs` (this file's parts, the layout, the build, `lib-dist/`) and `test/apps-compat.test.mjs` (`COMPAT.md` and the built pages).
 
 A change to anything below is a new version, `apps-src@2`, in a ticket of its own, with two exceptions: a shell ticket adds, within version 1, the export list of each view stub it creates (The view stubs' exports); and kit-1012 adds, within version 1, the carried globals (`CARRIED` in `scripts/compat-scan.mjs`) to the hub's COMPAT.md, with its new sha256 below (d-20261201-154740833). Changing or removing an entry of a list already here is a new version.
@@ -215,10 +215,10 @@ A component whose props type it can't find lists no props (not a refusal).
 
 ## `apps-src@4`
 
-- Version: 4 (kit-2033: this section, with what it changes in Paths, the Layout's `next.config.mjs` row, the Build and API calls; every other part of the file holds).
+- Version: 4 (kit-2033: this section, with what it changes in Paths, the Layout's `next.config.mjs` and `src/app/` rows, Shared code's list of files, the Build and API calls, and version 1's part on the back link, removed; every other part of the file holds).
 - Checked by: `test/apps-build.test.mjs` (B3, B6 to B8, B30).
 
-Both apps are built at the root alone. Version 1's `src/shared/paths.ts` (`appPath`, `BASE_PATH`), `src/shared/back-link.tsx` (the back link each layout rendered), and `next.config.mjs`'s reading of a base path from the environment are gone. The servers answer the old `/next/...` addresses with a 308 to the same path at the root.
+Both apps are built at the root alone. Version 1's `src/shared/paths.ts` (`appPath`, `BASE_PATH`), `src/shared/back-link.tsx` (the back link each layout rendered), and `next.config.mjs`'s reading of a base path from the environment are gone. The dashboard server and the laptop hub answer the old `/next/...` addresses with a 308 to the same path at the root.
 
 ## The view stubs' exports
 
