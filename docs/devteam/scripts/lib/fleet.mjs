@@ -353,8 +353,9 @@ export function tidyFinished(name, rec, R, gitdir) {
     const feature = name.slice('plan-'.length);
     if (R.name !== 'home' || rec.detached || rec.branch !== `refs/heads/plan/${feature}`) return null;
     // landed as planners() reads it: its plan file on main, or its branch merged in (not a fresh
-    // planner's branch, which sits on main's own first-parent line)
-    if (main && git(['cat-file', '-e', `${main}:${projectRel}/log/${name}.jsonl`]) !== null) return `the plan for ${feature} landed on main`;
+    // planner's branch, which sits on main's own first-parent line); a re-planner's branch, with
+    // commits main doesn't have, writes into a plan file already on main and has not landed
+    if (main && inMain(rec.head) && git(['cat-file', '-e', `${main}:${projectRel}/log/${name}.jsonl`]) !== null) return `the plan for ${feature} landed on main`;
     if (inMain(rec.head) && !mainLog().some((c) => c.sha === rec.head)) return `plan/${feature} is merged into main`;
     return mergedAtSha(`plan/${feature}`, rec.head) ? `plan/${feature} was merged at its head` : null;
   }

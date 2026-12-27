@@ -986,7 +986,8 @@ export function flushAllHeld(skip = []) {
   return typed;
 }
 
-// Planners in flight: a plan/<feature> branch whose plan file hasn't landed on main. They write no phase lines, so their
+// Planners in flight: a plan/<feature> branch whose plan file hasn't landed on main, or whose branch has
+// work main doesn't (a re-planner). They write no phase lines, so their
 // last sign of life is the newest of: a live log line (messages, observations), a commit on the
 // branch, their plan file, an uncommitted edit in their worktree. Their pane says if they're stuck.
 export function planners() { return memo('planners', plannersNow); }
@@ -998,14 +999,22 @@ export function plannersNow() {
   return branches.map((b) => {
     const feature = b.slice('plan/'.length);
     const by = `plan-${feature}`;
-    // landed once its plan file is on main (a fresh planner's branch sits at main's tip, uncommitted)
-    if (main && hasPathAt(main, `${projectRel}/log/${by}.jsonl`)) return null;
+    const wt = path.join(mainRoot, '.worktrees', by);
+    // landed once its plan file is on main (a fresh planner's branch sits at main's tip, uncommitted),
+    // unless its branch has work main doesn't: a re-planner (the goal changed, or a design change)
+    // writes into the same plan file on the same branch. It is in flight with commits not in main,
+    // or, fresh at main's tip, with its worktree there and either uncommitted edits or its window
+    // live (a planner runs in its worktree, so a branch with none asks tmux nothing).
+    if (main && hasPathAt(main, `${projectRel}/log/${by}.jsonl`)) {
+      const ahead = Number(git(['rev-list', '--count', `${main}..${b}`]) ?? 0) > 0;
+      const live = !ahead && fs.existsSync(wt) && (!!(git(['status', '--porcelain'], wt) ?? '').trim() || !!resolvePane(tmuxTarget(by)).target);
+      if (!ahead && !live) return null;
+    }
     // or once its branch came into main by a merge (its tip in main, off main's own first-parent
     // line): a design-change planner that wrote into another plan's file and merged through it.
     // A fresh planner's branch sits on a first-parent commit of main, so it still shows.
     const tip = git(['rev-parse', b]);
     if (main && tip && git(['merge-base', '--is-ancestor', tip, main]) !== null && !mainLog().some((c) => c.sha === tip)) return null;
-    const wt = path.join(mainRoot, '.worktrees', by);
     const planFile = path.join(wt, projectRel, 'log', `${by}.jsonl`);
     const graph = readText(planFile) ?? git(['show', `${b}:${projectRel}/log/${by}.jsonl`]) ?? '';
     const fl = graph.split('\n').filter(Boolean).map((t) => { try { return JSON.parse(t); } catch { return null; } }).filter((o) => o?.type === 'feature');

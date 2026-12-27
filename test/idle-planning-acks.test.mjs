@@ -128,3 +128,31 @@ test('memory-full, in idle-planning\'s place, counts no goal set aside', async (
   ack(P, B);
   await t.test('D2 both set aside: nothing waits, so no memory-full', () => assert.equal(full(), null));
 });
+
+// A re-planner (the goal changed, or a design change) works on plan/<feature> again and writes into
+// the plan file that already landed on main. It is a planner in flight while its branch has work
+// main doesn't: commits not in main, or, fresh at main's tip, its worktree with uncommitted edits.
+// Its goal is then being planned: idle-planning is quiet about it.
+test('a re-planner on a plan already on main: counted while its branch has work main lacks, not once merged', async (t) => {
+  const P = project('ipa-replan', STALL);
+  const { old, g } = P.F;
+  const A = P.defined('Plan me again');
+  const all = [['Plan me again', A]];
+  const plan = path.join(old, 'docs/devteam/project/log/plan-again.jsonl');
+  P.planner('again', A);
+  g(['merge', '-q', '--ff-only', 'plan/again'], old);
+  g(['push', '-q', 'origin', 'main'], old);
+  await t.test('R1 plan landed, its branch at main\'s tip, no worktree: not counted', () => assert.deepEqual(names(P, all), only('Plan me again')));
+  const wt = path.join(old, '.worktrees', 'plan-again');
+  g(['worktree', 'add', '-q', wt, 'plan/again'], old);
+  await t.test('R2 at main\'s tip, its worktree clean: not counted', () => assert.deepEqual(names(P, all), only('Plan me again')));
+  fs.appendFileSync(path.join(wt, 'docs/devteam/project/log/plan-again.jsonl'), `${JSON.stringify({ v: 1, type: 'feature', op: 'set', id: 'again', title: 'Feature again, re-planned', at: new Date().toISOString(), by: 'plan-again' })}\n`);
+  await t.test('R3 at main\'s tip, its worktree with uncommitted edits: counted, idle-planning quiet', () => assert.deepEqual(names(P, all), only()));
+  g(['commit', '-qam', 're-plan again'], wt);
+  g(['worktree', 'remove', wt], old);
+  await t.test('R4 a new commit on its branch, no worktree: counted, idle-planning quiet', () => assert.deepEqual(names(P, all), only()));
+  g(['merge', '-q', '--no-ff', '-m', 'merge plan/again', 'plan/again'], old);
+  g(['push', '-q', 'origin', 'main'], old);
+  assert.ok(cliRead(fs.readFileSync, fs, plan, 'utf8').includes('re-planned'), 'the re-plan is on main');
+  await t.test('R5 its branch merged into main: not counted', () => assert.deepEqual(names(P, all), only('Plan me again')));
+});
