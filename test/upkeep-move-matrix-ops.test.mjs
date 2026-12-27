@@ -1,8 +1,9 @@
 // The --move guard (review 17 F1): from a pause issued again after a goal ran (the goals go on the new
 // op, Upkeep's marker stays on the first), goals run mid-op, goals holding themselves, park and drain, the
 // supervisor and the owner, a --move that exits 0 is always a real move holding Upkeep; one that can't be
-// refuses and writes nothing. Cases 61-108 of upkeep-move-matrix.test.mjs's matrix, split from it for
-// CI's file and shard limits (kit-1968).
+// refuses and writes nothing. Cases 61-84 of upkeep-move-matrix.test.mjs's matrix, the pause issued again
+// in the same mode; the other mode's (85-108) are upkeep-move-matrix-ops-2.test.mjs. Split for CI's file
+// and shard limits (kit-1968, kit-2055).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -46,9 +47,9 @@ test('from a pause issued again after a goal ran, every --move that succeeds is 
     const advance = (h) => { for (const f of fs.readdirSync(F.logDir).filter((x) => x.endsWith('.jsonl'))) { const p = path.join(F.logDir, f); fs.writeFileSync(p, cliRead(fs.readFileSync, fs, p, 'utf8').split('\n').map((l) => { if (!l.trim()) return l; const o = JSON.parse(l); if (o.at) o.at = new Date(Date.parse(o.at) - h * 3600000).toISOString(); return JSON.stringify(o); }).join('\n')); } };
     // the op(s) in force: none, a pause, a move, or a pause issued again after a goal ran (review 17 F1:
     // the goals go on the new op, Upkeep's marker stays on the first)
-    // cases 61-108 of the one matrix: n counts on from upkeep-move-matrix.test.mjs's 60 cases, so each
+    // cases 61-84 of the one matrix: n counts on from upkeep-move-matrix.test.mjs's 60 cases, so each
     // case's writer, age and undo are the ones it had there
-    const priors = ['park/run/park', 'drain/run/drain', 'park/run/drain', 'drain/run/park'];
+    const priors = ['park/run/park', 'drain/run/drain'];
     let n = 60;
     for (const prior of priors) {
       for (const ran of [false, true]) {

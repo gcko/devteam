@@ -1,6 +1,7 @@
 /* imports start */
 import fs from 'node:fs';
 import path from 'node:path';
+import { ACK_LABEL_WIDTHS } from './acks.mjs';
 import { BROWSER_KEY } from './browser.mjs';
 import { CLASS_WORDS } from './links.mjs';
 import { CREDENTIALS_REFUSED } from './links.mjs';
@@ -25,6 +26,7 @@ import { STAKE_WORDS } from './questions.mjs';
 import { STUCK_CLASS } from './move-findings.mjs';
 import { URGENCY_WORDS } from './questions.mjs';
 import { ackChoices } from './acks.mjs';
+import { ackLabel } from './acks.mjs';
 import { acksList } from './acks.mjs';
 import { allArtifacts } from './artifact-notes.mjs';
 import { allowedCommand } from './secrets.mjs';
@@ -35,6 +37,7 @@ import { artifactChangeFlag } from './check-ticket.mjs';
 import { asList } from './state.mjs';
 import { askAcks } from './acks.mjs';
 import { askApprovalRecommendation } from './world-model.mjs';
+import { askedAck } from './acks.mjs';
 import { calls } from './log-sync.mjs';
 import { canonical } from './settings.mjs';
 import { capBytes300 } from './observe.mjs';
@@ -1088,17 +1091,42 @@ export function askLine({ thread, about, reask } = {}) {
   // the findings a Yes sets aside, live now; the owner reads each, and for how long, in the kit's words
   const acksAsked = askAcks();
   const ackDays = acksAsked ? plural(acksAsked[0].days, 'day') : '';
-  const ackWhat = (a) => `"${a.kind}: ${a.subject}" (${a.severity}${a.spent ? ', shown high now only because it has been set aside often' : a.now ? ` when you set it aside, ${a.now} now` : ''})`;
+  const ackHow = (a) => `(${a.severity}${a.spent ? ', shown high now only because it has been set aside often' : a.now ? ` when you set it aside, ${a.now} now` : ''})`;
+  const ackWhat = (a) => `"${a.kind}: ${a.subject}" ${ackHow(a)}`;
+  // the words an --acks question carries for these findings: its context (what the owner gave beside the
+  // kit's own words), its choices and its acks. Compact (width: a label's most characters), when the full
+  // words would not fit one log line: the findings of one kind and severity under one line, each by its
+  // subject and its detail in brief (ackLabel), each stored with its facts' fingerprint in place of its
+  // detail (askedAck), so the owner's Yes still sets every one aside while it reads the same; and set
+  // lengths only, never Yes until it changes (FACTS_PRINT says why).
+  const contextGiven = context;
+  const ackGroups = (list, width) => {
+    const groups = new Map();
+    // its subject is left out where the brief already names it (a merge's sha, a ticket's id)
+    const line = (a) => { const label = ackLabel(a, width); const tail = String(a.subject).split(':').pop(); return tail.length >= 6 && label.includes(tail) ? label : `${a.subject}: ${label}`; };
+    for (const a of list) { const k = `${a.kind} ${ackHow(a)}`; groups.set(k, [...(groups.get(k) ?? []), `  - ${line(a)}`]); }
+    return [...groups].flatMap(([k, lines]) => [`- ${k}:`, ...lines]);
+  };
+  const ackWords = (list, width = 0) => {
+    const compact = width > 0;
+    // the other lengths on offer, named before the last sentence (which says what No and silence do)
+    const choices = ackChoices(list, { compact });
+    const lengths = choices.slice(1, -1).map((c) => (c.label === 'Yes until it changes' ? `${c.label} (no end date)` : c.label));
+    const pickHow = `Or pick how long: ${lengths.length > 2 ? `${lengths.slice(0, -1).join(', ')}, or ${lengths.at(-1)}` : lengths.join(' or ')}.`;
+    const set = list.filter((a) => a.aside).length;
+    const again = set ? ` ${list.length === 1 ? 'Your earlier answer set this aside' : `Your earlier answers set ${set} of these aside`}; this question ends that, and no answer leaves it ended.` : '';
+    const words = list.length === 1
+      ? `If you answer Yes, the reminder ${ackWhat(list[0])} is set aside for ${ackDays}, or until what it says changes or it grows more severe (it says now: ${list[0].detail}). ${pickHow}${again} No, or no answer, keeps it up.`
+      : compact
+        ? `If you answer Yes, each of these ${list.length} reminders is set aside for ${ackDays}, or until what it says changes or it grows more severe:\n${ackGroups(list, width).join('\n')}\n${pickHow}${again}\nNo, or no answer, keeps them all up.`
+        : `If you answer Yes, each of these ${list.length} reminders is set aside for ${ackDays}, or until what it says changes or it grows more severe:\n${list.map((a) => `- ${ackWhat(a)}, which says now: ${a.detail}`).join('\n')}\n${pickHow}${again}\nNo, or no answer, keeps them all up.`;
+    const stored = list.map((a) => askedAck(a, compact));
+    return { context: [contextGiven, words].filter(Boolean).join('\n\n'), choices, acks: stored.length === 1 ? stored[0] : stored };
+  };
+  const ackFull = acksAsked && ackWords(acksAsked);
   if (acksAsked) {
     recommendation = /^yes$/i.test(recommendation.trim()) ? 'Yes' : 'No';
-    // the other lengths on offer, named before the last sentence (which says what No and silence do)
-    const lengths = ackChoices(acksAsked).slice(1, -1).map((c) => (c.label === 'Yes until it changes' ? `${c.label} (no end date)` : c.label));
-    const pickHow = `Or pick how long: ${lengths.length > 2 ? `${lengths.slice(0, -1).join(', ')}, or ${lengths.at(-1)}` : lengths.join(' or ')}.`;
-    const set = acksAsked.filter((a) => a.aside).length;
-    const again = set ? ` ${acksAsked.length === 1 ? 'Your earlier answer set this aside' : `Your earlier answers set ${set} of these aside`}; this question ends that, and no answer leaves it ended.` : '';
-    context = [context, acksAsked.length === 1
-      ? `If you answer Yes, the reminder ${ackWhat(acksAsked[0])} is set aside for ${ackDays}, or until what it says changes or it grows more severe (it says now: ${acksAsked[0].detail}). ${pickHow}${again} No, or no answer, keeps it up.`
-      : `If you answer Yes, each of these ${acksAsked.length} reminders is set aside for ${ackDays}, or until what it says changes or it grows more severe:\n${acksAsked.map((a) => `- ${ackWhat(a)}, which says now: ${a.detail}`).join('\n')}\n${pickHow}${again}\nNo, or no answer, keeps them all up.`].filter(Boolean).join('\n\n');
+    context = ackFull.context;
   }
   // what the owner may already have said about it: never in the way of asking
   // and a decision they already made is refused, unless something material changed (--new-because)
@@ -1132,26 +1160,40 @@ export function askLine({ thread, about, reask } = {}) {
   // the throttle on questions naming a signal (throttleFails): it only refuses
   const held = throttleFails({ kind: 'question', signals });
   if (held.length) die(`ask refused by the throttle (salience.throttle):\n  - ${held.join('\n  - ')}\nThe signal stays owed: signal explain <key> --deferred records the deferral`);
-  // --dry-run: every check above has run (a refusal died, a warning went to stderr); say what would be asked, write nothing
-  if (flags['dry-run']) {
-    if (thread) die('--dry-run is for ask on the log, not a thread ask');
-    out(`dry run: nothing asked or written. It would ask:\n  kind: ${kind}\n  class: ${cls ?? '(none)'}\n  rung: ${rungNow ?? '(none: not on the ladder)'}\n  default: ${def !== null ? `"${def}"` : noDefault ? `none (${noDefault})` : wantsDefault ? 'none' : 'not needed'}\n  question: ${q}`);
-    return { dry: true };
-  }
   const asked = {
     type: 'question', kind, class: cls ?? undefined, scope: scope ?? undefined, ticket: flagStr('ticket'), re: flagStr('re'), sensor: flagStr('sensor'), remediation: remediationPin ?? undefined, remediation_entries: remediationEntries, owner_said: ownerSaid ?? undefined, new_because: newBecause?.trim() || undefined, follows: follows ?? undefined, question: q, context: kind === 'goal-approval' ? [ownerText(flagStr('context')), forecastText(logGet(flagStr('goal')), goalForecast(logGet(flagStr('goal')))), registryAttestText(logGet(flagStr('goal')))].filter(Boolean).join('\n\n') : orderAsked ? [context, goalOrderText(orderAsked)].filter(Boolean).join('\n\n') : context,
-    rule_scope: flagStr('rule-scope'), goal: flagStr('goal'), change: qChange, options: flags.options === undefined ? [] : listFlag('options'), choices: goalMet ? goalMet.choices ?? GOAL_MET_CHOICES : cls === 'recurring-edit' ? [{ label: 'Yes' }, { label: 'No' }] : acksAsked ? ackChoices(acksAsked) : jsonFlag('choices')?.map((c) => (isObj(c) && c.approves === false ? (({ approves: _, ...x }) => x)(c) : c)), met: goalMet ? { basis: goalMet.basis, reading: goalMet.reading } : undefined, links, recommendation: recommendation || undefined, confidence: flagNum('confidence'), default: def ?? undefined, no_default: noDefault,
+    rule_scope: flagStr('rule-scope'), goal: flagStr('goal'), change: qChange, options: flags.options === undefined ? [] : listFlag('options'), choices: goalMet ? goalMet.choices ?? GOAL_MET_CHOICES : cls === 'recurring-edit' ? [{ label: 'Yes' }, { label: 'No' }] : acksAsked ? ackFull.choices : jsonFlag('choices')?.map((c) => (isObj(c) && c.approves === false ? (({ approves: _, ...x }) => x)(c) : c)), met: goalMet ? { basis: goalMet.basis, reading: goalMet.reading } : undefined, links, recommendation: recommendation || undefined, confidence: flagNum('confidence'), default: def ?? undefined, no_default: noDefault,
     // a planner's default waits at least the 15 minutes integrity holds its line to, however short the
     // setting, counted from the line's own time (appendLog, after any wait for the file's lock: review
     // 15 E), so a short window is never cut below that floor by the wait
     deadline: def ? deadlineAt ?? (writerClass(by) === 'planner' ? ((at) => new Date(Date.parse(at) + plannerDefaultWait()).toISOString()) : new Date(Date.now() + Math.max(loadSettings().question_default_after_hours * 3600000, by === 'supervisor' ? 0 : 15 * 60000)).toISOString()) : undefined,
     blocks, ...rating, settles: settles.length ? settles : undefined, settles_if: settles.length ? flagStr('settles-if') : undefined,
-    approves: approves.length ? approves : undefined, evidence, note: flagStr('note'), secrets, review, thread, acks: acksAsked && (acksAsked.length === 1 ? (({ spent, aside, now, ...a }) => a)(acksAsked[0]) : acksAsked.map(({ spent, aside, now, ...a }) => a)), detail: detail || undefined,
+    approves: approves.length ? approves : undefined, evidence, note: flagStr('note'), secrets, review, thread, acks: ackFull?.acks, detail: detail || undefined,
     about_turn: about?.about_turn, paths: about?.paths, seen: about?.seen, owner_said_turn: about?.owner_said_turn, owner_said_at: about?.owner_said_at, from, signals,
     why_asked: { rung: onLadder ? rungFor(cls, scope) : undefined, ceiling: onLadder ? L.classes[cls].ceiling : undefined, reasons },
   };
   // the owed hand checks are listed whole, so a goal-met question too long for the log is refused here, naming what to cut
   if ((goalMet?.listing || goalMet?.left) && !lineFits(asked, by)) die(`the goal-met question with ${[goalMet.listing ? `its ${goalMet.checks} hand check${goalMet.checks === 1 ? '' : 's'}` : null, goalMet.left ? 'the list of what is still open' : null].filter(Boolean).join(' and ')} is over ${LINE_MAX} bytes: ${flagStr('context') !== undefined ? 'shorten --context' : [goalMet.listing ? `drop or combine hand checks (goal hand-check ${flagStr('goal')} --drop <o-id> --reason r)` : null, goalMet.left ? 'finish or drop some of what is still open' : null].filter(Boolean).join(', or ')}`);
+  // an --acks question is one log line: findings whose full words won't fit it are listed compactly, their
+  // details cut shorter as needed (ACK_LABEL_WIDTHS), and where even the shortest won't fit, refused, naming
+  // how many of them one question holds (never cut short)
+  if (acksAsked && acksAsked.length > 1 && !lineFits(asked, by)) {
+    const withWords = (list, width) => { const w = ackWords(list, width); return { ...asked, ...w, context: orderAsked ? [w.context, goalOrderText(orderAsked)].filter(Boolean).join('\n\n') : w.context }; };
+    const fits = (list) => [0, ...ACK_LABEL_WIDTHS].map((w) => withWords(list, w)).find((x) => lineFits(x, by));
+    const compact = fits(acksAsked);
+    if (!compact) {
+      let n = acksAsked.length - 1;
+      while (n > 1 && !fits(acksAsked.slice(0, n))) n--;
+      die(`--acks: ${acksAsked.length} findings don't fit one question: a question is one log line of at most ${LINE_MAX} bytes, and ${n > 1 ? `at most ${n} of these fit in one` : 'not even 2 of these fit'}${contextGiven ? ' beside this --context' : ''}. Ask in groups of at most ${n > 1 ? n : 1}${contextGiven ? ', or shorten --context' : ''}; nothing was asked`);
+    }
+    Object.assign(asked, compact);
+  }
+  // --dry-run: after the size checks too, so a dry run of a question too long for the log is refused as it would be
+  if (flags['dry-run']) {
+    if (thread) die('--dry-run is for ask on the log, not a thread ask');
+    out(`dry run: nothing asked or written. It would ask:\n  kind: ${kind}\n  class: ${cls ?? '(none)'}\n  rung: ${rungNow ?? '(none: not on the ladder)'}\n  default: ${def !== null ? `"${def}"` : noDefault ? `none (${noDefault})` : wantsDefault ? 'none' : 'not needed'}\n  question: ${q}`);
+    return { dry: true };
+  }
   return appendLog(asked, by);
 }
 
