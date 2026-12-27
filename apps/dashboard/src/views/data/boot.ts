@@ -51,12 +51,21 @@ type Loose = any;
 export let STALE = false;
 
 export let HELD_SINCE = 0, COMPOSING = false, PRESSED = 0, PICKING = 0, SENDING = 0;
+// kit-1705: when the press a finger or a pen just let go began, until its click, which comes after its pointerup, on
+// its own: the release timer that ends PRESSED can run before it, and a draw then would take the button from under it.
+let LIFTED = 0;
+// where the last press went down, and how far (px) from there a finger can lift and still have tapped: past it (a pull
+// to refresh, a dragged goal) no click comes, so its press ends at its lift. A little over the browsers' own limits.
+let DOWN = { x: 0, y: 0 };
+const TAP_MOVE = 16;
+const pressLeft = () => PRESS_HOLD - (Date.now() - (PRESSED || LIFTED));
+function liftOver(at: number) { if (!LIFTED || LIFTED !== at) return; LIFTED = 0; drawHeld(); (afterPress as Loose).taken?.(); }
 
 // A field in the thread layer or the Threads panel holds nothing: both are outside what a redraw rebuilds, so the page refreshes (and the counts move) under a half-written turn.
 // The panel's Inbox tab (#th-inbox) is the exception: render() rebuilds it, so its fields hold as a page's do (layerField, kit-100 spec §2.7).
 export function holding() {
   const ae = document.activeElement;
-  return COMPOSING || SENDING > 0 || (typingIn(ae) && !layerField(ae)) || Date.now() - PRESSED < PRESS_HOLD
+  return COMPOSING || SENDING > 0 || (typingIn(ae) && !layerField(ae)) || pressLeft() > 0
     || (!!ae?.matches?.('select, input[type=file]') && Date.now() - PICKING < PICK_HOLD);
 }
 // kit-1664: the old page's afterPress (kit-1650), ported with types; kit-1681 added keeping what the click wrote.
@@ -70,8 +79,7 @@ export function holding() {
 // it would show (kit-1681). Each text is read as it is written, since a draw may take its element away first.
 export function afterPress(draw: () => void) {
   const waiting: Array<() => void> = ((afterPress as Loose).waiting ??= []);
-  const left = () => PRESS_HOLD - (Date.now() - PRESSED);
-  if (!waiting.length && left() <= 0) return void draw();
+  if (!waiting.length && pressLeft() <= 0) return void draw();
   if (waiting.push(draw) > 1) return;
   const said = new Map<string, string | null>();
   const note = (list: MutationRecord[]) => { for (const m of list) { const el = m.target.nodeType === 1 ? m.target as Element : m.target.parentElement; if (el?.id && el.matches('.err')) said.set(el.id, el.textContent); } };
@@ -84,7 +92,7 @@ export function afterPress(draw: () => void) {
       if (off.signal.aborted) return;
       off.abort();
       clearTimeout(timer);
-      if (left() > 0) return arm(); // the next press is down already
+      if (pressLeft() > 0) return arm(); // the next press is down already
       try { note(wrote.takeRecords()); } catch (e) { console.error(e); }
       wrote.disconnect();
       for (const f of waiting.splice(0)) try { f(); } catch (e) { console.error(e); }
@@ -97,10 +105,10 @@ export function afterPress(draw: () => void) {
     };
     const soon = () => setTimeout(over, 0); // after the click's own handlers, and the release timer below
     (afterPress as Loose).taken = soon;
-    const timer = setTimeout(over, left());
+    const timer = setTimeout(over, pressLeft());
     // a press let go whose click is under way (asked from its click handler): the page's release timer, set at its
     // pointerup, runs before this one and ends it, so it draws now, not when PRESS_HOLD runs out
-    setTimeout(() => { if (!PRESSED) over(); }, 0);
+    setTimeout(() => { if (!PRESSED && !LIFTED) over(); }, 0);
     on('pointerup', (e: Loose) => { if (e.pointerType === 'mouse') soon(); else on('click', soon); });
     on('pointercancel', soon);
   };
@@ -108,7 +116,7 @@ export function afterPress(draw: () => void) {
 }
 // kit-1484: the threads layer took this release, and stops it and its click before afterPress's listeners: over all the
 // same, a finger's or a pen's too, whose click the layer swallows.
-export const pressTaken = () => { (afterPress as Loose).taken?.(); };
+export const pressTaken = () => { LIFTED = 0; (afterPress as Loose).taken?.(); };
 
 export async function sending(f: Loose) { SENDING++; try { return await f(); } finally { SENDING--; } }
 // kit-1675: index.html's top-level `let SENDING`, a carry-over test/flash-dashboard-load.test.mjs's R2 raises and lowers in the page
@@ -293,7 +301,10 @@ export function bootData() {
   // queued: after thread's own press listeners, whose boot runs after this one, and before the threads panel's Shift
   // loop, which its boot queues twice: a press the loop swallows holds a redraw too, until its release (kit-1484)
   queueMicrotask(() => {
-    window.addEventListener('pointerdown', (e: Loose) => { PRESSED = Date.now(); if (picker(e)) PICKING = Date.now(); }, true);
+    window.addEventListener('pointerdown', (e: Loose) => { PRESSED = Date.now(); LIFTED = 0; DOWN = { x: e.clientX, y: e.clientY }; if (picker(e)) PICKING = Date.now(); }, true);
+    // a finger's or a pen's press goes on to its click, or, when it makes none, to PRESS_HOLD, as a press never let go
+    window.addEventListener('pointerup', (e: Loose) => { if (e.pointerType === 'mouse' || !PRESSED || Math.hypot(e.clientX - DOWN.x, e.clientY - DOWN.y) > TAP_MOVE) return; const at = LIFTED = PRESSED; setTimeout(() => liftOver(at), pressLeft()); }, true);
+    window.addEventListener('click', () => { const at = LIFTED; if (at) setTimeout(() => liftOver(at), 0); }, true);
     // a timer run late, after the next press began, ends only its own press's hold
     for (const up of ['pointerup', 'pointercancel']) window.addEventListener(up, () => { const mine = PRESSED; setTimeout(() => { if (PRESSED === mine) PRESSED = 0; drawHeld(); }, 0); }, true);
   });

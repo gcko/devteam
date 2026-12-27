@@ -404,13 +404,16 @@ test('flash saved: refusals, saves and checks on a scratch dashboard', { skip: c
   // browser makes no click. Each step lands one there: the button is still the one pressed, the release clicks
   // it, and only then is the answer drawn.
   // fresh: the press stays newly made until its release, however long the steps under it take on a loaded box
-  // (PRESS_HOLD would end it at 3 s, and the answer be drawn, rightly); false where that end is the check
+  // (PRESS_HOLD would end it at 3 s, and the answer be drawn, rightly); false where that end is the check.
+  // A hold with a timer of its own, set at the pointerdown (a flash zone's), has it taken away too. The limits set there
+  // are kept in window.__limits.
   const downOn = async (sel, { fresh = true } = {}) => {
     await p.ev('window.__at = null; true');
     await soon(`(() => { const b = document.querySelector(${J(sel)}); if (!b || b.disabled) return false; b.scrollIntoView({ block: 'center' }); const r = b.getBoundingClientRect(); const e = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); const at = [r.left, r.top].join(); const still = window.__at === at; window.__at = at; return still && !!e && b.contains(e); })()`, `${sel} ready to press`);
     const at = await p.at(sel);
     await p.ev(`(() => { const b = window.__b = document.querySelector(${J(sel)}); window.__clicked = false; b.addEventListener('click', () => { window.__clicked = true; }); return true; })()`);
     if (fresh) await p.ev("(() => { let n = 0; addEventListener('pointerdown', () => { n = setInterval(() => { PRESSED = Date.now(); }, 100); }, { capture: true, once: true }); addEventListener('pointerup', () => clearInterval(n), { capture: true, once: true }); return true; })()");
+    await p.ev(`(() => { const st = window.setTimeout; window.__limits = []; addEventListener('pointerdown', () => { window.setTimeout = (f, ms, ...a) => { if (!(ms > 1000)) return st(f, ms, ...a); window.__limits.push(ms); return ${fresh} ? 0 : st(f, ms, ...a); }; }, { capture: true, once: true }); addEventListener('mousedown', () => { window.setTimeout = st; }, { capture: true, once: true }); return true; })()`);
     await p.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...at });
     await p.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...at, button: 'left', clickCount: 1 });
     let down = true;
@@ -647,6 +650,214 @@ test('flash saved: refusals, saves and checks on a scratch dashboard', { skip: c
     await p.ev(FRAMES);
     assert.equal(await p.ev(`DRAWER.id === ${J(B)} && !!document.querySelector(${J(drain(B))})`), true, "the drawer still shows the goal opened since");
     await p.ev("location.hash = '#settings'; true");
+  });
+
+  // kit-1705: the flash zone's own draws, and the moment between a finger's lift and its click.
+  // The zone's draws are asked for as the page asks: by raising a message (staleNote's data-stale is one).
+  const raise = (key, text) => p.ev(`flash({ key: ${J(key)}, tone: 'warning', clears: 'fix', text: ${J(text)} }); true`);
+  const clearBars = async () => { await reset(); await p.ev("for (const e of flashState().list()) unflash(e.key); location.hash = '#goals'; true"); await soon("!document.querySelector('#flashes .flash') && !document.body.classList.contains('peek-open')", 'no bar'); };
+
+  await held("press held: a flash zone's redraw mid-press keeps the bar's ×, and the click dismisses it", async () => {
+    await clearBars();
+    await raise('probe-stale', 'Showing data from 1.');
+    const up = await downOn(`${bar('probe-stale')} [data-fl="x"]`);
+    try {
+      await raise('probe-stale', 'Showing data from 2.');
+      await raise('probe-other', 'Another came.');
+      await kept("the flash zone's redraw");
+    } finally { await up(); }
+    await soon('window.__clicked', 'the click of the press');
+    await soon(gone('probe-stale'), 'the message dismissed');
+    await soon(`document.querySelector(${J(bar('probe-other'))})?.textContent.includes('Another came.')`, 'the one that came under the press drawn after it');
+  });
+
+  await held("press held: a flash message cleared mid-press goes once the click is done, though the click finds nothing to dismiss", async () => {
+    await clearBars();
+    await raise('probe-gone', 'Soon over.');
+    const up = await downOn(`${bar('probe-gone')} [data-fl="x"]`);
+    try { await p.ev("unflash('probe-gone'); true"); await kept("the flash zone's redraw"); } finally { await up(); }
+    await soon('window.__clicked', 'the click of the press');
+    await soon("!document.querySelector('#flashes .flash')", 'the cleared message gone from the zone');
+  });
+
+  await held('press held: Dismiss all dismisses the messages that were showing, not one that came under the press', async () => {
+    await clearBars();
+    await raise('probe-a', 'One.');
+    await raise('probe-b', 'Two.');
+    const up = await downOn('#flashes [data-fl="all"]');
+    try { await raise('probe-c', 'Three.'); await kept("the flash zone's redraw"); } finally { await up(); }
+    await soon(`${gone('probe-a')} && ${gone('probe-b')}`, 'both dismissed');
+    await soon(`!!document.querySelector(${J(bar('probe-c'))})`, 'the one never seen still shows');
+  });
+
+  await held("press held: a flash zone's redraw held under a mouse let go off the bar is drawn with the release", async () => {
+    await clearBars();
+    await raise('probe-off', 'Before.');
+    await downOn(`${bar('probe-off')} [data-fl="x"]`);
+    await raise('probe-off', 'After.');
+    await kept("the flash zone's redraw");
+    await p.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 640, y: 600, button: 'left', buttons: 1 });
+    await p.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: 640, y: 600, button: 'left', clickCount: 1 });
+    await soon(`document.querySelector(${J(bar('probe-off'))})?.textContent.includes('After.')`, 'drawn once the mouse is let go');
+    assert.equal(await p.ev('window.__clicked'), false, 'setup: no click on ×');
+  });
+
+  await held("press held: a flash zone's redraw under a press the browser takes back is drawn then", async () => {
+    await clearBars();
+    await raise('probe-cancel', 'Before.');
+    const up = await downOn(`${bar('probe-cancel')} [data-fl="x"]`);
+    try {
+      await raise('probe-cancel', 'After.');
+      await kept("the flash zone's redraw");
+      await p.ev("window.__b.dispatchEvent(new PointerEvent('pointercancel', { bubbles: true, pointerType: 'touch' })); true");
+      await soon(`document.querySelector(${J(bar('probe-cancel'))})?.textContent.includes('After.')`, 'drawn once the press is taken back');
+    } finally { await up(); }
+    await clearBars();
+  });
+
+  await held("press held: a flash zone's redraw under a press never let go is drawn at the hold's end", async () => {
+    await clearBars();
+    await raise('probe-long', 'Before.');
+    const up = await downOn(`${bar('probe-long')} [data-fl="x"]`, { fresh: false });
+    try {
+      // the limit the zone set at the pointerdown, read as it was set, not timed
+      assert.deepEqual(await p.ev('window.__limits'), [await p.ev('PRESS_HOLD')], "the zone's hold ends itself at PRESS_HOLD, no later");
+      await raise('probe-long', 'After.');
+      await soon(`document.querySelector(${J(bar('probe-long'))})?.textContent.includes('After.')`, 'drawn with the press still down');
+    } finally { await up(); }
+    await clearBars();
+  });
+
+  // A touch's click is its own event, after its pointerup. Forced, not by load: the timers its pointerup sets are kept,
+  // and run at its mousedown, which Chrome sends just before the click: then f, what lands there, runs. So the page's
+  // release timer has always run before f, and f always before the click.
+  // The holds' own limits (3 s) are taken away, so only the click can end what the press holds: their timers aren't set,
+  // and the page's clock stands still from the pointerdown to what lands, however long a slow runner takes.
+  const tapGap = async (sel, f) => {
+    await soon(`(() => { const b = document.querySelector(${J(sel)}); b?.scrollIntoView({ block: 'center' }); return !!b; })()`, 'the control');
+    const at = await p.at(sel);
+    await p.ev(`(() => {
+      const b = window.__b = document.querySelector(${J(sel)}), st = window.__st = window.setTimeout, kept = [], G = window.__gap = { kept: null, clicked: false };
+      window.__now = Date.now;
+      b.addEventListener('click', () => { G.clicked = true; });
+      addEventListener('pointerdown', () => { const t = Date.now(); Date.now = () => t; window.setTimeout = (g, ms, ...a) => (ms > 1000 ? 0 : ms ? st(g, ms, ...a) : (kept.push(g), 0)); }, { capture: true, once: true });
+      addEventListener('mousedown', () => { window.setTimeout = st; for (const g of kept) g(); (${f})(); G.kept = b.isConnected; }, { capture: true, once: true });
+      return true;
+    })()`);
+    await p.send('Emulation.setTouchEmulationEnabled', { enabled: true });
+    try {
+      // sent together: a finger held down too long is a long press, which makes no click
+      await Promise.all([p.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [at] }), p.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })]);
+      return await soon('window.__gap.kept !== null && window.__gap', "what lands between the touch's lift and its click");
+    } finally { await p.ev('window.setTimeout = window.__st; Date.now = window.__now; true'); await p.send('Emulation.setTouchEmulationEnabled', { enabled: false }); }
+  };
+
+  await held("press held: a data read landing between a touch's lift and its click is drawn after the click", async () => {
+    await onSettings();
+    await p.ev("addEventListener('pointerdown', () => { window.__drawn = null; }, { capture: true, once: true }); true");
+    const g = await tapGap(more, '() => { drawOrHold(RAW); window.__held = HELD === RAW; }');
+    assert.deepEqual({ held: await p.ev('window.__held'), kept: g.kept }, { held: true, kept: true }, "the read held, and the button still there for the touch's click");
+    await soon('window.__gap.clicked', "the touch's click");
+  });
+
+  await held("press held: a data read held past a touch's lift is drawn with its click, and by nothing else", async () => {
+    await onSettings();
+    await holdAnswers('/api/data');
+    // a control of the test's own, so its click draws nothing
+    await p.ev("(() => { const b = document.createElement('button'); b.id = 'probe-tap-btn'; b.style.cssText = 'position:fixed;left:50%;top:50%;width:80px;height:40px;z-index:99999'; document.body.append(b); return true; })()");
+    try {
+      await tapGap('#probe-tap-btn', "() => { drawOrHold(RAW); window.__held = HELD === RAW; window.__b.addEventListener('click', () => { window.__still = HELD === RAW; setTimeout(() => setTimeout(() => { window.__after = HELD === null; }, 0), 0); }); }");
+      await soon("typeof window.__after === 'boolean'", 'two turns after the click');
+      assert.deepEqual(await p.ev('({ held: window.__held, still: window.__still, drawn: window.__after })'), { held: true, still: true, drawn: true }, 'held to the click, and drawn with it');
+    } finally { await p.ev("document.getElementById('probe-tap-btn')?.remove(); true"); }
+  });
+
+  await held("press held: a finger's lift the threads layer takes ends the hold, with no click to come", async () => {
+    await clearBars();
+    const on = '#goals-list [data-subject]';
+    await soon(`!!document.querySelector(${J(on)})`, 'a goal to point at');
+    try {
+      const ran = await p.ev(`(async () => {
+        const b = document.querySelector(${J(on)}); b.scrollIntoView({ block: 'center' });
+        const r = b.getBoundingClientRect(), at = { clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 };
+        const ev = (type) => document.elementFromPoint(at.clientX, at.clientY).dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerType: 'touch', ...at }));
+        const st = window.setTimeout, L = [];
+        tlPinMode(true);
+        window.setTimeout = (f, ms, ...a) => (ms > 1000 ? 0 : st(f, ms, ...a));
+        try {
+          ev('pointerdown'); L.push(document.getElementById('tl-cursor').hidden ? 'no pin' : 'pin');
+          afterPress(() => L.push('draw')); ev('pointerup'); L.push('lift');
+          for (let i = 0; i < 5; i++) await new Promise((go) => st(go, 0));
+        } finally { window.setTimeout = st; tlPinMode(false); }
+        return L;
+      })()`);
+      assert.deepEqual(ran, ['pin', 'lift', 'draw'], 'drawn with the lift');
+    } finally { await p.ev('tlClose(); TL.swallowUntil = 0; true'); } // the layer eats the events of the 700 ms after a lift: none here
+  });
+
+  await held("press held: a fleet check's or a peek's answer landing between a touch's lift and its click is drawn after the click", async () => {
+    await onSettings();
+    await tapGap(more, "() => { const L = window.__ran = []; window.__b.addEventListener('click', () => L.push('click')); const st = window.setTimeout; window.setTimeout = (f, ms, ...a) => (ms > 1000 ? 0 : st(f, ms, ...a)); try { afterPress(() => L.push('draw')); } finally { window.setTimeout = st; } }");
+    await soon("window.__ran.includes('draw')", 'the draw');
+    assert.deepEqual(await p.ev('window.__ran'), ['click', 'draw'], "the answer drawn after the touch's click, not under it");
+  });
+
+  await held('press held: a flash zone redraw between a touch on its × and the click keeps the ×', async () => {
+    await clearBars();
+    await raise('probe-tap', 'Before.');
+    const g = await tapGap(`${bar('probe-tap')} [data-fl="x"]`, "() => { flash({ key: 'probe-tap', tone: 'warning', clears: 'fix', text: 'After.' }); }");
+    assert.equal(g.kept, true, "the × still there for the touch's click");
+    await soon(gone('probe-tap'), 'the message dismissed');
+  });
+
+  await held("press held: a new press takes over from a lift that made no click, and its end ends the hold", async () => {
+    await onSettings();
+    await holdAnswers('/api/data');
+    const got = await p.ev(`(async () => {
+      const ev = (type) => document.body.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerType: 'touch' }));
+      const st = window.setTimeout, turn = () => new Promise((go) => st(go, 0));
+      window.setTimeout = (f, ms, ...a) => (ms > 1000 ? 0 : st(f, ms, ...a));
+      try {
+        ev('pointerdown'); ev('pointerup'); await turn();
+        ev('pointerdown'); drawOrHold(RAW); const held = HELD === RAW;
+        ev('pointercancel'); await turn(); await turn();
+        return { held, drawn: HELD === null };
+      } finally { window.setTimeout = st; }
+    })()`);
+    assert.deepEqual(got, { held: true, drawn: true }, "drawn at the newer press's end");
+  });
+
+  await held("press held: a finger lifted too far from where it went down to have tapped ends the hold at its lift; one that only wavered waits for its click", async () => {
+    await onSettings();
+    await holdAnswers('/api/data');
+    const got = await p.ev(`(async () => {
+      const ev = (type, y) => document.body.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerType: 'touch', clientX: 100, clientY: y }));
+      const st = window.setTimeout, now = Date.now, t = now(), turn = () => new Promise((go) => st(go, 0));
+      window.setTimeout = (f, ms, ...a) => (ms > 1000 ? 0 : st(f, ms, ...a)); Date.now = () => t;
+      const lift = async (y) => { ev('pointerdown', 100); drawOrHold(RAW); const held = HELD === RAW; ev('pointerup', y); await turn(); await turn(); return { held, after: HELD === RAW }; };
+      try { const near = await lift(110); ev('pointercancel', 110); await turn(); return { near, far: await lift(140) }; } finally { window.setTimeout = st; Date.now = now; document.body.click(); }
+    })()`);
+    assert.deepEqual(got, { near: { held: true, after: true }, far: { held: true, after: false } }, 'a pull drawn at its lift, a tap still held for its click');
+  });
+
+  await held('press held: a touch that makes no click ends the hold at PRESS_HOLD, and what was held is drawn', async () => {
+    await onSettings();
+    await holdAnswers('/api/data'); // no read's own draw
+    const early = await p.ev(`(async () => {
+      const ev = (type) => document.body.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerType: 'touch' }));
+      const now = Date.now, t = now(); Date.now = () => t; // the clock stands still until the read has landed
+      ev('pointerdown'); const at = window.__from = PRESSED = t - 1000; // a press 1 s old at its lift
+      const st = window.setTimeout, limits = []; window.setTimeout = (f, ms, ...a) => { if (ms > 1000) limits.push(ms); return st(f, ms, ...a); };
+      try { ev('pointerup'); } finally { window.setTimeout = st; }
+      await new Promise((r) => setTimeout(r, 0));
+      try { drawOrHold(RAW); } finally { Date.now = now; }
+      return { held: HELD === RAW, ms: Date.now() - at, limits };
+    })()`);
+    assert.equal(early.held, true, `held after the lift (${early.ms} ms in)`);
+    // read as it was set, not timed: what is left of PRESS_HOLD since the press began
+    assert.ok(early.limits.length === 1 && early.limits[0] === await p.ev('PRESS_HOLD') - 1000, `the lift's hold ends itself by PRESS_HOLD: set for ${early.limits} ms`);
+    const ms = await soon('HELD === null && Date.now() - window.__from', 'the read drawn with no click').catch(async (e) => { throw new Error(`the read never drawn with no click (${e.message.slice(0, 40)})`); });
+    assert.ok(ms >= await p.ev('PRESS_HOLD') - 50, `drawn ${ms} ms in, before PRESS_HOLD`);
   });
 
   await t.test('flash saved A5: every press that succeeds toasts its saved words, "Saved" by default, and none with saved: false', async () => {
