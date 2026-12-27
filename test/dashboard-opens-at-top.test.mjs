@@ -21,15 +21,17 @@ const HOME_URL = `http://127.0.0.1:${PORTS + 5}/`;
 const UNDER = '#overview?th=open';
 const PEEK = '#overview?th=open&p=file%3Fpath%3DAGENTS.md';
 // The page's own limit on its wait for the end of parsing, read from its source so the two can't part. NO_LIMIT makes it
-// never run out: a slow
-// runner can't end the wait before the test lets the HTML go, and a read that waits again never draws
+// never run out: a slow runner can't end the wait before the test lets the HTML go, and a read that waits when it
+// shouldn't never draws
 const LIMIT = Number(/const PARSE_WAIT_MS = (\d+);/.exec(fs.readFileSync(new URL('../apps/dashboard/src/views/data/boot.ts', import.meta.url), 'utf8'))?.[1]);
 const NO_LIMIT = `(() => { const st = window.setTimeout; window.setTimeout = (f, ms, ...a) => (ms === ${LIMIT} ? 0 : st(f, ms, ...a)); })()`;
+// An image asked for as parsing ends and never answered (the proxy's /held-image): the document stays at 'interactive'
+const HELD_IMAGE = "document.addEventListener('DOMContentLoaded', () => { window.__image = new Image(); window.__image.src = '/held-image'; setTimeout(() => { window.__parsed = true; }, 0); })";
 // long enough for a page that routes before parsing ends to have routed: main does it within a few ms of its data
 const SETTLE_MS = 1500;
 let base, dash, proxy, chrome;
 // the hold in force: kind 'chunk' (the script with marked and DOMPurify), 'tail' (the HTML's end), 'cut' (the
-// same, then the connection dropped in its place) or null
+// same, then the connection dropped in its place), 'data' (the data, with an image that never comes) or null
 let hold = { kind: null };
 const holding = (kind) => { let release; const gate = new Promise((r) => { release = r; }); hold = { kind, gate, held: 0, release }; return hold; };
 
@@ -44,6 +46,7 @@ before(async () => {
   ({ dash, port } = await dashboardOnFreePort(bareProject(base, 'top'), env));
   proxy = http.createServer((q, s) => {
     const mine = hold;
+    if (q.url === '/held-image') return;
     const up = http.request({ host: '127.0.0.1', port, path: q.url, method: q.method, headers: { ...q.headers, host: `127.0.0.1:${port}`, 'accept-encoding': 'identity' } }, (a) => {
       const parts = [];
       a.on('data', (d) => parts.push(d));
@@ -52,6 +55,7 @@ before(async () => {
         delete headers['content-length'];
         delete headers['transfer-encoding'];
         if (mine.kind === 'chunk' && q.url.endsWith('.js') && body.includes('DOMPurify')) { mine.held++; await mine.gate; }
+        if (mine.kind === 'data' && q.url === '/api/data') { mine.held++; await mine.gate; }
         const end = q.url === '/' ? body.lastIndexOf('</body>') : -1;
         if (mine.kind === 'cut' && end > 0) headers['content-length'] = String(body.length);
         s.writeHead(a.statusCode, headers);
@@ -93,11 +97,18 @@ async function opened(t, hash, kind) {
   await p.send('Network.enable');
   await p.send('Network.setCacheDisabled', { cacheDisabled: true });
   await p.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 500, deviceScaleFactor: 1, mobile: false });
-  if (kind === 'tail') await p.send('Page.addScriptToEvaluateOnNewDocument', { source: NO_LIMIT });
+  if (['tail', 'data'].includes(kind)) await p.send('Page.addScriptToEvaluateOnNewDocument', { source: NO_LIMIT });
+  if (kind === 'data') await p.send('Page.addScriptToEvaluateOnNewDocument', { source: HELD_IMAGE });
   await p.send('Page.navigate', { url: HOME_URL + hash });
   if (kind === 'chunk') {
     await soon("document.readyState === 'interactive'", 'the HTML read to its end, a script still out');
+    // the script is async: parsing can end before the proxy has it
+    for (const end = Date.now() + 30000; Date.now() < end && !h.held;) await new Promise((r) => setTimeout(r, 50));
     assert.ok(h.held >= 1, 'the script with marked and DOMPurify is held');
+  } else if (kind === 'data') {
+    await soon("window.__parsed && document.readyState === 'interactive'", 'the HTML read to its end, an image still out');
+    for (const end = Date.now() + 30000; Date.now() < end && !h.held;) await new Promise((r) => setTimeout(r, 50));
+    assert.ok(h.held >= 1, 'the first data is held');
   } else if (kind) {
     await soon("typeof DATA !== 'undefined'", 'the page running before its HTML ends');
     await soon("performance.getEntriesByType('resource').some((e) => new URL(e.name).pathname === '/api/data' && e.responseEnd > 0)", "the page's own first data read while the HTML is held");
@@ -107,7 +118,7 @@ async function opened(t, hash, kind) {
   }
   h.release();
   // a document whose connection dropped stays at 'loading' for good
-  await soon(`document.readyState === '${kind === 'cut' ? 'loading' : 'complete'}' && typeof DATA !== 'undefined' && !!DATA && ROUTED`, 'the page loaded and routed');
+  await soon(`document.readyState === '${{ cut: 'loading', data: 'interactive' }[kind] ?? 'complete'}' && typeof DATA !== 'undefined' && !!DATA && ROUTED`, 'the page loaded and routed');
   await p.ev(AT_REST);
   return { p, soon };
 }
@@ -161,4 +172,10 @@ test('the connection drops before the end of the HTML: the page still draws its 
   assert.equal(await p.ev("document.getElementById('loading').hidden"), true, 'nothing says it is still loading');
   await p.ev(`(${NO_LIMIT}, load({ force: true }).then(() => { window.__again = true; }), true)`);
   await soon('window.__again', 'a later read drawn without a wait of its own');
+});
+test('the data comes after the HTML is read but before the page has all its files: it is drawn at once', { skip, timeout: 120000 }, async (t) => {
+  const { p } = await opened(t, '', 'data');
+  const w = await p.ev(WHERE);
+  assert.equal(w.page, 'overview');
+  assert.equal(w.y, 0, `scrolled ${w.y} px down`);
 });
