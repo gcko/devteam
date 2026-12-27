@@ -102,11 +102,11 @@ export function movingRepo(name, { components = { web: { owns: ['web/**'] } }, l
     const done = new Promise((res, rej) => { child.on('error', rej); child.on('close', (code) => res({ code, stdout: stdout.trim(), stderr: stderr.trim() })); });
     return { child, done };
   };
-  // the same job asked by n processes at once
-  const askTogether = (job, n) => {
+  // jobs asked at once, each by a process of its own: [job, { env }] or a job
+  const askAll = (jobs) => {
     push();
-    const a = asked(job, {});
-    return Promise.all(Array.from({ length: n }, () => start([a.p], a.env).done.then((x) => answerOf(a.key, x.code, x.stdout, x.stderr))));
+    const all = jobs.map((j) => (Array.isArray(j) ? asked(j[0], j[1].env) : asked(j, {})));
+    return Promise.all(all.map((a) => start([a.p], a.env).done.then((x) => answerOf(a.key, x.code, x.stdout, x.stderr))));
   };
   const run = (args, role = {}, { env = {} } = {}) => start([script, ...args], envOf(role, env));
   const hold = async (file) => {
@@ -155,13 +155,14 @@ exec "${REAL_GIT}" "$@"
     };
   };
   // how many calls that read a tree, a file or the history a job makes, past those of the kit's own start
+  let own = null;
   const compared = (job) => {
     const s = shim(), count = (j) => { ask(j, { env: s.env }); return s.calls().length; };
-    const own = count({});
+    own ??= count({});
     return count(job) - own;
   };
 
-  return { F, root, repo, branch, iso, commit, land, ticket, put, judge, ask, askTogether, hold, run, logBytes, shim, compared, push, done: F.done };
+  return { F, root, repo, branch, iso, commit, land, ticket, put, judge, ask, askAll, hold, run, logBytes, shim, compared, push, done: F.done };
 }
 
 // One ticket with an entry in each state of claim-fit@1: the contract's fake is what the read says of it.

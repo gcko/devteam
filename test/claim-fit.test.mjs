@@ -56,20 +56,17 @@ const once = (make) => { let v; return () => (v ??= make()); };
 const kept = [];
 after(() => { for (const M of kept) M.done(); });
 const repoOf = (...args) => { const M = movingRepo(...args); kept.push(M); return M; };
-const small = once(() => repoOf('fit-small'));
 
 test("the fixture's main has the dates and landings it is given", () => {
-  const M = small();
-  M.commit(0, { 'web/a.mjs': fn('a') });
-  M.land(4, 'w-02-dep', { 'web/a.mjs': fn('a') + fn('b') });
+  const { M } = court();
   const log = M.F.g(['log', '--first-parent', '--format=%ct%x09%s'], M.root).split('\n').map((l) => l.split('\t'));
   const s = (day) => String(Date.parse(iso(day)) / 1000);
-  assert.deepEqual(log.slice(0, 2), [[s(4), 'w-02-dep: landed'], [s(0), 'day 0']]);
-  assert.ok(log.length > 2 && log.slice(2).every(([at]) => at === s(-5)), "the fixture's own commits are day -5's");
+  assert.deepEqual(log.slice(0, 3), [[s(6), 'day 6'], [s(3), 'w-12-merged: landed'], [s(0), 'day 0']]);
+  assert.ok(log.length > 3 && log.slice(3).every(([at]) => at === s(-5)), "the fixture's own commits are day -5's");
 });
 
 test('the git shim fails and counts the calls it is told to', () => {
-  const M = small();
+  const { M } = court();
   const s = M.shim(), git = (...args) => spawnSync('git', args, { cwd: M.root, env: { ...process.env, ...s.env }, encoding: 'utf8' }).status;
   assert.equal(git('ls-tree', 'HEAD'), 0);
   assert.deepEqual(s.calls(), ['ls-tree HEAD']);
@@ -83,21 +80,20 @@ test('the git shim fails and counts the calls it is told to', () => {
 });
 
 test("C8 two judgements both stand, and an entry and a document's name are apart", () => {
-  const M = small();
-  const a = M.commit(5, { 'web/a.mjs': fn('a') }), b = M.commit(5.1, { 'web/b.mjs': fn('b') });
-  M.ticket(6, 'w-01-j', ['web/a.mjs']);
-  M.judge(7, 'w-01-j', 'entry:web/a.mjs', a);
-  const doc = M.judge(8, 'w-01-j', 'doc:web/a.mjs', b), last = M.judge(9, 'w-01-j', 'entry:web/a.mjs', b);
-  assert.equal(M.compared({ judgements: 'w-01-j' }), 0, 'judgements are read from the log alone');
-  assert.deepEqual(M.ask({ judgements: 'w-01-j' }), {
+  const { M, head: b } = court(), a = M.F.g(['rev-parse', 'HEAD~2'], M.root);
+  M.ticket(6, 'w-14-j', ['web/a.mjs']);
+  M.judge(7, 'w-14-j', 'entry:web/a.mjs', a);
+  const doc = M.judge(8, 'w-14-j', 'doc:web/a.mjs', b), last = M.judge(9, 'w-14-j', 'entry:web/a.mjs', b);
+  assert.equal(M.compared({ judgements: 'w-14-j' }), 0, 'judgements are read from the log alone');
+  assert.deepEqual(M.ask({ judgements: 'w-14-j' }), {
     'entry:web/a.mjs': { commit: b, why: 'right on day 9', when: last, by: 'supervisor' },
     'doc:web/a.mjs': { commit: b, why: 'right on day 8', when: doc, by: 'supervisor' },
   });
   assert.deepEqual(M.ask({ keys: [['web/a.mjs'], ['web/a.mjs', { doc: true }]] }), ['entry:web/a.mjs', 'doc:web/a.mjs']);
   // one on the ticket's own first line counts; one on a second first line, which the log drops, doesn't
-  const made = M.ticket(6, 'w-02-made', ['web/a.mjs'], { judged: { 'entry:web/a.mjs': { at: a, why: 'when it was made' } } });
-  M.put(9, { op: 'new', id: 'w-02-made', title: 'again', feature: 'chores', component: 'web', kind: 'build', size: 'S', risk: 'normal', serves: [], depends_on: [], touches: ['web/b.mjs'], done_when: ['x'], judged: { 'entry:web/b.mjs': { at: b, why: 'dropped' } } });
-  assert.deepEqual(M.ask({ judgements: 'w-02-made' }), { 'entry:web/a.mjs': { commit: a, why: 'when it was made', when: made, by: 'supervisor' } });
+  const made = M.ticket(6, 'w-15-made', ['web/a.mjs'], { judged: { 'entry:web/a.mjs': { at: a, why: 'when it was made' } } });
+  M.put(9, { op: 'new', id: 'w-15-made', title: 'again', feature: 'chores', component: 'web', kind: 'build', size: 'S', risk: 'normal', serves: [], depends_on: [], touches: ['web/b.mjs'], done_when: ['x'], judged: { 'entry:web/b.mjs': { at: b, why: 'dropped' } } });
+  assert.deepEqual(M.ask({ judgements: 'w-15-made' }), { 'entry:web/a.mjs': { commit: a, why: 'when it was made', when: made, by: 'supervisor' } });
   const may = JSON.parse(fs.readFileSync(path.join(root, 'docs/devteam/schema/log.schema.json'), 'utf8'))['x-authority'].set.ticket;
   assert.deepEqual(['supervisor', 'planner', 'owner'].map((w) => may[w].includes('judged')), [true, true, false], 'who may write one');
   const v = M.F.run(M.F.old, ['validate'], { DEVTEAM_ROLE: 'supervisor' });
@@ -113,6 +109,9 @@ const cacheDir = (M) => path.join(M.F.old, 'docs/devteam/run/cache/claim-fit');
 const cold = (M) => fs.rmSync(cacheDir(M), { recursive: true, force: true });
 const statesFile = (M) => { const d = cacheDir(M), f = fs.existsSync(d) ? fs.readdirSync(d).filter((x) => x.endsWith('-states.json')) : []; return f.length ? path.join(d, f[0]) : null; };
 const short = (r) => [r.entry, r.state, r.to, r.certain];
+
+let claims = 0;
+const claimLine = (M, day, ticket, more) => { const id = `c-20261213-1200${String(++claims).padStart(5, '0')}-supervisor`; M.put(day, { type: 'claim', op: 'new', id, ticket, ...more }); return id; };
 
 const states = once(() => { const s = eightStates(); kept.push(s.M); return { ...s, rows: s.M.ask({ fits: [s.id] })[s.id] }; });
 
@@ -309,6 +308,36 @@ test('C14 a file with no parts', () => {
   ]);
 });
 
+// Two linked repos. companion has no checkout. console has three, one at a time in its place: whole, with
+// its last two commits only (shallow), and with no commit at all (empty).
+const pair = once(() => {
+  const M = repoOf('fit-linked', { link: true }), away = (which) => `${M.root}-${which}`;
+  const at = M.commit(0, { 'src/a.mjs': fn('x') + fn('y'), 'src/keep.mjs': fn('keep'), 'src/lost.mjs': fn('lost'), 'src/lost2.mjs': fn('lost2') });
+  M.commit(5, { 'src/a.mjs': fn('y'), 'src/b.mjs': fn('x'), 'src/lost.mjs': null, 'src/lost2.mjs': null });
+  M.commit(6, { 'src/more.mjs': fn('more') });
+  const last = M.commit(7, { 'src/more2.mjs': fn('more2') });
+  M.push();
+  // home has console's path too, with the part still in it
+  fs.mkdirSync(path.join(M.F.old, 'src'), { recursive: true });
+  fs.writeFileSync(path.join(M.F.old, 'src/a.mjs'), fn('x'));
+  for (const args of [['add', 'src/a.mjs'], ['commit', '-qm', 'home has one too'], ['push', '-q', 'origin', 'main']]) M.F.g(args, M.F.old);
+  M.ticket(2, 'console-01-a', ['src/a.mjs#x']);
+  M.ticket(2, 'console-02-shallow', ['src/lost.mjs', 'src/keep.mjs', 'src/lost2.mjs']);
+  M.judge(9, 'console-02-shallow', 'entry:src/lost2.mjs', last);
+  M.ticket(2, 'companion-01-blind', ['app/index.js', 'app/nowhere.js', 'app/index.js#+x'], { component: 'companion' });
+  M.ticket(2, 'companion-02-building', ['README.md'], { component: 'companion' });
+  claimLine(M, 3, 'companion-02-building', { event: 'new', parts: ['README.md'] });
+  M.F.g(['clone', '-q', '--depth', '2', `file://${M.F.consoleOrigin}`, away('shallow')], M.F.base);
+  M.F.g(['remote', 'set-url', 'origin', M.F.consoleOrigin], away('shallow')); // as the settings name it
+  M.F.g(['init', '-q', '-b', 'trunk', away('empty')], M.F.base);
+  M.F.g(['remote', 'add', 'origin', M.F.consoleOrigin], away('empty'));
+  fs.renameSync(M.F.companion, `${M.F.companion}-away`);
+  let here = 'whole';
+  const use = (which) => { if (which !== here) { fs.renameSync(M.root, away(here)); fs.renameSync(away(which), M.root); here = which; } };
+  return { M, at, last, use };
+});
+const linked = (which) => { const p = pair(); p.use(which); return p; };
+
 test("C15 what can't be read", () => {
   // a judgement at a commit main never had: each row of the contract's table
   assert.deepEqual(world().all['w-30-unread'].slice(2).map((r) => [r.entry, r.state, r.at]), [
@@ -320,22 +349,9 @@ test("C15 what can't be read", () => {
     ['web/s.mjs#+byDirect', 'added', null],
   ]);
 
-  const M = repoOf('fit-shallow', { link: true });
-  M.commit(0, { 'src/keep.mjs': fn('keep'), 'src/lost.mjs': fn('lost'), 'src/lost2.mjs': fn('lost2') });
-  M.commit(5, { 'src/lost.mjs': null, 'src/lost2.mjs': null });
-  M.commit(6, { 'src/more.mjs': fn('more') });
-  const last = M.commit(7, { 'src/more2.mjs': fn('more2') });
-  M.ticket(2, 'console-01-shallow', ['src/lost.mjs', 'src/keep.mjs', 'src/lost2.mjs']);
-  M.judge(9, 'console-01-shallow', 'entry:src/lost2.mjs', last);
-  M.ticket(2, 'companion-01-blind', ['app/index.js', 'app/nowhere.js', 'app/index.js#+x'], { component: 'companion' });
-  M.push();
-  // the checkouts: one with its last two commits only, and none
-  fs.renameSync(M.root, `${M.root}-whole`);
-  M.F.g(['clone', '-q', '--depth', '2', `file://${M.F.consoleOrigin}`, M.root], M.F.base);
-  M.F.g(['remote', 'set-url', 'origin', M.F.consoleOrigin], M.root); // as the settings name it
-  fs.renameSync(M.F.companion, `${M.F.companion}-away`);
-  const got = M.ask({ fits: ['console-01-shallow', 'companion-01-blind'] });
-  assert.deepEqual(got['console-01-shallow'].map((r) => [r.entry, r.state, r.at, r.warning]), [
+  const { M, last } = linked('shallow');
+  const got = M.ask({ fits: ['console-02-shallow', 'companion-01-blind'] });
+  assert.deepEqual(got['console-02-shallow'].map((r) => [r.entry, r.state, r.at, r.warning]), [
     ['src/lost.mjs', 'unclear', null, null],
     ['src/keep.mjs', 'fits', null, null],
     ['src/lost2.mjs', 'new', last, null], // judged later, at a commit the clone has
@@ -357,15 +373,15 @@ const forty = once(() => {
   return { M, ids, right };
 });
 
-test('C15b a git call that fails', () => {
+test('C15b a git call that fails', async () => {
   const { M, ids, right } = forty(), few = ids.slice(0, 3);
-  for (const call of ['--diff-filter', 'ls-tree', '--batch-check', '--batch', 'grep']) {
+  // the history alone first: a run that gets past it keeps it, and the next would not ask again
+  for (const calls of [['--diff-filter'], ['ls-tree', '--batch-check', '--batch', 'grep']]) {
     cold(M);
-    const s = M.shim();
-    s.fail(call);
-    for (const [r] of Object.values(M.ask({ fits: few }, { env: s.env }))) assert.ok(r.state === 'fits' && r.warning, `${call}: ${r.entry} fits, with a warning`);
-    assert.equal(statesFile(M), null, `${call}: nothing is kept`);
-    assert.equal(right(M.ask({ fits: few })), 3, `${call}: the next read is true`);
+    const got = await M.askAll(calls.map((call) => { const s = M.shim(); s.fail(call); return [{ fits: few }, { env: s.env }]; }));
+    got.forEach((rows, i) => { for (const [r] of Object.values(rows)) assert.ok(r.state === 'fits' && r.warning, `${calls[i]}: ${r.entry} fits, with a warning`); });
+    assert.equal(statesFile(M), null, `${calls.join(', ')}: nothing is kept`);
+    assert.equal(right(M.ask({ fits: few })), 3, `${calls.join(', ')}: the next read is true`);
   }
 });
 
@@ -393,24 +409,18 @@ test("C16 the calls don't grow, and the cache answers", () => {
   }
 });
 
-test('C16b any name, commit and earlier main', () => {
+test('C16b any name, commit and earlier main', async () => {
   const { M, c } = world();
   const [day3, begin, bad] = M.ask({ at: [iso(3), iso(-30), 'nonsense'] });
   assert.deepEqual([day3, begin, bad], [c.asked, 'start', null]);
   const names = [{ name: 'web/mv.mjs#mover', at: c.first }, { name: 'web/s.mjs#+byDirect', at: c.first, ticket: 'w-22-c4b' }];
-  assert.deepEqual(M.ask({ names, main: day3 }).map(short), [['web/mv.mjs#mover', 'fits', [], false], ['web/s.mjs#+byDirect', 'new', [], false]]);
-  assert.deepEqual(M.ask({ names }).map(short), [['web/mv.mjs#mover', 'moved', ['web/mv2.mjs#mover'], true], ['web/s.mjs#+byDirect', 'added', ['web/s.mjs#byDirect'], true]]);
+  const [then, now] = await M.askAll([{ names, main: day3 }, { names }]);
+  assert.deepEqual(then.map(short), [['web/mv.mjs#mover', 'fits', [], false], ['web/s.mjs#+byDirect', 'new', [], false]]);
+  assert.deepEqual(now.map(short), [['web/mv.mjs#mover', 'moved', ['web/mv2.mjs#mover'], true], ['web/s.mjs#+byDirect', 'added', ['web/s.mjs#byDirect'], true]]);
 });
 
 test("a linked repo's ticket is read in that repo", () => {
-  const M = repoOf('fit-linked', { link: true });
-  const at = M.commit(0, { 'src/a.mjs': fn('x') + fn('y') });
-  M.commit(5, { 'src/a.mjs': fn('y'), 'src/b.mjs': fn('x') });
-  // home has the same path, with the part still in it
-  fs.mkdirSync(path.join(M.F.old, 'src'), { recursive: true });
-  fs.writeFileSync(path.join(M.F.old, 'src/a.mjs'), fn('x'));
-  for (const args of [['add', 'src/a.mjs'], ['commit', '-qm', 'home has one too'], ['push', '-q', 'origin', 'main']]) M.F.g(args, M.F.old);
-  M.ticket(2, 'console-01-a', ['src/a.mjs#x']);
+  const { M, at } = linked('whole');
   assert.deepEqual(M.ask({ fits: ['console-01-a'] })['console-01-a'].map((r) => [...short(r), r.at]), [['src/a.mjs#x', 'moved', ['src/b.mjs#x'], true, at]]);
 });
 
@@ -434,7 +444,7 @@ test('an entry with a slash at its end or a dot at its start', () => {
 test('two cold reads at once', async () => {
   const { M, ids, right } = forty();
   cold(M);
-  for (const rows of await M.askTogether({ fits: ids }, 2)) assert.equal(right(rows), 40);
+  for (const rows of await M.askAll([{ fits: ids }, { fits: ids }])) assert.equal(right(rows), 40);
   assert.equal(Object.keys(JSON.parse(fs.readFileSync(statesFile(M), 'utf8')).rows).length, 40, 'the file kept is whole');
 });
 
@@ -468,26 +478,27 @@ test('symlinks and submodules', () => {
   assert.deepEqual(M.ask({ fits: ['w-01-links'] })['w-01-links'].map((r) => [r.entry, r.state, r.to, r.at, r.warning]), Object.entries(want).map(([e, w]) => [e, ...w, asked, null]));
 });
 
-test('edges', () => {
+test('edges', async () => {
   const { M, c } = world();
   M.ticket(2, 'w-40-none', null);
   M.ticket(2, 'w-41-odd', ['web/mv.mjs#mover', 'web/mv.mjs#mover', 'web/two\nlines.mjs', 'web/never.mjs']);
   M.put(9, { op: 'set', id: 'w-41-odd', judged: { 'entry:web/never.mjs': { why: 'no commit named' } } });
-  assert.deepEqual(M.ask({ fits: [] }), {});
-  const got = M.ask({ fits: ['w-40-none', 'w-41-odd'] });
+  const names = [{ name: 'web/dead.mjs', at: c.first }];
+  const [none, got, nowhere, notOne] = await M.askAll([{ fits: [] }, { fits: ['w-40-none', 'w-41-odd'] }, { names, repo: 'nowhere' }, { names, main: NO_SHA }]);
+  assert.deepEqual(none, {});
   assert.deepEqual(got['w-40-none'], []);
   const [a, b, newline, unnamed] = got['w-41-odd'];
   assert.deepEqual(a, b);
   assert.equal(a.state, 'moved');
   assert.equal(newline.state, 'new');
   assert.deepEqual([unnamed.state, unnamed.at], ['unclear', null]);
-  const names = [{ name: 'web/dead.mjs', at: c.first }];
-  for (const job of [{ names, repo: 'nowhere' }, { names, main: NO_SHA }]) for (const r of M.ask(job)) assert.ok(r.state === 'fits' && r.warning, JSON.stringify(job));
+  for (const [r] of [nowhere, notOne]) assert.ok(r.state === 'fits' && r.warning);
   assert.throws(() => M.ask({ names: [{ name: 5, at: c.first }] }), /TypeError/);
 });
 
 // ---- ticket judge ----
 const SUP = { DEVTEAM_ROLE: 'supervisor' }, planner = (feature) => ({ DEVTEAM_ROLE: 'planner', DEVTEAM_FEATURE: feature }), worker = (id) => ({ DEVTEAM_ROLE: 'worker', DEVTEAM_TICKET: id });
+const did = async (M, args, role) => { const r = await M.run(args, role).done; assert.equal(r.code, 0, `${args.join(' ')}: ${r.stderr}`); };
 const judging = async (M, args, role = SUP, opts = {}) => { const r = await M.run(['ticket', 'judge', ...args], role, opts).done; return { code: r.code, text: `${r.stdout}\n${r.stderr}` }; };
 const judged = async (M, args, role) => { const r = await judging(M, args, role); assert.equal(r.code, 0, `${args.join(' ')}: ${r.text}`); return r.text; };
 // each [args, words, role, opts] is refused with those words and nothing is written: asked side by side
@@ -501,8 +512,6 @@ const logged = (M, want) => {
   const d = path.join(M.F.old, 'docs/devteam/run/log');
   return fs.readdirSync(d).filter((f) => f.endsWith('.jsonl')).sort().flatMap((f) => fs.readFileSync(path.join(d, f), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l))).filter(want);
 };
-let claims = 0;
-const claimLine = (M, day, ticket, more) => { const id = `c-20261213-1200${String(++claims).padStart(5, '0')}-supervisor`; M.put(day, { type: 'claim', op: 'new', id, ticket, ...more }); return id; };
 const WHY = ['--why', 'looked at it'];
 
 const court = once(() => {
@@ -559,13 +568,11 @@ test("C9 a part that isn't at main, and a building ticket", async () => {
   ]);
   // one that claimed its parts and builds, one that builds with no claim line, one that claimed at its launch and plans
   const three = [['w-03-claimed', 'web/keep.mjs'], ['w-04-built', 'web/big.mjs'], ['w-05-planned', 'web/wide']];
-  const phase = (id, to) => M.F.ok(M.F.old, ['phase', to], worker(id));
-  phase('w-03-claimed', 'build');
-  phase('w-04-built', 'build');
-  phase('w-05-planned', 'plan');
+  const phases = (...to) => Promise.all(three.map(([id], i) => did(M, ['phase', to[i]], worker(id))));
+  await phases('build', 'build', 'plan');
   const a = claimLine(M, 8, 'w-03-claimed', { event: 'new', parts: ['web/keep.mjs'] }), b = claimLine(M, 8, 'w-05-planned', { event: 'new', parts: ['web/wide'] });
   await refused(M, three.map(([id, e]) => [[id, e, ...WHY], `${id} is building: judging "${e}" now would drop its hold on where that code went. Park it first`]));
-  for (const [id] of three) phase(id, 'parked');
+  await phases('parked', 'parked', 'parked');
   // no phase ends a claim's line yet (endClaim has no caller): these are the lines parking will write
   claimLine(M, 9, 'w-03-claimed', { event: 'end', of: a, cause: 'parked' });
   claimLine(M, 9, 'w-05-planned', { event: 'end', of: b, cause: 'parked' });
@@ -574,7 +581,7 @@ test("C9 a part that isn't at main, and a building ticket", async () => {
 
 test('C10 who may judge', async () => {
   const { M } = court(), mine = planner('chores'), body = JSON.stringify({ title: 'a new one', feature: 'chores', component: 'web', kind: 'build', size: 'S', risk: 'normal', serves: [], depends_on: [], touches: ['web/wide'], done_when: ['the whole of it is done'] });
-  for (const id of ['w-20-mine', 'w-21-started', 'w-22-ruled']) M.F.ok(M.F.old, ['ticket', 'add', id, '--json', body], mine);
+  await Promise.all(['w-20-mine', 'w-21-started', 'w-22-ruled'].map((id) => did(M, ['ticket', 'add', id, '--json', body], mine)));
   M.F.ok(M.F.old, ['phase', 'spec'], worker('w-21-started'));
   await judged(M, ['w-22-ruled', 'web/wide', ...WHY]);
   const acts = () => logged(M, (l) => l.type === 'act').length, was = acts();
@@ -611,20 +618,6 @@ test('with --doc a building ticket and an unclaimed name are no reason to refuse
   assert.equal(M.ask({ judgements: 'w-07-building' })['doc:web/nowhere.mjs#x'].commit, head);
 });
 
-// a linked repo with no checkout (companion), and one whose checkout has no main (console)
-const unread = once(() => {
-  const M = repoOf('fit-unread', { link: true });
-  M.ticket(2, 'companion-01-a', ['app/index.js']);
-  M.ticket(2, 'companion-02-building', ['README.md']);
-  M.ticket(2, 'console-01-a', ['src/main.js']);
-  claimLine(M, 3, 'companion-02-building', { event: 'new', parts: ['README.md'] });
-  fs.renameSync(M.F.companion, `${M.F.companion}-away`);
-  fs.renameSync(M.root, `${M.root}-away`);
-  M.F.g(['init', '-q', '-b', 'trunk', M.root], M.F.base);
-  M.F.g(['remote', 'add', 'origin', M.F.consoleOrigin], M.root);
-  return M;
-});
-
 test('each refusal says its own words', async () => {
   const { M } = court(), usage = 'usage: ticket judge <id> "<name>" --why "<why>" [--doc]', needs = 'ticket judge needs --why "<why>" (1 to 300 characters)', long = 'a name is one line of at most 300 characters';
   await refused(M, [
@@ -641,8 +634,8 @@ test('each refusal says its own words', async () => {
     [['w-01-judge', 'web/big.mjs\nweb/x', ...WHY], long],
     [['w-01-judge', 'web/big', ...WHY], 'w-01-judge doesn\'t claim "web/big": it claims web/big.mjs, web/wide, web/dead.mjs'],
   ]);
-  const U = unread(), blind = "or its main can't be read";
-  await refused(U, [['companion-01-a', 'app/index.js'], ['console-01-a', 'src/main.js']].flatMap(([id, e]) => [[[id, e, ...WHY], blind], [[id, e, ...WHY, '--doc'], blind]]));
+  const U = linked('empty').M, blind = "or its main can't be read";
+  await refused(U, [['companion-01-blind', 'app/index.js'], ['console-01-a', 'src/a.mjs#x']].flatMap(([id, e]) => [[[id, e, ...WHY], blind], [[id, e, ...WHY, '--doc'], blind]]));
 });
 
 test('a git call that fails is no answer', async () => {
@@ -665,7 +658,7 @@ test("the refusals come in the spec's order", async () => {
     [['w-01-judge', 'web/unclaimed.mjs'], 'ticket judge needs --why'], // 5 before 7
     [['w-07-building', 'web/unclaimed.mjs', ...WHY], 'doesn\'t claim "web/unclaimed.mjs"'], // 7 before 8
   ]);
-  await refused(unread(), [[['companion-02-building', 'README.md', ...WHY], 'is building']]); // 8 before 9
+  await refused(linked('empty').M, [[['companion-02-building', 'README.md', ...WHY], 'is building']]); // 8 before 9
 });
 
 test('a claim taken while the command waits stops it', async () => {
