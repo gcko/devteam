@@ -1188,7 +1188,7 @@ function judgeNames(M, name, asks, then = null) {
       // the landings of the dependencies that claimed this part: the direct ones by any entry that covers it,
       // the deeper ones by its name
       lands: t && x?.added ? [...new Set([
-        ...(t.depends_on ?? []).filter((d) => ts.has(d) && repoOfTicketLink(ts.get(d)) === name && (ts.get(d).touches ?? []).some((e) => (!touchPart(e) || adds(touchPart(e))) && globsOverlap(touchPath(e), p))),
+        ...(t.depends_on ?? []).filter((d) => ts.has(d) && repoOfTicketLink(ts.get(d)) === name && (ts.get(d).touches ?? []).some((e) => (!touchPart(e) || adds(touchPart(e))) && pathMatches(touchPath(e), p))),
         ...near.filter((o) => says(o, adds)).map((o) => o.id),
       ].map(landing).filter(Boolean))].sort() : [],
       own: !!t && [projectRel, R.projectRel].some((r) => r && `${p}/`.startsWith(`${r}/tickets/${t.id}/`)),

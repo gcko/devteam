@@ -250,6 +250,25 @@ test('C4b who added a #+part', () => {
   assert.deepEqual(all['w-28-c4b-judged'].map(short), want, 'a judgement after the part or its file left stands');
 });
 
+test('a dependency claimed a file only if its entry covers it', () => {
+  // a glob that could go beneath web/tool, were it a folder, doesn't claim the file web/tool
+  const M = repoOf('fit-claimed'), rg = (...names) => `base\n${names.map((n) => `# ${n} start\nrun ${n}\n# ${n} end\n`).join('')}`;
+  M.commit(1, { 'web/tool': rg(), 'web/b.dart': rg(), 'web/s/d.mjs': fn('d') });
+  const users = [['web/**/*.ts', ['web/tool#+x1', 'web/b.dart#+x2']], ['web/**', ['web/tool#+x3']], ['web/s/', ['web/s/d.mjs#+x4']]].map(([glob, parts], i) => {
+    M.ticket(2, `w-0${i}-dep`, [glob]);
+    M.ticket(2, `w-0${i}-user`, parts, { depends_on: [`w-0${i}-dep`] });
+    return `w-0${i}-user`;
+  });
+  M.land(3, 'w-00-dep', { 'web/tool': rg('x1'), 'web/b.dart': rg('x2') });
+  M.land(4, 'w-01-dep', { 'web/tool': rg('x1', 'x3') });
+  M.land(5, 'w-02-dep', { 'web/s/d.mjs': fn('d') + fn('x4') });
+  const rows = M.ask({ fits: users });
+  assert.deepEqual(users.flatMap((id) => rows[id]).map((r) => [r.entry, r.state, r.certain]), [
+    ['web/tool#+x1', 'unclear', false], ['web/b.dart#+x2', 'unclear', false],
+    ['web/tool#+x3', 'added', true], ['web/s/d.mjs#+x4', 'added', true],
+  ]);
+});
+
 test("C4c to is whole, and short says when it isn't", () => {
   const rows = world().all['w-23-c4c'], fold = ['web/fold2/a.mjs', 'web/fold2/b.mjs'];
   assert.deepEqual(rows.map((r) => [r.entry, r.state, r.to, r.short]), [
