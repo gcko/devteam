@@ -147,6 +147,25 @@ test("threads on the dashboard page: Shift and point, the card, the pins and the
     await soon(`getComputedStyle(document.querySelector('#goals')).display !== 'none' && !document.getAnimations().some((a) => a.transitionProperty === 'margin-right')`, 'the Goals page again, at rest');
   });
 
+  // A peek's answer and the fleet check's wait for the press that is down (data's afterPress). Its own limit, PRESS_HOLD,
+  // is taken away here (long timers are dropped while it is asked), so only the release can end the wait (kit-1484).
+  for (const by of ['mouse', 'finger']) await t.test(`a draw asked for while a ${by}'s press is the layer's waits for its release, and no longer`, async () => {
+    await still(async () => {
+      const at = await p.at(`${goalSel} h4`);
+      const button = (type, buttons) => p.send('Input.dispatchMouseEvent', { type, x: at.x, y: at.y, modifiers: 8, button: 'left', buttons, clickCount: 1 });
+      if (by === 'mouse') { await p.hold('Shift', true); await p.move(at.x, at.y, 8); await soon(shown('tl-cursor'), 'the pin'); await button('mousePressed', 1); }
+      else { await p.ev('tlPinMode(true); void 0'); await p.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: at.x, y: at.y }] }); }
+      const early = await p.ev(`(() => { if (PRESSED) PRESSED = Date.now(); window.__drew = false; const st = window.setTimeout; window.setTimeout = (f, ms, ...a) => (ms > 1000 ? 0 : st(f, ms, ...a)); try { afterPress(() => { window.__drew = true; }); } finally { window.setTimeout = st; } return window.__drew; })()`);
+      if (by === 'mouse') { await button('mouseReleased', 0); await p.hold('Shift', false); }
+      else await p.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      assert.equal(early, false, 'not drawn under the press');
+      await soon('window.__drew', 'drawn once the press is over');
+      await soon(`TL.draft?.subject?.ref === 'goal:${F.goal}'`, 'the press started its thread');
+    });
+    await p.ev('tlPinMode(false); tlClose(); void 0');
+    await soon(`document.getElementById('tl-card').hidden && Date.now() > TL.swallowUntil`, 'closed, and no click swallowed any more');
+  });
+
   await t.test("a Shift+click is the layer's alone: it starts a thread on the goal, and the title link under it isn't followed", async () => {
     const pages = async () => (await p.send('Target.getTargets')).targetInfos.filter((x) => x.type === 'page').length;
     const before = await pages();
@@ -157,7 +176,7 @@ test("threads on the dashboard page: Shift and point, the card, the pins and the
       await p.hold('Shift', false);
     });
     await soon(`TL.draft?.subject?.ref === 'goal:${F.goal}'`, 'a thread about to start, on the goal');
-    assert.equal(await p.ev('PRESSED'), 0, 'the press that holds a redraw never saw it');
+    await soon('PRESSED === 0', 'the release ends the hold');
     assert.equal(await pages(), before, "no new window: the browser's own Shift+click never ran");
     assert.equal(await p.ev('TL.draft.title'), 'Launch checkout');
     assert.equal(await p.ev('location.hash'), '#goals', 'the link was not followed');
