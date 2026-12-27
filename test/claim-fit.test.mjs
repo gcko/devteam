@@ -755,6 +755,7 @@ test('each refusal says its own words', async () => {
   await refused(M, [
     [[], usage],
     [['w-01-judge', ...WHY], usage],
+    [['w-01-judge', 'web/big.mjs', ...WHY, '--doc', 'web/wide'], usage], // two names: which one?
     [['w-99-none', 'web/keep.mjs', ...WHY], 'no ticket w-99-none'],
     [['w-11-superseded', 'web/keep.mjs', ...WHY], 'w-11-superseded is superseded: nothing to judge'],
     [['w-12-merged', 'web/keep.mjs', ...WHY], 'w-12-merged is merged: nothing to judge'],

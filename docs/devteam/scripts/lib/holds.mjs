@@ -1346,7 +1346,7 @@ export function cmdTicket() {
   const judge = () => {
     // a flag takes the words after it, so the name may follow --doc
     const doc = flags.doc !== undefined, name = positional[2] ?? flagStr('doc');
-    if (!id || !name) die('usage: ticket judge <id> "<name>" --why "<why>" [--doc]');
+    if (!id || !name || (positional[2] && flagStr('doc'))) die('usage: ticket judge <id> "<name>" --why "<why>" [--doc]');
     const by = logWriter(), cls = writerClass(by);
     if (!['supervisor', 'planner'].includes(cls)) die(`tickets are written by the supervisor or a planner (plan-<feature>)${supervisorWayOut()}`);
     const t = logGet(id);
