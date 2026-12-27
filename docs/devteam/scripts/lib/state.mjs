@@ -255,6 +255,7 @@ export let STARTING_DIR;
 export let AUTO_START_LOGS;
 export let recentReader;
 export let TIDY_FILE;
+export let TIDY_KEPT_FILE;
 export let HOST_FILE;
 export let recurringRegistry;
 export let FOLD_KEYS;
@@ -1215,7 +1216,9 @@ recentReader = (() => {
 })();
 // The tick's tidy (observe-metrics, at most every 30 minutes): a worktree under home's .worktrees
 // whose work is finished goes, so finished checkouts don't fill the disk. Finished: a ticket's once
-// it is merged and its worker logged phase done; a chore's once chore-<slug> is in main (or merged
+// it is merged and its worker logged phase done, or once it is landed (landedSha) and its worker never
+// logged done, unless superseded, held, parked or suspended (one it keeps for what is in it, it names);
+// a chore's once chore-<slug> is in main (or merged
 // at exactly its head); a planner's once its plan landed on main; a reviewer's (detached) once it
 // is an hour old or its ticket merged. And only when nothing could be lost or disturbed: no tmux
 // pane and no process in it, nothing uncommitted (git's own remove refuses that again), its head on
@@ -1225,6 +1228,9 @@ recentReader = (() => {
 // touched. The branch stays, so a session started again makes the worktree anew. Reads only what
 // is here (the tick fetched already), and each removal is a worker-slots act naming why.
 TIDY_FILE = runPath('worktree-tidy.json');
+// The tidy's last kept line (landed worktrees whose worker never closed, and why each is kept), so
+// the tick says it again only when that changes.
+TIDY_KEPT_FILE = runPath('worktree-tidy-kept.json');
 // This checkout's own record: the claim it last wrote, when it last read origin's, and whether it
 // has said it couldn't reach origin. Machine-local, like the rest of run/.
 HOST_FILE = runPath('host-claim.json');

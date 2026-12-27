@@ -166,6 +166,17 @@ export async function load({ force = false }: Loose = {}) {
   try { return await loading; } finally { loading = null; }
 }
 
+// kit-1869: once the document's parsing is over. The first route writes #overview into the address, and an address
+// written before the end of parsing is one Chrome then scrolls to. It does so after DOMContentLoaded's listeners, in
+// the same task, so this waits for the next one. A connection dropped before the HTML's end leaves the document
+// loading for good, so the wait has a limit: past it the page draws all the same.
+const PARSE_WAIT_MS = 5000;
+const parsed = () => new Promise<void>((r) => {
+  if (document.readyState !== 'loading') return r();
+  document.addEventListener('DOMContentLoaded', () => setTimeout(r, 0), { once: true });
+  setTimeout(r, PARSE_WAIT_MS);
+});
+
 export async function loadNow() {
   later(helloLoad);
   let d: Loose;
@@ -195,6 +206,7 @@ export async function loadNow() {
     pageClock.READ_OK = false;
     return showFailure(stop.signal.aborted ? `the server did not answer in ${READ_GIVE_UP_MS / 1000} s; trying again` : (e as Loose).message || String(e));
   } finally { clearTimeout((late as Loose)); }
+  if (!shell.DATA) await parsed(); // fetched at once; the first draw, which routes, only now
   pageClock.READ_OK = true;
   flushFailures();
   unflash('data-load');
