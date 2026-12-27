@@ -144,6 +144,8 @@ const world = once(() => {
     // C4
     'web/two.mjs': fn('dup') + fn('stayb'), 'web/edit.mjs': fn('edited') + fn('stayc'), 'web/line.mjs': fn('crosser') + fn('stayd'), 'web/has.mjs': fn('inboth') + fn('staye'), 'web/hasto.mjs': fn('inboth') + fn('stayf'), 'web/n1.md': bare,
     'web/f2.mjs': fn('f2a'), 'web/fline.mjs': fn('flinea'), 'web/f3.mjs': fn('f3a'), 'web/f3copy.mjs': fn('f3a'), 'web/fedit.mjs': fn('feda') + fn('fedb'), 'web/empty.txt': '',
+    // a twin already elsewhere, and a new copy to come
+    'web/twin.mjs': fn('intwo') + fn('stayh'), 'web/twinold.mjs': fn('intwo') + fn('stayi'), 'web/f4.mjs': fn('f4a'), 'web/f4old.mjs': fn('f4a'),
     // C4b
     'web/s.mjs': fn('s1') + fn('s2'), 'web/cs.mjs': many(list('c', 8)), 'web/em.mjs': many(list('e', 8)), 'web/lost.mjs': fn('lostfn'),
     // C4c
@@ -166,7 +168,7 @@ const world = once(() => {
   M.ticket(2, 'w-14-pending', ['web/dead.mjs', 'web/brandnew.mjs', 'web/s.mjs#+soon']);
   const T = {
     'w-20-c3': ['web/big.mjs', 'web/big.mjs#+extra', 'web/big.mjs#left'],
-    'w-21-c4': ['web/two.mjs#dup', 'web/edit.mjs#edited', 'web/line.mjs#crosser', 'web/has.mjs#inboth', 'web/n1.md#notes', 'web/f2.mjs', 'web/fline.mjs', 'web/f3.mjs', 'web/fedit.mjs', 'web/empty.txt'],
+    'w-21-c4': ['web/two.mjs#dup', 'web/edit.mjs#edited', 'web/line.mjs#crosser', 'web/has.mjs#inboth', 'web/n1.md#notes', 'web/f2.mjs', 'web/fline.mjs', 'web/f3.mjs', 'web/fedit.mjs', 'web/empty.txt', 'web/twin.mjs#intwo', 'web/f4.mjs'],
     'w-23-c4c': ['web/fold', 'web/fold/**', 'web/huge.mjs', 'web/three.txt', 'web/common.md', 'web/docs', 'web/long.txt', 'web/plus.txt#+x', 'web/mv.mjs#mover', 'web/keep.mjs'],
     'w-24-c5': ['web/mv.mjs#mover', 'web/big.mjs', 'web/dead.mjs', 'web/keep.mjs'],
     'w-25-c6': ['web/old.mjs', 'web/old.mjs#oldfn', 'web/never.mjs'],
@@ -191,6 +193,7 @@ const world = once(() => {
     'web/big.mjs': fn('left'), 'web/x1.mjs': many(list('b', 4)), 'web/x2.mjs': many(list('b', 8).slice(4)), 'web/mv.mjs': fn('stay'), 'web/mv2.mjs': fn('mover'), 'web/dead.mjs': null,
     'web/two.mjs': fn('stayb'), 'web/two1.mjs': fn('dup'), 'web/two2.mjs': fn('dup'), 'web/edit.mjs': fn('stayc'), 'web/edit2.mjs': fn('edited', '2'), 'web/line.mjs': fn('stayd'), 'api/line2.mjs': fn('crosser'), 'web/has.mjs': fn('staye'), 'web/n1.md': '# One\n\n## Top\n\ntext\n', 'web/n2.md': '# Two\n\n## Notes\n',
     'web/f2.mjs': null, 'web/f2x.mjs': fn('f2a'), 'web/f2y.mjs': fn('f2a'), 'web/fline.mjs': null, 'api/fline.mjs': fn('flinea'), 'web/f3.mjs': null, 'web/fedit.mjs': null, 'web/feditnew.mjs': fn('feda') + fn('fedb', '2'), 'web/empty.txt': null, 'web/emptynew.txt': '',
+    'web/twin.mjs': fn('stayh'), 'web/twinnew.mjs': fn('intwo'), 'web/f4.mjs': null, 'web/f4new.mjs': fn('f4a'),
     'web/s.mjs': fn('s1') + fn('s2') + fn('byDeep') + fn('byDirect') + fn('byOther'), 'web/else.mjs': fn('movedOn'), 'web/else2.mjs': fn('otherMoved'), 'web/cs.mjs': fn('bz'), 'web/cs2.mjs': many(list('c', 8)), 'web/em.mjs': '// emptied\n', 'web/em2.mjs': many(list('e', 8)) + fn('mz'), 'web/lost.mjs': null,
     'web/fold/a.mjs': null, 'web/fold/b.mjs': null, 'web/fold2/a.mjs': many(list('fa', 3)), 'web/fold2/b.mjs': many(list('fb', 3)) + fn('fbmore'), 'web/huge.mjs': '// moved\n', ...Object.fromEntries(list('h', 30).map((n) => [`web/h/${n}.mjs`, many([n])])),
     'web/three.txt': null, 'web/three1.txt': lines(words('entry', 45), 0, 15), 'web/three2.txt': lines(words('entry', 45), 15, 30), 'web/three3.txt': lines(words('entry', 45), 30, 45),
@@ -229,6 +232,8 @@ test('C4 when moved is not certain', () => {
     ['web/f3.mjs', 'unclear', ['web/f3copy.mjs'], false],
     ['web/fedit.mjs', 'unclear', ['web/feditnew.mjs'], false],
     ['web/empty.txt', 'gone', [], false],
+    ['web/twin.mjs#intwo', 'unclear', ['web/twinnew.mjs#intwo'], false],
+    ['web/f4.mjs', 'unclear', ['web/f4new.mjs'], false],
   ]);
 });
 
