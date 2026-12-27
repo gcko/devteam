@@ -34,6 +34,10 @@ test('C1 the contract defines claim-fit@1', () => {
   assert.deepEqual(states.map((r) => r[0]), STATES.map((s) => `\`${s}\``));
   for (const r of states) { assert.equal(r.length, 3, `${r[0]} has three cells`); assert.ok(r[1] && r[2], `${r[0]} says when it holds and what a consumer may do`); }
 
+  const section = (h) => text.split(`\n${h}\n`)[1].split('\n## ')[0];
+  assert.match(section('## Building'), /building until it parks/);
+  assert.match(section('## Building'), /never rewrites a building ticket's entries/);
+
   const fields = tableUnder(text, '| field | value |').map((r) => r[0].replaceAll('`', ''));
   const always = ['entry', 'state', 'at', 'to', 'certain', 'lost', 'short', 'why', 'warning'];
   assert.deepEqual([...fields].sort(), [...always, 'went'].sort());
@@ -42,5 +46,6 @@ test('C1 the contract defines claim-fit@1', () => {
   assert.equal(fake.ticket, 'w-01-states');
   assert.deepEqual(fake.touches, fake.rows.map((r) => r.entry));
   assert.deepEqual(fake.rows.map((r) => r.state), STATES, 'the fake has each state once');
+  for (const r of fake.rows) assert.equal(r.certain, ['added', 'moved'].includes(r.state) && r.to.length === 1, `the fake's ${r.state} row is certain only as the contract says`);
   for (const r of fake.rows) assert.deepEqual(Object.keys(r).sort(), [...always, ...(r.state === 'split' ? ['went'] : [])].sort(), `the fake's ${r.state} row has the contract's fields`);
 });

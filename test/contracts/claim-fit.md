@@ -32,8 +32,8 @@ A row:
 |---|---|
 | `entry` | the entry as written |
 | `state` | one of the eight below |
-| `at` | the commit the row was compared from: 40 hex, `'start'`, or null when it can't be read |
-| `to` | a list, never null and never cut: entries (`path#name`) for a part, paths for a file or folder. For a split file, the file that took most comes first |
+| `at` | the entry's judged commit: 40 hex, `'start'`, or null when it can't be read. A file first made after it is compared from the landing that made it, which the row doesn't name: at `at` that file isn't there |
+| `to` | a list, never null and never cut: where it went. Entries (`path#name`) when the row is about a part; paths when it is about a file or folder, and so for a `#+part` that is `split`, or `unclear` because its file left main: those rows say where the file's content went. For a split file, the file that took most comes first |
 | `certain` | true only on `added` and `moved`, whose `to` then has exactly one place |
 | `lost` | the share (0 to 1) of the file's parts at the judged commit that aren't in it now, or of its lines when it has no parts; null where nothing was compared |
 | `went` | only where parts were lost, on a `split` and on the `unclear` of a file that left main: each lost part's name → the files that have it now and didn't at the judged commit. A part found in none, or in too many to say, isn't in it |
@@ -46,17 +46,17 @@ The states. A `#part` is judged by itself: if it is still in its file it fits, h
 | state | when | a consumer may |
 |---|---|---|
 | `fits` | the entry names what main has, and none below holds | go on |
-| `new` | the path isn't at main and never left it since it was judged; or the `#+part` isn't in its file, and nothing in the `unclear` row holds; or a `#part` that an unmerged dependency (direct or not) adds, or whose file, not yet at main, one creates | go on |
+| `new` | main never had the path, or lost it before someone judged the entry; or the `#+part` isn't in its file, and nothing in the `split` or `unclear` row holds; or a `#part` that an unmerged dependency (direct or not) adds, or whose file, not yet at main, one creates | go on |
 | `added` | a `#+part` main has now, put there by the landing of a ticket this one depends on (in the file at that commit, not at its first parent): a direct dependency that claimed the part, its file or a folder of it, or a deeper one that named the part. It is said even when the rest of the file has left | rewrite to `to` when `certain` |
 | `moved` | the certain rules below | rewrite to `to` when `certain` |
 | `split` | the file is still there, but over half its parts have left it; or, by its lines, over half have left it and either most of those are in other files or it has under half the lines it had. The same for a folder or a glob taken together (a part that moved inside it hasn't left), and for the file of a `#+part` main doesn't have | ask for a ruling; never rewrite |
 | `unclear` | it isn't where it was, something like it is elsewhere, and no rule makes that certain (a folder that left main whole, a file whose twin was already elsewhere, and a part whose twin was already in another file, its name in at most 5, included); or a file, folder or `#part` is missing and its judged commit is unreadable; or main has a `#+part` no dependency added; or a dependency added the `#+part` and it has left the file since, unless someone judged the entry after that landing; or the file of a `#+part` has left main, unless someone judged the entry after it went, or is missing with an unreadable judged commit | ask for a ruling; never rewrite |
-| `gone` | it isn't at main, was there or was deleted before the entry was written, and no place for it was found; or a `#part` neither the file nor a dependency has | plan again |
-| `wide` | a folder of more than one file, or a glob matching every file under its fixed folder (or every one directly in it), with no judgement since it was written. A ticket's own record folder never is | ask for a ruling, or narrow it |
+| `gone` | it isn't at main, was there or was deleted before the entry was written with no judgement since, and no place for it was found; or a `#part` neither the file nor a dependency has | plan again |
+| `wide` | a folder of more than one file, or a glob matching every file under its fixed folder (or every one directly in it), with no judgement since it was written. | ask for a ruling, or narrow it |
 
-**Which is said first.** For a `#+part`: `added`; main has it otherwise (`unclear`); a dependency landed it and it has left (`unclear`); its file is `split`; its file has left main (`unclear`); `new`. For a folder or glob, `split` comes before `wide`.
+**Which is said first.** For a `#+part`: `added`; main has it otherwise (`unclear`); a dependency landed it and it has left (`unclear`); its file is `split`; its file has left main (`unclear`); `new`. For a folder or glob, `split` comes before `wide`. An entry inside the ticket's own record folder is only ever `fits` (it is at main) or `new` (it isn't).
 
-**A `#+part` not in its file is `new`,** even when its judged commit can't be read, as long as main has the file: a part not built yet is the normal case, not a missing one.
+**An unreadable judged commit:** what is at main is `fits` (or `wide`), and what is missing is `unclear`. A `#+part` that isn't in a file main has isn't missing, only not built yet: it is `new`.
 
 **`moved` is certain** only for:
 
@@ -69,7 +69,7 @@ Two new files, changed text or another component's line are `unclear`, with the 
 
 **Symlinks and submodules.** A symlink is compared as the small file git keeps it as. A submodule counts as an empty file whose content is its commit; nothing in it is read.
 
-**What can't be read blocks nothing new.** A repo with no checkout or no main, an unknown repo, a `main` that isn't one of its commits, or any one git call that fails on the way: every entry of that repo `fits`, with a `warning`, and nothing of that read is kept. So `fits` with a `warning` is no evidence that the entry fits.
+**What can't be read blocks nothing new.** A repo with no checkout or no main, an unknown repo, a `main` that isn't one of its commits, or any one git call that fails on the way: every entry of that repo `fits`, with a `warning`, and no row of that read is kept, so the next read asks again. So `fits` with a `warning` is no evidence that the entry fits.
 
 **What it misses.** It compares two commits, so a `#+part` that a ticket outside the dependencies landed and a later landing took away again, between the two, reads `new`. A file that lost under half its parts fits (`lost` says how much), and so does a part that kept its name and lost its body.
 
@@ -79,17 +79,17 @@ Two new files, changed text or another component's line are `unclear`, with the 
 
 `devteam.mjs ticket judge <id> "<name>" --why "<why>" [--doc]` says: this name is right as main is now. It is for the answer to a `split`, an `unclear` or a `wide`: someone looked, and the entry stands.
 
-- **What it writes:** one `ticket` set line, `judged: { "<key>": { "at": "<40-hex commit of main>", "why": "<1 to 300 characters>" } }`.
+- **What it writes:** one `ticket` set line, and when the supervisor writes it one reversible act of class `replan-within-feature`. The line holds `judged: { "<key>": { "at": "<40-hex commit of main>", "why": "<1 to 300 characters>" } }`.
 - **The key:** `entry:<the entry>`, or with `--doc` `doc:<name>` for a name in the ticket's spec or plan. The two never share a judgement.
 - **Reading them:** `judgements(t)` → `Map(key → { commit, why, when, by })`, the last of each key. One line holds one judgement, and the folded `judged` field keeps only the last line's, so never read that field: a second judgement would seem to have dropped the first.
 - **What it does to an entry:** a split file, a shrunk one or a wide folder then reads `fits`; a file main lost reads `new` (the ticket makes it again); a `#+part` in a split or lost file reads `new`.
 - **Who:** the supervisor; or a planner, on a ticket of its own feature that it made, that no worker has started and whose judgements the supervisor hasn't written.
-- **Refused** for an entry the ticket doesn't claim, for a `#part` main doesn't have (name its new place instead), for a `#+part` main has, when main can't be read, and while the ticket is building. `--doc` skips all of these but an unreadable main: a document may name code that has gone, and holds no place.
+- **Refused** for a ticket that is superseded, merged or done elsewhere; for an entry the ticket doesn't claim, for a `#part` main doesn't have (name its new place instead), for a `#+part` main has, when main can't be read, and while the ticket is building. With `--doc` only the first of these and an unreadable main still refuse: a document may name code that has gone, and holds no place.
 - It is the one way in: `ticket add` and `ticket set` refuse `judged`.
 
 ## Building
 
-A ticket is **building** when `claimsNow()` holds a claim for it (claims@1): a worker that took its claim at launch and is still planning is building too. A ticket whose worker holds a claim is building until it parks, ends or lands.
+A ticket is **building** when `claimsNow()` holds a claim for it (claims@1): a worker that took its claim at launch and is still planning is building too. A ticket whose worker holds a claim is building until it parks, ends or lands. It starts to hold one at its launch, when the launch takes the claim; with no claim line, at its worker's first phase of `contract` or later, once every dependency has landed.
 
 A consumer never rewrites a building ticket's entries, and `ticket judge` refuses them: its claim covers the places its code went to, and either change would drop that hold under a worker that is counting on it.
 
