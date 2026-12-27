@@ -485,3 +485,205 @@ test('edges', () => {
   for (const job of [{ names, repo: 'nowhere' }, { names, main: NO_SHA }]) for (const r of M.ask(job)) assert.ok(r.state === 'fits' && r.warning, JSON.stringify(job));
   assert.throws(() => M.ask({ names: [{ name: 5, at: c.first }] }), /TypeError/);
 });
+
+// ---- ticket judge ----
+const SUP = { DEVTEAM_ROLE: 'supervisor' }, planner = (feature) => ({ DEVTEAM_ROLE: 'planner', DEVTEAM_FEATURE: feature }), worker = (id) => ({ DEVTEAM_ROLE: 'worker', DEVTEAM_TICKET: id });
+const judging = async (M, args, role = SUP, opts = {}) => { const r = await M.run(['ticket', 'judge', ...args], role, opts).done; return { code: r.code, text: `${r.stdout}\n${r.stderr}` }; };
+const judged = async (M, args, role) => { const r = await judging(M, args, role); assert.equal(r.code, 0, `${args.join(' ')}: ${r.text}`); return r.text; };
+// each [args, words, role, opts] is refused with those words and nothing is written: asked side by side
+const refused = async (M, cases) => {
+  const before = M.logBytes();
+  const got = await Promise.all(cases.map(([args, , role, opts]) => judging(M, args, role, opts)));
+  cases.forEach(([args, words], i) => { assert.equal(got[i].code, 1, `${args.join(' ')}: ${got[i].text}`); assert.ok(got[i].text.includes(words), `${args.join(' ')} says "${words}": ${got[i].text}`); });
+  assert.deepEqual(M.logBytes(), before, 'nothing is written');
+};
+const logged = (M, want) => {
+  const d = path.join(M.F.old, 'docs/devteam/run/log');
+  return fs.readdirSync(d).filter((f) => f.endsWith('.jsonl')).sort().flatMap((f) => fs.readFileSync(path.join(d, f), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l))).filter(want);
+};
+let claims = 0;
+const claimLine = (M, day, ticket, more) => { const id = `c-20261213-1200${String(++claims).padStart(5, '0')}-supervisor`; M.put(day, { type: 'claim', op: 'new', id, ticket, ...more }); return id; };
+const WHY = ['--why', 'looked at it'];
+
+const court = once(() => {
+  const M = repoOf('fit-court');
+  M.commit(0, { 'web/big.mjs': many(list('b', 8)), 'web/wide/a.mjs': fn('wa'), 'web/wide/b.mjs': fn('wb'), 'web/dead.mjs': fn('deadfn'), 'web/mv.mjs': fn('mover') + fn('stay'), 'web/keep.mjs': fn('keep'), 'web/own.mjs': fn('own'), 'web/late.mjs': fn('late') });
+  M.ticket(2, 'w-01-judge', ['web/big.mjs', 'web/wide', 'web/dead.mjs']);
+  M.ticket(2, 'w-02-parts', ['web/dead.mjs#deadfn', 'web/mv.mjs#mover', 'web/keep.mjs#+keep', 'web/keep.mjs#+soon']);
+  M.ticket(2, 'w-03-claimed', ['web/keep.mjs']);
+  M.ticket(2, 'w-04-built', ['web/big.mjs']);
+  M.ticket(2, 'w-05-planned', ['web/wide']);
+  M.ticket(2, 'w-06-doc', ['web/mv.mjs#mover']);
+  M.ticket(2, 'w-07-building', ['web/own.mjs']);
+  M.ticket(2, 'w-08-waits', ['web/late.mjs']);
+  M.ticket(2, 'w-09-loses', ['web/mv.mjs', 'web/keep.mjs']);
+  M.ticket(2, 'w-10-other', ['web/keep.mjs'], { feature: 'other' });
+  M.ticket(2, 'w-11-superseded', ['web/keep.mjs'], { superseded_by: 'w-01-judge' });
+  M.ticket(2, 'w-12-merged', ['web/keep.mjs']);
+  const did = M.land(3, 'w-12-merged', { 'web/note.txt': 'merged\n' });
+  M.ticket(4, 'w-13-elsewhere', ['web/keep.mjs'], { done_elsewhere: { commit: did, pr: null, why: 'landed with another', landed_at: iso(3) } });
+  M.commit(6, { 'web/big.mjs': '// moved\n', 'web/x1.mjs': many(list('b', 8)), 'web/dead.mjs': null, 'web/mv.mjs': fn('stay'), 'web/mv2.mjs': fn('mover') });
+  M.push();
+  claimLine(M, 7, 'w-07-building', { event: 'new', parts: ['web/own.mjs'] });
+  return { M, head: M.F.g(['rev-parse', 'origin/main'], M.root) };
+});
+
+test('C7 the supervisor judges an entry', async () => {
+  const { M, head } = court(), id = 'w-01-judge', T = ['web/big.mjs', 'web/wide', 'web/dead.mjs'];
+  const states = () => M.ask({ fits: [id] })[id].map((r) => [r.entry, r.state]);
+  assert.deepEqual(states(), [[T[0], 'split'], [T[1], 'wide'], [T[2], 'gone']]);
+  // at once: three lines, and each stands
+  const said = await Promise.all(T.map((e) => judged(M, [id, e, ...WHY])));
+  said.forEach((text, i) => assert.ok(text.includes(`judged entry:${T[i]} of ${id} right at ${head}`), text));
+  assert.deepEqual(logged(M, (l) => l.type === 'ticket' && l.op === 'set' && l.id === id).map((l) => l.judged).sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))),
+    [...T].sort().map((e) => ({ [`entry:${e}`]: { at: head, why: 'looked at it' } })));
+  assert.deepEqual(logged(M, (l) => l.type === 'act' && l.refs?.includes(id)).map((a) => [a.class, a.reversible, a.refs, a.what]).sort(),
+    T.map((e) => ['replan-within-feature', true, [id], `judged "${e}" of ticket ${id} right at ${head.slice(0, 12)}: looked at it`]).sort());
+  assert.deepEqual(states(), [[T[0], 'fits'], [T[1], 'fits'], [T[2], 'new']]);
+});
+
+test('C8 a document’s name judged leaves the entry of that name as it was', async () => {
+  const { M, head } = court(), id = 'w-06-doc', rows = () => JSON.stringify(M.ask({ fits: [id] })[id]);
+  const was = rows();
+  assert.match(was, /"moved"/);
+  assert.match(await judged(M, [id, 'web/mv.mjs#mover', ...WHY, '--doc']), new RegExp(`judged doc:web/mv.mjs#mover of ${id} right at ${head}`));
+  assert.equal(rows(), was);
+});
+
+test("C9 a part that isn't at main, and a building ticket", async () => {
+  const { M } = court();
+  await refused(M, [
+    [['w-02-parts', 'web/dead.mjs#deadfn', ...WHY], "web/dead.mjs#deadfn isn't at main: name its new place, or #+deadfn if the ticket adds it"],
+    [['w-02-parts', 'web/mv.mjs#mover', ...WHY], 'web/mv2.mjs#mover'],
+    [['w-02-parts', 'web/keep.mjs#+keep', ...WHY], 'main has it: name it without +'],
+  ]);
+  // one that claimed its parts and builds, one that builds with no claim line, one that claimed at its launch and plans
+  const three = [['w-03-claimed', 'web/keep.mjs'], ['w-04-built', 'web/big.mjs'], ['w-05-planned', 'web/wide']];
+  const phase = (id, to) => M.F.ok(M.F.old, ['phase', to], worker(id));
+  phase('w-03-claimed', 'build');
+  phase('w-04-built', 'build');
+  phase('w-05-planned', 'plan');
+  const a = claimLine(M, 8, 'w-03-claimed', { event: 'new', parts: ['web/keep.mjs'] }), b = claimLine(M, 8, 'w-05-planned', { event: 'new', parts: ['web/wide'] });
+  await refused(M, three.map(([id, e]) => [[id, e, ...WHY], `${id} is building: judging "${e}" now would drop its hold on where that code went. Park it first`]));
+  for (const [id] of three) phase(id, 'parked');
+  // no phase ends a claim's line yet (endClaim has no caller): these are the lines parking will write
+  claimLine(M, 9, 'w-03-claimed', { event: 'end', of: a, cause: 'parked' });
+  claimLine(M, 9, 'w-05-planned', { event: 'end', of: b, cause: 'parked' });
+  await Promise.all(three.map(([id, e]) => judged(M, [id, e, ...WHY])));
+});
+
+test('C10 who may judge', async () => {
+  const { M } = court(), mine = planner('chores'), body = JSON.stringify({ title: 'a new one', feature: 'chores', component: 'web', kind: 'build', size: 'S', risk: 'normal', serves: [], depends_on: [], touches: ['web/wide'], done_when: ['the whole of it is done'] });
+  for (const id of ['w-20-mine', 'w-21-started', 'w-22-ruled']) M.F.ok(M.F.old, ['ticket', 'add', id, '--json', body], mine);
+  M.F.ok(M.F.old, ['phase', 'spec'], worker('w-21-started'));
+  await judged(M, ['w-22-ruled', 'web/wide', ...WHY]);
+  const acts = () => logged(M, (l) => l.type === 'act').length, was = acts();
+  await judged(M, ['w-20-mine', 'web/wide', ...WHY], mine);
+  assert.equal(acts(), was, 'a planner writes no act');
+  assert.equal(M.ask({ judgements: 'w-20-mine' })['entry:web/wide'].by, 'plan-chores');
+  await refused(M, [
+    [['w-10-other', 'web/keep.mjs', ...WHY], 'plan-chores may only change the feature "chores" and its tickets', mine],
+    [['w-06-doc', 'web/mv.mjs', ...WHY], 'w-06-doc was made by the supervisor', mine],
+    [['w-21-started', 'web/wide', ...WHY], 'w-21-started has a worker that started', mine],
+    [['w-22-ruled', 'web/wide', ...WHY], 'the supervisor has judged names of w-22-ruled', mine],
+    [['w-20-mine', 'web/wide', ...WHY], 'tickets are written by the supervisor or a planner (plan-<feature>)', worker('w-20-mine')],
+  ]);
+});
+
+test('C11 judged is not written by hand', async () => {
+  const { M } = court(), before = M.logBytes();
+  const cases = [{ 'entry:web/big.mjs': { at: NO_SHA, why: 'x' } }, null].flatMap((v, i) => ['add', 'set'].flatMap((sub) => {
+    const body = JSON.stringify({ title: 't', feature: 'chores', component: 'web', kind: 'build', size: 'S', risk: 'normal', serves: [], depends_on: [], touches: ['web/keep.mjs'], done_when: ['the whole of it is done'], judged: v });
+    const file = path.join(M.F.base, `body-${i}.json`), id = sub === 'add' ? 'w-30-hand' : 'w-01-judge';
+    fs.writeFileSync(file, body);
+    return [['ticket', sub, id, '--json', body], ['ticket', sub, id, '--file', file]];
+  }));
+  for (const [i, r] of (await Promise.all(cases.map((args) => M.run(args, SUP).done))).entries()) {
+    assert.equal(r.code, 1, cases[i].join(' '));
+    assert.match(r.stderr, /ticket judge/);
+  }
+  assert.deepEqual(M.logBytes(), before);
+});
+
+test('with --doc a building ticket and an unclaimed name are no reason to refuse', async () => {
+  const { M, head } = court();
+  assert.match(await judged(M, ['w-07-building', ...WHY, '--doc', 'web/nowhere.mjs#x']), new RegExp(`judged doc:web/nowhere.mjs#x of w-07-building right at ${head}`));
+  assert.equal(M.ask({ judgements: 'w-07-building' })['doc:web/nowhere.mjs#x'].commit, head);
+});
+
+// a linked repo with no checkout (companion), and one whose checkout has no main (console)
+const unread = once(() => {
+  const M = repoOf('fit-unread', { link: true });
+  M.ticket(2, 'companion-01-a', ['app/index.js']);
+  M.ticket(2, 'companion-02-building', ['README.md']);
+  M.ticket(2, 'console-01-a', ['src/main.js']);
+  claimLine(M, 3, 'companion-02-building', { event: 'new', parts: ['README.md'] });
+  fs.renameSync(M.F.companion, `${M.F.companion}-away`);
+  fs.renameSync(M.root, `${M.root}-away`);
+  M.F.g(['init', '-q', '-b', 'trunk', M.root], M.F.base);
+  M.F.g(['remote', 'add', 'origin', M.F.consoleOrigin], M.root);
+  return M;
+});
+
+test('each refusal says its own words', async () => {
+  const { M } = court(), usage = 'usage: ticket judge <id> "<name>" --why "<why>" [--doc]', needs = 'ticket judge needs --why "<why>" (1 to 300 characters)', long = 'a name is one line of at most 300 characters';
+  await refused(M, [
+    [[], usage],
+    [['w-01-judge', ...WHY], usage],
+    [['w-99-none', 'web/keep.mjs', ...WHY], 'no ticket w-99-none'],
+    [['w-11-superseded', 'web/keep.mjs', ...WHY], 'w-11-superseded is superseded: nothing to judge'],
+    [['w-12-merged', 'web/keep.mjs', ...WHY], 'w-12-merged is merged: nothing to judge'],
+    [['w-13-elsewhere', 'web/keep.mjs', ...WHY], 'w-13-elsewhere is done elsewhere: nothing to judge'],
+    [['w-01-judge', 'web/big.mjs'], needs],
+    [['w-01-judge', 'web/big.mjs', '--why', '  '], needs],
+    [['w-01-judge', 'web/big.mjs', '--why', 'x'.repeat(301)], needs],
+    [['w-01-judge', 'x'.repeat(301), ...WHY], long],
+    [['w-01-judge', 'web/big.mjs\nweb/x', ...WHY], long],
+    [['w-01-judge', 'web/big', ...WHY], 'w-01-judge doesn\'t claim "web/big": it claims web/big.mjs, web/wide, web/dead.mjs'],
+  ]);
+  const U = unread(), blind = "or its main can't be read";
+  await refused(U, [['companion-01-a', 'app/index.js'], ['console-01-a', 'src/main.js']].flatMap(([id, e]) => [[[id, e, ...WHY], blind], [[id, e, ...WHY, '--doc'], blind]]));
+});
+
+test('a git call that fails is no answer', async () => {
+  const { M } = court();
+  for (const call of ['--diff-filter', 'ls-tree', 'grep']) {
+    cold(M);
+    const s = M.shim();
+    s.fail(call);
+    await refused(M, ['web/dead.mjs#deadfn', 'web/keep.mjs#+soon'].map((e) => [['w-02-parts', e, ...WHY], "or its main can't be read", SUP, { env: s.env }]));
+  }
+});
+
+test("the refusals come in the spec's order", async () => {
+  const { M } = court();
+  await refused(M, [
+    [[], 'usage: ticket judge', worker('w-01-judge')], // 1 before 2
+    [['w-99-none', 'web/keep.mjs', ...WHY], 'tickets are written by', worker('w-01-judge')], // 2 before 3
+    [['w-11-superseded', 'web/keep.mjs', ...WHY], 'is superseded: nothing to judge', planner('other')], // 3 before 4
+    [['w-10-other', 'web/keep.mjs'], 'may only change the feature "chores"', planner('chores')], // 4 before 5
+    [['w-01-judge', 'web/unclaimed.mjs'], 'ticket judge needs --why'], // 5 before 7
+    [['w-07-building', 'web/unclaimed.mjs', ...WHY], 'doesn\'t claim "web/unclaimed.mjs"'], // 7 before 8
+  ]);
+  await refused(unread(), [[['companion-02-building', 'README.md', ...WHY], 'is building']]); // 8 before 9
+});
+
+test('a claim taken while the command waits stops it', async () => {
+  const { M } = court();
+  const t0 = Date.now();
+  await judged(M, ['w-09-loses', 'web/mv.mjs', ...WHY]);
+  const enough = Math.max(3000, 3 * (Date.now() - t0));
+  const h = await M.hold(path.join(M.F.base, 'held'));
+  const two = [M.run(['ticket', 'judge', 'w-08-waits', 'web/late.mjs', ...WHY], SUP), M.run(['ticket', 'judge', 'w-09-loses', 'web/keep.mjs', ...WHY], SUP)];
+  const first = await Promise.race([...two.map((r) => r.done), new Promise((res) => { setTimeout(res, enough, 'waiting'); })]);
+  assert.equal(first, 'waiting', 'neither ends while the lock is held');
+  claimLine(M, 10, 'w-08-waits', { event: 'new', parts: ['web/late.mjs'] });
+  M.put(10, { op: 'set', id: 'w-09-loses', touches: ['web/mv.mjs'] });
+  const before = M.logBytes();
+  await h.letGo();
+  const [claimed, dropped] = await Promise.all(two.map((r) => r.done));
+  assert.deepEqual([claimed.code, dropped.code], [1, 1]);
+  assert.match(claimed.stderr, /w-08-waits is building/);
+  assert.match(dropped.stderr, /w-09-loses doesn't claim "web\/keep\.mjs"/);
+  assert.deepEqual(M.logBytes(), before);
+});

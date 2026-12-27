@@ -110,8 +110,8 @@ export function movingRepo(name, { components = { web: { owns: ['web/**'] } }, l
   };
   const run = (args, role = {}, { env = {} } = {}) => start([script, ...args], envOf(role, env));
   const hold = async (file) => {
-    // the holder ends by itself in 9 s, before the kit calls its lock stale (10 s)
-    const p = scriptOf('hold', { names: ['runPath', 'withLock'], body: `const f = process.env.MOVING_HOLD, end = Date.now() + 9000;
+    // a holder nobody lets go ends by itself in a minute
+    const p = scriptOf('hold', { names: ['runPath', 'withLock'], body: `const f = process.env.MOVING_HOLD, end = Date.now() + 60000;
 withLock(runPath('claims'), () => { fs.writeFileSync(f, ''); while (fs.existsSync(f) && Date.now() < end) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20); });` });
     const { child, done } = start([p], envOf({ DEVTEAM_ROLE: 'supervisor' }, { MOVING_HOLD: file }));
     let over = null;

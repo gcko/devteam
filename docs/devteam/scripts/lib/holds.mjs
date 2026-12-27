@@ -26,6 +26,7 @@ import { backgroundWork } from './panes.mjs';
 import { byTime } from './log-sync.mjs';
 import { causeWords } from './fleet.mjs';
 import { citing } from './questions.mjs';
+import { claimFit } from './graph.mjs';
 import { closures } from './graph.mjs';
 import { commitDateOf } from './base.mjs';
 import { componentsOf } from './graph.mjs';
@@ -49,6 +50,7 @@ import { durableText } from './log-sync.mjs';
 import { factsRepo } from './repos.mjs';
 import { features } from './graph.mjs';
 import { findCycle } from './graph.mjs';
+import { fitNames } from './graph.mjs';
 import { fixTicketOf } from './probes.mjs';
 import { flagNum } from './state.mjs';
 import { flagStr } from './state.mjs';
@@ -76,6 +78,8 @@ import { isObj } from './canvas-command.mjs';
 import { isPlanFile } from './log.mjs';
 import { isoOf } from './next-moves.mjs';
 import { json } from './base.mjs';
+import { judgeKey } from './graph.mjs';
+import { judgements } from './graph.mjs';
 import { kitAt } from './recover.mjs';
 import { landedAt } from './graph.mjs';
 import { landedSha } from './graph.mjs';
@@ -96,6 +100,7 @@ import { machineRecords } from './recover.mjs';
 import { machineRepoDir } from './recover.mjs';
 import { mainRef } from './log.mjs';
 import { mainSha } from './log.mjs';
+import { mainShaAt } from './graph.mjs';
 import { markedPane } from './log.mjs';
 import { memo } from './graph.mjs';
 import { mergeHoldWords } from './next-moves.mjs';
@@ -1318,19 +1323,19 @@ export function holdCause({ kind, id, causes, until, whole, ticket }) {
 // ticket add <id> --json '{…}' | --file f ; ticket set <id> --json '{…}' ; feature add/set likewise.
 // ticket hold <id> --reason r --for <cause>… [--until <date>] [--whole w] ; ticket release <id> [--reason r]:
 // a hold that names what it waits on (holdCause), and its release, each one ticket line.
+// ticket judge <id> "<name>" --why w [--doc]: this name is right as main is now (claim-fit@1).
 export function cmdTicket() {
   const [sub, id] = positional;
+  // what add and set are given, null when graphEdit will refuse it in its own words
+  const bodyOf = () => { try { return JSON.parse(flagStr('json') ?? (flagStr('file') ? fs.readFileSync(flagStr('file'), 'utf8') : 'null')); } catch { return null; } };
+  // a judgement written by hand would have none of ticket judge's checks
+  const judgedGuard = () => { const body = bodyOf(); if (isObj(body) && 'judged' in body) die('judged is written by its own command: ticket judge <id> "<name>" --why "<why>" [--doc]'); };
   // depends_why (wait-class@1): dependency id to why. The schema walker checks only that it is an
   // object or null, so its keys and values are checked here, before graphEdit: every key in the
   // ticket's depends_on after this change, every why text of 1 to 300 characters. null clears it.
   // A body graphEdit can't read is left to graphEdit's own refusal.
   const dependsWhyGuard = (tid) => {
-    let body;
-    try {
-      body = JSON.parse(flagStr('json') ?? (flagStr('file') ? fs.readFileSync(flagStr('file'), 'utf8') : 'null'));
-    } catch {
-      return;
-    }
+    const body = bodyOf();
     if (!body || typeof body !== 'object' || body.depends_why === undefined || body.depends_why === null) return;
     const dw = body.depends_why;
     if (typeof dw !== 'object' || Array.isArray(dw)) die('depends_why is an object of dependency id to why');
@@ -1338,9 +1343,59 @@ export function cmdTicket() {
     for (const dep of Object.keys(dw)) if (!deps.includes(dep)) die(`depends_why names ${dep}, which is not in ${tid}'s depends_on`);
     for (const [dep, w] of Object.entries(dw)) if (typeof w !== 'string' || !w.trim() || w.trim().length > 300) die(`depends_why.${dep} is a why of 1 to 300 characters`);
   };
+  const judge = () => {
+    // a flag takes the words after it, so the name may follow --doc
+    const doc = flags.doc !== undefined, name = positional[2] ?? flagStr('doc');
+    if (!id || !name) die('usage: ticket judge <id> "<name>" --why "<why>" [--doc]');
+    const by = logWriter(), cls = writerClass(by);
+    if (!['supervisor', 'planner'].includes(cls)) die(`tickets are written by the supervisor or a planner (plan-<feature>)${supervisorWayOut()}`);
+    const t = logGet(id);
+    if (t?.type !== 'ticket') die(`no ticket ${id}`);
+    const closed = !isActive(t) ? 'superseded' : mergeShaFor(id) ? 'merged' : doneElsewhereSha(id) ? 'done elsewhere' : null;
+    if (closed) die(`${id} is ${closed}: nothing to judge`);
+    if (cls === 'planner') {
+      const f = planFeature(by);
+      if (t.feature !== f) die(`${by} may only change the feature "${f}" and its tickets`);
+      if (t.created_by !== by) die(`${id} was made by the ${writerClass(t.created_by)}: a planner judges the names of its own new tickets`);
+      if (linesOfWriter(id).some((l) => l.type === 'phase')) die(`${id} has a worker that started: its names are the supervisor's to judge`);
+      if ([...judgements(t).values()].some((j) => j.by === 'supervisor')) die(`the supervisor has judged names of ${id}: the rest are the supervisor's too`);
+    }
+    const why = flagStr('why')?.trim();
+    if (!why || why.length > 300) die('ticket judge needs --why "<why>" (1 to 300 characters)');
+    if (name.length > 300 || /[\n\r]/.test(name)) die('a name is one line of at most 300 characters');
+    const key = judgeKey(name, { doc }), link = repoOfTicketLink(t);
+    // under the lock every claim is taken under, on a log read fresh: a worker that takes its parts
+    // while this waits is seen
+    fs.mkdirSync(runDir, { recursive: true });
+    const was = dieThrows;
+    let no = null, at = null;
+    setDieThrows((true)); // a die in here throws until the lock is let go, then is said
+    try {
+      withLock(runPath('claims'), () => {
+        dropLogCache();
+        const now = logGet(id), blind = `${id}'s repo ${link} or its main can't be read, so "${name}" can't be judged`;
+        if (!doc && !(now.touches ?? []).includes(name)) die(`${id} doesn't claim "${name}": it claims ${(now.touches ?? []).join(', ') || 'nothing'}`);
+        if (!doc && claimsNow().some((c) => c.ticket === id)) die(`${id} is building: judging "${name}" now would drop its hold on where that code went. Park it first`);
+        at = mainShaAt(link, '9999-12-31T00:00:00Z'); // main's newest, whatever its date
+        if (!FULL_SHA.test(at ?? '')) die(blind);
+        const part = doc ? null : touchPart(name);
+        if (part) {
+          const [there] = fitNames(link, [{ name: `${touchPath(name)}#${part.name}`, at, judged: true }]), row = claimFit(now).find((r) => r.entry === name);
+          if (there.warning || row.warning) die(blind);
+          if (part.added && there.state === 'fits') die(`${name}: main has it: name it without +`);
+          if (!part.added && there.state !== 'fits') die(`${name} isn't at main: name its new place, or #+${part.name} if the ticket adds it${row.to.length ? ` (found now: ${row.to.join(', ')})` : ''}`);
+        }
+        appendLog({ type: 'ticket', op: 'set', id, judged: { [key]: { at, why } } }, by);
+        if (by === 'supervisor') appendLog({ type: 'act', decision: citing(), class: 'replan-within-feature', what: `judged "${name}" of ticket ${id} right at ${at.slice(0, 12)}: ${why}`, refs: [id], reversible: true }, 'supervisor');
+      }, { staleMs: 120000, waitMs: 150000 });
+    } catch (e) { no = /^timed out waiting for /.test(e.message) ? `claims are busy, so nothing was judged: try again (${e.message})` : e.message; } finally { setDieThrows((was)); }
+    if (no) die(no);
+    out(`judged ${key} of ${id} right at ${at}`);
+  };
   if (sub === 'done-elsewhere') return ticketDoneElsewhere(id);
   if (sub === 'drop') return ticketDrop(id);
-  if (sub === 'add' || sub === 'set') dependsWhyGuard(id);
+  if (sub === 'judge') return judge();
+  if (sub === 'add' || sub === 'set') { judgedGuard(); dependsWhyGuard(id); }
   if (sub !== 'hold' && sub !== 'release') return graphEdit('ticket', SCHEMA['x-id'].keyed.ticket);
   if (!id) die(sub === 'hold' ? 'usage: ticket hold <id> --reason "<why>" --for <cause>… [--until <YYYY-MM-DD>] [--whole "<why>"]' : 'usage: ticket release <id> [--reason "<why>"]');
   const by = logWriter();
