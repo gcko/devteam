@@ -2,8 +2,9 @@
   "module": "canvas-command.mjs",
   "functions": {
     "cmdCanvas": {
-      "kind": "plain",
-      "why": "It records something this command has just done or seen, and that stays true. Who may edit is settled by the branch and its folder, in git."
+      "kind": "decides",
+      "reads": "whether the canvas's branch has landed, by the merges logged, when git alone can't show it",
+      "reason": "It records what it has just done to a branch and its folder. A merge logged in that moment leaves one refusal, and the command run again goes on, or a landed branch opened again, which the next look shows as merged."
     }
   }
 }

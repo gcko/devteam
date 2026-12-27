@@ -26,8 +26,9 @@
       "reason": "Every start, end and suspension of a session takes its launch lock, so none lands between the check and the line."
     },
     "restartSupervisor": {
-      "kind": "plain",
-      "why": "It records something this command has just done or seen, and that stays true. One restart at a time is claimed in a file, not in the log."
+      "kind": "decides",
+      "reads": "for an idle restart, whether the goals are held for a pause or a move",
+      "reason": "One restart at a time is claimed in a file, not in the log. A hold set in that moment comes one restart too late: the supervisor comes back on its own conversation and reads the hold there."
     }
   }
 }
