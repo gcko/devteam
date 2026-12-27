@@ -728,6 +728,31 @@ test('flash saved: refusals, saves and checks on a scratch dashboard', { skip: c
     await clearBars();
   });
 
+  // Forced: the first press's own 3 s timer is kept, not set, and run while a second press is down.
+  await held("press held: an earlier press's leftover timer doesn't end a flash zone's hold for the press that is down", async () => {
+    await clearBars();
+    await raise('probe-late', 'Before.');
+    const x = `${bar('probe-late')} [data-fl="x"]`;
+    await soon(`!!document.querySelector(${J(x)})`, 'the bar');
+    assert.equal(await p.ev(`(() => {
+      const b = document.querySelector(${J(x)}), st = window.setTimeout, old = window.__old = [];
+      const ev = (type) => b.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerType: 'mouse' }));
+      window.setTimeout = (f, ms, ...a) => (ms > 1000 ? (old.push(f), 0) : st(f, ms, ...a));
+      try { ev('pointerdown'); } finally { window.setTimeout = st; }
+      ev('pointercancel');
+      return old.length;
+    })()`), 1, "setup: the first press's timer kept");
+    const up = await downOn(x);
+    try {
+      await raise('probe-late', 'After.');
+      await p.ev('for (const f of window.__old) f(); true');
+      await kept("the earlier press's timer");
+    } finally { await up(); }
+    await soon('window.__clicked', 'the click of the press');
+    await soon(`!document.querySelector(${J(bar('probe-late'))})`, 'the message dismissed');
+    await clearBars();
+  });
+
   // A touch's click is its own event, after its pointerup. Forced, not by load: the timers its pointerup sets are kept,
   // and run at its mousedown, which Chrome sends just before the click: then f, what lands there, runs. So the page's
   // release timer has always run before f, and f always before the click.
@@ -827,17 +852,42 @@ test('flash saved: refusals, saves and checks on a scratch dashboard', { skip: c
     assert.deepEqual(got, { held: true, drawn: true }, "drawn at the newer press's end");
   });
 
+  // Forced: the first lift's own timer is kept, not set, and run after a second lift, before its click. The clock is the
+  // test's: the second press begins 2.9 s after the first, as a tap made just before that timer is due.
+  await held("press held: an earlier lift's leftover timer doesn't end the hold of the lift now waiting for its click", async () => {
+    await onSettings();
+    await holdAnswers('/api/data');
+    const got = await p.ev(`(async () => {
+      const ev = (type) => document.body.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerType: 'touch' }));
+      const st = window.setTimeout, now = Date.now, turn = () => new Promise((go) => st(go, 0));
+      let t = now(); Date.now = () => t;
+      // the long timers f's own events set, and no other the page sets meanwhile
+      const longs = (f) => { const l = []; window.setTimeout = (g, ms, ...a) => (ms > 1000 ? (l.push(g), 0) : st(g, ms, ...a)); try { f(); } finally { window.setTimeout = st; } return l; };
+      try {
+        const old = longs(() => { ev('pointerdown'); ev('pointerup'); }); await turn(); await turn();
+        t += 2900;
+        ev('pointerdown'); drawOrHold(RAW); longs(() => ev('pointerup')); await turn(); await turn();
+        const before = HELD === RAW;
+        for (const f of old) f();
+        const after = HELD === RAW;
+        document.body.click(); await turn(); await turn();
+        return { timers: old.length, before, after, drawn: HELD === null };
+      } finally { Date.now = now; }
+    })()`);
+    assert.deepEqual(got, { timers: 1, before: true, after: true, drawn: true }, "held past the earlier lift's timer, drawn with its own click");
+  });
+
   await held("press held: a finger lifted too far from where it went down to have tapped ends the hold at its lift; one that only wavered waits for its click", async () => {
     await onSettings();
     await holdAnswers('/api/data');
     const got = await p.ev(`(async () => {
-      const ev = (type, y) => document.body.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerType: 'touch', clientX: 100, clientY: y }));
+      const ev = (type, x, y) => document.body.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerType: 'touch', clientX: x, clientY: y }));
       const st = window.setTimeout, now = Date.now, t = now(), turn = () => new Promise((go) => st(go, 0));
       window.setTimeout = (f, ms, ...a) => (ms > 1000 ? 0 : st(f, ms, ...a)); Date.now = () => t;
-      const lift = async (y) => { ev('pointerdown', 100); drawOrHold(RAW); const held = HELD === RAW; ev('pointerup', y); await turn(); await turn(); return { held, after: HELD === RAW }; };
-      try { const near = await lift(110); ev('pointercancel', 110); await turn(); return { near, far: await lift(140) }; } finally { window.setTimeout = st; Date.now = now; document.body.click(); }
+      const lift = async (x, y) => { ev('pointerdown', 100, 100); drawOrHold(RAW); const held = HELD === RAW; ev('pointerup', x, y); await turn(); await turn(); return { held, after: HELD === RAW }; };
+      try { const near = await lift(100, 110); ev('pointercancel', 100, 110); await turn(); return { near, far: await lift(100, 140), side: await lift(140, 100), both: await lift(114, 114) }; } finally { window.setTimeout = st; Date.now = now; document.body.click(); }
     })()`);
-    assert.deepEqual(got, { near: { held: true, after: true }, far: { held: true, after: false } }, 'a pull drawn at its lift, a tap still held for its click');
+    assert.deepEqual(got, { near: { held: true, after: true }, far: { held: true, after: false }, side: { held: true, after: false }, both: { held: true, after: false } }, 'a pull drawn at its lift, a tap still held for its click');
   });
 
   await held('press held: a touch that makes no click ends the hold at PRESS_HOLD, and what was held is drawn', async () => {
