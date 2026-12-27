@@ -368,15 +368,26 @@ export function browserWatchChrome(ctx, chrome, cdp) {
 // It returns when every marker is there; at until (short of the close's deadline), or on any error, it
 // leaves a note for status that names the handovers in ctx.closing (one such note at a time, the latest).
 // Back: the cookies as they are with no page left to change them, or null when they weren't read.
+// Known limits (kit-2028), each accepted:
+// - A cookie set after the second read of the cookies (by a request already on its way when its page was ended,
+//   say) and before Chrome has closed can go back to its older value: the cookies read are set again on the next Chrome.
+// - Setting and removing the marker fires a storage event in the site's other open tabs and frames, which still
+//   run until the kill. A page that logs out when any stored value is emptied can sign the person out, with no note.
+// - When a marker isn't seen (a tab still loading, say), Chrome's own close gets only about 300 ms
+//   (BROWSER_CLOSE_KEPT_MS) before it is killed. Storage not checked here (IndexedDB) may be lost. The note is shown.
+//   So it is when the wait ends before every page is killed: the rest close with Chrome and run their own closing
+//   code, and one that logs out then can sign the person out.
 const BROWSER_CLOSE_KEPT_MS = 300; // of the close's second, kept for Chrome's own close when a marker isn't seen
 const BROWSER_STORAGE_NOTE = "Closed before Chrome's site storage was seen saved";
 // Whether pid descends from the process top: up its parents. /proc, else ps (macOS). Never true of top itself.
-function browserUnder(pid, top) {
-  for (let p = pid, i = 0; p > 1 && i < 16; i++) {
+// False once until has come, so a kill loop asking it kills no more; a ps still running then is ended (ps blocks
+// the daemon, so the wait's own check of the time can't).
+function browserUnder(pid, top, until) {
+  for (let p = pid, i = 0; p > 1 && i < 16 && Date.now() < until; i++) {
     let up;
     try { const st = fs.readFileSync(`/proc/${p}/stat`, 'utf8'); up = st.slice(st.lastIndexOf(')') + 2).split(' ')[1]; } catch {
       if (fs.existsSync('/proc/self/stat')) return false;
-      up = spawnSync('ps', ['-o', 'ppid=', '-p', String(p)], { encoding: 'utf8' }).stdout; // macOS
+      up = spawnSync('ps', ['-o', 'ppid=', '-p', String(p)], { encoding: 'utf8', timeout: Math.max(1, until - Date.now()), killSignal: 'SIGKILL' }).stdout; // macOS (a timeout of 0 is none)
     }
     p = Number(up);
     if (p === top) return true;
@@ -404,7 +415,7 @@ async function browserStorageLanded(ctx, deadline) {
       return Promise.all(framesOf((await cdp.send('Page.getFrameTree', {}, sessionId)).frameTree).map((id) => mark(sessionId, id)));
     })().catch(() => null)])));
     const running = (await cdp.send('SystemInfo.getProcessInfo')).processInfo;
-    for (const p of running) if (p.type === 'renderer' && browserUnder(p.id, ctx.chrome.pid)) { try { process.kill(p.id, 'SIGKILL'); } catch {} }
+    for (const p of running) if (p.type === 'renderer' && browserUnder(p.id, ctx.chrome.pid, until)) { try { process.kill(p.id, 'SIGKILL'); } catch {} }
     marks = keys.includes(null) ? null : keys.flat().filter(Boolean); // a tab unmarked: the wait runs out, and the note is left
     jar = await browserCookieJar(cdp);
   })().catch(() => { failed = true; });
@@ -442,7 +453,7 @@ export async function browserRelaunch(ctx, { wipe, deadline }) {
       jar = await browserCookieJar(ctx.cdp);
       const until = deadline ?? Date.now() + 1000;
       jar = (await browserStorageLanded(ctx, until)) ?? jar; // a Chrome already gone too: its note is left
-      if (old.pid && browserAlive(old.pid)) {
+      if (old.pid) { // asked first: on macOS a ps that hangs could use up the time Chrome has to close
         ctx.cdp?.send('Browser.close').catch(() => {});
         await browserGone(old.pid, Math.max(0, until - Date.now()));
       }

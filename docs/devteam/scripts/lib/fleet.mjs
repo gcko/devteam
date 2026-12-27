@@ -1474,7 +1474,8 @@ export function fleetStatus() {
   // run/recurring/ is the recurring runner's (its lock, tails and log): named here, as a fresh
   // process may not have run the runner's code that names it
   runPath('recurring');
-  const loose = (fs.existsSync(runDir) ? fs.readdirSync(runDir) : []).filter((f) => !RUN_KNOWN.has(f) && !f.endsWith('.lock'));
+  // and a file in run/log/outside/ that is no outside writer's, which log-sync leaves behind (named as a path in run/)
+  const loose = [...(fs.existsSync(runDir) ? fs.readdirSync(runDir) : []).filter((f) => !RUN_KNOWN.has(f) && !f.endsWith('.lock')), ...outsideDirs()[0].filter((f) => !writerOfFile(f)).map((f) => `log/${f}`)];
   if (loose.length) blockers.push(`files in run/ the kit didn't make, which don't move: ${loose.join(', ')}: move what matters into ${projectRel}/ (a chore) and delete the rest`);
   // a check running now would be cut off by the move, its checkout and lock left behind
   const rl = recurringLock.read();

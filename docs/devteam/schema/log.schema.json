@@ -654,6 +654,20 @@
               "null"
             ]
           },
+          "dropped": {
+            "description": "Closed for good because it will never be built, written by the supervisor's ticket drop with its checks: why, and the records that settled it (an answer or a decision; the first is its superseded_by). null (the supervisor's) goes with superseded_by null, which reopens it, or with superseded_by a ticket, which supersedes it.",
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "why": { "type": "string", "minLength": 1, "maxLength": 500 },
+              "refs": { "type": "array", "items": { "type": "string", "minLength": 1 }, "minItems": 1, "maxItems": 10 }
+            },
+            "required": ["why", "refs"],
+            "additionalProperties": false,
+            "x-tip": "Dropped for good: why, and what settled it."
+          },
           "done_elsewhere": {
             "description": "Closed because its work landed another way (another ticket's PR, an operator's PR), written by the supervisor's ticket done-elsewhere with its evidence checked: the commit on its repo's main that did the work, the PR it came from if one was named, why, when that commit landed, and the hold the close ended. Its dependents count it landed while that commit is on main; it needs no touches and no merge. null (the supervisor's) reopens it and puts that hold back.",
             "type": [
@@ -2227,7 +2241,7 @@
           },
           "acks": {
             "type": ["object", "array"],
-            "description": "On a question asked with ask --acks (ask writes it): the metrics finding the owner's own Yes sets aside, as it was when asked (an object; where the question names several findings, ask --acks given once per finding, a list of two or more of them, each set aside by its own finding-ack and each ruled on alone): its kind, subject, detail and severity (and sev, where it has one), and the days the set-aside lasts (1 to 90). The answer writes the owner's finding-ack (source question, citing this question); it counts while the owner's own answer stands (their Yes pick, or a leading Yes typed in their own terminal; never chat, a thread, a default, words alone or an answer the question was rewritten after), for those days, while the finding's detail reads as it did (its clock aside), its severity has not risen, and no later --acks question on the same finding is open or answered.",
+            "description": "On a question asked with ask --acks (ask writes it): the metrics finding the owner's own pick (Yes, or a length the question offered) sets aside, as it was when asked (an object; where the question names several findings, ask --acks given once per finding, a list of two or more of them, each set aside by its own finding-ack and each ruled on alone): its kind, subject, detail and severity (and sev, where it has one), and the days a Yes lasts (1 to 90; a length picked instead lasts its own days, and Yes until it changes has no end date). The answer writes the owner's finding-ack (source question, citing this question); it counts while the owner's own answer stands (their pick, or its label leading an answer typed in their own terminal; never chat, a thread, a default, words alone or an answer the question was rewritten after), for as long as they picked, while the finding's detail reads as it did (its clock aside), its severity has not risen, and no later --acks question on the same finding is open, answered or defaulted.",
             "properties": {
               "kind": { "type": "string" },
               "subject": { "type": "string" },
@@ -4398,6 +4412,7 @@
           "one_way_doors",
           "superseded_by",
           "done_elsewhere",
+          "dropped",
           "held",
           "held_for",
           "held_until",
