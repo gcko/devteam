@@ -601,7 +601,8 @@ test('S4: a file planted at a gateway route never answers for it, in any case or
 
 // S5's answers on main: status, header names in order (Date dropped), the policy (null for none)
 const S5_ROUTES = ['/public', '/next/', '/box.json', '/instances.json', '/manifest.webmanifest', '/sw.js', '/dev/'];
-// recorded from main d8b54cf6 at the source (kit-1776); the source check below holds it to main's live answers
+// recorded from main d8b54cf6 at the source (kit-1776), but /next/, which moves to the root since kit-2034; the source check
+// below holds it to main's live answers
 const M_S5 = {
   "GET /public": {"status":200,"names":["content-type","cache-control","x-content-type-options","content-security-policy","x-frame-options","referrer-policy","Connection","Transfer-Encoding"],"csp":"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"},
   "GET /next/": {"status":308,"names":["location","cache-control","x-content-type-options","x-frame-options","referrer-policy","Connection","Transfer-Encoding"],"csp":null},

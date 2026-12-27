@@ -399,6 +399,11 @@ const buildCopy = (name) => {
 test('S9: staticServe passes every case of app-serving.json at the root and under a base', () => {
   const dir = buildCopy('s9');
   const csp = (route) => `policy of ${route}`;
+  // two files that are there, the request path of one over 2048 bytes
+  const deep = Array.from({ length: 11 }, (_, i) => `${String(i).padStart(2, '0')}${'d'.repeat(198)}`);
+  const near = `/${deep.slice(0, 10).join('/')}/near.txt`, far = `/${deep.join('/')}/far.txt`;
+  fs.mkdirSync(path.join(dir, ...deep), { recursive: true });
+  for (const p of [near, far]) fs.writeFileSync(path.join(dir, p), 'there\n');
   for (const base of ['', '/base']) {
     const get = (url, method = 'GET') => { const { res, calls } = fakeRes(); const took = G.staticServe(dir, base, { method, url }, res, csp, { 'x-frame-options': 'DENY' }); return { took, status: calls[0]?.[1], headers: calls[0]?.[2] ?? {}, body: calls[1]?.[1] }; };
     for (const c of TABLE.cases) {
@@ -410,6 +415,9 @@ test('S9: staticServe passes every case of app-serving.json at the root and unde
       assert.equal(r.headers['content-security-policy'], c.file?.endsWith('.html') ? csp(c.file === 'index.html' ? '/' : `/${path.posix.dirname(c.file)}/`) : undefined, `${what}: a page's policy, only on a page`);
       assert.deepEqual([r.headers['cache-control'], r.headers['x-content-type-options'], r.headers['x-frame-options']], ['no-store', 'nosniff', 'DENY'], `${what}: its headers`);
     }
+    assert.ok(Buffer.byteLength(`${base}${near}`) <= 2048 && Buffer.byteLength(far) > 2048, 'S9 the two paths are either side of 2048 bytes');
+    assert.equal(get(`${base}${near}`).status, 200, 'S9 a deep path of 2048 bytes or less is served');
+    assert.equal(get(`${base}${far}`).status, 404, 'S9 a path over 2048 bytes is a 404, though its file is there');
     const head = get(`${base}/`, 'HEAD');
     assert.deepEqual([head.took, head.status, head.body], [true, 200, undefined], 'S9 no body to a HEAD');
     assert.equal(get(`${base}/`, 'POST').took, false, 'S9 a POST is not its');
