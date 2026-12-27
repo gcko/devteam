@@ -41,7 +41,7 @@ test('L1: the guard: its holds, who is gone, the wait, and what never runs insid
 test('L2: the outer locks: the table is the fake\'s list, their order and their limits', () => {
   const s = section('3. The outer locks');
   assert.deepEqual([...s.matchAll(/^\| `([\w-]+)` \| `/gm)].map((m) => m[1]).sort(), [...OUTER_LOCKS].sort());
-  all('3. The outer locks', ['`run/log-holds/`', '`answer` and `decision` first, then the rest, then the guard, then the file lock', 'are taken in the byte order of their folder names', `${LIMITS.outerUnseenS} s if that is less; for \`answer\` and \`decision\`, ${LIMITS.answerUnseenS / 60} minutes`, `A waiter waits at least ${LIMITS.outerWaitS} s`, "makes that kit's lock folder too", 'keep `sopsQuestionLock`']);
+  all('3. The outer locks', ['`run/log-holds/`', '`answer` and `decision` first, then the rest, then the guard, then the file lock', 'are taken in the byte order of their folder names', 'and a hold that can\'t be read (by its note, §2), is gone after the lock\'s own limit', `${LIMITS.outerUnseenS} s if that is less; for \`answer\` and \`decision\`, ${LIMITS.answerUnseenS / 60} minutes`, `A waiter waits at least ${LIMITS.outerWaitS} s`, "makes that kit's lock folder too", 'keep `sopsQuestionLock`']);
 });
 
 test('L3: saving: one append, a decision made again when the log moved, and what is watched', () => {
@@ -213,6 +213,7 @@ test('G4: a holder that can\'t be seen is gone at its limit, by the time since b
   assert.equal(gone({ ...hold, long: true, up: 1000 - LIMITS.unseenLongS }, seen(null)), true);
   assert.equal(gone({ ...hold, up: 400 }, { ...seen(null), unseenS: LIMITS.answerUnseenS }), true, 'an outer lock has a limit of its own');
   assert.equal(gone({ ...hold, up: 401 }, { ...seen(null), unseenS: LIMITS.answerUnseenS }), false);
+  for (const [up, past] of [[400, true], [401, false]]) assert.equal(gone(null, { ...seen(null), note: { v: 1, boot: 'b', up }, unseenS: LIMITS.answerUnseenS }), past, 'and so has one with only its note');
   assert.equal(gone({ ...hold, up: 1001 }, seen(null)), true, 'an age below zero');
   assert.equal(gone({ ...hold, up: 1000, boot: 'before' }, seen(null)), true, 'another boot');
   const mine = { ...hold, ns: 'n', up: 0 };

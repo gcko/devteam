@@ -73,7 +73,7 @@ A command that needs its own lock around more than one save takes it before the 
 | `stuck-digest` | `stuck-digest` | the stuck-question digest is asked or closed |
 
 - **Order.** `answer` and `decision` first, then the rest, then the guard, then the file lock inside `appendLog`. Two locks of the first group, or two of the rest, are taken in the byte order of their folder names (two `launch` locks too). No code takes an earlier one while it holds a later one.
-- An unseen holder (§2, rule 5) is gone after the lock's own limit before this contract, or 60 s if that is less; for `answer` and `decision`, 10 minutes. A waiter waits at least 45 s.
+- An unseen holder (§2, rule 5), and a hold that can't be read (by its note, §2), is gone after the lock's own limit before this contract, or 60 s if that is less; for `answer` and `decision`, 10 minutes. A waiter waits at least 45 s.
 - While it holds one of the locks a kit before this contract also took, a command makes that kit's lock folder too, with that kit's limits, so an older process is kept out.
 - Any other lock of the kit is unchanged. One under which a line is saved must be in this table, or its function's list says why it needs none of these (`own_lock`, §6). The kit's other locks that run a function are `withLock`, `tryLock`, `typeLock.run`, `typeLockAsync`, `outsideLock`, `sopsQuestionLock`, `hubLock` and `browserStartLock`, and a new one joins the contract test's list of them. A lock file held for a whole run (`recurringLock`, a sensor's `poll.lock`) runs no function, so the test can't see it; where a decision rests on one, its reason says so.
 - Posted secrets keep `sopsQuestionLock` and its limits; it is not one of these.
