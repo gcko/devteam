@@ -94,6 +94,17 @@ export function tlSend() {
   const pick = tAnswering(chip).answering ?? null;
   const fk = JSON.stringify(files.map((f: Loose) => [f?.name ?? '', f?.path ?? '', f?.bytes ?? null]));
   const client = threadsPanelState.TL.retry && threadsPanelState.TL.retry.key === rk && threadsPanelState.TL.retry.text === text && threadsPanelState.TL.retry.pick === pick && threadsPanelState.TL.retry.files === fk ? threadsPanelState.TL.retry.client : tClientId();
+  // kit-1648: a refusal in a named thread stays until the owner dismisses it, so another Send there flashes under a key
+  // of its own: one pressed while a press there is still on its way (behind), or while a refusal is shown under the
+  // thread's own key. The same words sent again are the same Send, and keep its key. seen: the thread's refusals shown
+  // at this press (the store's entries: a new flash under the same key is another), which it clears once it is taken;
+  // one that comes after the press stays.
+  const base = named ? `press:tl:${t.id}` : null;
+  const behind = !!named && threadsPanelState.TL.pend.some((x: Loose) => !x.confirmed && tPendId(x) === t.id);
+  const again = threadsPanelState.TL.retry?.client === client ? threadsPanelState.TL.retry.flashKey : null;
+  const shown = () => (globalThis as Loose).flashState?.().list() ?? [];
+  const seen = named ? shown().filter((e: Loose) => e.key === base || e.key.startsWith(`${base}:`)) : [];
+  const flashKey = named ? again ?? (behind || seen.some((e: Loose) => e.key === base) ? `${base}:${client}` : base) : null;
   threadsPanelState.TL.retry = null;
   // IT-2: the spot chip's, on a say into this thread: the turn's spot, taken off the chip once sent
   const spot = named && !resolved && threadsPanelState.TL.spot?.thread === t.id ? threadsPanelState.TL.spot.subject : null;
@@ -179,7 +190,7 @@ export function tlSend() {
       if (!t) tlChipMove(p.thread, 'new');
       tlChipBack(t ? t.id : 'new');
       if (spot && !threadsPanelState.TL.spot) threadsPanelState.TL.spot = { thread: t.id, subject: spot, has: null };
-      threadsPanelState.TL.retry = { key: rk, text, client, pick, files: fk };
+      threadsPanelState.TL.retry = { key: rk, text, client, pick, files: fk, flashKey };
       if (threadState.TH.adopt === p.thread || (p.real && threadState.TH.adopt === p.real)) threadState.TH.adopt = null;
       threadsPanelState.TL.pend = threadsPanelState.TL.pend.filter((x: Loose) => x !== p);
       if (!t && threadsPanelState.TL.open === p.thread) { threadsPanelState.TL.open = null; threadsPanelState.TL.draft = draft; }
@@ -206,6 +217,9 @@ export function tlSend() {
       // (the shared unflash, the page's global: a lib module imports no code, kit-1005)
       const { unflash } = globalThis as Loose;
       if (!t) unflash('press:tl:pending-*');
+      // kit-1648: the refusals shown when this was pressed (a refused Send's words were back in the box by then)
+      const now = shown();
+      for (const e of seen) if (now.includes(e)) unflash(e.key);
       // (no answer: a failure after a read showed the Send saved, press's landed)
       if (!p.real) p.real = String(out?.out || '').split('\n')[0].trim();
       toReal();
@@ -226,7 +240,7 @@ export function tlSend() {
     errId: 'tl',
     // kit-1614 E1: a Send queued behind a new thread's first Send flashes under a key of its own, so its refusal never
     // replaces the first's reason (press:tl:pending-* still clears both once the thread starts)
-    ...(p.firstOf ? { flashKey: `press:tl:${p.thread}:then` } : {}),
+    ...(p.firstOf ? { flashKey: `press:tl:${p.thread}:then` } : flashKey ? { flashKey } : {}),
     // Open: the words, put back in the composer
     open: () => { const c = tlEl('tl-c-text'); if (c) { c.scrollIntoView({ block: 'center' }); c.focus({ preventScroll: true }); } },
     // its card says "Sent." itself
