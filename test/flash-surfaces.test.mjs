@@ -1,7 +1,7 @@
-// A flash shows under the header of the surface the owner is looking at (flash@1, kit-738; flash@2, kit-1479): an open
+// A flash shows under the header of the surface the owner is looking at (flash@1, kit-738; flash@3, kit-1856): an open
 // peek's zone under its head (A1), its messages moving to the page zone when it closes by any route
 // (A2), the Threads sidebar's zone under its head while it is the whole window (A3), and the artifact
-// viewer's top at the page zone's --flash-h, which a bar never changes (A4). One dashboard per test, in headless Chrome.
+// viewer and the review pane, whose room at the top a page flash lies over (A4). One dashboard per test, in headless Chrome.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -86,7 +86,7 @@ test('flash surface A1: with a peek open, an at: \'peek\' flash shows in #peek-f
       assert.equal(b.l, m.L, `${where}: its icon on the head title's left edge`);
       assert.equal(b.r, m.R, `${where}: its last control on the head's rightmost button's right edge`);
       assert.deepEqual(await p.ev(KEYS('#flashes')), [], `${where}: not in the page zone`);
-      assert.equal(await p.ev("getComputedStyle(document.body).getPropertyValue('--flash-h').trim() || '0px'"), '49px', `${where}: --flash-h is the page zone's (its empty strip, flash@2), not the peek's`);
+      assert.equal(await p.ev("getComputedStyle(document.body).getPropertyValue('--flash-h').trim() || '0px'"), '0px', `${where}: --flash-h stays 0, the page zone's (flash@3), not the peek's`);
       // a page flash raised while the peek is open waits in the page zone
       await p.ev("(flash({ key: 'pg1', tone: 'warning', text: 'Showing data from 14:02.' }), true)");
       await p.ev(SETTLE);
@@ -169,33 +169,45 @@ test('flash surface A3: at 390x844 with Threads open, an at: \'threads\' flash s
   assert.deepEqual(await p.ev(KEYS('#th-flashes')), [], '390x844, Threads closed: the Threads zone is empty');
 });
 
-test('flash surface A4: the viewer sits under the strip and never moves: its top is the page zone\'s bottom with no flash, with a bar (readable and pressable over the scrim) and after it clears, at 1440x900 and at 390x844 (flash@2)', { skip: SKIP, timeout: 200000 }, async (t) => {
+test('flash surface A4: a page flash over the open viewer, over the review pane, and over the viewer open on a review, lies in the room above their controls: on top, covering none, and moving neither, at 1440x900 and at 390x844 (flash@3)', { skip: SKIP, timeout: 200000 }, async (t) => {
   const { p, size } = await boot(t);
-  const top = "(() => Math.round(document.getElementById('artifact-view').getBoundingClientRect().top))()";
-  const zone = "(() => { const r = document.getElementById('flashes').getBoundingClientRect(); return { top: Math.round(r.top), bottom: Math.round(r.bottom), h: Math.round(r.height) }; })()";
-  // what is on top at the bar's middle and at its last control: inside the page zone, or what covers it
-  const hit = (sel) => `(() => { const e = document.querySelector(${JSON.stringify(sel)}); const r = e.getBoundingClientRect(); const x = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return !!x && e.contains(x) ? 'zone' : (x ? (x.id || x.className || x.tagName) : 'none'); })()`;
+  // the viewer open as the page opens it (showPreview's state): the scrim shown, overlay-open and av-open on the body;
+  // the review pane as openReview leaves it, its head's Close in it
+  const OVER = {
+    'artifact-view': [
+      "(document.getElementById('scrim').hidden = false, document.body.classList.add('overlay-open', 'av-open'), document.getElementById('artifact-view').hidden = false, true)",
+      "(document.getElementById('artifact-view').hidden = true, document.body.classList.remove('overlay-open', 'av-open'), document.getElementById('scrim').hidden = true, true)"],
+    'review-view': [
+      "(() => { const r = document.getElementById('review-view'); r.dataset.was = r.innerHTML; r.innerHTML = '<div class=\"rv-top\"><h4>A review</h4><button type=\"button\" class=\"icon-btn\">Close</button></div>'; r.hidden = false; document.querySelector('main.page').classList.add('reviewing'); return true; })()",
+      "(() => { const r = document.getElementById('review-view'); r.innerHTML = r.dataset.was; r.hidden = true; document.querySelector('main.page').classList.remove('reviewing'); return true; })()"],
+  };
+  // the viewer opened from a review, the review still under it
+  OVER['artifact-view over a review'] = [`(${OVER['review-view'][0]}, ${OVER['artifact-view'][0]})`, `(${OVER['artifact-view'][1]}, ${OVER['review-view'][1]})`];
+  // its top, its first control's top, and with a bar: the bar's box and what is on top at its middle and at its ×
+  const AT = (id) => `(() => {
+    const v = document.getElementById(${JSON.stringify(id)}), bar = document.querySelector('#flashes .flash');
+    const tops = [...v.querySelectorAll('button, a[href], input, select, textarea')].filter((e) => e.checkVisibility({ visibilityProperty: true }) && e.getBoundingClientRect().width).map((e) => e.getBoundingClientRect().top);
+    const on = (e) => { const r = e.getBoundingClientRect(); const x = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return !!x && e.contains(x); };
+    const b = bar && bar.getBoundingClientRect();
+    return { top: Math.round(v.getBoundingClientRect().top), first: Math.round(Math.min(...tops)), n: tops.length, bar: b && [Math.round(b.top), Math.round(b.bottom)], on: bar && [on(bar), on(bar.querySelector('[data-fl="x"]'))] };
+  })()`;
   for (const [w, h] of [[1440, 900], [390, 844]]) {
-  await size(w, h);
-  // the viewer open as the page opens it (showPreview's state): the scrim shown, overlay-open and av-open on the body
-  await p.ev("(unflash('*'), document.getElementById('scrim').hidden = false, document.body.classList.add('overlay-open', 'av-open'), document.getElementById('artifact-view').hidden = false, true)");
-  await p.ev(SETTLE);
-  // flash@2: the page zone is one bar tall with no flash, so the viewer starts under the strip: the page bar and one bar
-  const z0 = await p.ev(zone);
-  assert.equal(z0.h, 49, `${w}: no flash: the page zone is the strip (${z0.h}px)`);
-  const bar = z0.bottom;
-  assert.equal(await p.ev(top), bar, `${w}: no flash: the viewer starts where the page zone ends (${bar})`);
-  await p.ev("(flash({ key: 'v1', tone: 'error', text: 'Could not load the page.', action: { label: 'Retry', run: () => {} } }), true)");
-  await p.ev(SETTLE);
-  const z = await p.ev(zone);
-  assert.ok(z.h >= 49, `${w}: the page zone has its bar (${z.h}px)`);
-  assert.equal(z.bottom, bar, `${w}: a flash: the page zone keeps its height (${z.h}px)`);
-  assert.equal(await p.ev(top), bar, `${w}: a flash: the viewer has not moved (${bar})`);
-  assert.equal(await p.ev(hit('#flashes .flash')), 'zone', `${w}: the bar is on top over the scrim, not under it`);
-  assert.equal(await p.ev(hit('#flashes .flash [data-fl="x"]')), 'zone', `${w}: and its × can be pressed`);
-  await p.ev("(unflash('v1'), true)");
-  await p.ev(SETTLE);
-  assert.equal(await p.ev(top), bar, `${w}: cleared: the viewer is where it was`);
-  await p.ev("(document.getElementById('artifact-view').hidden = true, document.body.classList.remove('overlay-open', 'av-open'), document.getElementById('scrim').hidden = true, true)");
+    await size(w, h);
+    for (const [id, [open, close]] of Object.entries(OVER)) {
+      const where = `${w} ${id}`;
+      await p.ev(`(unflash('*'), ${open})`);
+      await p.ev(SETTLE);
+      const none = await p.ev(AT(id.split(' ')[0]));
+      assert.ok(none.n > 0, `${where}: it has a control to keep clear`);
+      await p.ev("(flash({ key: 'v1', tone: 'error', text: 'Could not load the page.', action: { label: 'Retry', run: () => {} } }), true)");
+      await p.ev(SETTLE);
+      const s = await p.ev(AT(id.split(' ')[0]));
+      assert.deepEqual(s.bar, [49, 98], `${where}: the bar lies right under the page bar`);
+      assert.ok(s.first >= s.bar[1], `${where}: it covers none of its controls (the first at ${s.first}, the bar's bottom ${s.bar[1]})`);
+      assert.deepEqual(s.on, [true, true], `${where}: the bar and its × are on top`);
+      assert.deepEqual([s.top, s.first], [none.top, none.first], `${where}: the bar moved nothing`);
+      await p.ev(`(unflash('v1'), ${close})`);
+      await p.ev(SETTLE);
+    }
   }
 });
