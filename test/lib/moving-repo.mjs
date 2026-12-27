@@ -23,6 +23,8 @@ const JOBS = {
   names: { names: ['fitNames', 'tickets'], body: 'say(fitNames(job.repo, job.names.map((a) => ({ ...a, ticket: a.ticket && tickets().get(a.ticket) })), { main: job.main ?? null }));' },
   at: { names: ['mainShaAt'], body: 'say(job.at.map((t) => mainShaAt(job.repo, t)));' },
   judgements: { names: ['judgements', 'tickets'], body: 'say(Object.fromEntries(judgements(tickets().get(job.judgements))));' },
+  keys: { names: ['judgeKey'], body: 'say(job.keys.map((a) => judgeKey(...a)));' },
+  overlap: { names: ['touchesOverlap'], body: 'say(touchesOverlap(...job.overlap));' },
   // asks nothing, but reads the log as every other job does: that read makes git calls of its own
   nothing: { names: ['tickets'], body: 'tickets(); say(null);' },
 };
@@ -74,14 +76,21 @@ export function movingRepo(name, { components = { web: { owns: ['web/**'] } }, l
   const scriptOf = (key, job) => written.get(key) ?? written.set(key, kitProbe(kitDir, `moving-${key}.mjs`, job)).get(key);
   const push = () => { F.g(['push', '-q', 'origin', branch], root); F.g(['fetch', '-q', 'origin'], root); };
   const envOf = (role, extra) => ({ ...F.env(role), ...extra });
-  const ask = (job, { env = {} } = {}) => {
-    push();
+  const asked = (job, env) => {
     const key = Object.keys(JOBS).find((k) => k in job) ?? 'nothing';
     const p = scriptOf(key, { names: JOBS[key].names, body: `const job = JSON.parse(process.env.MOVING_JOB);\nconst say = (x) => console.log('\\n${ANSWER}' + JSON.stringify(x));\n${JOBS[key].body}` });
-    const r = spawnSync(process.execPath, [p], { cwd: F.old, env: envOf({ DEVTEAM_ROLE: 'supervisor' }, { MOVING_JOB: JSON.stringify({ repo, ...job }), ...env }), encoding: 'utf8', timeout: 60000, maxBuffer: 1 << 26 });
-    const said = r.stdout?.split('\n').find((l) => l.startsWith(ANSWER));
-    if (r.status !== 0 || said === undefined) throw new Error(`ask ${key}: ${r.error?.message ?? ''} exit ${r.status}\n${r.stderr}`);
+    return { key, p, env: envOf({ DEVTEAM_ROLE: 'supervisor' }, { MOVING_JOB: JSON.stringify({ repo, ...job }), ...env }) };
+  };
+  const answerOf = (key, code, stdout, stderr) => {
+    const said = stdout?.split('\n').find((l) => l.startsWith(ANSWER));
+    if (code !== 0 || said === undefined) throw new Error(`ask ${key}: exit ${code}\n${stderr}`);
     return JSON.parse(said.slice(ANSWER.length));
+  };
+  const ask = (job, { env = {} } = {}) => {
+    push();
+    const a = asked(job, env);
+    const r = spawnSync(process.execPath, [a.p], { cwd: F.old, env: a.env, encoding: 'utf8', timeout: 60000, maxBuffer: 1 << 26 });
+    return answerOf(a.key, r.status, r.stdout, r.error?.message ?? r.stderr);
   };
 
   // A command, or the holder of a lock, in a process of its own while the test goes on.
@@ -92,6 +101,12 @@ export function movingRepo(name, { components = { web: { owns: ['web/**'] } }, l
     child.stderr.on('data', (d) => { stderr += d; });
     const done = new Promise((res, rej) => { child.on('error', rej); child.on('close', (code) => res({ code, stdout: stdout.trim(), stderr: stderr.trim() })); });
     return { child, done };
+  };
+  // the same job asked by n processes at once
+  const askTogether = (job, n) => {
+    push();
+    const a = asked(job, {});
+    return Promise.all(Array.from({ length: n }, () => start([a.p], a.env).done.then((x) => answerOf(a.key, x.code, x.stdout, x.stderr))));
   };
   const run = (args, role = {}, { env = {} } = {}) => start([script, ...args], envOf(role, env));
   const hold = async (file) => {
@@ -108,11 +123,12 @@ withLock(runPath('claims'), () => { fs.writeFileSync(f, ''); while (fs.existsSyn
     return { letGo: async () => { fs.rmSync(file, { force: true }); return done; } };
   };
 
+  // every log file's bytes, by name: what a refused command must leave alone
   const logBytes = () => {
     const all = {};
     for (const dir of ['run/log', 'project/log']) {
       const d = path.join(kitDir, dir);
-      for (const f of fs.existsSync(d) ? fs.readdirSync(d).sort() : []) all[`${dir}/${f}`] = createHash('sha256').update(fs.readFileSync(path.join(d, f))).digest('hex');
+      for (const f of fs.existsSync(d) ? fs.readdirSync(d, { withFileTypes: true }).filter((e) => e.isFile()).map((e) => e.name).sort() : []) all[`${dir}/${f}`] = createHash('sha256').update(fs.readFileSync(path.join(d, f))).digest('hex');
     }
     return all;
   };
@@ -145,7 +161,7 @@ exec "${REAL_GIT}" "$@"
     return count(job) - own;
   };
 
-  return { F, root, repo, branch, iso, commit, land, ticket, put, judge, ask, hold, run, logBytes, shim, compared, push, done: F.done };
+  return { F, root, repo, branch, iso, commit, land, ticket, put, judge, ask, askTogether, hold, run, logBytes, shim, compared, push, done: F.done };
 }
 
 // One ticket with an entry in each state of claim-fit@1: the contract's fake is what the read says of it.

@@ -6,6 +6,7 @@ import { HOME_CWD } from './base.mjs';
 import { UNSAFE_TEXT } from './links.mjs';
 import { ancestorOf } from './base.mjs';
 import { committedComponents } from './repos.mjs';
+import { componentsOn } from './links.mjs';
 import { covered } from './observe.mjs';
 import { devteamLine } from './links.mjs';
 import { factGet } from './base.mjs';
@@ -17,6 +18,7 @@ import { gitCommonDirOf } from './base.mjs';
 import { gitStatus } from './base.mjs';
 import { isObj } from './canvas-command.mjs';
 import { lastPhaseOf } from './fleet.mjs';
+import { linesDeclared } from './links.mjs';
 import { loadSettings } from './settings.mjs';
 import { logObjects } from './log-sync.mjs';
 import { mainRoot } from './state.mjs';
@@ -24,15 +26,22 @@ import { mergeShaFor } from './repos.mjs';
 import { mergedAt } from './repos.mjs';
 import { out } from './base.mjs';
 import { phaseRunStart } from './next-moves.mjs';
+import { projectRel } from './state.mjs';
+import { readJson } from './base.mjs';
 import { readLog } from './log-sync.mjs';
 import { repo } from './repos.mjs';
 import { repoOfTicketLink } from './repos.mjs';
 import { repoReadable } from './repos.mjs';
 import { resolvePane } from './sessions.mjs';
 import { rest } from './state.mjs';
+import { runDir } from './state.mjs';
+import { sha256 } from './lens.mjs';
 import { shallowOf } from './base.mjs';
+import { slug } from './base.mjs';
+import { spawnSync } from 'node:child_process';
 import { spendByWho } from './spend.mjs';
 import { tmuxTarget } from './base.mjs';
+import { writeJsonAtomic } from './probes.mjs';
 /* imports end */
 // Computed once per read of the log (a write starts a new read): callers don't change what they get.
 export const memo = (key, fn) => { const l = readLog(); l.memo ??= new Map(); if (!l.memo.has(key)) l.memo.set(key, fn()); return l.memo.get(key); };
@@ -652,16 +661,506 @@ export function touchesOverlap(a, b, repoName) {
 // What a judgement is kept under in the ticket's judged field: a touches entry and a name in the
 // ticket's documents never share one (doc: true).
 export const judgeKey = (name, { doc = false } = {}) => `${doc ? 'doc' : 'entry'}:${name}`;
-// each ticket's first line: what it was made with is not on updates
-const ticketMade = () => memo('ticket-made', () => { const m = new Map(); for (const l of readLog().lines) if (l.type === 'ticket' && l.op === 'new' && !m.has(l.id)) m.set(l.id, l); return m; });
+// a ticket's first line, the one the fold kept if a second was written: what it was made with is not on updates
+const ticketMade = (t) => memo('ticket-made', () => { const m = new Map(); for (const l of readLog().lines) if (l.type === 'ticket' && l.op === 'new') (m.get(l.id) ?? m.set(l.id, []).get(l.id)).push(l); return m; }).get(t.id)?.find((l) => l.at === t.created_at && l.by === t.created_by);
 // Every judgement of a ticket, the last of each key: Map key -> { commit, why, when, by }. Each ticket line
 // carries one, so they are gathered from every line that counted: the folded field is only the last.
 export function judgements(t) {
-  const made = ticketMade().get(t.id);
+  const made = ticketMade(t);
   const all = new Map();
   for (const u of [{ at: t.created_at, by: t.created_by, judged: made?.judged }, ...(t.updates ?? [])]) if (isObj(u.judged)) for (const [k, v] of Object.entries(u.judged)) all.set(k, { commit: v?.at, why: v?.why, when: u.at, by: u.by });
   return all;
 }
+// When each entry of a ticket's touches appeared (the first line of its unbroken run in touches) and,
+// if it was judged since, the commit it was judged at: Map entry -> { since, judged }.
+function entrySpans(t) {
+  const made = ticketMade(t)?.touches;
+  const since = new Map(), all = judgements(t);
+  for (const u of [{ at: t.created_at, touches: made }, ...(t.updates ?? [])]) {
+    if (!Array.isArray(u.touches)) continue;
+    for (const e of since.keys()) if (!u.touches.includes(e)) since.delete(e);
+    for (const e of u.touches) if (!since.has(e)) since.set(e, u.at);
+  }
+  return new Map((t.touches ?? []).map((e) => {
+    const s = since.get(e) ?? t.created_at, j = all.get(judgeKey(e));
+    return [e, { since: s, judged: j && j.when >= s ? j.commit ?? 'none' : null }];
+  }));
+}
+// A file's parts, as fileParts names them: Map name -> its text's hash for a name in want, else null. A file is
+// read at many commits, some of them millions of bytes, so only what want asks for is parsed: the lines from
+// the declaration before it to the one after, which decide where it starts and ends. The text is compared
+// between two files, so without export, indentation and trailing blank lines.
+const DECL_ALL = new RegExp(PART_DECL.source.replaceAll('\\s', '[ \\t]'), 'gm');
+function partTexts(text, file, want) {
+  const spans = new Map(), parts = new Map(), open = new Map();
+  parts.marks = new Set(); // the names that are a marked region
+  const keep = (P, name, line) => { for (const { from, to } of P.places.get(name) ?? []) if (line === null || (from <= line && line <= to)) (spans.get(name) ?? spans.set(name, []).get(name)).push(trimBlankEnd(P.lines.slice(from - 1, to).map((l) => l.trimStart().replace(/^export\s+(?:default\s+)?/, '')).join('\n'))); };
+  if (isMarkdown(file)) {
+    const P = fileParts(text, file);
+    for (const n of P.places.keys()) { parts.set(n, null); if (want.has(n)) keep(P, n, null); }
+    for (const l of P.lines) { const m = partMark(l, file); if (m) parts.marks.add(m[1]); }
+    for (const l of P.lines) if (/^#{1,6}\s/.test(l)) parts.marks.delete(headingSlug(l.replace(/^#+\s+/, '').trimEnd().replace(/#+$/, '').trimEnd()));
+  } else {
+    // the word first, then its line: far fewer lines are looked at
+    for (const x of text.matchAll(/(?:start|end)[ \t]*(?:\*\/|-->)?[ \t\r]*$/gm)) {
+      const from = text.lastIndexOf('\n', x.index) + 1, till = x.index + x[0].length;
+      const m = partMark(text.slice(from, till), file);
+      if (m?.[2] === 'start') { if (!open.has(m[1])) open.set(m[1], from); }
+      else if (m && open.has(m[1])) {
+        parts.set(m[1], null);
+        parts.marks.add(m[1]);
+        if (want.has(m[1])) keep(fileParts(text.slice(open.get(m[1]), till), file), m[1], 1);
+        open.delete(m[1]);
+      }
+    }
+    const decls = hasDecls(file) ? [...text.matchAll(DECL_ALL)] : [];
+    decls.forEach((m, i) => {
+      const n = m[1] ?? m[2];
+      parts.marks.delete(n);
+      if (!parts.has(n)) parts.set(n, null);
+      if (!want.has(n)) return;
+      const from = i ? decls[i - 1].index : 0, end = i + 1 < decls.length ? text.indexOf('\n', decls[i + 1].index) : -1;
+      const cut = text.slice(from, end < 0 ? text.length : end);
+      keep(fileParts(cut, file), n, cut.slice(0, m.index - from).split('\n').length);
+    });
+  }
+  // a bare heading or a region with nothing in it says nothing about where it went
+  const bare = (s) => s.split('\n').filter((l) => l.trim() && !partMark(l, file)).length <= (isMarkdown(file) && /^#{1,6}\s/.test(s) ? 1 : 0);
+  for (const [n, s] of spans) parts.set(n, s.every(bare) ? null : sha256(s.join('\n\0')));
+  return parts;
+}
+const FIT_CACHE = 1; // raise it when a rule below changes: what an older rule kept is not read
+const FIT_NEAR = 5; // a name declared in more files than this says nothing about where a part went
+const NO_PATH = /[\n\r]/; // git is asked for paths a line each: one with a newline is read as not there
+const fitMemo = new Map();
+const fitFile = (R, what) => path.join(runDir, 'cache', 'claim-fit', `${slug(R.name)}-${what}.json`);
+const fitRead = (file, head) => { try { const j = readJson(file); return isObj(j) && JSON.stringify(j.head) === JSON.stringify(head) ? j : null; } catch { return null; } };
+const fitWrite = (file, v) => { if (process.env.DEVTEAM_ROLE !== 'operator') try { writeJsonAtomic(file, v); } catch {} };
+// Main's paths as they came and went, first parent by first parent: { log (oldest first), pos (sha ->
+// place in it), events (path -> [[place, added]…]) }. Kept by repo; a later main adds to it.
+function fitHistory({ R, main, log: whole }, upto) {
+  const all = [...whole].reverse(), log = [...upto].reverse();
+  const pos = new Map(all.map((c, i) => [c.sha, i]));
+  // an earlier main: what came after it hasn't happened
+  const seen = (events) => ({ log, pos, events: new Map(log.length === all.length ? events : [...events].map(([p, ev]) => [p, ev.filter((e) => e[0] < log.length)]).filter(([, ev]) => ev.length)) });
+  const head = [FIT_CACHE, R.commonDir, shallowOf(R.root)];
+  const file = fitFile(R, 'history');
+  const was = fitRead(file, head);
+  const from = was && pos.has(was.main) && all[was.at]?.sha === was.main ? was : null;
+  if (from?.main === main) return seen(Object.entries(from.events));
+  const o = R.git(['-c', 'log.showRoot=true', 'log', '--first-parent', '-m', '--diff-filter=AD', '--name-status', '--no-renames', '-z', '--format=%H', from ? `${from.main}..${main}` : main]);
+  if (o === null) throw FAILED;
+  const events = new Map(from ? Object.entries(from.events) : []);
+  const fresh = [];
+  let at = -1;
+  // NUL by NUL, so no path is quoted: a commit, then a letter and a path for each change
+  for (let i = 0, xs = o.split('\0'); i < xs.length; i++) {
+    const x = xs[i].trim();
+    if (FULL_SHA.test(x)) at = pos.get(x) ?? -1;
+    else if (x === 'A' || x === 'D') { const p = xs[++i]; if (at >= 0 && !NO_PATH.test(p)) fresh.push([p, [at, x === 'A' ? 1 : 0]]); }
+  }
+  for (const [p, e] of fresh.reverse()) (events.get(p) ?? events.set(p, []).get(p)).push(e);
+  fitWrite(file, { head, main, at: all.length - 1, events: Object.fromEntries(events) });
+  return seen([...events]);
+}
+// Reads for one repo at one main, each asked for by the rules and answered in batches: a rule that needs
+// what isn't read yet throws MORE, and runs again once everything every rule asked for has been read.
+const MORE = Symbol('more');
+// git gave no answer: nothing is judged on it, and nothing is kept
+const FAILED = Symbol('failed');
+const orFail = (v) => { if (v === null || v === undefined) throw FAILED; return v; };
+function fitReads(R, main, H, named) {
+  const oids = new Map(), digests = new Map(), wantOid = new Map(), wantDig = new Map(), indexes = new Map(), wantIndex = new Set();
+  const tree = new Map(), sizes = new Map();
+  const subs = new Set();
+  for (const l of orFail(R.git(['ls-tree', '-r', '-z', '-l', '--full-tree', main])).split('\0')) {
+    const i = l.indexOf('\t'), [, type, oid, size] = l.slice(0, i).split(/ +/), p = l.slice(i + 1);
+    if (i < 0 || NO_PATH.test(p)) continue;
+    if (type === 'commit') subs.add(oid); // a submodule: there, and read as an empty file
+    tree.set(p, oid); sizes.set(p, Number(size) || 0); oids.set(`${main}\0${p}`, { oid, size: Number(size) || 0 });
+  }
+  const kindOf = (p) => (isMarkdown(p) ? 'md' : /\.html?$/i.test(p) ? 'html' : hasDecls(p) ? 'js' : 'other');
+  const family = (p) => (isMarkdown(p) ? 'md' : 'code');
+  const alive = new Map();
+  // in the C locale: a name is ASCII, and git matches twice as fast
+  // git grep says 1 for no match; anything else is a failure
+  const grepC = (args) => { const o = spawnSync('git', args, { cwd: R.root, encoding: 'utf8', env: { ...process.env, LC_ALL: 'C' }, stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 256e6 }); if (o.error || (o.status !== 0 && o.status !== 1)) throw FAILED; return o.stdout; };
+  const S = {
+    tree, sizes, subs, family,
+    // every path main had at a place in its history, less those it had lost by then
+    at: (i) => { if (!alive.has(i)) { const s = new Set(); for (const [p, ev] of H.events) { let on = 0; for (const e of ev) { if (e[0] > i) break; on = e[1]; } if (on) s.add(p); } alive.set(i, s); } return alive.get(i); },
+    // { oid } or null for each [commit, path], then each one's digest: { parts: name -> its text's hash, for a name some entry has, else null; n, lines: a file with no parts }
+    files: (list) => {
+      let more = false;
+      const got = list.map(([c, p]) => { const k = `${c}\0${p}`; if (!oids.has(k)) { (wantOid.get(c) ?? wantOid.set(c, new Set()).get(c)).add(p); more = true; } return oids.get(k); });
+      if (more) throw MORE;
+      return got;
+    },
+    // with lines, a file's lines too, though it has parts
+    digests: (list, lined = false) => {
+      const f = S.files(list);
+      let more = false;
+      const got = f.map((x, i) => { if (!x) return null; const k = `${x.oid}\0${kindOf(list[i][1])}${lined ? '\0lines' : ''}`; if (!digests.has(k)) { wantDig.set(k, [x.oid, list[i][1], x.size ?? 0]); more = true; } return digests.get(k); });
+      if (more) throw MORE;
+      return got;
+    },
+    // the files at main that declare each name, of p's family (Markdown, or everything else)
+    declared: (ns, p) => {
+      const x = indexes.get(family(p));
+      if (!x) { wantIndex.add(family(p)); throw MORE; }
+      return ns.map((n) => x.get(n) ?? []);
+    },
+    // whether a file at main has a part: only one with none is compared by its lines
+    parted: (f, p) => { const x = indexes.get(family(p)); if (!x) { wantIndex.add(family(p)); throw MORE; } x.files ??= new Set([...x.values()].flat()); return x.files.has(f); },
+    // which of these lines a file with no parts holds
+    holds: (d, ls) => { if (!d?.lines) return []; d.set ??= new Set(d.lines); return ls.filter((l) => d.set.has(l)); },
+    load: () => {
+      // every path asked for, at its commit, in one git call
+      const specs = [...wantOid].flatMap(([c, ps]) => [...ps].map((p) => [`${c}\0${p}`, `${c}:${p}`]));
+      for (const [k] of specs) oids.set(k, null);
+      const ask = specs.filter(([, s]) => !NO_PATH.test(s));
+      if (ask.length) {
+        const b = spawnSync('git', ['cat-file', '--batch-check=%(objecttype) %(objectname) %(objectsize)'], { cwd: R.root, input: `${ask.map(([, s]) => s).join('\n')}\n`, encoding: 'utf8', stdio: ['pipe', 'pipe', 'ignore'], maxBuffer: 64e6 });
+        if (b.error || b.status !== 0) throw FAILED;
+        const o = b.stdout;
+        o.split('\n').forEach((l, i) => { const m = /^blob ([0-9a-f]+) (\d+)$/.exec(l); if (m && ask[i]) oids.set(ask[i][0], { oid: m[1], size: Number(m[2]) }); });
+      }
+      // main had it then, yet no file was named: a submodule. The tree tells it from an object git lacks
+      for (const [c, ps] of wantOid) {
+        const odd = [...ps].filter((p) => !oids.get(`${c}\0${p}`) && H.pos.has(c) && S.at(H.pos.get(c)).has(p));
+        if (odd.length) for (const l of orFail(R.git(['--literal-pathspecs', 'ls-tree', '-z', '--full-tree', c, '--', ...odd])).split('\0')) {
+          const [, type, oid, p] = /^\d+ (blob|commit) ([0-9a-f]+)\t([^]*)$/.exec(l) ?? [];
+          if (type === 'commit') subs.add(oid);
+          if (oid) oids.set(`${c}\0${p}`, { oid, size: 0 });
+        }
+      }
+      wantOid.clear();
+      // at most 32 MB of files in one read (sizes known), each kept only as its digest
+      for (const [k, [oid]] of wantDig) if (subs.has(oid)) { digests.set(k, { parts: Object.assign(new Map(), { marks: new Set() }), n: 0, lines: [] }); wantDig.delete(k); }
+      const queue = [...wantDig];
+      wantDig.clear();
+      while (queue.length) {
+        const part = [];
+        for (let sum = 0; queue.length && part.length < 2000 && (!part.length || sum + queue[0][1][2] < 32e6);) { const q = queue.shift(); sum += q[1][2]; part.push(q); }
+        const got = orFail(gitBatch([...new Set(part.map(([, [oid]]) => oid))], R.root));
+        for (const [k, [oid, p]] of part) {
+          const o = got.get(oid);
+          if (o?.type !== 'blob') throw FAILED;
+          // one byte a character: names in code are ASCII, and the same bytes compare the same
+          const text = o.bytes.toString(isMarkdown(p) ? 'utf8' : 'latin1'), parts = partTexts(text, p, named);
+          const ls = parts.size && !k.endsWith('\0lines') ? null : text.split('\n').map((l) => l.trim()).filter((l) => l && !(/(?:start|end)\b/.test(l) && partMark(l, p))); // a region mark is no content
+          digests.set(k, { parts, n: ls?.length ?? 0, lines: ls });
+        }
+      }
+      for (const fam of wantIndex) {
+        const found = new Map();
+        const exts = (xs, how) => xs.map((x) => `:(${how})*.${x}`);
+        const md = ['md', 'mdx', 'markdown', 'mdown', 'mkd'];
+        // one read of the tree: each file's marks, and its declarations or headings
+        // (one pattern: git grep takes ten times as long over two)
+        const [re, specs] = fam === 'code'
+          ? ['^((export +(default +)?)?(declare +)?((async +)?function[ *]+|((abstract +)?class|interface|(const +)?enum|type|const|let|var) +)[A-Za-z_$][A-Za-z0-9_$]*|[[:space:]]*(/\\*|<!--|#|//|--)[[:space:]]*[A-Za-z0-9_$.-]+[[:space:]]+start[[:space:]]*(\\*/|-->)?[[:space:]]*$)', ['.', ...exts(md, 'exclude,icase')]]
+          : ['^(#{1,6}[[:space:]]+.*|[[:space:]]*(/\\*|<!--)[[:space:]]*[A-Za-z0-9_$.-]+[[:space:]]+start[[:space:]]*(\\*/|-->)[[:space:]]*$)', exts(md, 'icase')];
+        const nameIn = (l, f) => {
+          const m = /^\s*(?:\/\*|<!--|#|\/\/|--)\s*([A-Za-z0-9_$.-]+)\s+start\s*(?:\*\/|-->)?\s*$/.exec(l);
+          if (m && !(fam === 'md' && l.startsWith('#'))) return m[1];
+          return fam === 'md' ? headingSlug(l.replace(/^#+\s+/, '').trimEnd().replace(/#+$/, '').trimEnd()) : hasDecls(f) ? /([A-Za-z_$][\w$]*)$/.exec(l)?.[1] : null;
+        };
+        for (const l of grepC(['grep', '-I', '-o', '-z', '-E', re, main, '--', ...specs]).split('\n')) {
+          const z = l.indexOf('\0');
+          if (z < 0) continue;
+          const f = l.slice(main.length + 1, z), n = nameIn(l.slice(z + 1), f);
+          if (n) (found.get(n) ?? found.set(n, new Set()).get(n)).add(f);
+        }
+        indexes.set(fam, new Map([...found].map(([n, s]) => [n, [...s].sort()])));
+      }
+      wantIndex.clear();
+    },
+  };
+  return S;
+}
+// One entry against main: { state, to, certain, lost, why, went? }. S the reads, H the history, base the
+// judged commit's place (-1 before main began, null unreadable), x what else decides it (judgeOne's caller).
+function fitOne(S, H, { entry, base, judged, pending, creates, lands, own }, sameLine) {
+  const main = H.log.at(-1).sha, last = H.log.length - 1;
+  const whole = trimSlash(touchPath(entry)), part = touchPart(entry);
+  const say = (state, why, more = {}) => ({ state, to: [], certain: false, short: false, lost: null, why, ...more });
+  const fits = (more) => say('fits', 'at main now', more);
+  const commit = (i) => H.log[i].sha;
+  const events = H.events.get(whole) ?? [];
+  // the paths of `now` that weren't there, or didn't hold it, at place i
+  const fresh = (files, i, has) => {
+    if (i === null) return files;
+    const there = files.filter((f) => i >= 0 && S.at(i).has(f));
+    const d = there.length ? S.digests(there.map((f) => [commit(i), f])) : [];
+    return files.filter((f) => { const k = there.indexOf(f); return k < 0 || !has(d[k]); });
+  };
+  // where the lost lines of a file with no parts are now: the other such files of its extension that each hold a
+  // tenth of them and didn't at place i, when together they hold most. Only lines of 12 characters or more say
+  // where they came from. { to, short }: short when some of them are in none of these
+  const tookLines = (gone, i, p = whole) => {
+    const ls = [...new Set(gone)].filter((l) => l.length >= 12), ext = path.extname(p);
+    if (!ls.length) return { to: [], short: gone.length > 0 };
+    const least = ls.reduce((s, l) => s + l.length, 0) / 20;
+    const big = [...S.tree.keys()].filter((f) => f !== p && path.extname(f) === ext && S.sizes.get(f) >= least && !S.parted(f, p));
+    const d = S.digests(big.map((f) => [main, f])), some = (x) => S.holds(x, ls).length * 10 >= ls.length;
+    const held = fresh(big.filter((f, k) => some(d[k])), i, some).map((f) => [f, S.holds(d[big.indexOf(f)], ls)]).sort((a, b) => b[1].length - a[1].length || (a[0] < b[0] ? -1 : 1));
+    const all = new Set(held.flatMap(([, h]) => h));
+    return all.size * 2 > ls.length ? { to: held.map(([f]) => f), short: all.size < ls.length } : { to: [], short: true };
+  };
+  // where each of these parts of p went: name -> files that declare it now and didn't at place i
+  const wentTo = (ns, p, i) => {
+    const by = S.declared(ns, p), went = new Map();
+    const near = [...new Set(by.filter((f) => f.length <= FIT_NEAR).flat())].filter((f) => f !== p);
+    const there = i === null ? [] : near.filter((f) => i >= 0 && S.at(i).has(f));
+    const d = new Map(there.length ? S.digests(there.map((f) => [commit(i), f])).map((x, k) => [there[k], x]) : []);
+    ns.forEach((n, k) => { if (by[k].length <= FIT_NEAR) { const fs = by[k].filter((f) => f !== p && !d.get(f)?.parts.has(n)); if (fs.length) went.set(n, fs); } });
+    went.short = by.some((f) => f.length > FIT_NEAR); // a name in too many files to say which
+    return went;
+  };
+  const byCount = (went) => { const n = new Map(); for (const fs of went.values()) for (const f of fs) n.set(f, (n.get(f) ?? 0) + 1); return [...n].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)).map(([f]) => f); };
+  // a file still there: what it lost since place i, or null when it is no split. { lost, split }
+  const shrunk = (p, i) => {
+    if (i === null || i < 0) return { lost: null };
+    const [a, b] = S.files([[commit(i), p], [main, p]]);
+    if (!a || !b) return { lost: null };
+    if (a.oid === b.oid) return { lost: 0 };
+    const two = [[commit(i), p], [main, p]];
+    let [was, now] = S.digests(two);
+    if (!was || !now) return { lost: null };
+    // by its lines when it had no parts, or when its parts were only marks and those are gone
+    const byLines = !was.parts.size || (!now.parts.size && [...was.parts.keys()].every((n) => was.parts.marks.has(n)));
+    if (byLines && (was.parts.size || now.parts.size)) [was, now] = S.digests(two, true);
+    if (!byLines) {
+      const gone = [...was.parts.keys()].filter((n) => !now.parts.has(n));
+      const lost = gone.length / was.parts.size;
+      if (gone.length * 2 <= was.parts.size) return { lost };
+      const went = wentTo(gone, p, i);
+      return { lost, split: say('split', `${gone.length} of the ${was.parts.size} parts ${p} had are not in it now`, { lost, to: byCount(went), went: Object.fromEntries(went), short: went.short }) };
+    }
+    const left = new Map();
+    for (const l of now.lines ?? []) left.set(l, (left.get(l) ?? 0) + 1);
+    const gone = (was.lines ?? []).filter((l) => { const n = left.get(l) ?? 0; if (n) left.set(l, n - 1); return !n; });
+    const lost = was.n ? gone.length / was.n : 0;
+    if (gone.length * 2 <= was.n) return { lost };
+    const took = tookLines(gone, i);
+    if (!took.to.length && now.n * 2 >= was.n) return { lost };
+    return { lost, split: say('split', took.to.length ? `${gone.length} of the ${was.n} lines ${p} had are not in it now, and most are in another file` : `most of ${p} has gone`, { lost, ...took }) };
+  };
+  // the place a file is judged from: the entry's own; when it wasn't there then, the landing that first made it since
+  const from = (i) => (i === null || (i >= 0 && S.at(i).has(whole)) ? i : events.find((e) => e[1] && e[0] > i)?.[0] ?? i);
+  const at = from(base);
+
+  // a folder or a glob
+  const wild = hasWild(whole), root = whole === '' || whole === '.';
+  const inIt = (f) => root || (wild ? pathMatches(whole, f) : f.startsWith(`${whole}/`));
+  const now = wild || root || !S.tree.has(whole) ? [...S.tree.keys()].filter(inIt) : [];
+  if (now.length) {
+    const was = base !== null && base >= 0 ? [...S.at(base)].filter(inIt) : [];
+    if (was.length) {
+      const had = S.files(was.map((f) => [commit(base), f]));
+      const moved = was.map((f, i) => [f, had[i]?.oid]).filter(([f, oid]) => oid && S.tree.get(f) !== oid);
+      const d = S.digests(moved.flatMap(([f]) => [[commit(base), f]])), n = S.digests(moved.map(([f]) => [main, f]).filter(([, f]) => S.tree.has(f)));
+      const still = new Set(n.flatMap((x) => (x ? [...x.parts.keys()] : [])));
+      const left = () => d.flatMap((x, i) => (x ? [...x.parts.keys()].filter((k) => !still.has(k)).map((k) => [k, moved[i][0]]) : []));
+      const changed = d.reduce((s, x) => s + (x?.parts.size ?? 0), 0);
+      let gone = left();
+      // a part that moved to a file new to the claim is still in it (read only when it could matter)
+      if (gone.length * 2 > changed) {
+        for (const x of S.digests(now.filter((f) => !S.at(base).has(f)).map((f) => [main, f]))) for (const k of x?.parts.keys() ?? []) still.add(k);
+        gone = left();
+      }
+      if (gone.length * 2 > changed) {
+        const kept = was.filter((f, i) => S.tree.get(f) === had[i]?.oid);
+        const all = changed + S.digests(kept.map((f) => [main, f])).reduce((s, x) => s + (x?.parts.size ?? 0), 0);
+        if (gone.length * 2 > all) {
+          const went = new Map();
+          let short = false;
+          for (const fam of ['md', 'code']) { const g = gone.filter(([, f]) => S.family(f) === fam); if (!g.length) continue; const w = wentTo([...new Set(g.map(([k]) => k))], g[0][1], base); short ||= w.short; for (const [k, v] of w) went.set(k, v.filter((f) => !inIt(f))); }
+          return say('split', `${gone.length} of the ${all} parts in ${entry} are not in it now`, { lost: gone.length / all, to: byCount(went), went: Object.fromEntries(went), short });
+        }
+      }
+    }
+    if (own || judged) return fits();
+    const dir = root ? '' : wild ? staticPrefix(whole).replace(/[^/]*$/, '') : `${whole}/`;
+    const under = [...S.tree.keys()].filter((f) => f.startsWith(dir)), direct = under.filter((f) => !f.slice(dir.length).includes('/'));
+    const every = (fs) => fs.length > 1 && fs.every(inIt);
+    if (every(under) || (wild && every(direct))) return say('wide', `${wild ? 'a glob matching every file of a folder' : 'a folder'} (${now.length} files), not judged since it was written`);
+    return fits();
+  }
+
+  const atMain = S.tree.has(whole);
+  if (own) return atMain ? fits() : say('new', 'the ticket\'s own folder');
+  // was the path there at the judged commit, or made since
+  const had = at !== null && at >= 0 && (S.at(at).has(whole) || (!events.length && [...S.at(at)].some(inIt)));
+  const deleted = events.some((e) => !e[1]) || (!events.length && [...H.events.keys()].some(inIt));
+  // a file main lost: null while it was never there, or was judged since it went
+  const goneFile = () => (!deleted || (judged && base !== null && !had) ? null : { had });
+
+  if (!part) {
+    if (atMain) {
+      const s = shrunk(whole, at);
+      return s.split ?? fits({ lost: s.lost });
+    }
+    if (base === null) return say('unclear', 'not at main now, and the commit it was judged at can\'t be read');
+    if (!goneFile()) return say('new', 'not at main yet');
+    if (!had) return say('gone', 'main deleted it before this entry was written');
+    const files = [...S.at(at)].filter(inIt);
+    if (!S.at(at).has(whole)) {
+      // a folder or a glob: where each of its files, or what they held, is now
+      const were = S.files(files.map((f) => [commit(at), f])), d = S.digests(files.map((f) => [commit(at), f]));
+      const to = new Set();
+      let short = false;
+      files.forEach((f, i) => {
+        const same = were[i] ? [...S.tree].filter(([g, oid]) => oid === were[i].oid && !S.at(at).has(g)).map(([g]) => g) : [];
+        if (same.length || !d[i]) { for (const g of same) to.add(g); return; }
+        const went = d[i].parts.size ? wentTo([...d[i].parts.keys()], f, at) : null, took = went ? { to: byCount(went), short: went.short } : tookLines(d[i].lines ?? [], at, f);
+        for (const g of took.to) to.add(g);
+        short ||= took.short;
+      });
+      return to.size ? say('unclear', 'it has left main, and some of what it held is elsewhere', { to: [...to].sort(), short }) : say('gone', 'it has left main, and what it held is nowhere it could be told', { short });
+    }
+    const [was] = S.files([[commit(at), whole]]);
+    if (!was) throw FAILED;
+    const [d] = S.digests([[commit(at), whole]]);
+    const same = d?.n || d?.parts.size || S.subs.has(was.oid) ? [...S.tree].filter(([, oid]) => oid === was.oid).map(([f]) => f) : [];
+    const freshSame = same.filter((f) => !S.at(at).has(f));
+    if (same.length === 1 && freshSame.length === 1 && sameLine(whole, same[0])) return say('moved', `its content is now ${same[0]}, unchanged`, { to: same, certain: true });
+    if (freshSame.length) return say('unclear', same.length > 1 ? 'its content is in more than one file' : 'its content is in another component\'s line', { to: freshSame });
+    if (same.length) return say('unclear', 'it has left main, and a file that already had the same content is still there', { to: same });
+    const went = d.parts.size ? wentTo([...d.parts.keys()], whole, at) : null, took = went ? { to: byCount(went), short: went.short } : tookLines(d.lines ?? [], at);
+    return took.to.length ? say('unclear', 'it has left main, and some of what it held is elsewhere', { ...took, ...(went ? { went: Object.fromEntries(went) } : {}) }) : say('gone', 'it has left main, and what it held is nowhere it could be told', { short: took.short });
+  }
+
+  const name = part.name, named = (f) => `${f}#${name}`;
+  const [d] = atMain ? S.digests([[main, whole]]) : [null];
+  const isThere = !!d?.parts.has(name);
+  if (part.added) {
+    const by = lands.length ? S.digests(lands.flatMap((c) => [[`${c}^1`, whole], [c, whole]])) : [];
+    const landed = lands.some((c, i) => by[2 * i + 1]?.parts.has(name) && !by[2 * i]?.parts.has(name));
+    if (isThere) return landed ? say('added', 'a ticket this one depends on added it', { to: [named(whole)], certain: true }) : say('unclear', 'main has it already, and no ticket this one depends on added it', { to: [named(whole)] });
+    if (landed && !(judged && !lands.some((c) => (H.pos.get(c) ?? -1) > base))) return say('unclear', 'a ticket this one depends on added it, and it has left its file since', { to: fresh(S.declared([name], whole)[0].filter((f) => f !== whole), at, (x) => x?.parts.has(name)).map(named) });
+    if (atMain) {
+      const s = shrunk(whole, at);
+      return s.split ?? say('new', 'not in its file at main yet', { lost: s.lost });
+    }
+    if (base === null) return say('unclear', 'its file is not at main now, and the commit it was judged at can\'t be read');
+    if (!goneFile()) return say('new', 'its file is not at main yet');
+    const was = had ? S.digests([[commit(at), whole]])[0] : null;
+    const went = was?.parts.size ? wentTo([...was.parts.keys()], whole, at) : null;
+    return say('unclear', 'the file it was to be added to has left main', went ? { to: byCount(went), short: went.short } : was ? tookLines(was.lines ?? [], at) : {});
+  }
+  if (isThere) return fits();
+  if (pending || (!atMain && creates && !goneFile())) return say('new', 'a ticket this one depends on adds it');
+  if (base === null) return say('unclear', 'not at main now, and the commit it was judged at can\'t be read');
+  const was = had ? S.digests([[commit(at), whole]])[0] : null;
+  const there = was?.parts.has(name);
+  const by = S.declared([name], whole)[0].filter((f) => f !== whole);
+  const cand = fresh(by, at, (x) => x?.parts.has(name));
+  if (there && by.length === 1 && cand.length === 1) {
+    const [n] = S.digests([[main, by[0]]]);
+    if (n?.parts.get(name) && n.parts.get(name) === was.parts.get(name)) {
+      if (sameLine(whole, by[0])) return say('moved', `now in ${by[0]}, its text unchanged`, { to: [named(by[0])], certain: true });
+      return say('unclear', `now in ${by[0]}, which is in another component's line`, { to: [named(by[0])] });
+    }
+    return say('unclear', `${by[0]} has a ${name} now, with other text`, { to: [named(by[0])] });
+  }
+  if (cand.length) return say('unclear', cand.length > 1 || by.length > 1 ? `${name} is in more than one file now` : `${cand[0]} has a ${name} now, and it wasn't in ${whole} when this was judged`, { to: cand.map(named) });
+  if (there && by.length && by.length <= FIT_NEAR) return say('unclear', `it has left ${whole}, and another file that had one still does`, { to: by.map(named) });
+  return say('gone', there ? 'it has left main' : 'neither its file nor a ticket this one depends on has it', { short: by.length > FIT_NEAR });
+}
+// The commit of a repo's main at a time: its last first-parent commit then, 'start' before the first, null
+// when it can't be read (no main, or a time before a shallow clone's first commit).
+const fitLog = (name) => { if (!repoReadable(name)) return null; const R = repo(name), ref = R.mainRef(), main = ref ? R.resolveCommit(ref) : null, log = main ? R.mainLog() : []; return main && log[0]?.sha === main ? { R, main, log } : null; };
+const placeAt = (M, iso) => { const ms = Date.parse(iso); return !M || !Number.isFinite(ms) ? null : M.log.find((c) => c.at <= ms)?.sha ?? (shallowOf(M.R.root) ? null : 'start'); };
+export const mainShaAt = (name, iso) => placeAt(fitLog(name), iso);
+// Names (touches entries, or a document's paths and parts) against a repo's main, each from its own commit:
+// asks [{ name, at, judged, ticket }] -> a row each, in their order. at: a commit of main, 'start' or null
+// (mainShaAt); judged: someone said it was right at that commit; ticket: whose dependencies count, if any.
+// main: an earlier commit of main to compare with. A repo git can't read gives fits with a warning.
+export const fitNames = (name, asks, { main = null } = {}) => judgeNames(fitLog(name), name, asks, main);
+function judgeNames(M, name, asks, then = null) {
+  const blind = (warning) => asks.map((a) => ({ entry: a.name, state: 'fits', at: a.at ?? null, to: [], certain: false, short: false, lost: null, why: 'not judged', warning }));
+  if (!M) return blind(`repo ${name} or its main can't be read, so nothing is judged`);
+  const { R } = M, cut = then === null ? 0 : M.log.findIndex((c) => c.sha === then);
+  if (cut < 0) return blind(`${then} is not a commit of ${name}'s main, so nothing is judged`);
+  const log = cut ? M.log.slice(cut) : M.log, main = log[0].sha;
+  const s = committedComponents(), comps = linesDeclared(s) ? componentsOn(s, name) : null;
+  const L = comps && compileLines(comps, R.devteamLine());
+  const sameLine = (a, b) => { if (!L) return true; const x = ownersIn(a, L), y = ownersIn(b, L); return x.length > 0 && x.join('\0') === y.join('\0'); };
+  const head = [FIT_CACHE, R.commonDir, shallowOf(R.root), main, comps && sha256(JSON.stringify([comps, R.devteamLine()]))];
+  // only main as it is now is kept on disk
+  const file = cut ? null : fitFile(R, 'states'), kept = JSON.stringify(head), slot = `${name}\0${cut ? main : ''}`;
+  if (fitMemo.get(slot)?.kept !== kept) fitMemo.set(slot, { kept, rows: new Map(Object.entries((file && fitRead(file, head)?.rows) ?? {})) });
+  const rows = fitMemo.get(slot).rows;
+  const ts = tickets();
+  // a ticket's dependencies, direct and not, worked out for the few that need them
+  const deeps = new Map(), deep = (t) => { if (!deeps.has(t.id)) { const s = new Set(), go = [...t.depends_on ?? []]; while (go.length) { const d = go.pop(); if (!s.has(d)) { s.add(d); go.push(...ts.get(d)?.depends_on ?? []); } } deeps.set(t.id, s); } return deeps.get(t.id); };
+  // the active tickets that name each asked part's file, or a part of it
+  const claimants = new Map(asks.filter((a) => a.ticket && touchPart(a.name)).map((a) => [trimSlash(touchPath(a.name)), []]));
+  if (claimants.size) for (const o of ts.values()) if (isActive(o)) for (const p of new Set((o.touches ?? []).map(touchPath))) (claimants.get(p) ?? claimants.get(trimSlash(p)))?.push(o);
+  const pos = new Map(log.map((c, i) => [c.sha, log.length - 1 - i]));
+  // where a ticket landed, by this main
+  const landing = (id) => { const c = landedSha(id); return c && (!cut || pos.has(c)) ? c : null; };
+  const asked = asks.map(({ name: entry, at = null, judged = false, ticket: t = null }) => {
+    const p = trimSlash(touchPath(entry)), x = touchPart(entry);
+    const base = at === 'start' ? -1 : pos.get(at) ?? null;
+    // the dependencies that add this part, or claim its file whole; landedSha last, since it asks git
+    const says = (o, f) => o.touches.some((e) => trimSlash(touchPath(e)) === p && f(touchPart(e)));
+    const adds = (y) => !!y?.added && y.name === x.name, near = t && x ? (claimants.get(p) ?? []).filter((o) => says(o, (y) => !y || adds(y)) && deep(t).has(o.id) && repoOfTicketLink(o) === name) : [];
+    const waits = x && !x.added ? near.filter((o) => !landing(o.id)) : [];
+    const q = {
+      entry, base, judged: !!judged,
+      pending: waits.some((o) => says(o, adds)),
+      creates: waits.some((o) => says(o, (y) => !y)),
+      // the landings of the dependencies that claimed this part: the direct ones by any entry that covers it,
+      // the deeper ones by its name
+      lands: t && x?.added ? [...new Set([
+        ...(t.depends_on ?? []).filter((d) => ts.has(d) && repoOfTicketLink(ts.get(d)) === name && (ts.get(d).touches ?? []).some((e) => (!touchPart(e) || adds(touchPart(e))) && globsOverlap(touchPath(e), p))),
+        ...near.filter((o) => says(o, adds)).map((o) => o.id),
+      ].map(landing).filter(Boolean))].sort() : [],
+      own: !!t && [projectRel, R.projectRel].some((r) => r && `${p}/`.startsWith(`${r}/tickets/${t.id}/`)),
+    };
+    return { q, at: base === null ? null : at, k: JSON.stringify([entry, base === null ? null : at, +q.judged, +q.pending, +q.creates, +q.own, q.lands]) };
+  });
+  const todo = new Map(asked.filter((a) => !rows.has(a.k)).map((a) => [a.k, a.q]));
+  if (todo.size) try {
+    const H = fitHistory(M, log);
+    const S = fitReads(R, main, H, new Set([...todo.values()].map((q) => touchPart(q.entry)?.name).filter(Boolean)));
+    const got = new Map();
+    while (todo.size) {
+      for (const [k, q] of todo) try { got.set(k, fitOne(S, H, q, sameLine)); todo.delete(k); } catch (e) { if (e !== MORE) throw e; }
+      if (todo.size) S.load();
+    }
+    for (const [k, v] of got) rows.set(k, v);
+    // another process may have kept some of this main's since
+    if (file) fitWrite(file, { head, rows: { ...fitRead(file, head)?.rows, ...Object.fromEntries(rows) } });
+  } catch (e) {
+    if (e !== FAILED) throw e;
+    return blind(`git couldn't read all of ${name}, so nothing is judged`);
+  }
+  return asked.map((a) => ({ ...rows.get(a.k), entry: a.q.entry, at: a.at, warning: null }));
+}
+// Every entry of these tickets against main now: Map id -> a row each, in the order of touches.
+export function claimFits(list) {
+  const res = new Map(list.map((t) => [t.id, []])), byRepo = new Map();
+  for (const t of list) { const n = repoOfTicketLink(t); (byRepo.get(n) ?? byRepo.set(n, []).get(n)).push(t); }
+  for (const [name, mine] of byRepo) {
+    const M = fitLog(name), pos = new Map((M?.log ?? []).map((c, i) => [c.sha, -i])), asks = [];
+    for (const t of mine) {
+      const spans = entrySpans(t);
+      for (const e of t.touches ?? []) {
+        const { since, judged } = spans.get(e), was = placeAt(M, since);
+        // the later of the two; a judgement that can't be read leaves nothing to compare with
+        const at = judged === null ? was : !pos.has(judged) ? null : was === null || was === 'start' || pos.get(judged) > pos.get(was) ? judged : was;
+        asks.push({ name: e, at, judged: judged !== null, ticket: t });
+      }
+    }
+    judgeNames(M, name, asks).forEach((row, i) => res.get(asks[i].ticket.id).push(row));
+  }
+  return res;
+}
+export const claimFit = (t) => claimFits([t]).get(t.id);
 /* claim-fit end */
 // generated_regions (kit-889, cli-modules@1): regions a tool writes, such as a module's imports, named
 // with the files they are in: [{ glob, region, check }], at most 20. Top level for home's paths, a repo

@@ -1,12 +1,12 @@
 // claim-fit@1 (test/contracts/claim-fit.md): whether what a ticket claims still fits its repo's main.
 // C-numbers are the spec's checks (kit-1702).
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { fn, iso, movingRepo } from './lib/moving-repo.mjs';
+import { eightStates, fn, iso, many, movingRepo, prose, times } from './lib/moving-repo.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const contract = () => fs.readFileSync(path.join(root, 'test/contracts/claim-fit.md'), 'utf8');
@@ -52,9 +52,14 @@ test('C1 the contract defines claim-fit@1', () => {
   for (const r of fake.rows) assert.deepEqual(Object.keys(r).sort(), [...always, ...(r.state === 'split' ? ['went'] : [])].sort(), `the fake's ${r.state} row has the contract's fields`);
 });
 
-test("the fixture's main has the dates and landings it is given", (t) => {
-  const M = movingRepo('fit-dates');
-  t.after(M.done);
+const once = (make) => { let v; return () => (v ??= make()); };
+const kept = [];
+after(() => { for (const M of kept) M.done(); });
+const repoOf = (...args) => { const M = movingRepo(...args); kept.push(M); return M; };
+const small = once(() => repoOf('fit-small'));
+
+test("the fixture's main has the dates and landings it is given", () => {
+  const M = small();
   M.commit(0, { 'web/a.mjs': fn('a') });
   M.land(4, 'w-02-dep', { 'web/a.mjs': fn('a') + fn('b') });
   const log = M.F.g(['log', '--first-parent', '--format=%ct%x09%s'], M.root).split('\n').map((l) => l.split('\t'));
@@ -63,9 +68,8 @@ test("the fixture's main has the dates and landings it is given", (t) => {
   assert.ok(log.length > 2 && log.slice(2).every(([at]) => at === s(-5)), "the fixture's own commits are day -5's");
 });
 
-test('the git shim fails and counts the calls it is told to', (t) => {
-  const M = movingRepo('fit-shim');
-  t.after(M.done);
+test('the git shim fails and counts the calls it is told to', () => {
+  const M = small();
   const s = M.shim(), git = (...args) => spawnSync('git', args, { cwd: M.root, env: { ...process.env, ...s.env }, encoding: 'utf8' }).status;
   assert.equal(git('ls-tree', 'HEAD'), 0);
   assert.deepEqual(s.calls(), ['ls-tree HEAD']);
@@ -78,18 +82,406 @@ test('the git shim fails and counts the calls it is told to', (t) => {
   assert.equal(git('log', '--diff-filter=AD'), 128, 'an option with a value is told by its name');
 });
 
-test("C8 two judgements both stand, and an entry and a document's name are apart", (t) => {
-  const M = movingRepo('fit-judged');
-  t.after(M.done);
-  const a = M.commit(0, { 'web/a.mjs': fn('a') }), b = M.commit(1, { 'web/b.mjs': fn('b') });
-  M.ticket(2, 'w-01-j', ['web/a.mjs']);
-  M.judge(3, 'w-01-j', 'entry:web/a.mjs', a);
-  const doc = M.judge(4, 'w-01-j', 'doc:web/a.mjs', b), last = M.judge(5, 'w-01-j', 'entry:web/a.mjs', b);
+test("C8 two judgements both stand, and an entry and a document's name are apart", () => {
+  const M = small();
+  const a = M.commit(5, { 'web/a.mjs': fn('a') }), b = M.commit(5.1, { 'web/b.mjs': fn('b') });
+  M.ticket(6, 'w-01-j', ['web/a.mjs']);
+  M.judge(7, 'w-01-j', 'entry:web/a.mjs', a);
+  const doc = M.judge(8, 'w-01-j', 'doc:web/a.mjs', b), last = M.judge(9, 'w-01-j', 'entry:web/a.mjs', b);
   assert.equal(M.compared({ judgements: 'w-01-j' }), 0, 'judgements are read from the log alone');
   assert.deepEqual(M.ask({ judgements: 'w-01-j' }), {
-    'entry:web/a.mjs': { commit: b, why: 'right on day 5', when: last, by: 'supervisor' },
-    'doc:web/a.mjs': { commit: b, why: 'right on day 4', when: doc, by: 'supervisor' },
+    'entry:web/a.mjs': { commit: b, why: 'right on day 9', when: last, by: 'supervisor' },
+    'doc:web/a.mjs': { commit: b, why: 'right on day 8', when: doc, by: 'supervisor' },
   });
+  assert.deepEqual(M.ask({ keys: [['web/a.mjs'], ['web/a.mjs', { doc: true }]] }), ['entry:web/a.mjs', 'doc:web/a.mjs']);
+  // one on the ticket's own first line counts; one on a second first line, which the log drops, doesn't
+  const made = M.ticket(6, 'w-02-made', ['web/a.mjs'], { judged: { 'entry:web/a.mjs': { at: a, why: 'when it was made' } } });
+  M.put(9, { op: 'new', id: 'w-02-made', title: 'again', feature: 'chores', component: 'web', kind: 'build', size: 'S', risk: 'normal', serves: [], depends_on: [], touches: ['web/b.mjs'], done_when: ['x'], judged: { 'entry:web/b.mjs': { at: b, why: 'dropped' } } });
+  assert.deepEqual(M.ask({ judgements: 'w-02-made' }), { 'entry:web/a.mjs': { commit: a, why: 'when it was made', when: made, by: 'supervisor' } });
+  const may = JSON.parse(fs.readFileSync(path.join(root, 'docs/devteam/schema/log.schema.json'), 'utf8'))['x-authority'].set.ticket;
+  assert.deepEqual(['supervisor', 'planner', 'owner'].map((w) => may[w].includes('judged')), [true, true, false], 'who may write one');
   const v = M.F.run(M.F.old, ['validate'], { DEVTEAM_ROLE: 'supervisor' });
   assert.doesNotMatch(v.out + v.err, /judged/, 'the schema knows the field');
+});
+
+// ---- the read ----
+const NO_SHA = 'f'.repeat(40);
+const list = (p, n) => Array.from({ length: n }, (_, i) => `${p}${i}`);
+const words = (word, n) => prose(n).replaceAll('line', word);
+const lines = (text, from, to) => `${text.split('\n').slice(from, to).join('\n')}\n`;
+const cacheDir = (M) => path.join(M.F.old, 'docs/devteam/run/cache/claim-fit');
+const cold = (M) => fs.rmSync(cacheDir(M), { recursive: true, force: true });
+const statesFile = (M) => { const d = cacheDir(M), f = fs.existsSync(d) ? fs.readdirSync(d).filter((x) => x.endsWith('-states.json')) : []; return f.length ? path.join(d, f[0]) : null; };
+const short = (r) => [r.entry, r.state, r.to, r.certain];
+
+const states = once(() => { const s = eightStates(); kept.push(s.M); return { ...s, rows: s.M.ask({ fits: [s.id] })[s.id] }; });
+
+test('C1 the fake is what the read says', () => {
+  const { rows, asked } = states();
+  assert.deepEqual(JSON.parse(JSON.stringify(rows).replaceAll(asked, '@asked')), fakeOf(contract()).rows);
+});
+
+test('C2 each state, its at, to and certain', () => {
+  const { rows, asked } = states();
+  assert.deepEqual(rows.map((r) => [r.entry, r.state, r.at, r.to, r.certain]), [
+    ['web/keep.mjs#keep', 'fits', asked, [], false],
+    ['web/later.mjs#+soon', 'new', asked, [], false],
+    ['web/shared.mjs#+extra', 'added', asked, ['web/shared.mjs#extra'], true],
+    ['web/mv.mjs#mover', 'moved', asked, ['web/mv2.mjs#mover'], true],
+    ['web/big.mjs', 'split', asked, ['web/x1.mjs', 'web/x2.mjs'], false],
+    ['web/two.mjs#twin', 'unclear', asked, ['web/twin1.mjs#twin', 'web/twin2.mjs#twin'], false],
+    ['web/dead.mjs', 'gone', asked, [], false],
+    ['web/dir', 'wide', asked, [], false],
+  ]);
+});
+
+// One history for every rule that needs no repo of its own: what each file was on days 0 and 1, the
+// tickets of day 2, the landings of days 4 and 5, and where everything went on days 6 to 8.
+const world = once(() => {
+  const M = repoOf('fit-world'), c = {};
+  const bare = '# One\n\n## Top\n\ntext\n\n## Notes\n', six = Object.fromEntries(list('web/six', 6).map((f, i) => [`${f}.md`, `# Common\n\nother ${i}\n`]));
+  c.first = M.commit(0, {
+    'web/keep.mjs': fn('keep'), 'web/big.mjs': many(list('b', 8)) + fn('left'), 'web/mv.mjs': fn('mover') + fn('stay'), 'web/dead.mjs': fn('deadfn'), 'web/old.mjs': fn('oldfn'),
+    // C4
+    'web/two.mjs': fn('dup') + fn('stayb'), 'web/edit.mjs': fn('edited') + fn('stayc'), 'web/line.mjs': fn('crosser') + fn('stayd'), 'web/has.mjs': fn('inboth') + fn('staye'), 'web/hasto.mjs': fn('inboth') + fn('stayf'), 'web/n1.md': bare,
+    'web/f2.mjs': fn('f2a'), 'web/fline.mjs': fn('flinea'), 'web/f3.mjs': fn('f3a'), 'web/f3copy.mjs': fn('f3a'), 'web/fedit.mjs': fn('feda') + fn('fedb'), 'web/empty.txt': '',
+    // C4b
+    'web/s.mjs': fn('s1') + fn('s2'), 'web/cs.mjs': many(list('c', 8)), 'web/em.mjs': many(list('e', 8)), 'web/lost.mjs': fn('lostfn'),
+    // C4c
+    'web/fold/a.mjs': many(list('fa', 3)), 'web/fold/b.mjs': many(list('fb', 3)), 'web/huge.mjs': many(list('h', 30)), 'web/three.txt': words('entry', 45), 'web/common.md': '# Common\n\ntext\n\n## Rare\n\nmore\n',
+    'web/docs/a.md': '# Common\n\ntext a\n', 'web/docs/b.mjs': fn('docb'), 'web/long.txt': words('verse', 40), 'web/plus.txt': words('stanza', 45),
+    // C12b, C14
+    'web/re.mjs': many(list('r', 8)), 'web/t.json': times(200, 3), 'web/prose.txt': prose(40), 'web/cut.txt': words('row', 40), 'web/plain.yml': words('key', 20),
+    'web/marked.mjs': '// zone start\nrun(1);\nrun(2);\n// zone end\n', 'web/marked3.mjs': '// zone start\nrun(1);\n// zone end\n', 'web/marked.md': '<!-- zone start -->\nsome words here\nand some more\n<!-- zone end -->\n',
+    // paths git would quote
+    'web/é a.mjs': fn('accent') + fn('stayg'), 'web/ta\tb "q".mjs': fn('quoted'), 'web/ünmoved.mjs': fn('same'),
+    'web/two\nlines.mjs': fn('two'), 'web/wide/a.mjs': fn('wa'), 'web/wide/b.mjs': fn('wb'),
+  });
+  c.asked = M.commit(1, { 'web/old.mjs': null });
+
+  const deps = { depends_on: ['w-11-direct', 'w-14-pending'] };
+  const added = ['web/s.mjs#+byDirect', 'web/s.mjs#+byDeep', 'web/s.mjs#+byOther', 'web/s.mjs#+movedOn', 'web/cs.mjs#+bz', 'web/em.mjs#+mz', 'web/s.mjs#+otherMoved', 'web/lost.mjs#+x'];
+  M.ticket(2, 'w-12-deep', ['web/s.mjs#+byDeep']);
+  M.ticket(2, 'w-11-direct', ['web/s.mjs', 'web/cs.mjs#+bz', 'web/em.mjs#+mz'], { depends_on: ['w-12-deep'] });
+  M.ticket(2, 'w-13-other', ['web/s.mjs#+byOther', 'web/s.mjs#+otherMoved']);
+  M.ticket(2, 'w-14-pending', ['web/dead.mjs', 'web/brandnew.mjs', 'web/s.mjs#+soon']);
+  const T = {
+    'w-20-c3': ['web/big.mjs', 'web/big.mjs#+extra', 'web/big.mjs#left'],
+    'w-21-c4': ['web/two.mjs#dup', 'web/edit.mjs#edited', 'web/line.mjs#crosser', 'web/has.mjs#inboth', 'web/n1.md#notes', 'web/f2.mjs', 'web/fline.mjs', 'web/f3.mjs', 'web/fedit.mjs', 'web/empty.txt'],
+    'w-23-c4c': ['web/fold', 'web/fold/**', 'web/huge.mjs', 'web/three.txt', 'web/common.md', 'web/docs', 'web/long.txt', 'web/plus.txt#+x', 'web/mv.mjs#mover', 'web/keep.mjs'],
+    'w-24-c5': ['web/mv.mjs#mover', 'web/big.mjs', 'web/dead.mjs', 'web/keep.mjs'],
+    'w-25-c6': ['web/old.mjs', 'web/old.mjs#oldfn', 'web/never.mjs'],
+    'w-26-c12': ['web/later.mjs', 'web/later.mjs#+q', 'web/re.mjs', 'web/re.mjs#+n'],
+    'w-27-c13': ['web/never.mjs#+n1', 'web/keep.mjs#+notyet'],
+    'w-29-c14': ['web/t.json', 'web/prose.txt', 'web/cut.txt', 'web/plain.yml', 'web/marked.mjs', 'web/marked.md', 'web/marked3.mjs'],
+    'w-31-quote': ['web/é a.mjs#accent', 'web/ta\tb "q".mjs', 'web/ünmoved.mjs'],
+    'w-32-slash': ['web/wide', 'web/wide/', 'web/keep.mjs', './web/keep.mjs'],
+  };
+  for (const [id, touches] of Object.entries(T)) M.ticket(2, id, touches);
+  M.ticket(2, 'w-22-c4b', added, deps);
+  M.ticket(2, 'w-28-c4b-judged', added, deps);
+  // judged at a commit main never had
+  const lostSight = ['web/keep.mjs#+notyet', 'web/never.mjs#+n1', 'web/never.mjs', 'web/dead.mjs#inner', 'web/brandnew.mjs#inner', 'web/s.mjs#soon', 'web/keep.mjs', 'web/s.mjs#+byDirect'];
+  M.ticket(2, 'w-30-unread', lostSight, deps);
+
+  M.commit(4, { 'web/later.mjs': many(list('l', 8)) });
+  M.land(4.1, 'w-12-deep', { 'web/s.mjs': fn('s1') + fn('s2') + fn('byDeep') });
+  M.land(4.2, 'w-11-direct', { 'web/s.mjs': fn('s1') + fn('s2') + fn('byDeep') + fn('byDirect') + fn('movedOn'), 'web/cs.mjs': many(list('c', 8)) + fn('bz'), 'web/em.mjs': many(list('e', 8)) + fn('mz') });
+  M.land(4.3, 'w-13-other', { 'web/s.mjs': fn('s1') + fn('s2') + fn('byDeep') + fn('byDirect') + fn('movedOn') + fn('byOther') + fn('otherMoved') });
+  M.commit(6, {
+    'web/big.mjs': fn('left'), 'web/x1.mjs': many(list('b', 4)), 'web/x2.mjs': many(list('b', 8).slice(4)), 'web/mv.mjs': fn('stay'), 'web/mv2.mjs': fn('mover'), 'web/dead.mjs': null,
+    'web/two.mjs': fn('stayb'), 'web/two1.mjs': fn('dup'), 'web/two2.mjs': fn('dup'), 'web/edit.mjs': fn('stayc'), 'web/edit2.mjs': fn('edited', '2'), 'web/line.mjs': fn('stayd'), 'api/line2.mjs': fn('crosser'), 'web/has.mjs': fn('staye'), 'web/n1.md': '# One\n\n## Top\n\ntext\n', 'web/n2.md': '# Two\n\n## Notes\n',
+    'web/f2.mjs': null, 'web/f2x.mjs': fn('f2a'), 'web/f2y.mjs': fn('f2a'), 'web/fline.mjs': null, 'api/fline.mjs': fn('flinea'), 'web/f3.mjs': null, 'web/fedit.mjs': null, 'web/feditnew.mjs': fn('feda') + fn('fedb', '2'), 'web/empty.txt': null, 'web/emptynew.txt': '',
+    'web/s.mjs': fn('s1') + fn('s2') + fn('byDeep') + fn('byDirect') + fn('byOther'), 'web/else.mjs': fn('movedOn'), 'web/else2.mjs': fn('otherMoved'), 'web/cs.mjs': fn('bz'), 'web/cs2.mjs': many(list('c', 8)), 'web/em.mjs': '// emptied\n', 'web/em2.mjs': many(list('e', 8)) + fn('mz'), 'web/lost.mjs': null,
+    'web/fold/a.mjs': null, 'web/fold/b.mjs': null, 'web/fold2/a.mjs': many(list('fa', 3)), 'web/fold2/b.mjs': many(list('fb', 3)), 'web/huge.mjs': '// moved\n', ...Object.fromEntries(list('h', 30).map((n) => [`web/h/${n}.mjs`, many([n])])),
+    'web/three.txt': null, 'web/three1.txt': lines(words('entry', 45), 0, 15), 'web/three2.txt': lines(words('entry', 45), 15, 30), 'web/three3.txt': lines(words('entry', 45), 30, 45),
+    'web/common.md': null, 'web/rare.md': '## Rare\n\nmore\n', ...six, 'web/docs/a.md': null, 'web/docs/b.mjs': null, 'web/docs2/b.mjs': fn('docb'),
+    'web/long.txt': 'the rest\n', 'web/long2.txt': lines(words('verse', 40), 0, 30), 'web/plus.txt': null, 'web/plus2.txt': lines(words('stanza', 45), 0, 30),
+    'web/later.mjs': '// gone\n', 'web/later2.mjs': many(list('l', 8)), 'web/re.mjs': null, 'web/re2.mjs': many(list('r', 8)),
+    'web/t.json': times(200, 7), 'web/prose.txt': 'one line left here\n', 'web/prose2.txt': prose(40), 'web/cut.txt': lines(words('row', 40), 0, 10), 'web/plain.yml': `# zone start\n${words('key', 20)}# zone end\n`,
+    'web/marked.mjs': 'run(1);\nrun(2);\n', 'web/marked3.mjs': 'run(1);\n', 'web/marked.md': 'some words here\nand some more\n',
+    'web/é a.mjs': fn('stayg'), 'web/ü.mjs': fn('accent'), 'web/ta\tb "q".mjs': null,
+  });
+  c.last = M.commit(7, { 'web/re.mjs': "export * from './re2.mjs';\n" });
+  for (const e of ['web/s.mjs#+movedOn', 'web/lost.mjs#+x']) M.judge(9, 'w-28-c4b-judged', `entry:${e}`, c.last);
+  for (const e of lostSight) M.judge(9, 'w-30-unread', `entry:${e}`, NO_SHA);
+  const all = M.ask({ fits: [...Object.keys(T), 'w-22-c4b', 'w-28-c4b-judged', 'w-30-unread'] });
+  for (const rows of Object.values(all)) for (const r of rows) assert.equal(r.warning, null);
+  return { M, c, all, added };
+});
+
+test('C3 a file emptied in place', () => {
+  const [file, plus, left] = world().all['w-20-c3'];
+  const went = Object.fromEntries(list('b', 8).map((n, i) => [`p${n}`, [i < 4 ? 'web/x1.mjs' : 'web/x2.mjs']]));
+  assert.deepEqual([file.state, file.to, file.went, file.lost], ['split', ['web/x1.mjs', 'web/x2.mjs'], went, 8 / 9]);
+  assert.deepEqual([plus.state, plus.to, plus.went], ['split', ['web/x1.mjs', 'web/x2.mjs'], went]);
+  assert.deepEqual([left.state, left.to, left.went], ['fits', [], undefined]);
+});
+
+test('C4 when moved is not certain', () => {
+  assert.deepEqual(world().all['w-21-c4'].map(short), [
+    ['web/two.mjs#dup', 'unclear', ['web/two1.mjs#dup', 'web/two2.mjs#dup'], false],
+    ['web/edit.mjs#edited', 'unclear', ['web/edit2.mjs#edited'], false],
+    ['web/line.mjs#crosser', 'unclear', ['api/line2.mjs#crosser'], false],
+    ['web/has.mjs#inboth', 'unclear', ['web/hasto.mjs#inboth'], false],
+    ['web/n1.md#notes', 'unclear', ['web/n2.md#notes'], false],
+    ['web/f2.mjs', 'unclear', ['web/f2x.mjs', 'web/f2y.mjs'], false],
+    ['web/fline.mjs', 'unclear', ['api/fline.mjs'], false],
+    ['web/f3.mjs', 'unclear', ['web/f3copy.mjs'], false],
+    ['web/fedit.mjs', 'unclear', ['web/feditnew.mjs'], false],
+    ['web/empty.txt', 'gone', [], false],
+  ]);
+});
+
+test('C4b who added a #+part', () => {
+  const { all, added } = world();
+  const want = [
+    ['added', ['web/s.mjs#byDirect'], true],
+    ['added', ['web/s.mjs#byDeep'], true],
+    ['unclear', ['web/s.mjs#byOther'], false],
+    ['unclear', ['web/else.mjs#movedOn'], false],
+    ['added', ['web/cs.mjs#bz'], true],
+    ['unclear', ['web/em2.mjs#mz'], false],
+    ['new', [], false],
+    ['unclear', [], false],
+  ].map((w, i) => [added[i], ...w]);
+  assert.deepEqual(all['w-22-c4b'].map(short), want);
+  want[3] = [added[3], 'new', [], false];
+  want[7] = [added[7], 'new', [], false];
+  assert.deepEqual(all['w-28-c4b-judged'].map(short), want, 'a judgement after the part or its file left stands');
+});
+
+test("C4c to is whole, and short says when it isn't", () => {
+  const rows = world().all['w-23-c4c'], fold = ['web/fold2/a.mjs', 'web/fold2/b.mjs'];
+  assert.deepEqual(rows.map((r) => [r.entry, r.state, r.to, r.short]), [
+    ['web/fold', 'unclear', fold, false],
+    ['web/fold/**', 'unclear', fold, false],
+    ['web/huge.mjs', 'split', list('h', 30).map((n) => `web/h/${n}.mjs`).sort(), false],
+    ['web/three.txt', 'unclear', ['web/three1.txt', 'web/three2.txt', 'web/three3.txt'], false],
+    ['web/common.md', 'unclear', ['web/rare.md'], true],
+    ['web/docs', 'unclear', ['web/docs2/b.mjs'], true],
+    ['web/long.txt', 'split', ['web/long2.txt'], true],
+    ['web/plus.txt#+x', 'unclear', ['web/plus2.txt'], true],
+    ['web/mv.mjs#mover', 'moved', ['web/mv2.mjs#mover'], false],
+    ['web/keep.mjs', 'fits', [], false],
+  ]);
+});
+
+test("C5 one entry's change leaves the others", () => {
+  const { M, all } = world(), id = 'w-24-c5', three = (rows) => JSON.stringify(rows.slice(0, 3));
+  assert.deepEqual(all[id].map((r) => r.state), ['moved', 'split', 'gone', 'fits']);
+  const [a, b, d] = all[id].map((r) => r.entry);
+  for (const [day, touches] of [[10, [a, b, d, 'web/mv2.mjs']], [11, [a, b, d, 'web/mv2.mjs', 'web/ü.mjs']], [12, [a, b, d, 'web/x1.mjs#pb0', 'web/ü.mjs']]]) {
+    M.put(day, { op: 'set', id, touches });
+    assert.equal(three(M.ask({ fits: [id] })[id]), three(all[id]), `after the line of day ${day}`);
+  }
+});
+
+test('C6 deleted before the entry was written', () => {
+  const { all, c } = world();
+  assert.deepEqual(all['w-25-c6'].map((r) => [r.entry, r.state, r.at]), [['web/old.mjs', 'gone', c.asked], ['web/old.mjs#oldfn', 'gone', c.asked], ['web/never.mjs', 'new', c.asked]]);
+});
+
+test('C12 a file made after the entry was written', () => {
+  const { all, c } = world();
+  for (const r of all['w-26-c12'].slice(0, 2)) assert.deepEqual([r.state, r.to, r.at], ['split', ['web/later2.mjs'], c.asked], r.entry);
+});
+
+test('C12b a file moved away and made again as a stub', () => {
+  for (const r of world().all['w-26-c12'].slice(2)) assert.deepEqual([r.state, r.to], ['split', ['web/re2.mjs']], r.entry);
+});
+
+test('C13 a #+part in a file not at main', () => {
+  const { all } = world();
+  assert.deepEqual(all['w-27-c13'].map((r) => [r.entry, r.state]), [['web/never.mjs#+n1', 'new'], ['web/keep.mjs#+notyet', 'new']]);
+  assert.deepEqual(all['w-30-unread'].slice(0, 2).map((r) => [r.entry, r.state, r.at]), [['web/keep.mjs#+notyet', 'new', null], ['web/never.mjs#+n1', 'unclear', null]], 'with a judged commit that can’t be read');
+});
+
+test('C14 a file with no parts', () => {
+  assert.deepEqual(world().all['w-29-c14'].map((r) => [r.entry, r.state, r.to]), [
+    ['web/t.json', 'fits', []],
+    ['web/prose.txt', 'split', ['web/prose2.txt']],
+    ['web/cut.txt', 'split', []],
+    ['web/plain.yml', 'fits', []],
+    ['web/marked.mjs', 'fits', []],
+    ['web/marked.md', 'fits', []],
+    ['web/marked3.mjs', 'fits', []],
+  ]);
+});
+
+test("C15 what can't be read", () => {
+  // a judgement at a commit main never had: each row of the contract's table
+  assert.deepEqual(world().all['w-30-unread'].slice(2).map((r) => [r.entry, r.state, r.at]), [
+    ['web/never.mjs', 'unclear', null],
+    ['web/dead.mjs#inner', 'unclear', null], // a dependency makes the file, but main had it and lost it
+    ['web/brandnew.mjs#inner', 'new', null],
+    ['web/s.mjs#soon', 'new', null],
+    ['web/keep.mjs', 'fits', null],
+    ['web/s.mjs#+byDirect', 'added', null],
+  ]);
+
+  const M = repoOf('fit-shallow', { link: true });
+  M.commit(0, { 'src/keep.mjs': fn('keep'), 'src/lost.mjs': fn('lost'), 'src/lost2.mjs': fn('lost2') });
+  M.commit(5, { 'src/lost.mjs': null, 'src/lost2.mjs': null });
+  M.commit(6, { 'src/more.mjs': fn('more') });
+  const last = M.commit(7, { 'src/more2.mjs': fn('more2') });
+  M.ticket(2, 'console-01-shallow', ['src/lost.mjs', 'src/keep.mjs', 'src/lost2.mjs']);
+  M.judge(9, 'console-01-shallow', 'entry:src/lost2.mjs', last);
+  M.ticket(2, 'companion-01-blind', ['app/index.js', 'app/nowhere.js', 'app/index.js#+x'], { component: 'companion' });
+  M.push();
+  // the checkouts: one with its last two commits only, and none
+  fs.renameSync(M.root, `${M.root}-whole`);
+  M.F.g(['clone', '-q', '--depth', '2', `file://${M.F.consoleOrigin}`, M.root], M.F.base);
+  M.F.g(['remote', 'set-url', 'origin', M.F.consoleOrigin], M.root); // as the settings name it
+  fs.renameSync(M.F.companion, `${M.F.companion}-away`);
+  const got = M.ask({ fits: ['console-01-shallow', 'companion-01-blind'] });
+  assert.deepEqual(got['console-01-shallow'].map((r) => [r.entry, r.state, r.at, r.warning]), [
+    ['src/lost.mjs', 'unclear', null, null],
+    ['src/keep.mjs', 'fits', null, null],
+    ['src/lost2.mjs', 'new', last, null], // judged later, at a commit the clone has
+  ]);
+  for (const r of got['companion-01-blind']) assert.ok(r.state === 'fits' && r.warning, `${r.entry} fits, with a warning`);
+  assert.equal(got['companion-01-blind'].length, 3);
+});
+
+// forty tickets, each written after a commit of its own, and then every part moved
+const forty = once(() => {
+  const M = repoOf('fit-forty'), n = 40, id = (i) => `w-${100 + i}-one`;
+  for (let i = 0; i < n; i++) {
+    M.commit(i / 10, { [`web/f${i}.mjs`]: fn(`part${i}`) + fn(`rest${i}`) });
+    M.ticket(i / 10 + 0.05, id(i), [`web/f${i}.mjs#part${i}`]);
+  }
+  M.commit(6, Object.fromEntries(list('', n).flatMap((i) => [[`web/f${i}.mjs`, fn(`rest${i}`)], [`web/g${i}.mjs`, fn(`part${i}`)]])));
+  const ids = Array.from({ length: n }, (_, i) => id(i));
+  const right = (rows) => { ids.forEach((t, i) => { if (rows[t]) assert.deepEqual(rows[t].map(short), [[`web/f${i}.mjs#part${i}`, 'moved', [`web/g${i}.mjs#part${i}`], true]]); }); return new Set(Object.values(rows).map((r) => r[0].at)).size; };
+  return { M, ids, right };
+});
+
+test('C15b a git call that fails', () => {
+  const { M, ids, right } = forty(), few = ids.slice(0, 3);
+  for (const call of ['--diff-filter', 'ls-tree', '--batch-check', '--batch', 'grep']) {
+    cold(M);
+    const s = M.shim();
+    s.fail(call);
+    for (const [r] of Object.values(M.ask({ fits: few }, { env: s.env }))) assert.ok(r.state === 'fits' && r.warning, `${call}: ${r.entry} fits, with a warning`);
+    assert.equal(statesFile(M), null, `${call}: nothing is kept`);
+    assert.equal(right(M.ask({ fits: few })), 3, `${call}: the next read is true`);
+  }
+});
+
+test("C16 the calls don't grow, and the cache answers", () => {
+  const { M, ids, right } = forty();
+  cold(M);
+  const ten = M.compared({ fits: ids.slice(0, 10) });
+  cold(M);
+  const all = M.compared({ fits: ids });
+  assert.ok(ten > 0 && all <= ten && all <= 20, `${all} calls for 40 judged commits, ${ten} for 10`);
+  assert.equal(M.compared({ fits: ids }), 0, 'a second process compares nothing');
+
+  const f = statesFile(M), whole = fs.readFileSync(f, 'utf8');
+  const altered = whole.replaceAll('its text unchanged', 'as the file says');
+  assert.notEqual(altered, whole);
+  fs.writeFileSync(f, altered);
+  assert.match(M.ask({ fits: ids })[ids[0]][0].why, /as the file says/, 'the file answers');
+  const other = JSON.parse(altered);
+  other.head[0] = 0;
+  for (const [what, text] of [['cut short', altered.slice(0, altered.length / 2)], ["another version's", JSON.stringify(other)]]) {
+    fs.writeFileSync(f, text);
+    const rows = M.ask({ fits: ids });
+    assert.equal(right(rows), 40, 'forty judged commits');
+    assert.doesNotMatch(rows[ids[0]][0].why, /as the file says/, `a file ${what} isn't read`);
+  }
+});
+
+test('C16b any name, commit and earlier main', () => {
+  const { M, c } = world();
+  const [day3, begin, bad] = M.ask({ at: [iso(3), iso(-30), 'nonsense'] });
+  assert.deepEqual([day3, begin, bad], [c.asked, 'start', null]);
+  const names = [{ name: 'web/mv.mjs#mover', at: c.first }, { name: 'web/s.mjs#+byDirect', at: c.first, ticket: 'w-22-c4b' }];
+  assert.deepEqual(M.ask({ names, main: day3 }).map(short), [['web/mv.mjs#mover', 'fits', [], false], ['web/s.mjs#+byDirect', 'new', [], false]]);
+  assert.deepEqual(M.ask({ names }).map(short), [['web/mv.mjs#mover', 'moved', ['web/mv2.mjs#mover'], true], ['web/s.mjs#+byDirect', 'added', ['web/s.mjs#byDirect'], true]]);
+});
+
+test("a linked repo's ticket is read in that repo", () => {
+  const M = repoOf('fit-linked', { link: true });
+  const at = M.commit(0, { 'src/a.mjs': fn('x') + fn('y') });
+  M.commit(5, { 'src/a.mjs': fn('y'), 'src/b.mjs': fn('x') });
+  // home has the same path, with the part still in it
+  fs.mkdirSync(path.join(M.F.old, 'src'), { recursive: true });
+  fs.writeFileSync(path.join(M.F.old, 'src/a.mjs'), fn('x'));
+  for (const args of [['add', 'src/a.mjs'], ['commit', '-qm', 'home has one too'], ['push', '-q', 'origin', 'main']]) M.F.g(args, M.F.old);
+  M.ticket(2, 'console-01-a', ['src/a.mjs#x']);
+  assert.deepEqual(M.ask({ fits: ['console-01-a'] })['console-01-a'].map((r) => [...short(r), r.at]), [['src/a.mjs#x', 'moved', ['src/b.mjs#x'], true, at]]);
+});
+
+test('names git would quote', () => {
+  assert.deepEqual(world().all['w-31-quote'].map(short), [
+    ['web/é a.mjs#accent', 'moved', ['web/ü.mjs#accent'], true],
+    ['web/ta\tb "q".mjs', 'gone', [], false],
+    ['web/ünmoved.mjs', 'fits', [], false],
+  ]);
+});
+
+test('an entry with a slash at its end or a dot at its start', () => {
+  const { M, all } = world(), [bare, slash, keep, dot] = all['w-32-slash'];
+  assert.equal(bare.state, 'wide');
+  assert.deepEqual(slash, { ...bare, entry: 'web/wide/', why: slash.why });
+  // the kit takes ./web/keep.mjs for another path than web/keep.mjs or for the same one: so does the read
+  const same = M.ask({ overlap: ['./web/keep.mjs', 'web/keep.mjs'] });
+  assert.deepEqual([keep.state, dot.state], ['fits', same ? 'fits' : 'new']);
+});
+
+test('two cold reads at once', async () => {
+  const { M, ids, right } = forty();
+  cold(M);
+  for (const rows of await M.askTogether({ fits: ids }, 2)) assert.equal(right(rows), 40);
+  assert.equal(Object.keys(JSON.parse(fs.readFileSync(statesFile(M), 'utf8')).rows).length, 40, 'the file kept is whole');
+});
+
+test('symlinks and submodules', () => {
+  const M = repoOf('fit-links'), git = (...args) => M.F.g(args, M.root);
+  const link = (p, to) => { const at = path.join(M.root, p); fs.mkdirSync(path.dirname(at), { recursive: true }); fs.symlinkSync(to, at); git('add', '--', p); };
+  const sub = (p, sha) => git('update-index', '--add', '--cacheinfo', `160000,${sha},${p}`);
+  const first = M.commit(0, { 'web/keep.mjs': fn('keep'), 'web/away.mjs': fn('w1') + fn('w2'), 'web/tosub.mjs': fn('t1') + fn('t2') });
+  link('web/link.mjs', 'keep.mjs');
+  link('web/links/a.mjs', '../keep.mjs');
+  link('web/links/b.mjs', '../away.mjs');
+  link('web/old-link.mjs', 'dir/a.mjs');
+  // commits git doesn't have, but for web/subhere's and web/twin's
+  for (const [p, sha] of [['web/sub', '4'], ['web/subs/one', '5'], ['web/subgone', '1'], ['web/subold', '2'], ['web/subfile', '3']]) sub(p, sha.repeat(40));
+  for (const p of ['web/subhere', 'web/twin']) sub(p, first);
+  const asked = M.commit(1, { 'web/note.txt': 'links\n' });
+  const want = {
+    'web/link.mjs': ['fits', []], 'web/links': ['wide', []], 'web/links/**': ['wide', []], 'web/old-link.mjs': ['moved', ['web/new-link.mjs']],
+    'web/away.mjs': ['split', ['web/away2.mjs']], 'web/away.mjs#w1': ['moved', ['web/away2.mjs#w1']],
+    'web/sub': ['fits', []], 'web/subs': ['fits', []], 'web/tosub.mjs': ['split', []], 'web/subgone': ['gone', []], 'web/subold': ['moved', ['web/subnew']], 'web/subfile': ['fits', []], 'web/subhere': ['unclear', ['web/twin']],
+  };
+  M.ticket(2, 'w-01-links', Object.keys(want));
+  git('mv', 'web/old-link.mjs', 'web/new-link.mjs');
+  git('mv', 'web/away.mjs', 'web/away2.mjs');
+  link('web/away.mjs', 'away2.mjs');
+  git('rm', '-q', '--cached', 'web/subgone', 'web/subold', 'web/subfile', 'web/subhere', 'web/tosub.mjs');
+  fs.unlinkSync(path.join(M.root, 'web/tosub.mjs'));
+  sub('web/subnew', '2'.repeat(40));
+  sub('web/tosub.mjs', '6'.repeat(40));
+  M.commit(5, { 'web/subfile': 'a file now\n' });
+  assert.deepEqual(M.ask({ fits: ['w-01-links'] })['w-01-links'].map((r) => [r.entry, r.state, r.to, r.at, r.warning]), Object.entries(want).map(([e, w]) => [e, ...w, asked, null]));
+});
+
+test('edges', () => {
+  const { M, c } = world();
+  M.ticket(2, 'w-40-none', null);
+  M.ticket(2, 'w-41-odd', ['web/mv.mjs#mover', 'web/mv.mjs#mover', 'web/two\nlines.mjs', 'web/never.mjs']);
+  M.put(9, { op: 'set', id: 'w-41-odd', judged: { 'entry:web/never.mjs': { why: 'no commit named' } } });
+  assert.deepEqual(M.ask({ fits: [] }), {});
+  const got = M.ask({ fits: ['w-40-none', 'w-41-odd'] });
+  assert.deepEqual(got['w-40-none'], []);
+  const [a, b, newline, unnamed] = got['w-41-odd'];
+  assert.deepEqual(a, b);
+  assert.equal(a.state, 'moved');
+  assert.equal(newline.state, 'new');
+  assert.deepEqual([unnamed.state, unnamed.at], ['unclear', null]);
+  const names = [{ name: 'web/dead.mjs', at: c.first }];
+  for (const job of [{ names, repo: 'nowhere' }, { names, main: NO_SHA }]) for (const r of M.ask(job)) assert.ok(r.state === 'fits' && r.warning, JSON.stringify(job));
+  assert.throws(() => M.ask({ names: [{ name: 5, at: c.first }] }), /TypeError/);
 });
