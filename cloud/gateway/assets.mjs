@@ -602,103 +602,30 @@ export function dropNote(paths, verb = 'Sent') {
   return `${verb} to the focused pane. In Claude Code, ${how}.\n${paths.join('\n')}`;
 }
 
-// --- the alpha hub (alpha@1 step 4, kit-962) ----------------------------------------------------
-// <box>/next/ serves the alpha hub from the image's own install of the kit's package: the folder
-// `package install --into` makes (kit-install@1), DEVTEAM_ALPHA_DIR, /opt/devteam/alpha on the box,
-// holding verified.json, the pin pair and node_modules/<name>/, whose docs/devteam/alpha/hub/ is the
-// hub's static export (alpha-build@1). It serves only while DEVTEAM_ALPHA is not 0 and the folder's
-// record says both checks passed and agrees with its pair; anything else serves the why-page.
-export const ALPHA_BASE = '/next';
-export const NPM_NAME = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/;
-export const SEMVER = /^(?:0|[1-9]\d{0,8})\.(?:0|[1-9]\d{0,8})\.(?:0|[1-9]\d{0,8})$/;
+// --- the built hub's files (page-seam@1, apps-build@1) -------------------------------------------
 // A regular file (never a symlink) of at most max bytes, parsed; a throw for anything else.
 export const smallJson = (f, max) => {
   const st = fs.lstatSync(f);
   if (!st.isFile() || st.size > max) throw new Error(`${f}: not a regular file of at most ${max} bytes`);
   return JSON.parse(fs.readFileSync(f, 'utf8'));
 };
-// What an alpha folder holds: { ok: true, version, pages } with pages the hub export's real path or
-// null, or { ok: false, why } with why 'no-install' (no folder, or one holding neither verified.json
-// nor node_modules) or 'unverified'. Verified means: verified.json is a regular file of at most 4 KiB
-// with every field of kit-install@1's record and its type, both _ok true; its name, version, layout
-// and integrity agree with package.json, package-lock.json and node_modules/<name>/package.json; the
-// package's folder is inside the alpha folder (symlinks followed); and, when the image names its
-// release (boxImage's release, vX.Y.Z), the version is that release. The pages are the package's
-// docs/devteam/alpha/hub/, when that is a folder inside it.
-export function alphaInstall(dir, stamp) {
-  const no = (why) => ({ ok: false, why });
-  let top;
-  try { if (!fs.lstatSync(dir).isDirectory()) return no('no-install'); top = fs.realpathSync(dir); } catch { return no('no-install'); }
-  if (!fs.existsSync(path.join(top, 'verified.json')) && !fs.existsSync(path.join(top, 'node_modules'))) return no('no-install');
-  let rec;
-  try { rec = smallJson(path.join(top, 'verified.json'), 4096); } catch { return no('unverified'); }
-  const text = (x) => typeof x === 'string' && x.length > 0 && x.length <= 512;
-  const P = rec?.provenance;
-  const fields = rec && typeof rec === 'object' && !Array.isArray(rec) && rec.v === 1
-    && typeof rec.name === 'string' && rec.name.length <= 214 && NPM_NAME.test(rec.name)
-    && typeof rec.version === 'string' && SEMVER.test(rec.version)
-    && (rec.layout === 1 || rec.layout === 2)
-    && typeof rec.integrity === 'string' && /^sha512-[A-Za-z0-9+/]{86}==$/.test(rec.integrity)
-    && rec.integrity_ok === true && rec.provenance_ok === true
-    && P && typeof P === 'object' && !Array.isArray(P) && ['repo', 'workflow', 'ref', 'commit'].every((k) => text(P[k]))
-    && text(rec.at);
-  if (!fields) return no('unverified');
-  const s = String(stamp ?? '').trim();
-  if (s && s !== `v${rec.version}`) return no('unverified');
-  const own = (o, k) => (o && typeof o === 'object' && Object.hasOwn(o, k) ? o[k] : undefined);
-  let pkg, lock, inner, pkgDir;
-  try {
-    pkg = smallJson(path.join(top, 'package.json'), 64 * 1024);
-    lock = smallJson(path.join(top, 'package-lock.json'), 64 * 1024);
-    pkgDir = fs.realpathSync(path.join(top, 'node_modules', ...rec.name.split('/')));
-    if (!pkgDir.startsWith(top + path.sep)) return no('unverified');
-    inner = smallJson(path.join(pkgDir, 'package.json'), 1024 * 1024);
-  } catch { return no('unverified'); }
-  const entry = own(own(lock, 'packages'), `node_modules/${rec.name}`);
-  const agrees = own(own(pkg, 'dependencies'), rec.name) === rec.version && own(own(pkg, 'devteam'), 'layout') === rec.layout
-    && own(entry, 'version') === rec.version && own(entry, 'integrity') === rec.integrity
-    && own(inner, 'name') === rec.name && own(inner, 'version') === rec.version;
-  if (!agrees) return no('unverified');
-  let pages = null;
-  try {
-    const hub = fs.realpathSync(path.join(pkgDir, 'docs', 'devteam', 'alpha', 'hub'));
-    if (hub.startsWith(pkgDir + path.sep) && fs.statSync(hub).isDirectory()) pages = hub;
-  } catch { /* no pages yet */ }
-  return { ok: true, version: rec.version, pages };
+// Where a request at or under /next goes, the hub's address while it had a second build there: the same
+// path at the root, its query kept; null for any other. Every control character is dropped first, then the
+// rest's leading slashes and backslashes, so the location is always a path on this host. As the kit's
+// dashRoutesNext has it.
+export function nextRedirect(url) {
+  const m = /^\/next(?=[/?]|$)([^?]*)(\?.*)?$/.exec(String(url).replace(/[\x00-\x1f\x7f]/g, ''));
+  return m ? `/${m[1].replace(/^[/\\]+/, '')}${m[2] ?? ''}` : null;
 }
-// The gateway's alpha, from its environment: { on, verified, release, why, folder }. on unless
-// DEVTEAM_ALPHA is 0; why null only when /next/ serves files (folder), else 'off', 'no-install',
-// 'unverified' or 'no-pages', in that order. GET /alpha.json gives all but folder. stamp is the
-// image's release as boxImage gives it (BOX_IMAGE.release): null (none, or one boxImage drops) checks
-// no release.
-export function alphaState(e, stamp) {
-  const on = String(e.DEVTEAM_ALPHA ?? '').trim() !== '0';
-  const got = alphaInstall(e.DEVTEAM_ALPHA_DIR || '/opt/devteam/alpha', stamp);
-  const why = !on ? 'off' : !got.ok ? got.why : got.pages ? null : 'no-pages';
-  return { on, verified: got.ok, release: got.ok ? got.version : null, why, folder: why ? null : got.pages };
-}
-// The page /next/ serves when it serves no files: a string here, never a file of the install, no
-// script, and a link back to the hub.
-export const ALPHA_WHY = {
-  off: 'The alpha is turned off on this box.',
-  'no-install': 'This box\'s image has no install of the alpha: its release wasn\'t published yet, or the registry couldn\'t be reached when the image was built.',
-  unverified: 'This box\'s install of the alpha didn\'t pass its checks (integrity and provenance), so none of it is served.',
-  'no-pages': 'The alpha has no pages yet in this release.',
-};
-export const ALPHA_WHY_CSP = "default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
-export function alphaWhyPage(why, release) {
-  const words = (ALPHA_WHY[why] ?? ALPHA_WHY.unverified).replace('this release', release ? `release ${release}` : 'this release');
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>The alpha</title><style>body{font:16px/1.5 system-ui,sans-serif;margin:2rem auto;padding:0 1rem;max-width:36rem}</style></head><body><h1>The alpha isn't here</h1><p>${words}</p><p><a href="/">Back to the hub</a></p></body></html>`;
-}
-// A page's policy under /next/: the hub page's own (hubCsp) with script-src 'self' and the page's
-// hashes, no 'unsafe-inline', and style-src with 'self' added; and font-src 'self' after img-src, since
+// A built page's policy: policy (hubCsp) with script-src 'self' and the page's hashes, no
+// 'unsafe-inline', and style-src with 'self' added; and font-src 'self' after img-src, since
 // default-src 'none' would block the export's own fonts (ruling a-20261127-062049575-supervisor);
 // every other directive as it is.
-export function alphaCsp(policy, hashes) {
+export function staticCsp(policy, hashes) {
   return policy.split('; ').flatMap((d) => (d.startsWith('script-src ') ? [`script-src 'self'${hashes.map((h) => ` '${h}'`).join('')}`] : d.startsWith('style-src ') ? [d.replace(/^style-src /, "style-src 'self' ")] : d.startsWith('img-src ') ? [d, "font-src 'self'"] : [d])).join('; ');
 }
 // The gateway's copy of the kit's serveAppFiles (page-seam@1; devteam.mjs), held to the same table
-// (test/fixtures/alpha-serving.json): a static export served from folder at base. A caller's mistake
+// (test/fixtures/app-serving.json): a static export served from folder at base. A caller's mistake
 // throws before any request is read: a base that is not '' or '/<name>[/<name>…]', or a folder that is
 // not a non-empty string. false for a method
 // but GET and HEAD, or a path (the query cut off, and ignored from here on) neither base nor under
@@ -712,9 +639,9 @@ export function alphaCsp(policy, hashes) {
 // An .html file carries policyFor(<route>), <route> its folder as csp-hashes.json keys a route ('/',
 // '/threads/one/'); a policy that is not a non-empty string, or a throw, is a 500. head goes on every
 // answer.
-export function alphaServe(folder, base, req, res, policyFor, head = {}) {
-  if (typeof base !== 'string' || (base !== '' && !/^\/[^/?#]+(?:\/[^/?#]+)*$/.test(base))) throw new Error(`alphaServe: base ${JSON.stringify(base)} is not '' or /<name>`);
-  if (typeof folder !== 'string' || !folder) throw new Error('alphaServe: no folder');
+export function staticServe(folder, base, req, res, policyFor, head = {}) {
+  if (typeof base !== 'string' || (base !== '' && !/^\/[^/?#]+(?:\/[^/?#]+)*$/.test(base))) throw new Error(`staticServe: base ${JSON.stringify(base)} is not '' or /<name>`);
+  if (typeof folder !== 'string' || !folder) throw new Error('staticServe: no folder');
   const KNOWN = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8', txt: 'text/plain; charset=utf-8', json: 'application/json', svg: 'image/svg+xml', png: 'image/png', ico: 'image/x-icon', webp: 'image/webp', woff2: 'font/woff2' };
   if (req.method !== 'GET' && req.method !== 'HEAD') return false;
   const raw = String(req.url);
@@ -763,7 +690,7 @@ export function alphaServe(folder, base, req, res, policyFor, head = {}) {
 // A page's hashes under the export's csp-hashes.json ({ v: 1, pages: { <route>: ['sha256-…'] } }), a
 // regular file of at most 1 MiB: [] for a route it doesn't list; a throw (so a 500) for a manifest
 // that isn't one, or a hash anywhere in it that isn't a sha256 source.
-export function alphaHashes(folder, route) {
+export function staticHashes(folder, route) {
   const m = smallJson(path.join(folder, 'csp-hashes.json'), 1024 * 1024);
   if (m?.v !== 1 || !m.pages || typeof m.pages !== 'object' || Array.isArray(m.pages)) throw new Error('csp-hashes.json: not { v: 1, pages }');
   // every route's list is checked, not only this one's: a manifest with one bad source is no manifest
@@ -782,11 +709,11 @@ export function gatewayHubPage(opts = {}) {
   return { dir: path.resolve(pick) };
 }
 // apps@1 Serving in the gateway (kit-1021): the hub route answers with the build's index.html, read on
-// each request, under alphaCsp(policy.csp, <the / route's hashes>): hubCsp with script-src 'self' and
-// those hashes, style-src 'self' 'unsafe-inline', font-src 'self' (the /next/ route's policy). No
+// each request, under staticCsp(policy.csp, <the / route's hashes>): hubCsp with script-src 'self' and
+// those hashes, style-src 'self' 'unsafe-inline', font-src 'self'. No
 // folder or no index.html (ENOENT): 503, the built-in notice under the same policy with no hashes. An
 // index.html whose real path is outside the folder's, isn't a regular file or can't be read, or a
-// csp-hashes.json alphaHashes refuses: 500, never a page without its hashes. The headers are main's, in
+// csp-hashes.json staticHashes refuses: 500, never a page without its hashes. The headers are main's, in
 // main's order, with content-length.
 export function serveGatewayHub(req, res, hub, policy) {
   const send = (code, type, body, csp) => {
@@ -798,34 +725,34 @@ export function serveGatewayHub(req, res, hub, policy) {
   const bad = () => send(500, 'text/plain; charset=utf-8', Buffer.from('this page could not be read\n'));
   let html;
   try {
-    // the static rules' own test (alphaServe): the file's real path inside the folder's, a regular file
+    // the static rules' own test (staticServe): the file's real path inside the folder's, a regular file
     const top = fs.realpathSync(hub.dir);
     const real = fs.realpathSync(path.join(top, 'index.html'));
     if (!real.startsWith(top + path.sep) || !fs.statSync(real).isFile()) return bad();
     html = fs.readFileSync(real);
   } catch (e) {
     if (e?.code !== 'ENOENT') return bad();
-    return send(503, 'text/html; charset=utf-8', Buffer.from("<!doctype html><meta charset=\"utf-8\"><title>devteam</title><p>This kit's pages aren't installed. They return at its next sync.</p>"), alphaCsp(policy.csp, []));
+    return send(503, 'text/html; charset=utf-8', Buffer.from("<!doctype html><meta charset=\"utf-8\"><title>devteam</title><p>This kit's pages aren't installed. They return at its next sync.</p>"), staticCsp(policy.csp, []));
   }
   let hashes;
-  try { hashes = alphaHashes(hub.dir, '/'); } catch { return bad(); }
-  return send(200, 'text/html; charset=utf-8', html, alphaCsp(policy.csp, hashes));
+  try { hashes = staticHashes(hub.dir, '/'); } catch { return bad(); }
+  return send(200, 'text/html; charset=utf-8', html, staticCsp(policy.csp, hashes));
 }
 // apps@1 Serving in the gateway (kit-1021): the rest of the built hub, for a signed-in GET on the box's
-// name that no route took, by the gateway's copy of the static rules (alphaServe, at the root). A first
+// name that no route took, by the gateway's copy of the static rules (staticServe, at the root). A first
 // segment that is one of the gateway's own (decoded once, any case) is never served from the build, so
 // a static file can't answer for a route family that passes some of its paths on (/public/…,
-// /operator/…, /push/…). An html file carries alphaCsp(policy.csp, <its route's hashes>); every answer
-// carries x-frame-options DENY, no referrer and policy.hsts. alphaServe's own 404 is never sent: false,
+// /operator/…, /push/…). An html file carries staticCsp(policy.csp, <its route's hashes>); every answer
+// carries x-frame-options DENY, no referrer and policy.hsts. staticServe's own 404 is never sent: false,
 // and the gateway's 404 goes out as at main, so a path the build has no file for answers as before.
 export function serveGatewayAsset(req, res, hub, policy) {
-  const RESERVED = ['.devteam', 'alpha.json', 'api', 'auth', 'box-health.json', 'box.json', 'build', 'c', 'dev', 'instances.json', 'manifest.webmanifest', 'memory.json', 'next', 'operator', 'public', 'push', 'sw.js', 'token', 'upload', 'w'];
+  const RESERVED = ['.devteam', 'api', 'auth', 'box-health.json', 'box.json', 'build', 'c', 'dev', 'instances.json', 'manifest.webmanifest', 'memory.json', 'next', 'operator', 'public', 'push', 'sw.js', 'token', 'upload', 'w'];
   let first;
   try { first = decodeURIComponent(String(req.url).split('?')[0].split('/')[1] ?? '').toLowerCase(); } catch { return false; }
   if (RESERVED.includes(first)) return false;
   let got = null;
   const held = { writeHead(code, headers) { got = { code, headers }; return held; }, end(body) { if (got) got.body = body; } };
-  alphaServe(hub.dir, '', req, held, (route) => alphaCsp(policy.csp, alphaHashes(hub.dir, route)), { 'x-frame-options': 'DENY', 'referrer-policy': 'no-referrer', ...policy.hsts });
+  staticServe(hub.dir, '', req, held, (route) => staticCsp(policy.csp, staticHashes(hub.dir, route)), { 'x-frame-options': 'DENY', 'referrer-policy': 'no-referrer', ...policy.hsts });
   if (!got || got.code === 404) return false;
   res.writeHead(got.code, got.headers);
   res.end(got.body);

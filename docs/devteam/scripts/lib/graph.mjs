@@ -243,10 +243,32 @@ export function globMatcher(entry) {
   return m;
 }
 export const pathMatches = (entry, file) => globMatcher(entry)(file);
-// Conservative: may report an overlap that isn't real, never misses one.
+// Conservative: may report an overlap that isn't real, never misses one. A plain path covers what is
+// beneath it, so a glob may meet it there (src/a and src/*/x.js, both src/a/x.js). A name only files go by
+// (x.js, Gemfile, .gitignore) has nothing beneath it; a folder named so (next.js) is written with its slash.
 export function globsOverlap(a, b) {
   if (!hasWild(a) && !hasWild(b)) { const x = trimSlash(a), y = trimSlash(b); return x === y || x.startsWith(`${y}/`) || y.startsWith(`${x}/`); }
-  if (!hasWild(a)) return pathMatches(b, trimSlash(a)) || staticPrefix(b).startsWith(`${trimSlash(a)}/`);
+  if (!hasWild(a)) {
+    const at = trimSlash(a), under = `${at}/`, pre = staticPrefix(b);
+    if (pathMatches(b, at) || pre.startsWith(under)) return true;
+    if (!under.startsWith(pre) || /(?<!\*\*)\/$/.test(b)) return false;
+    const ext = /[^/]\.(?:[cm]?[jt]sx?|vue|svelte|json[5cl]?|mdx?|txt|rst|html?|s?css|sass|less|ya?ml|toml|xml|ini|conf|cfg|env|enc|lock|sql|graphql|proto|tf|sh|bash|zsh|py|rb|erb|haml|slim|rake|gemspec|ru|gradle|prisma|go|mod|sum|rs|java|kts?|swift|php|cs|c|h|cc|cpp|hpp|exs?|patch|diff|snap|log|csv|tsv|pdf|svg|png|jpe?g|gif|webp|avif|ico|mp[34]|webm|woff2?|ttf|otf)$/i;
+    const name = /(?:^|\/)(?:(?:Gem|Rake|Docker|Make|Proc|Brew|Pod|Cap|Guard|Just|Vagrant|Jenkins|Caddy)file|LICENSE|README|CHANGELOG|CODEOWNERS|\.rspec|\.(?:git)?keep|\.env(?:\.[a-z.]+)?|\.[a-z-]{2,}(?:ignore|modules|rc|versions?|attributes|config))$/;
+    if (at === a && (ext.test(at) || name.test(at))) return false;
+    // b goes beneath when a head of it, cut after a slash or a **, matches the folder
+    const head = (h) => globToRegex(h).test(under);
+    for (let i = pre.length; i < b.length; i++) {
+      const end = b[i] === '{' ? b.indexOf('}', i) : -1;
+      if (end !== -1) {
+        for (const alt of b.slice(i + 1, end).split(',')) {
+          for (let k = alt.indexOf('/'); k !== -1; k = alt.indexOf('/', k + 1)) if (head(`${b.slice(0, i)}{${alt.slice(0, k + 1)}}`)) return true;
+        }
+        i = end;
+      } else if (b[i] === '/') { if (head(b.slice(0, i + 1))) return true; }
+      else if (b.startsWith('**', i)) { i++; if (head(b.slice(0, i + 1))) return true; }
+    }
+    return false;
+  }
   if (!hasWild(b)) return globsOverlap(b, a);
   const pa = staticPrefix(a), pb = staticPrefix(b);
   return pa.startsWith(pb) || pb.startsWith(pa);

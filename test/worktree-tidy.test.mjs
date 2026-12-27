@@ -170,6 +170,37 @@ test('the tick removes finished ticket, chore, plan and review worktrees, and ke
   }
 });
 
+// A plan worktree is finished as planners() reads a plan landed (planLanded): a squash-merged plan,
+// whose branch tip main never contains, is tidied once its file on main holds every line of the
+// branch's; a re-planner's worktree, its pushed commits adding lines to a plan file already on main, is not.
+test('the tidy takes a squash-merged plan\'s worktree and keeps a re-planner\'s', () => {
+  const F = fleetFixture('worktree-tidy-plan');
+  const { old, ok, g } = F;
+  const stateFile = path.join(old, 'docs/devteam/run/worktree-tidy.json');
+  const tick = () => { fs.rmSync(stateFile, { force: true }); return ok(old, ['observe-metrics'], { ...SUP, ...QUIET }); };
+  const at = (f) => path.join(old, '.worktrees', `plan-${f}`);
+  const rel = (f) => `docs/devteam/project/log/plan-${f}.jsonl`;
+  const planLine = (f, title) => `${JSON.stringify({ v: 1, type: 'feature', op: 'new', id: f, title, at: new Date().toISOString(), by: `plan-${f}` })}\n`;
+  const plan = (f) => {
+    g(['worktree', 'add', '-q', '-b', `plan/${f}`, at(f), 'origin/main'], old);
+    write(path.join(at(f), rel(f)), planLine(f, `Feature ${f}`));
+    g(['add', '-A'], at(f)); g(['commit', '-qm', `plan ${f}`], at(f)); g(['push', '-q', 'origin', `plan/${f}`], at(f));
+    g(['merge', '-q', '--squash', `plan/${f}`], old); g(['commit', '-qm', `plan ${f} (squashed)`], old); g(['push', '-q', 'origin', 'main'], old);
+  };
+  try {
+    plan('sq');
+    plan('re');
+    // the re-planner: a later commit on its branch, pushed, adding a line main's copy lacks
+    fs.appendFileSync(path.join(at('re'), rel('re')), planLine('re', 'Feature re, re-planned'));
+    g(['commit', '-qam', 're-plan re'], at('re')); g(['push', '-q', 'origin', 'plan/re'], at('re'));
+    assert.match(tick(), /^tidied 1 finished worktree\(s\): plan-sq$/m);
+    assert.ok(!fs.existsSync(at('sq')), 'the squash-merged plan\'s worktree removed');
+    assert.ok(fs.existsSync(at('re')), 'the re-planner\'s worktree kept');
+    const acts = json(ok(old, ['log', '--type', 'act', '--json'])).filter((a) => a.class === 'worker-slots' && a.what.startsWith('removed worktree '));
+    assert.deepEqual(acts.map((a) => a.what), ['removed worktree .worktrees/plan-sq: the plan for sq landed on main']);
+  } finally { F.done(); }
+});
+
 // What the tidy won't take is named: a merged ticket's worktree whose worker never logged phase done,
 // with no window and no process in it, its git untouched for a day, is a low worktree-orphaned
 // finding (S31); its window open, a process in it, or a commit within the day, it is not.

@@ -806,9 +806,10 @@ export function foldLog(skip = null) {
       if (sha) { const k = atKey(sha, rel(f)); const o = atCommit.get(k); atCommit.delete(k); if (o) blobsById.delete(`${gitCommonDirOf()}\0${o.oid}`); }
       if (sha && trace) { trace.parsed.push(f); trace.late += trace.parsed.filter((x) => read.includes(x) && atCommit.has(atKey(sha, rel(x)))).length; }
       if (r.lines.length) tails.set(f, { first: r.lines[0].at, last: r.lines.at(-1).at });
-      lines.push(...r.lines);
-      errors.push(...r.errors);
-      unknown.push(...r.unknown);
+      // one at a time: a list spread into a call is its arguments, and a long file has more than Node takes
+      for (const l of r.lines) lines.push(l);
+      for (const e of r.errors) errors.push(e);
+      for (const u of r.unknown) unknown.push(u);
     }
   } finally { durableText.atMain = null; }
   // Tests only (kit-1383): with DEVTEAM_TEST_FOLD_BLOBS set to a file, each fold that reads main appends
