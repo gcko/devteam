@@ -1,10 +1,4 @@
 {
   "about": "Known flaky test files: test/run.mjs retries each once when it fails, prints FLAKY when the retry passes; an unlisted file that fails is retried too, but fails the run either way and prints the entry it would need (NOT LISTED FLAKY). At most 20. Each entry: reason (the evidence it is a flake: the same commit went green on a rerun, by run id), cause (what is known, what is not, and the ticket or PR that owns the fix), until (the last day it counts, at most 31 days ahead; past it the file is not retried, so fix it or renew it with fresh evidence), and optionally tests (the tests known to flake, each by its path: its parents' names and its own joined by ' > '; only a failure of those is retried). A reason or cause starting with TODO is refused.",
-  "files": {
-    "test/artifact-annotations-e2e.stepper.from-b.test.mjs": {
-      "reason": "failed, then went green at the same commit, in six CI runs: 51859019673 and 51866409335 on 2026-12-25; 51870655924, 51884033905 and 51909031166 on 12-26 (these five green on attempt 2); and 51914181204 on main on 12-26 (green on its retry in the run)",
-      "cause": "its one test is '7 (e), 7 (f)'; in these runs every failure is in 7 (f), none in 7 (e). Show me on N2's row, sent just before the draft reloads, leaves N2's pin not shown (all but 51909031166); from b.html, the page's path read null (51884033905) or its hash empty where #tab2 was just seen (51909031166). Whether the page or the test is at fault: not found. kit-2013-from-b-7f-pin-shown owns the fix",
-      "until": "2027-01-25"
-    }
-  }
+  "files": {}
 }

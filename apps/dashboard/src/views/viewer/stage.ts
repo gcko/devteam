@@ -217,7 +217,7 @@ export function avFpSeen(fp: Loose, mainFp: Loose, slug: Loose, at: Loose) {
 // src (its anchor kept) or the page of the artifact its lens last named, and, when the src has no anchor
 // of its own, at the view (#hash) it last named (kit-142, d-20261120-205438165: a note placed on #tab2
 // keeps its pin across a save; a page the change removed loads the src opened instead, kit-755); the
-// scroll position isn't kept (the frame is opaque-origin). A 404 says the draft is gone, links main's version (shown in place),
+// scroll position isn't kept (the frame is opaque-origin), but for a note a step landed on whose card is still open. A 404 says the draft is gone, links main's version (shown in place),
 // and stops for this stage. main and a published tree are never asked about, nor a framed viewer tab
 // (the owner wrapper, which may hold a gone draft in place under its own note). An answer is the page's
 // only if its stage (TS.fpSerial) is still the one asked under, and only a { fp: string } is taken.
@@ -542,8 +542,9 @@ export function bootViewer() {
     // A step on its way (avStep.sent: ‹, › or Show me) is waited for, as this starts and once it has its
     // answer: until its page loads nothing above sees it, and the page left would be put back over it for
     // good. 3 s in all (until, set by the first wait), however many steps come; then it goes, step or no
-    // step. The page loaded after a wait is scrolled to the note the step landed on, by the same word a
-    // step that ended early leaves (avStep.land's sent.scroll): the step's own scroll went with its page (kit-1998).
+    // step. The page loaded is scrolled to the note a step landed on while its card is still the open one, by the
+    // same word a step that ended early leaves (avStep.land's sent.scroll): the step's own scroll went with its page
+    // (kit-1998), whether this waited for the step or began once it had landed (kit-2013).
     async function reload(until?: number) {
       const going = () => !!(avStep as Loose).sent && Date.now() < (avStep as Loose).sent.until;
       if (going() && Date.now() < (until ??= Date.now() + 3000)) {
@@ -570,7 +571,7 @@ export function bootViewer() {
       if (going() && Date.now() < (until ?? Infinity)) return void reload(until);
       if (loads && (viewerState.AV_LOADS.get((f as Loose)) ?? 0) !== loads) return;
       if (viewerState.TS.path !== path || viewerState.TS.hash !== hash) return void reload(until);
-      const off = until ? (avStep as Loose).off : null, note = off && off.av === viewerState.AV && threadsPanelState.TL.open === off.id && threadsPanelState.TL.threads.find((x: Loose) => x.id === off.id);
+      const off = (avStep as Loose).off, note = off && off.av === viewerState.AV && threadsPanelState.TL.open === off.id && threadsPanelState.TL.threads.find((x: Loose) => x.id === off.id);
       const spot = note && (avStep as Loose).where(note);
       if (spot && spot.file === viewerState.TS.path && (spot.vh === null || spot.vh === viewerState.TS.hash)) (avStep as Loose).sent = { av: viewerState.AV, file: spot.file, vh: viewerState.TS.hash, load: true, until: Date.now() + 3000, scroll: note.id };
       (avFreshFrame('av-frame') as Loose).src = to;
