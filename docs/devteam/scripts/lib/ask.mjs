@@ -24,6 +24,8 @@ import { SCHEMA } from './state.mjs';
 import { STAKE_WORDS } from './questions.mjs';
 import { STUCK_CLASS } from './move-findings.mjs';
 import { URGENCY_WORDS } from './questions.mjs';
+import { ackChoices } from './acks.mjs';
+import { acksList } from './acks.mjs';
 import { allArtifacts } from './artifact-notes.mjs';
 import { allowedCommand } from './secrets.mjs';
 import { answerSaid } from './log-sync.mjs';
@@ -500,7 +502,7 @@ export function askLine({ thread, about, reask } = {}) {
   if (flags.acks !== undefined) {
     if (kind !== 'owner-decision') die(`--acks asks the owner yes or no: --kind owner-decision, not --kind ${kind}`);
     const own = ['goal-met', 'registry-attest', 'recurring-edit', 'browser-handover', STUCK_CLASS].includes(cls) ? `--class ${cls}` : ['choices', 'options', 'secrets', 'link-change', 'change', 'approves', 'remediations'].find((k) => flags[k] !== undefined);
-    if (own) die(`--acks is a plain yes or no, and the kit writes its choices (Yes, No): not with ${own.startsWith('--') ? own : `--${own}`}`);
+    if (own) die(`--acks is a plain yes or no, and the kit writes its choices (Yes, the lengths, No): not with ${own.startsWith('--') ? own : `--${own}`}`);
     if (!/^(yes|no)$/i.test(String(flagStr('recommendation') ?? '').trim())) die('--acks needs --recommendation Yes or No: Yes to set the finding aside, No to keep it up and act on it');
     if (flagStr('default') !== undefined && /^yes\b/i.test(flagStr('default').trim())) die('--acks: no --default Yes: only the owner\'s own Yes sets a finding aside, never their silence');
   }
@@ -509,7 +511,7 @@ export function askLine({ thread, about, reask } = {}) {
   if (flags.acks === undefined) {
     const picks = [...(flags.options === undefined ? [] : listFlag('options').map(String)), ...[].concat(flags.choices === undefined ? [] : jsonFlag('choices') ?? []).map((c) => String(c?.label ?? ''))];
     const setAside = picks.find(isSetAsideLabel);
-    if (setAside !== undefined) die(`a choice "${setAside.trim()}" sets nothing aside: the owner's answer to a question asked without --acks acks no finding, so the finding would stay up. To have the owner set a finding aside, ask it with ask --acks "<kind> <subject>" --question "…" --recommendation Yes|No (the kit writes Yes and No; their own Yes sets it aside); to ask something else, name the choice for what it does`);
+    if (setAside !== undefined) die(`a choice "${setAside.trim()}" sets nothing aside: the owner's answer to a question asked without --acks acks no finding, so the finding would stay up. To have the owner set a finding aside, ask it with ask --acks "<kind> <subject>" --question "…" --recommendation Yes|No (the kit writes Yes, the lengths they may pick instead, and No; their own pick sets it aside for that long); to ask something else, name the choice for what it does`);
   }
   // --options takes each choice as its own value (or one JSON array of strings). One value holding
   // several choices joined by | ("yes|no", "Merge it | Let it go") would show the owner a single choice
@@ -1086,12 +1088,17 @@ export function askLine({ thread, about, reask } = {}) {
   // the findings a Yes sets aside, live now; the owner reads each, and for how long, in the kit's words
   const acksAsked = askAcks();
   const ackDays = acksAsked ? plural(acksAsked[0].days, 'day') : '';
-  const ackWhat = (a) => `"${a.kind}: ${a.subject}" (${a.severity}${a.spent ? ', shown high now only because it has been set aside often' : ''})`;
+  const ackWhat = (a) => `"${a.kind}: ${a.subject}" (${a.severity}${a.spent ? ', shown high now only because it has been set aside often' : a.now ? ` when you set it aside, ${a.now} now` : ''})`;
   if (acksAsked) {
     recommendation = /^yes$/i.test(recommendation.trim()) ? 'Yes' : 'No';
+    // the other lengths on offer, named before the last sentence (which says what No and silence do)
+    const lengths = ackChoices(acksAsked).slice(1, -1).map((c) => (c.label === 'Yes until it changes' ? `${c.label} (no end date)` : c.label));
+    const pickHow = `Or pick how long: ${lengths.length > 2 ? `${lengths.slice(0, -1).join(', ')}, or ${lengths.at(-1)}` : lengths.join(' or ')}.`;
+    const set = acksAsked.filter((a) => a.aside).length;
+    const again = set ? ` ${acksAsked.length === 1 ? 'Your earlier answer set this aside' : `Your earlier answers set ${set} of these aside`}; this question ends that, and no answer leaves it ended.` : '';
     context = [context, acksAsked.length === 1
-      ? `If you answer Yes, the reminder ${ackWhat(acksAsked[0])} is set aside for ${ackDays}, or until what it says changes or it grows more severe (it says now: ${acksAsked[0].detail}). No, or no answer, keeps it up.`
-      : `If you answer Yes, each of these ${acksAsked.length} reminders is set aside for ${ackDays}, or until what it says changes or it grows more severe:\n${acksAsked.map((a) => `- ${ackWhat(a)}, which says now: ${a.detail}`).join('\n')}\nNo, or no answer, keeps them all up.`].filter(Boolean).join('\n\n');
+      ? `If you answer Yes, the reminder ${ackWhat(acksAsked[0])} is set aside for ${ackDays}, or until what it says changes or it grows more severe (it says now: ${acksAsked[0].detail}). ${pickHow}${again} No, or no answer, keeps it up.`
+      : `If you answer Yes, each of these ${acksAsked.length} reminders is set aside for ${ackDays}, or until what it says changes or it grows more severe:\n${acksAsked.map((a) => `- ${ackWhat(a)}, which says now: ${a.detail}`).join('\n')}\n${pickHow}${again}\nNo, or no answer, keeps them all up.`].filter(Boolean).join('\n\n');
   }
   // what the owner may already have said about it: never in the way of asking
   // and a decision they already made is refused, unless something material changed (--new-because)
@@ -1109,7 +1116,10 @@ export function askLine({ thread, about, reask } = {}) {
   }
   // a recurring-edit question is its exact change, not its words: one pending question per job
   // and "main already has exactly this" (above) say when it may be asked again
-  if (cls !== 'recurring-edit') try { newBecause = askLikeWarnings({ text: textOf(q, flagStr('context'), flagStr('recommendation'), [].concat(jsonFlag('choices') ?? []).map((c) => c?.label)), question: q, cls, kind, about: { goal: flagStr('goal'), ticket: flagStr('ticket'), blocks, secrets, links, sensor: flagStr('sensor') }, newBecause: newBecause?.trim(), follows, by }); } catch (e) { warn(`the check for earlier answers failed (${e.message}); the question is asked anyway`); }
+  // an --acks question is its findings, not its words: asked again, with a reason, about one the owner
+  // already answered, it keeps that reason however it is worded (the owner reads it first)
+  const acksAgain = !!acksAsked && !!newBecause && questions().some((x) => x.status === 'answered' && x.answered_by === 'owner' && acksList(x.acks).some((a) => acksAsked.some((b) => a.kind === b.kind && a.subject === b.subject)));
+  if (cls !== 'recurring-edit' && !acksAgain) try { newBecause = askLikeWarnings({ text: textOf(q, flagStr('context'), flagStr('recommendation'), [].concat(jsonFlag('choices') ?? []).map((c) => c?.label)), question: q, cls, kind, about: { goal: flagStr('goal'), ticket: flagStr('ticket'), blocks, secrets, links, sensor: flagStr('sensor') }, newBecause: newBecause?.trim(), follows, by }); } catch (e) { warn(`the check for earlier answers failed (${e.message}); the question is asked anyway`); }
   // rung (c), the decisions about objectives and strategy: these say where they came from (kit-1084)
   const rungC = ['strategy-change', 'self-change', 'exterior-change', 'priority-change'].includes(cls) || !!orderAsked;
   // read before the no-from refusal, so a bad --change is refused for itself (kit-1088)
@@ -1130,13 +1140,13 @@ export function askLine({ thread, about, reask } = {}) {
   }
   const asked = {
     type: 'question', kind, class: cls ?? undefined, scope: scope ?? undefined, ticket: flagStr('ticket'), re: flagStr('re'), sensor: flagStr('sensor'), remediation: remediationPin ?? undefined, remediation_entries: remediationEntries, owner_said: ownerSaid ?? undefined, new_because: newBecause?.trim() || undefined, follows: follows ?? undefined, question: q, context: kind === 'goal-approval' ? [ownerText(flagStr('context')), forecastText(logGet(flagStr('goal')), goalForecast(logGet(flagStr('goal')))), registryAttestText(logGet(flagStr('goal')))].filter(Boolean).join('\n\n') : orderAsked ? [context, goalOrderText(orderAsked)].filter(Boolean).join('\n\n') : context,
-    rule_scope: flagStr('rule-scope'), goal: flagStr('goal'), change: qChange, options: flags.options === undefined ? [] : listFlag('options'), choices: goalMet ? goalMet.choices ?? GOAL_MET_CHOICES : cls === 'recurring-edit' ? [{ label: 'Yes' }, { label: 'No' }] : acksAsked ? (acksAsked.length === 1 ? [{ label: 'Yes', detail: `Set the reminder aside for ${ackDays}, or until what it says changes.` }, { label: 'No', detail: 'Keep it up: the fleet acts on it.' }] : [{ label: 'Yes', detail: `Set all ${acksAsked.length} reminders aside for ${ackDays} (${acksAsked.map((a) => `${a.kind}: ${a.subject}`).join('; ')}), each until what it says changes.` }, { label: 'No', detail: 'Keep them all up: the fleet acts on each.' }]) : jsonFlag('choices')?.map((c) => (isObj(c) && c.approves === false ? (({ approves: _, ...x }) => x)(c) : c)), met: goalMet ? { basis: goalMet.basis, reading: goalMet.reading } : undefined, links, recommendation: recommendation || undefined, confidence: flagNum('confidence'), default: def ?? undefined, no_default: noDefault,
+    rule_scope: flagStr('rule-scope'), goal: flagStr('goal'), change: qChange, options: flags.options === undefined ? [] : listFlag('options'), choices: goalMet ? goalMet.choices ?? GOAL_MET_CHOICES : cls === 'recurring-edit' ? [{ label: 'Yes' }, { label: 'No' }] : acksAsked ? ackChoices(acksAsked) : jsonFlag('choices')?.map((c) => (isObj(c) && c.approves === false ? (({ approves: _, ...x }) => x)(c) : c)), met: goalMet ? { basis: goalMet.basis, reading: goalMet.reading } : undefined, links, recommendation: recommendation || undefined, confidence: flagNum('confidence'), default: def ?? undefined, no_default: noDefault,
     // a planner's default waits at least the 15 minutes integrity holds its line to, however short the
     // setting, counted from the line's own time (appendLog, after any wait for the file's lock: review
     // 15 E), so a short window is never cut below that floor by the wait
     deadline: def ? deadlineAt ?? (writerClass(by) === 'planner' ? ((at) => new Date(Date.parse(at) + plannerDefaultWait()).toISOString()) : new Date(Date.now() + Math.max(loadSettings().question_default_after_hours * 3600000, by === 'supervisor' ? 0 : 15 * 60000)).toISOString()) : undefined,
     blocks, ...rating, settles: settles.length ? settles : undefined, settles_if: settles.length ? flagStr('settles-if') : undefined,
-    approves: approves.length ? approves : undefined, evidence, note: flagStr('note'), secrets, review, thread, acks: acksAsked && (acksAsked.length === 1 ? (({ spent, ...a }) => a)(acksAsked[0]) : acksAsked.map(({ spent, ...a }) => a)), detail: detail || undefined,
+    approves: approves.length ? approves : undefined, evidence, note: flagStr('note'), secrets, review, thread, acks: acksAsked && (acksAsked.length === 1 ? (({ spent, aside, now, ...a }) => a)(acksAsked[0]) : acksAsked.map(({ spent, aside, now, ...a }) => a)), detail: detail || undefined,
     about_turn: about?.about_turn, paths: about?.paths, seen: about?.seen, owner_said_turn: about?.owner_said_turn, owner_said_at: about?.owner_said_at, from, signals,
     why_asked: { rung: onLadder ? rungFor(cls, scope) : undefined, ceiling: onLadder ? L.classes[cls].ceiling : undefined, reasons },
   };

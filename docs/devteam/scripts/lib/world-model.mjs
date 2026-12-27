@@ -57,6 +57,7 @@ import { recurringRegistry } from './state.mjs';
 import { repo } from './repos.mjs';
 import { repoVisibility } from './self-model.mjs';
 import { resolveCommit } from './log-sync.mjs';
+import { reviewsDirIn } from './reviews.mjs';
 import { selfPlain } from './self-model.mjs';
 import { selfPlainVersion } from './self-model.mjs';
 import { selfRel } from './self-model.mjs';
@@ -903,7 +904,8 @@ export function sessionQueueFails(R, mainAt, ghRead, now = Date.now()) {
     let reviewed = false;
     if (tickets().has(id)) {
       const inHome = recordsInHomeId(id, { at: head });
-      const dir = `${projectRel}/tickets/${id}/reviews/`;
+      // a project folder outside the repo holds no records here (git refuses a ../ pathspec): null, as check-ticket
+      const dir = reviewsDirIn(R, id);
       const finals = latestPerTrack(ticketReviews(id, { ref: head, ...(inHome ? { inHome: true } : {}) }), 'final').filter((r) => r.verdict === 'APPROVE');
       reviewed = finals.some((r) => (inHome ? !!r.records && verdictHolds(r.records, head, dir, R) : verdictHolds(r.sha, head, dir, R)));
     }
