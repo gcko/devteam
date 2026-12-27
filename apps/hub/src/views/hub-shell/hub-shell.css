@@ -20,9 +20,9 @@
   #notify button { font: inherit; color: var(--fg-2); background: none; border: 1px solid var(--line-2); border-radius: 6px; padding: 2px 8px; cursor: pointer; }
   #notify button.plain { color: inherit; border: 0; padding: 0; }
   main { flex: 1 1 auto; position: relative; }
-  /* the flash zone lies over the Overview's top and its thread pins (10), and under the thread layer (#tl, 41), with
-     its dock and cards */
-  #flashes { z-index: 40; }
+  /* the flash zone lies over the Overview's top and its thread pins (10), and under the thread layer (#tl, 26), with
+     its dock and cards, the file-drop hint (27), and other people's cursors and popover (layout.css, 29 and 30) */
+  #flashes { z-index: 25; }
   iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: var(--bg); }
   /* kit-1012: a hidden frame stays rendered, unseen and untouchable (panes.ts conceal: inert too); a dashboard in a
   display:none frame never boots, since Chrome runs no animation frame there */
@@ -31,7 +31,7 @@
   frame gets none, so the window keeps the size it had while shown */
   iframe[hidden][data-term] { display: none; }
   @media (max-width: 640px) { header { flex-wrap: wrap; } nav { order: 3; flex-basis: 100%; } }
-  #drop-hint { position: fixed; left: 50%; top: 52px; transform: translateX(-50%); z-index: 42; padding: 8px 14px; border-radius: 6px; background: var(--fg); color: var(--bg); font-size: 13px; pointer-events: none; }
+  #drop-hint { position: fixed; left: 50%; top: 52px; transform: translateX(-50%); z-index: 27; padding: 8px 14px; border-radius: 6px; background: var(--fg); color: var(--bg); font-size: 13px; pointer-events: none; }
   #empty { margin: 48px auto; max-width: 520px; padding: 0 16px; color: var(--fg-2); text-align: center; }
   /* the Overview: a card per project, read at a glance. On the shell (dashboard-shell@1, kit-94): the
      block styles the page, the grid, the cards and their heads, the pills, dots and switches; what
@@ -178,8 +178,8 @@
   /* hub-tabbar-css end */
   /* threads with the operator: the dashboard's thread layer (index.html, .tl-*), over the Overview */
   #ov-body { min-width: 0; }
-  /* fixed, so a layer of its own: the z-indexes inside it count only there, and this one puts it over the flash zone (40) */
-  #tl { position: fixed; left: 0; top: 0; width: 0; height: 0; z-index: 41; }
+  /* fixed, so a layer of its own: the z-indexes inside it count only there, and this one puts it over the flash zone (25) */
+  #tl { position: fixed; left: 0; top: 0; width: 0; height: 0; z-index: 26; }
   #tl[hidden] { display: none; }
   #tl button, .tl-pin { font: inherit; cursor: pointer; }
   #tl .btn { font-size: 12px; font-weight: 500; height: 28px; padding: 0 10px; border-radius: 6px; border: 1px solid var(--fg); background: var(--fg); color: var(--bg); white-space: nowrap; flex: 0 0 auto; }

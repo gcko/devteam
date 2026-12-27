@@ -208,7 +208,7 @@ test("flash hub (kit-1856): opened while its list can't be read, at the Overview
   }
 });
 
-test("flash hub (kit-1856): a one-line flash on the Overview covers no control and moves none, and is on top of the page and its pins, under the threads' dock, at three sizes", { skip: canDrive ? false : 'needs Chrome and a Node with WebSocket', timeout: 120000 }, async (t) => {
+test("flash hub (kit-1856): a one-line flash on the Overview covers no control and moves none, and is on top of the page and its pins, under the threads' dock, the people popover and the file-drop hint, at three sizes", { skip: canDrive ? false : 'needs Chrome and a Node with WebSocket', timeout: 120000 }, async (t) => {
   const [A, B] = await freePorts(2);
   const F = await fixtureHub(t, { ports: [A, B] });
   F.setList([hello('alpha', A), hello('beta', B)]);
@@ -221,7 +221,7 @@ test("flash hub (kit-1856): a one-line flash on the Overview covers no control a
     return { bar: b && [Math.round(b.top), Math.round(b.bottom)], tops: all.map(([n, r]) => n + ' ' + Math.round(r.top)), hit: b ? all.filter(([, r]) => r.top < b.bottom && r.bottom > b.top).map(([n, r]) => n + ' at ' + Math.round(r.top) + '-' + Math.round(r.bottom) + ', the bar ' + Math.round(b.top) + '-' + Math.round(b.bottom)) : [] };
   })()`;
   // what a press lands on at the bar's middle and at its two buttons, with a box of the thread layer's (its pins' or its
-  // dock's class) laid over the whole bar, or none
+  // dock's class) or the people popover's laid over the whole bar, or none
   const onTop = (cls) => `(() => {
     const bar = document.querySelector('#flashes .flash'), b = bar.getBoundingClientRect();
     const layer = ${J(cls)} && document.createElement('div');
@@ -231,8 +231,8 @@ test("flash hub (kit-1856): a one-line flash on the Overview covers no control a
       box.style.cssText = 'pointer-events: auto; position: fixed; left: 0; top: 0; width: 100vw; height: ' + b.bottom + 'px';
       layer.append(box);
       document.getElementById('tl').hidden = false;
-      // where the page keeps them: the pins in the Overview's own box, the dock in the thread layer
-      document.getElementById(${J(cls)} === 'tl-pins' ? 'overview' : 'tl').append(layer);
+      // where the page keeps them: the pins in the Overview's own box, the dock in the thread layer, the popover on <body>
+      ({ 'tl-pins': document.getElementById('overview'), 'tl-dock': document.getElementById('tl') }[${J(cls)}] ?? document.body).append(layer);
     }
     const at = [bar, ...bar.querySelectorAll('.fl-acts > button')].map((e) => {
       const r = e.getBoundingClientRect(), x = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
@@ -255,6 +255,17 @@ test("flash hub (kit-1856): a one-line flash on the Overview covers no control a
     assert.deepEqual(await p.ev(onTop('')), ['bar', 'bar', 'bar'], `${w}: the bar, its Retry and its × are on top of the page`);
     assert.deepEqual(await p.ev(onTop('tl-pins')), ['bar', 'bar', 'bar'], `${w}: and of a thread's pin`);
     assert.deepEqual(await p.ev(onTop('tl-dock')), ['tl-dock', 'tl-dock', 'tl-dock'], `${w}: the threads' dock is over it`);
+    assert.deepEqual(await p.ev(onTop('pres-pop')), ['pres-pop', 'pres-pop', 'pres-pop'], `${w}: and the people popover`);
+    // the hint, which takes no press itself, crosses the bar's lower edge at its middle
+    assert.equal(await p.ev(`(() => {
+      const hint = document.getElementById('drop-hint'), b = document.querySelector('#flashes .flash').getBoundingClientRect();
+      Object.assign(hint, { hidden: false, textContent: 'Drop the files on a thread' });
+      hint.style.pointerEvents = 'auto';
+      const r = hint.getBoundingClientRect(), x = document.elementFromPoint(b.left + b.width / 2, (r.top + b.bottom) / 2);
+      Object.assign(hint, { hidden: true, textContent: '' });
+      hint.style.pointerEvents = '';
+      return r.top < b.bottom && x === hint;
+    })()`), true, `${w}: and the file-drop hint`);
   }
 });
 
