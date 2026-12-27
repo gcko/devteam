@@ -2,7 +2,7 @@
 // Its fleet and helpers are in ./lib/merge-line-fixture.mjs.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { MIN, gd, W, message, tell, on, put, work, main, ticket, world, movesNow, move, said, statusOf, fixWorld, H } from './lib/merge-line-fixture.mjs';
+import { MIN, ok, old, SUP, gd, W, message, phase, tell, on, put, work, main, ticket, world, movesNow, move, said, statusOf, fixWorld, H } from './lib/merge-line-fixture.mjs';
 
 test('approved with a Minor to fix, fixed, and the supervisor answered "queued": in line however silent, and what depends on it waits; a stopped line is stalled', () => {
   const X = 'ch-01-a', D = 'ch-50-next';
@@ -88,4 +88,17 @@ test('approved with a Minor to fix, fixed, and the supervisor answered "queued":
   work(X, { [`${X}/a.txt`]: 'two\n' }, 3 * H);
   tell(X, 'info', 2 * H, message(X, { kind: 'info' }, 150 * MIN));
   assert.equal(move(D).flag, 'stalled', 'past 24 h');
+});
+
+test('fixed since its finals and answered "queued", then logging blocked: linePlace keeps it in line, its confirm too', () => {
+  const X = 'ch-01-a', D = 'ch-50-next';
+  const setup = fixWorld(X, D);
+  setup();
+  phase(X, 'blocked', 5 * MIN);
+  assert.equal(move(X).words, 'Waiting to merge: 2 of 2 approved in merge-line; its fixes since its finals approved it need a confirm first');
+  const row = JSON.parse(ok(old, ['status', '--json'], SUP)).tickets.find((r) => r.id === X);
+  assert.deepEqual([row.merge_line.fixed, row.merge_line.confirming], [true, false]);
+  tell(X, 'ruling', 2 * MIN);
+  phase(X, 'blocked', MIN);
+  assert.match(statusOf(X), /CONFIRMING ITS FIXES: \d of 2/);
 });

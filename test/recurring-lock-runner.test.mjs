@@ -147,6 +147,7 @@ test('R1-R3: a takeover kills a real scheduled-checks run, never another process
     [true, 'the node the kit runs on, under a name of its own', odd, [odd]],
     [true, 'the node the kit runs on, a space in its path and a name of its own, whole as Linux gives it', '/opt/my tools/node22', ['/opt/my tools/node22']],
     [true, 'node22, the node the kit runs on', '/usr/bin/node22', ['/usr/bin/node22']],
+    [true, "node at another path than the kit's own", node, ['/some/other/bin/node']],
     [false, 'a timeout wrapper around a node whose path has a space', spaced, ['timeout', '60', ...spaced.split(' ')]],
     [false, "another program, named as the first word of node's path, running another script", spaced, [spaced.split(' ')[0], 'x.mjs']],
     [false, 'node --no-print (it evaluates the next argument and exits at once)', node, [node, '--no-print']],
