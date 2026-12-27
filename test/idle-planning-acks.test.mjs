@@ -6,6 +6,7 @@
 // reason. Fixture fleets drive the real CLI; a stall takes no time here (next_move_stall_hours 0).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { goalMove, project } from './lib/kit-1202-next-moves-goal-rows.mjs';
@@ -130,29 +131,63 @@ test('memory-full, in idle-planning\'s place, counts no goal set aside', async (
 });
 
 // A re-planner (the goal changed, or a design change) works on plan/<feature> again and writes into
-// the plan file that already landed on main. It is a planner in flight while its branch has work
-// main doesn't: commits not in main, or, fresh at main's tip, its worktree with uncommitted edits.
-// Its goal is then being planned: idle-planning is quiet about it.
-test('a re-planner on a plan already on main: counted while its branch has work main lacks, not once merged', async (t) => {
+// the plan file that already landed on main. It is a planner in flight while it is live (its
+// worktree with uncommitted edits, or its window up), or while its branch has work main lacks with
+// a sign of life within REPLAN_ABANDONED_MS (3 days). A plan landed by any merge method (merge,
+// squash, rebase) whose branch was left behind is not. idle-planning names a goal nobody plans: one
+// goal nobody ever plans keeps the finding up, so a goal left out of it is one being planned.
+test('a re-planner on a plan already on main: counted while live or with fresh work, not once landed however merged', async (t) => {
   const P = project('ipa-replan', STALL);
   const { old, g } = P.F;
-  const A = P.defined('Plan me again');
-  const all = [['Plan me again', A]];
-  const plan = path.join(old, 'docs/devteam/project/log/plan-again.jsonl');
-  P.planner('again', A);
-  g(['merge', '-q', '--ff-only', 'plan/again'], old);
-  g(['push', '-q', 'origin', 'main'], old);
-  await t.test('R1 plan landed, its branch at main\'s tip, no worktree: not counted', () => assert.deepEqual(names(P, all), only('Plan me again')));
-  const wt = path.join(old, '.worktrees', 'plan-again');
-  g(['worktree', 'add', '-q', wt, 'plan/again'], old);
-  await t.test('R2 at main\'s tip, its worktree clean: not counted', () => assert.deepEqual(names(P, all), only('Plan me again')));
-  fs.appendFileSync(path.join(wt, 'docs/devteam/project/log/plan-again.jsonl'), `${JSON.stringify({ v: 1, type: 'feature', op: 'set', id: 'again', title: 'Feature again, re-planned', at: new Date().toISOString(), by: 'plan-again' })}\n`);
-  await t.test('R3 at main\'s tip, its worktree with uncommitted edits: counted, idle-planning quiet', () => assert.deepEqual(names(P, all), only()));
-  g(['commit', '-qam', 're-plan again'], wt);
+  const titles = { ff: 'Fast-forwarded', noff: 'Merged', sq: 'Squashed', rb: 'Rebased', aged: 'Left behind', none: 'Nobody plans me' };
+  const G = Object.fromEntries(Object.entries(titles).map(([k, title]) => [k, P.defined(title)]));
+  const all = Object.keys(titles).map((k) => [titles[k], G[k]]);
+  const named = (...ks) => only(...Object.keys(titles).filter((k) => k === 'none' || ks.includes(k)).map((k) => titles[k]));
+  const push = () => g(['push', '-q', 'origin', 'main'], old);
+  const rel = (f) => `docs/devteam/project/log/plan-${f}.jsonl`;
+  const line = (f, title, at = new Date().toISOString()) => `${JSON.stringify({ v: 1, type: 'feature', op: 'set', id: f, title, at, by: `plan-${f}` })}\n`;
+  const wtOf = (f) => path.join(old, '.worktrees', `plan-${f}`);
+  // ff and aged fast-forwarded into main; noff merged with a merge commit; sq squashed; rb rebased
+  // onto a main that moved on since it branched (so its tip is never in main)
+  for (const f of ['ff', 'aged']) { P.planner(f, G[f]); g(['merge', '-q', '--ff-only', `plan/${f}`], old); }
+  P.planner('noff', G.noff);
+  g(['merge', '-q', '--no-ff', '-m', 'merge plan/noff', 'plan/noff'], old);
+  P.planner('rb', G.rb);
+  P.planner('sq', G.sq);
+  g(['merge', '-q', '--squash', 'plan/sq'], old);
+  g(['commit', '-qm', 'plan sq (squashed)'], old);
+  g(['checkout', '-q', '-b', 'rb-rebased', 'plan/rb'], old);
+  g(['rebase', '-q', 'main'], old);
+  g(['checkout', '-q', 'main'], old);
+  g(['merge', '-q', '--ff-only', 'rb-rebased'], old);
+  g(['branch', '-q', '-D', 'rb-rebased'], old);
+  push();
+  await t.test('R1 every plan landed (fast-forward, merge, squash, rebase), no worktree: none counted', () => assert.deepEqual(names(P, all), named('ff', 'noff', 'sq', 'rb', 'aged')));
+  g(['worktree', 'add', '-q', wtOf('ff'), 'plan/ff'], old);
+  await t.test('R2 at main\'s tip, its worktree clean and no window: not counted', () => assert.deepEqual(names(P, all), named('ff', 'noff', 'sq', 'rb', 'aged')));
+  if (P.window('plan-ff')) {
+    await t.test('R2b at main\'s tip, its worktree clean, its window live: counted', () => assert.deepEqual(names(P, all), named('noff', 'sq', 'rb', 'aged')));
+    spawnSync('tmux', ['kill-server'], { env: P.F.env({}) });
+  }
+  // the usual re-planner: its branch at the old tip a --no-ff merge took in (off main's first-parent line)
+  const wt = wtOf('noff');
+  g(['worktree', 'add', '-q', wt, 'plan/noff'], old);
+  fs.appendFileSync(path.join(wt, rel('noff')), line('noff', 'Feature noff, re-planned'));
+  await t.test('R3 its first plan merged --no-ff, its worktree with uncommitted edits: counted, idle-planning quiet', () => assert.deepEqual(names(P, all), named('ff', 'sq', 'rb', 'aged')));
+  g(['commit', '-qam', 're-plan noff'], wt);
   g(['worktree', 'remove', wt], old);
-  await t.test('R4 a new commit on its branch, no worktree: counted, idle-planning quiet', () => assert.deepEqual(names(P, all), only()));
-  g(['merge', '-q', '--no-ff', '-m', 'merge plan/again', 'plan/again'], old);
-  g(['push', '-q', 'origin', 'main'], old);
-  assert.ok(cliRead(fs.readFileSync, fs, plan, 'utf8').includes('re-planned'), 'the re-plan is on main');
-  await t.test('R5 its branch merged into main: not counted', () => assert.deepEqual(names(P, all), only('Plan me again')));
+  await t.test('R4 a new commit on its branch, no worktree: counted', () => assert.deepEqual(names(P, all), named('ff', 'sq', 'rb', 'aged')));
+  g(['merge', '-q', '--no-ff', '-m', 'merge plan/noff again', 'plan/noff'], old);
+  push();
+  assert.ok(cliRead(fs.readFileSync, fs, path.join(old, rel('noff')), 'utf8').includes('re-planned'), 'the re-plan is on main');
+  await t.test('R5 its branch merged into main: not counted', () => assert.deepEqual(names(P, all), named('ff', 'noff', 'sq', 'rb', 'aged')));
+  // a re-plan commit made four days ago, its line as old, never merged and no worktree: left behind
+  const ago = new Date(Date.now() - 4 * 86400000).toISOString();
+  const aw = wtOf('aged');
+  g(['worktree', 'add', '-q', aw, 'plan/aged'], old);
+  fs.appendFileSync(path.join(aw, rel('aged')), line('aged', 'Feature aged, re-planned', ago));
+  g(['add', '-A'], aw);
+  execFileSync('git', ['commit', '-qm', 're-plan aged'], { cwd: aw, env: { ...process.env, GIT_AUTHOR_DATE: ago, GIT_COMMITTER_DATE: ago } });
+  g(['worktree', 'remove', aw], old);
+  await t.test('R6 a re-plan branch ahead of main, quiet past three days: not counted', () => assert.deepEqual(names(P, all), named('ff', 'noff', 'sq', 'rb', 'aged')));
 });

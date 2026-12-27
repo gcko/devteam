@@ -77,6 +77,7 @@ import { mainSettings } from './reviews.mjs';
 import { memo } from './graph.mjs';
 import { memoryCeilingProblem } from './hub/operator.mjs';
 import { mergeShaFor } from './repos.mjs';
+import { mergedAtSha } from './fleet.mjs';
 import { nowIso } from './base.mjs';
 import { out } from './base.mjs';
 import { ownEntry } from './canvas-command.mjs';
@@ -986,8 +987,34 @@ export function flushAllHeld(skip = []) {
   return typed;
 }
 
-// Planners in flight: a plan/<feature> branch whose plan file hasn't landed on main, or whose branch has
-// work main doesn't (a re-planner). They write no phase lines, so their
+// Has the plan a plan/<feature> branch at tip carries landed on main? One rule for planners() and
+// the worktree tidy (tidyFinished). Landed when:
+// - its tip is in main off main's own first-parent line (merged in: a design-change planner that
+//   wrote into another plan's file and merged through it too), or on that line with its plan file
+//   on main (fast-forwarded, or a re-planner just started at main's tip). A fresh first planner's
+//   branch sits on main's first-parent line with no plan file there yet: not landed;
+// - a merge act names its tip (merge's own record, whatever the merge method);
+// - its plan file is on main and holds every line the branch's copy does: squash- and
+//   rebase-merged plans, whose branch tip main never contains.
+// inMain: whether tip is in main, when the caller knows already.
+export function planLanded(feature, tip, { main = mainRef(), inMain } = {}) {
+  if (!main || !tip) return false;
+  const rel = `${projectRel}/log/plan-${feature}.jsonl`;
+  const fileOnMain = hasPathAt(main, rel);
+  if (inMain ?? git(['merge-base', '--is-ancestor', tip, main]) !== null) return fileOnMain || !mainLog().some((c) => c.sha === tip);
+  if (mergedAtSha(`plan/${feature}`, tip)) return true;
+  if (!fileOnMain) return false;
+  const linesOf = (ref) => (git(['show', `${ref}:${rel}`]) ?? '').split('\n').map((l) => l.trim()).filter(Boolean);
+  const onMain = new Set(linesOf(main));
+  return linesOf(tip).every((l) => onMain.has(l));
+}
+// A re-planner's branch (its plan file already on main) with work main lacks, but no window, no
+// uncommitted edit, and no commit, launch or plan line of its own (one main lacks) within this long,
+// was left behind: not a planner.
+export const REPLAN_ABANDONED_MS = 3 * 86400000;
+// Planners in flight: a plan/<feature> branch whose plan hasn't landed on main (planLanded), or any
+// plan branch whose planner is live: its worktree there with uncommitted edits, or its window up (a
+// re-planner starting from a plan that landed). They write no phase lines, so their
 // last sign of life is the newest of: a live log line (messages, observations), a commit on the
 // branch, their plan file, an uncommitted edit in their worktree. Their pane says if they're stuck.
 export function planners() { return memo('planners', plannersNow); }
@@ -995,36 +1022,42 @@ export function plannersNow() {
   const s = loadSettings();
   const main = mainRef();
   const lines = readLog().lines;
-  const branches = (git(['for-each-ref', '--format=%(refname:short)', 'refs/heads/plan/']) ?? '').split('\n').filter(Boolean);
-  return branches.map((b) => {
+  // every plan branch and its tip and commit time in one read, and those in main in one more
+  const refs = (git(['for-each-ref', '--format=%(refname:short)%09%(objectname)%09%(committerdate:iso-strict)', 'refs/heads/plan/']) ?? '').split('\n').filter(Boolean).map((l) => l.split('\t'));
+  const merged = new Set(main ? (git(['for-each-ref', `--merged=${main}`, '--format=%(refname:short)', 'refs/heads/plan/']) ?? '').split('\n').filter(Boolean) : []);
+  let launches;
+  return refs.map(([b, tip, committed]) => {
     const feature = b.slice('plan/'.length);
     const by = `plan-${feature}`;
     const wt = path.join(mainRoot, '.worktrees', by);
-    // landed once its plan file is on main (a fresh planner's branch sits at main's tip, uncommitted),
-    // unless its branch has work main doesn't: a re-planner (the goal changed, or a design change)
-    // writes into the same plan file on the same branch. It is in flight with commits not in main,
-    // or, fresh at main's tip, with its worktree there and either uncommitted edits or its window
-    // live (a planner runs in its worktree, so a branch with none asks tmux nothing).
-    if (main && hasPathAt(main, `${projectRel}/log/${by}.jsonl`)) {
-      const ahead = Number(git(['rev-list', '--count', `${main}..${b}`]) ?? 0) > 0;
-      const live = !ahead && fs.existsSync(wt) && (!!(git(['status', '--porcelain'], wt) ?? '').trim() || !!resolvePane(tmuxTarget(by)).target);
-      if (!ahead && !live) return null;
-    }
-    // or once its branch came into main by a merge (its tip in main, off main's own first-parent
-    // line): a design-change planner that wrote into another plan's file and merged through it.
-    // A fresh planner's branch sits on a first-parent commit of main, so it still shows.
-    const tip = git(['rev-parse', b]);
-    if (main && tip && git(['merge-base', '--is-ancestor', tip, main]) !== null && !mainLog().some((c) => c.sha === tip)) return null;
+    const hasWt = fs.existsSync(wt);
+    const status = hasWt ? (git(['status', '--porcelain'], wt) ?? '') : '';
+    // tmux is asked only for a branch with its worktree: a planner runs in it
+    let pane;
+    const paneNow = () => (pane ??= resolvePane(tmuxTarget(by)));
+    const live = hasWt && (!!status.trim() || !!paneNow().target);
     const planFile = path.join(wt, projectRel, 'log', `${by}.jsonl`);
     const graph = readText(planFile) ?? git(['show', `${b}:${projectRel}/log/${by}.jsonl`]) ?? '';
+    if (!live) {
+      if (planLanded(feature, tip, { main, inMain: merged.has(b) })) return null;
+      // a re-planner's branch: counted while it shows a sign of life within REPLAN_ABANDONED_MS
+      if (main && hasPathAt(main, `${projectRel}/log/${by}.jsonl`)) {
+        launches ??= lastLaunches();
+        // its own plan lines: those main's copy doesn't hold
+        const onMain = new Set((git(['show', `${main}:${projectRel}/log/${by}.jsonl`]) ?? '').split('\n').map((t) => t.trim()));
+        const ats = graph.split('\n').filter((t) => !onMain.has(t.trim())).map((t) => { try { return Date.parse(JSON.parse(t).at); } catch { return NaN; } });
+        const newest = Math.max(...[Date.parse(committed), launches.get(by)?.at, ...ats].filter(Number.isFinite));
+        if (!(Date.now() - newest < REPLAN_ABANDONED_MS)) return null;
+      }
+    }
     const fl = graph.split('\n').filter(Boolean).map((t) => { try { return JSON.parse(t); } catch { return null; } }).filter((o) => o?.type === 'feature');
     const feat = fl.reduce((a, o) => ({ ...a, ...o }), {});
-    const stamps = [...lines.filter((l) => l.by === by).map((l) => l.at), git(['log', '-1', '--format=%cI', b])];
-    for (const p of [planFile, ...(fs.existsSync(wt) ? (git(['status', '--porcelain'], wt) ?? '').split('\n').filter(Boolean).map((l) => path.join(wt, l.slice(3).replace(/^"|"$/g, ''))) : [])]) {
+    const stamps = [...lines.filter((l) => l.by === by).map((l) => l.at), committed];
+    for (const p of [planFile, ...status.split('\n').filter(Boolean).map((l) => path.join(wt, l.slice(3).replace(/^"|"$/g, '')))]) {
       try { stamps.push(fs.statSync(p).mtime.toISOString()); } catch {}
     }
     const last = stamps.filter(Boolean).map((x) => new Date(x).toISOString()).sort().pop() ?? null;
-    const { target, problem } = resolvePane(tmuxTarget(by));
+    const { target, problem } = paneNow();
     const msgs = lines.filter((l) => l.type === 'message');
     const replied = handledMessages();
     const asking = msgs.filter((m) => m.by === by && !['info', 'ruling', 'answer', 'addressed'].includes(m.kind) && !replied.has(m.id));
