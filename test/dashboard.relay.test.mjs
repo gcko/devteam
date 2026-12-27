@@ -426,7 +426,7 @@ test("a preview's viewer: its route, frame-src naming exactly where its lens is,
   const { createHash } = await import('node:crypto');
   const hashes = [...built.matchAll(/<script(?![^>]*\ssrc\s*=)[^>]*>([\s\S]*?)<\/script>/g)].map((m) => `'sha256-${createHash('sha256').update(m[1], 'utf8').digest('base64')}'`);
   assert.ok(hashes.length >= 1, 'the built page has inline scripts to hash');
-  const tail = `frame-ancestors 'self' http://127.0.0.1:${PORTS}; script-src 'self' ${hashes.join(' ')} https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net`;
+  const tail = `frame-ancestors 'self' http://127.0.0.1:${PORTS}; script-src 'self' ${hashes.join(' ')}; style-src 'self' 'unsafe-inline'; font-src 'self'`;
   const viewer = `/view/preview/${name}`;
   // before any relay: a GET of the viewer opens none, and every page frames only itself, as before
   let r = await fetch(`${B}${viewer}`);

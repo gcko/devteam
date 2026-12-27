@@ -40,8 +40,8 @@ import { browserPreviewShaped } from '../browser.mjs';
 import { canvasLibraryRoutes } from './hub.mjs';
 import { canvasPageRoutes } from './hub.mjs';
 import { canvasRoutes } from './hub.mjs';
-import { dashRoutesAlpha } from './hub.mjs';
 import { dashRoutesApp } from './hub.mjs';
+import { dashRoutesNext } from './hub.mjs';
 import { dashboardData } from './data.mjs';
 import { draftDirOk } from '../artifacts.mjs';
 import { draftWorktree } from '../artifacts.mjs';
@@ -1079,7 +1079,7 @@ export async function dashRoutesOwner(D, req, res, q) {
   } });
   return;
 }
-export const DASHBOARD_ROUTES = [dashRoutesUpload, dashRoutesPage, dashRoutesViewer, dashRoutesThreads, dashRoutesReads, dashRoutesFiles, dashRoutesArtifacts, dashRoutesReviewPage, canvasRoutes, canvasPageRoutes, canvasLibraryRoutes, dashRoutesAlpha, dashRoutesApp, dashRoutesOwner];
+export const DASHBOARD_ROUTES = [dashRoutesUpload, dashRoutesPage, dashRoutesViewer, dashRoutesThreads, dashRoutesReads, dashRoutesFiles, dashRoutesArtifacts, dashRoutesReviewPage, canvasRoutes, canvasPageRoutes, canvasLibraryRoutes, dashRoutesNext, dashRoutesApp, dashRoutesOwner];
 /* dashboardRoutes end */
 // A request whose handling threw, one no guard foresaw: logged with its method and path (the query
 // cut, at most 200 characters) and the error's class and code, then a 500 when no header is out yet.

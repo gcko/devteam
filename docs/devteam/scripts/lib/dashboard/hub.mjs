@@ -5,7 +5,6 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { ARTIFACTS_REL } from '../state.mjs';
-import { ARTIFACT_AT } from '../artifacts.mjs';
 import { ARTIFACT_FILE_MAX } from '../artifacts.mjs';
 import { ARTIFACT_MAX } from '../artifacts.mjs';
 import { BRANCH_AT } from '../artifacts.mjs';
@@ -13,7 +12,6 @@ import { DASH_NEXT } from './routes.mjs';
 import { HUB_PORT } from './data.mjs';
 import { LINK_ID } from '../links.mjs';
 import { PORT_RANGE } from './data.mjs';
-import { PREVIEW_NAME } from '../previews.mjs';
 import { SCHEMA } from '../state.mjs';
 import { TYPES } from '../state.mjs';
 import { UNSAFE_TEXT } from '../links.mjs';
@@ -42,11 +40,9 @@ import { out } from '../base.mjs';
 import { ownKitVersion } from '../hub/health-room.mjs';
 import { packageStatus } from '../package.mjs';
 import { portFree } from './data.mjs';
-import { readPreviews } from '../previews.mjs';
 import { redactUrl } from '../links.mjs';
 import { requestPerson } from './data.mjs';
 import { runPath } from '../state.mjs';
-import { settingsAt } from '../settings.mjs';
 import { sha256 } from '../lens.mjs';
 import { slug } from '../base.mjs';
 import { spawn } from 'node:child_process';
@@ -302,11 +298,38 @@ export function artifactRemoteRefs({ root, main, onMoved = () => {}, env = proce
     stop() { clearTimeout(timer); timer = null; if (child) try { process.kill(-child.pid, 'SIGTERM'); } catch {} },
   };
 }
+// A built page's policy, the one builder servePage and servePageAsset share: base with script-src 'self'
+// plus the page's hashes, style-src with 'self' first ('self' alone for the browser view) and font-src,
+// each appended if absent; under default-src 'none', img-src 'self' data: too. The browser view gets no
+// font-src and no img-src. The app serves its own fonts, icons, xterm.js and Mermaid (kit-1963, kit-1966),
+// so no other origin is ever added: one named here comes from base.
+export function pagePolicy(base, hashes, browser = false) {
+  const ds = base.split(';').map((d) => d.trim()).filter(Boolean);
+  const has = (n) => ds.some((d) => d.split(/\s+/)[0] === n);
+  const script = ['script-src', "'self'", ...hashes.map((h) => `'${h}'`)].join(' ');
+  const out = ds.map((d) => {
+    const [n, ...v] = d.split(/\s+/);
+    if (n === 'script-src') return script;
+    if (n === 'style-src') return browser ? "style-src 'self'" : ['style-src', "'self'", ...v.filter((x) => x !== "'self'")].join(' ');
+    return d;
+  });
+  if (!has('script-src')) out.push(script);
+  if (!has('style-src')) out.push(browser ? "style-src 'self'" : "style-src 'self' 'unsafe-inline'");
+  if (!browser && !has('font-src')) out.push("font-src 'self'");
+  if (!browser && ds.includes("default-src 'none'") && !has('img-src')) out.push("img-src 'self' data:");
+  return out.join('; ');
+}
+// A route's hashes from a build's csp-hashes.json text, or null when they can't be trusted.
+export function pageHashes(text, route) {
+  let j;
+  try { j = JSON.parse(text); } catch { return null; }
+  const hs = j && j.v === 1 && j.pages && typeof j.pages === 'object' ? j.pages[route] : null;
+  return Array.isArray(hs) && hs.every((h) => typeof h === 'string' && /^sha256-[A-Za-z0-9+/]{43}=$/.test(h)) ? hs : null;
+}
 // apps@1 Serving (kit-984): a page is its route's index.html in the built app at docs/devteam/apps/<app>/,
 // sent under the caller's policy with script-src 'self' plus the route's hashes from the build's
 // csp-hashes.json, and style-src with 'self' (the browser view's: 'self' alone, on browser.html's own
-// policy). The dashboard's style-src (and font-src where it has one) also names the shell's font and
-// icon origins (kit-1033), and its script-src jsdelivr for the terminal's xterm.js (kit-1077). No build: a 503 notice under the same policy with no hashes. A build whose hashes can't be
+// policy). No build: a 503 notice under the same policy with no hashes. A build whose hashes can't be
 // read, or hold anything but sha256-<44 base64>, is a 500: never a page without its hashes. D.keep (the
 // browser view's) holds the first good build for the server's life; with no res, at the server's
 // creation, it only tries to read one, and never throws for a missing build.
@@ -314,39 +337,6 @@ export function servePage(D, req, res, page, policy, headers = {}) {
   const at = { dashboard: ['dashboard', '/'], hub: ['hub', '/'], browser: ['dashboard', '/browser/'], canvas: ['dashboard', '/view/canvas/'] }[page];
   if (!at) throw new Error(`servePage: no page ${page}`);
   const BROWSER_BASE = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'none'; base-uri 'none'; form-action 'none'";
-  // policy builder start
-  // base with script-src 'self' plus the hashes, style-src with 'self' first ('self' alone for the
-  // browser view), each appended if absent; under default-src 'none', font-src 'self' and img-src
-  // 'self' data: appended if absent, but never on the browser view; a dashboard route's style-src, and its
-  // font-src where it has one, also name the shell's font and icon origins (kit-1033); its script-src, jsdelivr for xterm.js (kit-1077)
-  const ORIGINS = { 'style-src': ['https://fonts.googleapis.com', 'https://cdn.jsdelivr.net'], 'font-src': ['https://fonts.gstatic.com', 'https://cdn.jsdelivr.net'], 'script-src': ['https://cdn.jsdelivr.net'] };
-  const build = (base, hashes, browser, dashboard = false) => {
-    const ds = base.split(';').map((d) => d.trim()).filter(Boolean);
-    const has = (n) => ds.some((d) => d.split(/\s+/)[0] === n);
-    const script = ['script-src', "'self'", ...hashes.map((h) => `'${h}'`)].join(' ');
-    const out = ds.map((d) => {
-      const [n, ...v] = d.split(/\s+/);
-      if (n === 'script-src') return script;
-      if (n === 'style-src') return browser ? "style-src 'self'" : ['style-src', "'self'", ...v.filter((x) => x !== "'self'")].join(' ');
-      return d;
-    });
-    if (!has('script-src')) out.push(script);
-    if (!has('style-src')) out.push(browser ? "style-src 'self'" : "style-src 'self' 'unsafe-inline'");
-    if (!browser && ds.includes("default-src 'none'")) {
-      if (!has('font-src')) out.push("font-src 'self'");
-      if (!has('img-src')) out.push("img-src 'self' data:");
-    }
-    if (dashboard) for (let i = 0; i < out.length; i++) { const [n, ...v] = out[i].split(/\s+/); if (ORIGINS[n]) out[i] = [n, ...v, ...ORIGINS[n].filter((o) => !v.includes(o))].join(' '); }
-    return out.join('; ');
-  };
-  // a route's hashes from a build's csp-hashes.json text, or null when they can't be trusted
-  const hashesFor = (text, route) => {
-    let j;
-    try { j = JSON.parse(text); } catch { return null; }
-    const hs = j && j.v === 1 && j.pages && typeof j.pages === 'object' ? j.pages[route] : null;
-    return Array.isArray(hs) && hs.every((h) => typeof h === 'string' && /^sha256-[A-Za-z0-9+/]{43}=$/.test(h)) ? hs : null;
-  };
-  // policy builder end
   const [app, route] = at;
   const dir = path.join(kitDir, 'apps', app);
   const keep = D && 'keep' in D ? D.keep : null;
@@ -356,7 +346,7 @@ export function servePage(D, req, res, page, policy, headers = {}) {
     try { html = fs.readFileSync(path.join(dir, ...route.split('/').filter(Boolean), 'index.html')); } catch (e) { return e.code === 'ENOENT' ? 'none' : 'bad'; }
     let text;
     try { text = fs.readFileSync(path.join(dir, 'csp-hashes.json'), 'utf8'); } catch { return 'bad'; }
-    const hashes = hashesFor(text, route);
+    const hashes = pageHashes(text, route);
     return hashes ? { html, hashes } : 'bad';
   };
   let got = keep?.[page];
@@ -372,10 +362,10 @@ export function servePage(D, req, res, page, policy, headers = {}) {
   }
   if (got === 'none') {
     const body = Buffer.from("<!doctype html><meta charset=\"utf-8\"><title>devteam</title><p>This kit's pages aren't installed. They return at its next sync.</p>");
-    res.writeHead(503, { 'content-type': 'text/html; charset=utf-8', 'content-length': body.length, ...headers, 'content-security-policy': build(base, [], page === 'browser', page === 'dashboard') });
+    res.writeHead(503, { 'content-type': 'text/html; charset=utf-8', 'content-length': body.length, ...headers, 'content-security-policy': pagePolicy(base, [], page === 'browser') });
     return res.end(req.method === 'HEAD' ? undefined : body);
   }
-  res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'content-length': got.html.length, ...headers, 'content-security-policy': build(base, got.hashes, page === 'browser', page === 'dashboard') });
+  res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'content-length': got.html.length, ...headers, 'content-security-policy': pagePolicy(base, got.hashes, page === 'browser') });
   return res.end(req.method === 'HEAD' ? undefined : got.html);
 }
 // apps@1 Serving (kit-984): the x-devteam-page value of a page is the first 16 hex of the sha256 of its
@@ -393,49 +383,16 @@ export function pageVersion(page) {
 // serveAppFiles on the dashboard build under pageCsp()'s base with the route's hashes. The hub: every
 // path, under the hub's / policy (startHub's, built here from PORT_RANGE) with the route's hashes. The
 // browser view: only /_next/…, never a page. A route with no good hashes entry is a 500, through
-// serveAppFiles; with no build it serves 404s. The dashboard's style-src (and font-src where it has one)
-// also names the shell's font and icon origins (kit-1033), and its script-src jsdelivr for the terminal's xterm.js (kit-1077).
+// serveAppFiles; with no build it serves 404s. Both
+// policies are pagePolicy's, as servePage's is.
 export function servePageAsset(req, res, server) {
   if (req.method !== 'GET' && req.method !== 'HEAD') return DASH_NEXT;
-  // policy builder start
-  // base with script-src 'self' plus the hashes, style-src with 'self' first ('self' alone for the
-  // browser view), each appended if absent; under default-src 'none', font-src 'self' and img-src
-  // 'self' data: appended if absent, but never on the browser view; a dashboard route's style-src, and its
-  // font-src where it has one, also name the shell's font and icon origins (kit-1033); its script-src, jsdelivr for xterm.js (kit-1077)
-  const ORIGINS = { 'style-src': ['https://fonts.googleapis.com', 'https://cdn.jsdelivr.net'], 'font-src': ['https://fonts.gstatic.com', 'https://cdn.jsdelivr.net'], 'script-src': ['https://cdn.jsdelivr.net'] };
-  const build = (base, hashes, browser, dashboard = false) => {
-    const ds = base.split(';').map((d) => d.trim()).filter(Boolean);
-    const has = (n) => ds.some((d) => d.split(/\s+/)[0] === n);
-    const script = ['script-src', "'self'", ...hashes.map((h) => `'${h}'`)].join(' ');
-    const out = ds.map((d) => {
-      const [n, ...v] = d.split(/\s+/);
-      if (n === 'script-src') return script;
-      if (n === 'style-src') return browser ? "style-src 'self'" : ['style-src', "'self'", ...v.filter((x) => x !== "'self'")].join(' ');
-      return d;
-    });
-    if (!has('script-src')) out.push(script);
-    if (!has('style-src')) out.push(browser ? "style-src 'self'" : "style-src 'self' 'unsafe-inline'");
-    if (!browser && ds.includes("default-src 'none'")) {
-      if (!has('font-src')) out.push("font-src 'self'");
-      if (!has('img-src')) out.push("img-src 'self' data:");
-    }
-    if (dashboard) for (let i = 0; i < out.length; i++) { const [n, ...v] = out[i].split(/\s+/); if (ORIGINS[n]) out[i] = [n, ...v, ...ORIGINS[n].filter((o) => !v.includes(o))].join(' '); }
-    return out.join('; ');
-  };
-  // a route's hashes from a build's csp-hashes.json text, or null when they can't be trusted
-  const hashesFor = (text, route) => {
-    let j;
-    try { j = JSON.parse(text); } catch { return null; }
-    const hs = j && j.v === 1 && j.pages && typeof j.pages === 'object' ? j.pages[route] : null;
-    return Array.isArray(hs) && hs.every((h) => typeof h === 'string' && /^sha256-[A-Za-z0-9+/]{43}=$/.test(h)) ? hs : null;
-  };
-  // policy builder end
   const p = String(req.url).split('?')[0];
   // a route's policy for the build in dir: base with its hashes, or a throw (serveAppFiles' 500)
-  const policyIn = (dir, base, dashboard = false) => (route) => {
-    const hashes = hashesFor(fs.readFileSync(path.join(dir, 'csp-hashes.json'), 'utf8'), route);
+  const policyIn = (dir, base) => (route) => {
+    const hashes = pageHashes(fs.readFileSync(path.join(dir, 'csp-hashes.json'), 'utf8'), route);
     if (!hashes) throw new Error(`no hashes for ${route}`);
-    return build(base, hashes, false, dashboard);
+    return pagePolicy(base, hashes);
   };
   if (server === 'dashboard') {
     let u;
@@ -456,7 +413,7 @@ export function servePageAsset(req, res, server) {
     try { first = decodeURIComponent(p.split('/')[1] ?? '').toLowerCase(); } catch { return DASH_NEXT; }
     if (['api', 'upload', 'public', 'review', 'view', 'browser', 'artifact', 'public-manifest', 'presence'].includes(first)) return DASH_NEXT;
     const dir = path.join(kitDir, 'apps', 'dashboard');
-    return serveAppFiles(dir, '', req, res, policyIn(dir, `frame-src 'self'; frame-ancestors 'self' http://127.0.0.1:${HUB_PORT}`, true));
+    return serveAppFiles(dir, '', req, res, policyIn(dir, `frame-src 'self'; frame-ancestors 'self' http://127.0.0.1:${HUB_PORT}`));
   }
   if (server === 'hub') {
     const dir = path.join(kitDir, 'apps', 'hub');
@@ -468,8 +425,8 @@ export function servePageAsset(req, res, server) {
   }
   return DASH_NEXT;
 }
-// A static export served from folder at base, by alpha-build@1's rules and
-// test/fixtures/alpha-serving.json. A caller's mistake throws before any request is read: a base
+// A static export served from folder at base, by the serving rules
+// test/page-seam.test.mjs holds it to (S1, S2, S6). A caller's mistake throws before any request is read: a base
 // that is not '' (the root) or '/<name>[/<name>…]' (no trailing slash, no empty, '?' or '#' part),
 // or a folder that is not a non-empty string. Then, in order: DASH_NEXT for a method but GET and
 // HEAD, or a path (the query cut off, and ignored from here on) that is neither base nor under
@@ -540,156 +497,18 @@ export function dashRoutesApp(D, req, res, q) {
   if (req.method !== 'GET' && req.method !== 'HEAD') return DASH_NEXT;
   return servePageAsset(req, res, 'dashboard');
 }
-// alpha@1 (kit-961): the live alpha at /next/ on a project's dashboard and the laptop hub, served from
-// the project's own verified install (kit-install@1), by serveAppFiles. alphaState(app, project) is
-// what /next/, GET /api/alpha (the dashboard) and GET /alpha.json (the hub) read: { on, verified,
-// release, why, folder }. project is false for a hub with no project (cmdHub's): nothing is installed
-// for it. Otherwise the install is main's checkout's docs/devteam/.kit/current, as packageStatus reads
-// it (a real folder; a current that is a relative symlink or a one-line file naming a real folder
-// beside it); verified as packageStatus says (its record and its pair), and its node_modules/<name>/
-// must resolve inside the folder, a package.json there (a regular file, at most 1 MiB) naming the
-// record's name and version. on is false only when main's settings say alpha: false. release is the
-// verified record's version (X.Y.Z, no v), else null. why is the first of 'off', 'no-install' (no
-// current), 'unverified' and 'no-pages' (no folder node_modules/<name>/docs/devteam/alpha/<app>/
-// whose real path is inside the package's), else null; folder is that real path only when why is
-// null. One read per app and project is kept 2 s, so a page's many files cost one git show.
-export const alphaState = (() => {
-  const kept = new Map();
-  const read = (app, project) => {
-    let on = true;
-    if (project) {
-      const main = mainRef();
-      const s = main ? settingsAt(main, { orNull: true }) : null;
-      on = s?.alpha !== false;
-    }
-    const out = (why, verified = false, release = null, folder = null) => ({ on, verified, release, why: on ? why : 'off', folder: on && !why ? folder : null });
-    if (!project) return out('no-install');
-    const tree = path.join(mainRoot, 'docs', 'devteam', '.kit');
-    const t = packageStatus({ tree });
-    if (!t.current) return out('no-install');
-    const one = t.installs.find((i) => i.folder === t.current);
-    if (!one?.verified) return out('unverified');
-    const r = one.record;
-    let pkg;
-    try {
-      const top = fs.realpathSync(path.join(tree, t.current));
-      pkg = fs.realpathSync(path.join(top, 'node_modules', ...r.name.split('/')));
-      if (!pkg.startsWith(top + path.sep)) throw new Error('outside');
-      const f = path.join(pkg, 'package.json');
-      const st = fs.lstatSync(f);
-      if (!st.isFile() || st.size > 1048576) throw new Error('not a file');
-      const pj = JSON.parse(fs.readFileSync(f, 'utf8'));
-      if (pj?.name !== r.name || pj?.version !== r.version) throw new Error('another package');
-    } catch { return out('unverified'); }
-    let folder = null;
-    try {
-      const f = fs.realpathSync(path.join(pkg, 'docs', 'devteam', 'alpha', app));
-      if (f.startsWith(pkg + path.sep) && fs.statSync(f).isDirectory()) folder = f;
-    } catch {}
-    return out(folder ? null : 'no-pages', true, r.version, folder);
-  };
-  return (app, project) => {
-    const key = `${app}\0${project ? 1 : 0}`;
-    const k = kept.get(key);
-    if (k && Date.now() - k.at < 2000) return k.state;
-    const state = read(app, project);
-    kept.set(key, { at: Date.now(), state });
-    return state;
-  };
-})();
-// A /next/ page's policy: the server's own policy for that page with script-src 'self' and the
-// page's hashes (no 'unsafe-inline'), style-src 'self' 'unsafe-inline' (no hash: a hash would make
-// browsers drop 'unsafe-inline' and the export's style attributes), and font-src 'self'; each in
-// place when the policy has it, else added at its end in that order. A policy whose default-src is
-// 'none' and has no img-src (the laptop hub's) also gains img-src 'self' data: at its end, so the
-// app's own images load (kit-package-apps.md's rule; ruling m-20261127-130542042). Every other
-// directive is kept as it is. A hash that is not 'sha256-' and 43 base64 characters and '=' throws.
-export function alphaCsp(policy, hashes) {
-  for (const h of hashes) if (typeof h !== 'string' || !/^sha256-[A-Za-z0-9+/]{43}=$/.test(h)) throw new Error(`alphaCsp: ${JSON.stringify(h)} is not a sha256 hash`);
-  const set = { 'script-src': ['script-src', "'self'", ...hashes.map((h) => `'${h}'`)].join(' '), 'style-src': "style-src 'self' 'unsafe-inline'", 'font-src': "font-src 'self'" };
-  const done = new Set();
-  const out = policy.split(';').map((d) => d.trim()).filter(Boolean).map((d) => {
-    const name = d.split(/\s+/)[0].toLowerCase();
-    if (!Object.hasOwn(set, name)) return d;
-    done.add(name);
-    return set[name];
-  });
-  for (const name of Object.keys(set)) if (!done.has(name)) out.push(set[name]);
-  const names = out.map((d) => d.split(/\s+/)[0].toLowerCase());
-  if (out.includes("default-src 'none'") && !names.includes('img-src')) out.push("img-src 'self' data:");
-  return out.join('; ');
-}
-// The page /next/ answers in place of the alpha, a string here and never a file of the install: no
-// script, one sentence on why in plain words, and a link back to the stable page at /.
-export function alphaWhyPage(why, release) {
-  const words = {
-    off: 'The alpha is turned off for this project: its alpha setting is false.',
-    'no-install': 'There is no install of the alpha here yet: no verified kit release is installed where this page is served.',
-    unverified: 'The installed release didn’t pass its checks (integrity and provenance), so none of it is served.',
-    'no-pages': `Release ${String(release).replace(/[^0-9.]/g, '')} has no alpha pages yet.`,
-  }[why] ?? 'The alpha isn’t available here.';
-  return `<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>The alpha isn’t here</title><style>body{font:16px/1.5 system-ui,sans-serif;max-width:32em;margin:3em auto;padding:0 1em}</style></head><body><h1>The alpha isn’t here</h1><p>${words}</p><p><a href="/">Back to the stable page</a></p></body></html>\n`;
-}
-// /next and everything under it, to a GET or a HEAD, on the dashboard (app 'dashboard') or the
-// laptop hub ('hub'); DASH_NEXT for anything else. With alphaState's why set, every such path is
-// alphaWhyPage under its own policy (script-src 'none'). Otherwise serveAppFiles serves the folder
-// at /next, each page under alphaCsp(policy(), its route's hashes): policy() is the server's own
-// policy for the page, asked only for a page. The hashes are csp-hashes.json's in the folder, read
-// per page: { v: 1, pages: { <route>: [hash…] } }, a regular file of at most 1 MiB, every list at
-// most 256 hashes, each a sha256 source; a route it doesn't list has none. A file that is missing or
-// is anything else makes every page a 500 (serveAppFiles' "no policy"), never a looser policy.
-export function alphaServe(app, req, res, policy, project) {
+// /next was a second build of the apps beside this one; the apps are now only at the root. A link to it
+// still works: /next and /next/<path>, to a GET or a HEAD, answer 308 to the same path without /next, the
+// query kept. DASH_NEXT for anything else. The rest is cut to one leading slash, so //host or /\host after
+// /next stays a path on this origin, never another site's address. Control characters are dropped from the whole address first: Node 18
+// lets a raw tab or form feed in, a browser drops the tab (so /<tab>/host is another site) and writeHead
+// throws on the form feed, which stops the hub. The dashboard's route and the hub's.
+export function dashRoutesNext(D, req, res, q) {
   if (req.method !== 'GET' && req.method !== 'HEAD') return DASH_NEXT;
-  const p = String(req.url).split('?')[0];
-  if (p !== '/next' && !p.startsWith('/next/')) return DASH_NEXT;
-  const st = alphaState(app, project);
-  if (st.why) {
-    const body = Buffer.from(alphaWhyPage(st.why, st.release));
-    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'content-length': body.length, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'" });
-    return res.end(req.method === 'HEAD' ? undefined : body);
-  }
-  const hashes = (route) => {
-    const f = path.join(st.folder, 'csp-hashes.json');
-    const s = fs.lstatSync(f);
-    if (!s.isFile() || s.size > 1048576) throw new Error('csp-hashes.json is not a file of at most 1 MiB');
-    const j = JSON.parse(fs.readFileSync(f, 'utf8'));
-    if (!j || j.v !== 1 || !j.pages || typeof j.pages !== 'object' || Array.isArray(j.pages)) throw new Error('csp-hashes.json is not { v: 1, pages }');
-    for (const list of Object.values(j.pages)) if (!Array.isArray(list) || list.length > 256 || list.some((h) => typeof h !== 'string' || !/^sha256-[A-Za-z0-9+/]{43}=$/.test(h))) throw new Error('csp-hashes.json holds a list that is not sha256 hashes');
-    return Object.hasOwn(j.pages, route) ? j.pages[route] : [];
-  };
-  return serveAppFiles(st.folder, '/next', req, res, (route) => alphaCsp(policy(), hashes(route)));
-}
-// The dashboard's alpha routes: GET /api/alpha, { on, verified, release, why }; and /next/ by
-// alphaServe under the dashboard's own policy, as / has it (pageCsp(stageFrames())). The viewer's
-// paths under it, /next/view/artifact/<id> and /next/view/preview/<name>, are the / route's
-// index.html (alphaServe asked for /next/), checked and with the policy and referrer-policy that
-// /view/artifact/<id> and /view/preview/<name> have today; a bad id or no such preview is a 404.
-// A plain function, not an async dashRoutes* group, so it sits here with the seam, outside the
-// dashboardRoutes region (as dashRoutesApp); a preview's answer is a promise the route loop awaits.
-export function dashRoutesAlpha(D, req, res, q) {
-  if (req.method !== 'GET' && req.method !== 'HEAD') return DASH_NEXT;
-  const p = String(req.url).split('?')[0];
-  if (p === '/api/alpha') {
-    if (req.method !== 'GET') return DASH_NEXT;
-    const { on, verified, release, why } = alphaState('dashboard', true);
-    return D.send(res, 200, 'application/json', JSON.stringify({ on, verified, release, why }));
-  }
-  if (p !== '/next' && !p.startsWith('/next/')) return DASH_NEXT;
-  const { pageCsp, stageFrames, previewStage, send } = D;
-  const vw = /^\/next\/view\/artifact\/([^/]+)$/.exec(p);
-  const vp = /^\/next\/view\/preview\/([^/]+)$/.exec(p);
-  if ((vw || vp) && !alphaState('dashboard', true).why) {
-    const root = { method: req.method, url: '/next/' };
-    const viewer = (policy) => { res.setHeader('referrer-policy', 'no-referrer'); return alphaServe('dashboard', root, res, policy, true); };
-    if (vw) {
-      if (!LINK_ID.test(vw[1]) || !ARTIFACT_AT.test(q.u.searchParams.get('at') || 'main')) return send(res, 404, 'text/plain; charset=utf-8', 'not found');
-      return viewer(() => pageCsp());
-    }
-    const rec = PREVIEW_NAME.test(vp[1]) ? readPreviews().find((r) => r.name === vp[1]) : null;
-    if (!rec) return send(res, 404, 'text/plain; charset=utf-8', 'not found');
-    return previewStage(rec).then(({ origin }) => viewer(() => pageCsp(origin ? [origin] : [])));
-  }
-  return alphaServe('dashboard', req, res, () => pageCsp(stageFrames()), true);
+  const m = /^\/next(?=[/?]|$)([^?]*)(\?.*)?$/.exec(String(req.url).replace(/[\x00-\x1f\x7f]/g, ''));
+  if (!m) return DASH_NEXT;
+  res.writeHead(308, { location: `/${m[1].replace(/^[/\\]+/, '')}${m[2] ?? ''}`, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
+  return res.end();
 }
 // Whether a POST is this dashboard's own page's: null, or what refuses it ('host', 'origin', 'relay',
 // 'person' or 'type', in that order). `origin` says what the browser's headers must show, none of them
@@ -712,7 +531,7 @@ export function ownerPostGuard(req, { okHost, origin: need, personOf = null }) {
 // socket, gets its guard's status; and every POST under /api/canvas/ passes D.canvasPost, the
 // dashboard's own guard, before any later group sees it. Not /api/canvas/local, the supervisor's, which
 // refuses what a browser sends (canvasSession's local), and any method but POST. A plain function outside the dashboardRoutes region, as
-// dashRoutesAlpha.
+// dashRoutesNext.
 export function canvasRoutes(D, req, res, q) {
   const { pathname, searchParams } = q.u;
   const no = (status, extra = {}) => { D.send(res, status, 'text/plain; charset=utf-8', '', { connection: 'close', ...extra }); req.resume(); };

@@ -63,11 +63,11 @@ test('N4: a sync that also changes a value the owner set still needs the owner\'
   const F = fleetFixture('newkey-ownerset');
   try {
     const sync = release(F);
-    onMain(F, (j) => { j.alpha = true; });
-    sync((w) => editSettings(w, (j) => { j.alpha = false; }));
+    onMain(F, (j) => { j.merge_admin = false; });
+    sync((w) => editSettings(w, (j) => { j.merge_admin = true; }));
     const r = merge(F, 'devteam-sync-v0.3.0');
     assert.notEqual(r.status, 0, `refused: ${r.text}`);
-    assert.match(r.text, /changes owner settings: alpha \(governance-edit\); the owner's answer is needed/);
+    assert.match(r.text, /changes owner settings: merge_admin \(governance-edit\); the owner's answer is needed/);
     assert.doesNotMatch(r.text, /fresh_knob/);
   } finally { F.done(); }
 });
