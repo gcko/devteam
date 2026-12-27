@@ -347,7 +347,7 @@ test('a landed ticket whose worker never logged phase done: tidied when clean an
     ]);
     // what could be lost keeps it, named by its ticket (five, then +N), with what to do; never --force
     const keptLines = said.split('\n').filter((l) => l.startsWith('kept '));
-    assert.deepEqual(keptLines, ['kept 5 landed worktree(s) whose worker never logged phase done: ch-20-d (uncommitted changes), ch-21-m (uncommitted changes), ch-22-s (uncommitted changes), ch-23-u (commits on neither origin nor main), ch-24-v (ignored files: ch/.env); commit and push (or deliberately discard) what is in each, then the next tidy removes it'], said);
+    assert.deepEqual(keptLines, ['kept 5 landed worktree(s) whose worker never logged phase done: ch-20-d (uncommitted changes), ch-21-m (uncommitted changes), ch-22-s (uncommitted changes), ch-23-u (commits on neither origin nor main), ch-24-v (ignored files: ch/.env); for uncommitted or unpushed work, commit and push, or deliberately discard; for ignored files, move or delete the ignored files named (never commit them); then a later tidy removes it'], said);
     assert.equal(fs.readFileSync(path.join(W.untracked, 'scratch.txt'), 'utf8'), 'left behind\n', 'untouched');
     assert.equal(fs.readFileSync(path.join(W.env, 'ch/.env'), 'utf8'), 'SECRET=1\n', 'untouched');
     // said again only when what it names changes: a sixth shows as +1
@@ -408,7 +408,7 @@ test('a records worktree of a landed ticket whose worker never closed: in use wh
     }
     said = tick();
     assert.match(said, new RegExp(`^tidied 1 finished worktree\\(s\\): ${id}$`, 'm'), said);
-    assert.match(said, new RegExp(`^kept 1 landed worktree\\(s\\) whose worker never logged phase done: ${id} \\(uncommitted changes, in its records worktree\\); `, 'm'));
+    assert.match(said, new RegExp(`^kept 1 landed worktree\\(s\\) whose worker never logged phase done: ${id} \\(uncommitted changes, in its records worktree\\); for uncommitted or unpushed work, commit and push, or deliberately discard; then a later tidy removes it$`, 'm'));
     assert.ok(!fs.existsSync(r.w) && fs.existsSync(r.rw));
   } finally {
     if (sleeper && sleeper.exitCode === null) sleeper.kill();

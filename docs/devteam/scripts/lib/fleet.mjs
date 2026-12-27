@@ -393,8 +393,15 @@ export function sayTidyKept(kept) {
   if (!kept.length) return;
   const shown = kept.slice(0, TIDY_KEPT_SHOWN).map((k) => `${k.id} (${k.reason})`);
   const more = kept.length - shown.length;
-  const advice = kept.every((k) => k.retry) ? 'the next tidy tries again' : `commit and push (or deliberately discard) what is in each, then the next tidy removes it${kept.some((k) => k.retry) ? ' (one git refused, it tries again)' : ''}`;
-  out(`kept ${kept.length} landed worktree(s) whose worker never logged phase done: ${shown.join(', ')}${more ? `, +${more}` : ''}; ${advice}`);
+  // per reason: ignored files are moved or deleted, never committed (a .env, a local database)
+  const ignored = kept.some((k) => k.reason.startsWith('ignored files'));
+  const work = kept.some((k) => !k.retry && !k.reason.startsWith('ignored files'));
+  const advice = [
+    ...(work ? ['for uncommitted or unpushed work, commit and push, or deliberately discard'] : []),
+    ...(ignored ? ['for ignored files, move or delete the ignored files named (never commit them)'] : []),
+  ];
+  const said = advice.length ? `${advice.join('; ')}; then a later tidy removes it${kept.some((k) => k.retry) ? ' (where git refused, a later tidy tries again)' : ''}` : 'a later tidy tries again';
+  out(`kept ${kept.length} landed worktree(s) whose worker never logged phase done: ${shown.join(', ')}${more ? `, +${more}` : ''}; ${said}`);
 }
 export function tidyFinishedWorktrees() {
   if (!commonDir || !fs.existsSync(path.join(mainRoot, '.worktrees'))) return [];
