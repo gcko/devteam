@@ -1309,21 +1309,29 @@ export function mergeLines() {
     const told = logObjects('message').filter((m) => m.kind === 'ruling' || m.kind === 'merge-request');
     const lines = new Map();
     // a worker that sent its merge-request and then logged merging or blocked waits on its merge as one in
-    // awaiting-word does: in line while that request stands (none from the supervisor ruled on it since)
-    const requested = (id) => {
-      const ruled = Math.max(0, ...told.filter((m) => m.kind === 'ruling' && m.to === id).map((m) => Date.parse(m.created_at)));
-      return told.some((m) => m.kind === 'merge-request' && m.created_by === id && Date.parse(m.created_at) > ruled);
-    };
-    const inPhase = (id) => { const p = workerState(id)?.phase; return ['awaiting-word', 'final-review'].includes(p) || (['merging', 'blocked'].includes(p) && requested(id)); };
+    // awaiting-word does: in line while that request stands (made since its finals approved it, with no
+    // ruling to it since) and its dependencies have landed (one waiting on them keeps its chain wait).
+    // A fixed one (finalsHold's fixed) is linePlace's to place, its confirm included, as in awaiting-word.
+    const lastRuled = new Map(), lastAsked = new Map();
+    for (const m of told) {
+      const [by, k] = m.kind === 'ruling' ? [lastRuled, m.to] : [lastAsked, m.created_by];
+      const x = Date.parse(m.created_at);
+      if (k && !(by.get(k) >= x)) by.set(k, x);
+    }
+    const waiting = (p) => ['merging', 'blocked'].includes(p);
+    const requested = (id, ok) => (lastAsked.get(id) ?? -1) > (lastRuled.get(id) ?? 0) && lastAsked.get(id) >= ok.oks[0];
     for (const t of tickets().values()) {
       const { id } = t;
-      if (!isActive(t) || isHeld(t) || !inPhase(id) || landedSha(id) || ['park', 'let-go'].includes(ticketMode(t))) continue;
+      const p = workerState(id)?.phase;
+      if (!isActive(t) || isHeld(t) || !(['awaiting-word', 'final-review'].includes(p) || waiting(p)) || landedSha(id) || ['park', 'let-go'].includes(ticketMode(t))) continue;
+      if (waiting(p) && (t.depends_on ?? []).some((d) => !landedSha(d))) continue;
       if (openQs.some((q) => questionWaitsOn(q, id)) || openAsks().some((m) => m.kind !== 'merge-request' && [m.created_by, m.ticket].includes(id))) continue;
       const ok = finalsHold(t);
       // aged out past next_move_stall_hours, unless its repo's merges are held on purpose (merge hold):
       // then it waits for the hold, however long ago its finals approved it
       const inForce = mergeHoldOf(repoOfTicketLink(t), now);
       if (!ok || (now - ok.first > moveSetting('next_move_stall_hours') * 3600000 && !(inForce && !inForce.ended))) continue;
+      if (waiting(p) && ok.fixed === undefined && !requested(id, ok)) continue;
       const { at, confirming } = linePlace(id, ok, told);
       // confirming: the confirm's ruling is a sign of life for stale_after_minutes. Past that, a worker
       // silent past it too is stuck and out of line, whatever it logged since and in either phase (no
@@ -1542,7 +1550,9 @@ export function ticketMoves() {
       const phase = w?.phase ?? null;
       const run = w?.phase_started_at ?? null;
       const msg = asks.get(id);
-      if (['done', 'merging'].includes(phase)) return at({ move: 'merge-it', words: 'Merge it', holder: 'supervisor', since: run, command: `merge ${id}` }); // T4
+      // merging and in its repo's merge line (its request standing, mergeLines): the line's move decides, a
+      // hold and its place included
+      if (phase === 'done' || (phase === 'merging' && !mergeLines().get(id))) return at({ move: 'merge-it', words: 'Merge it', holder: 'supervisor', since: run, command: `merge ${id}` }); // T4
       // A worker whose window is gone, or whose agent exited, receives nothing: a word or an answer
       // for it waits until it is resumed, and a phase in flight is held by nobody (T8b).
       // (paneWaiting reads the pane once, and that read is what agentExited reports.)

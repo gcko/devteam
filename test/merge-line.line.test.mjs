@@ -8,7 +8,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { gitShim, json, write } from './lib/kit.mjs';
 import { kitFns } from './lib/kit-code.mjs';
 import { cliRead } from './lib/cli-source.mjs';
-import { MIN, F, old, ok, g, SUP, sup, gd, G, RUN, sv, W, add, phase, ask, tell, on, put, commit, final, main, world, movesNow, move, metrics, said, statusOf, SEVEN, inLine, H } from './lib/merge-line-fixture.mjs';
+import { MIN, F, old, ok, g, SUP, sup, gd, G, RUN, sv, W, add, phase, ask, tell, on, put, commit, final, main, ticket, world, movesNow, move, metrics, said, statusOf, SEVEN, inLine, H } from './lib/merge-line-fixture.mjs';
 
 test('seven approved, no merge request, a landing an hour ago: all wait to merge, no finding, the goal waits; with 3 h and no landing, one finding and the goal is stalled', () => {
   world(SEVEN);
@@ -212,7 +212,7 @@ test('one ahead mid-merge (merge-request, then phase merging) keeps the ticket b
   assert.match(line, /WAITING TO MERGE: 2 of 2, last landing 60 min ago\]/);
   assert.doesNotMatch(line, /WAITING ON SUPERVISOR/);
   const row = json(ok(old, ['status', '--json'], SUP)).tickets.find((r) => r.id === 'ch-02-b');
-  assert.deepEqual(row.merge_line, { repo: row.merge_line.repo, n: 2, of: 2, stopped: false });
+  assert.deepEqual(row.merge_line, { repo: row.merge_line.repo, n: 2, of: 2, stopped: false, owed: false, fixed: false, confirming: false });
   // its request ruled on (what's missing): out of line again until it asks anew
   tell('ch-01-a', 'ruling', 20 * MIN);
   assert.match(statusOf('ch-02-b'), /\[awaiting-word, \d+m WAITING ON SUPERVISOR TO MERGE\]/);
@@ -240,8 +240,49 @@ test('alone at the front with nothing merging and no hold, a blocked ticket whos
   ask('ch-01-a', 2 * H);
   phase('ch-01-a', 'blocked', 119 * MIN);
   assert.match(statusOf('ch-01-a'), /\[blocked, \d+m WAITING ON SUPERVISOR TO MERGE\]/);
+  assert.equal(json(ok(old, ['status', '--json'], SUP)).tickets.find((r) => r.id === 'ch-01-a').merge_line.owed, true);
   world([SEVEN[0]]);
   phase('ch-01-a', 'blocked', 119 * MIN);
   assert.match(statusOf('ch-01-a'), /\[blocked, \d+m WAITING ON SUPERVISOR\]/);
   assert.equal(json(ok(old, ['status', '--json'], SUP)).tickets.find((r) => r.id === 'ch-01-a').merge_line, undefined);
+});
+
+test('a merging ticket in line takes the line\'s move: under a hold merge-held, two merging both wait their turn (neither owed merge-it)', () => {
+  world(SEVEN.slice(0, 2));
+  for (const id of ['ch-01-a', 'ch-02-b']) { ask(id, 30 * MIN); phase(id, 'merging', 29 * MIN); }
+  let ms = movesNow();
+  assert.deepEqual(['ch-01-a', 'ch-02-b'].map((id) => [move(id, ms).move, move(id, ms).flag]), [['merge-line', 'waiting'], ['merge-line', 'waiting']]);
+  assert.equal(move('ch-01-a', ms).words, 'Waiting to merge: 1 of 2 approved in merge-line');
+  assert.deepEqual(said(), []);
+  assert.match(statusOf('ch-01-a'), /\[merging, \d+m WAITING TO MERGE: 1 of 2/);
+  sup(['merge', 'hold', 'home', '--reason', 'kit release freeze', '--until', '6h']);
+  ms = movesNow();
+  assert.deepEqual(['ch-01-a', 'ch-02-b'].map((id) => [move(id, ms).move, move(id, ms).flag]), [['merge-held', 'waiting'], ['merge-held', 'waiting']]);
+  assert.deepEqual(said(), []);
+  assert.match(statusOf('ch-02-b'), /WAITING TO MERGE: 2 of 2, .*HELD: kit release freeze/);
+  // its request ruled on: out of line, merging is the supervisor's merge-it again (T4)
+  world([SEVEN[0]]);
+  phase('ch-01-a', 'merging', 29 * MIN);
+  assert.equal(move('ch-01-a').move, 'merge-it');
+  assert.equal(json(ok(old, ['status', '--json'], SUP)).tickets.find((r) => r.id === 'ch-01-a').merge_line, undefined);
+});
+
+test('blocked with a merge-request but a dependency not landed stays out of line; a request older than its approving finals does not count', () => {
+  world([{ ...SEVEN[0], ticket: { depends_on: ['ch-40-dep'] } }, SEVEN[1]]);
+  ticket('ch-40-dep');
+  ask('ch-01-a', 30 * MIN);
+  phase('ch-01-a', 'blocked', 29 * MIN);
+  assert.notEqual(move('ch-01-a').move, 'merge-line');
+  assert.doesNotMatch(statusOf('ch-01-a'), /WAITING TO MERGE/);
+  assert.equal(json(ok(old, ['status', '--json'], SUP)).tickets.find((r) => r.id === 'ch-01-a').merge_line, undefined);
+  assert.match(statusOf('ch-02-b'), /WAITING ON SUPERVISOR TO MERGE/, 'alone in line without it');
+  // a request, then CHANGES, a fix and a new APPROVE: the old request is void
+  world([{ ...SEVEN[0], final: false }]);
+  final('ch-01-a', '1', 4 * H, { verdict: 'CHANGES' });
+  ask('ch-01-a', 3 * H);
+  final('ch-01-a', '2', 2 * H);
+  phase('ch-01-a', 'blocked', H);
+  assert.equal(json(ok(old, ['status', '--json'], SUP)).tickets.find((r) => r.id === 'ch-01-a').merge_line, undefined);
+  ask('ch-01-a', 30 * MIN);
+  assert.equal(json(ok(old, ['status', '--json'], SUP)).tickets.find((r) => r.id === 'ch-01-a').merge_line.n, 1);
 });

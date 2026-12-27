@@ -1156,7 +1156,13 @@ export function cmdStatus() {
   const holds = mergeHoldsNow();
   // a ticket in its repo's merge line (mergeLines) carries its place, so a stall audit reading the JSON
   // tells one queued, or held by a merge hold, from a stuck session, as the text's flag does
-  const lineOf = (r) => { const q = mergeLines().get(r.id); return q ? { ...r, merge_line: { repo: q.repo, n: q.n, of: q.of, stopped: q.stopped, ...(q.hold && !q.hold.ended ? { hold: { id: q.hold.id, reason: q.hold.reason, until: q.hold.until } } : {}) } } : r; };
+  // (owed: the text reads WAITING ON SUPERVISOR TO MERGE, its turn and its worker silent past stale)
+  const lineOf = (r) => {
+    const q = mergeLines().get(r.id);
+    if (!q) return r;
+    const owed = / WAITING ON SUPERVISOR /.test(mergeLineStatus(q, r.minutes_silent > loadSettings().stale_after_minutes));
+    return { ...r, merge_line: { repo: q.repo, n: q.n, of: q.of, stopped: q.stopped, owed, fixed: q.fixed, confirming: !!q.confirming, ...(q.hold && !q.hold.ended ? { hold: { id: q.hold.id, reason: q.hold.reason, until: q.hold.until } } : {}) } };
+  };
   if (flags.json) return json({ generated_at: nowIso(), tickets: rows.map(lineOf), reviews: reviewStats(), ...(holds.length ? { merge_holds: holds } : {}) });
   const stale = loadSettings().stale_after_minutes;
   const asking = idsAwaitingReply();
