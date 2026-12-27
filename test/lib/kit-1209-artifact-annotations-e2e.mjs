@@ -49,19 +49,23 @@ export async function storyWorld(t) {
   // after its lens is ready, the window goes 1 px wider until the page says it is drawn (NUDGE_HOLD_MS at most), then
   // back, and a line says so: the nudge that drew a stuck page here (kit-1247 spec S16)
   const NUDGE_MS = 5000, NUDGE_HOLD_MS = 3000;
+  const nudge = async (V, drawn, said, forced) => {
+    nudges++;
+    t.diagnostic(`nudge${forced ? ' (forced by the check)' : ''}: ${said}; the window ${WIN.width + 1}x${WIN.height} and back`);
+    await V.size(WIN.width + 1, WIN.height);
+    await V.settle(drawn, NUDGE_HOLD_MS);
+    await V.size(WIN.width, WIN.height);
+  };
+  // the places the stage's page last said (the fixture's pages say all of theirs), and whether each is 0x0: no layout
+  const SAID = `(window.__own.filter((m) => m.own === 'at' && !!m.rects && window.__ownFrom.get(m) === tsFrame()).pop() ?? null)`;
+  const UNDRAWN = `((m) => !!m && Object.values(m.rects).every((r) => r.w === 0 && r.h === 0))(${SAID})`;
   // the draft opened over the library, its lens ready and its index drawn in the stage's own frame
   // forced: the check's own undrawn stage, its nudge named apart ('nudge (forced by the check):') so '# nudge:' counts only Chrome's
   const openDraft = async (V, { forced = false } = {}) => {
     const n = await V.mark();
     await V.p.ev(`location.hash = ${J(HEAD_P)}; void 0`);
     await V.soon(`${VIEWER_UP} && TS.kind === 'artifact' && TS.slug === ${J(SLUG)} && TS.at === ${J(PLAN)} && TS.ready`, 'setup: the viewer up on the draft, its lens ready');
-    if (!(await V.settle(drawnIndex(n), NUDGE_MS))) {
-      nudges++;
-      t.diagnostic(`nudge${forced ? ' (forced by the check)' : ''}: the stage's page said no drawn place ${NUDGE_MS} ms after its lens was ready; the window ${WIN.width + 1}x${WIN.height} and back`);
-      await V.size(WIN.width + 1, WIN.height);
-      await V.settle(drawnIndex(n), NUDGE_HOLD_MS);
-      await V.size(WIN.width, WIN.height);
-    }
+    if (!(await V.settle(drawnIndex(n), NUDGE_MS))) await nudge(V, drawnIndex(n), `the stage's page said no drawn place ${NUDGE_MS} ms after its lens was ready`, forced);
     await V.soon(drawnIndex(n), "setup: the draft's index loaded in the stage's own frame and said where its elements are drawn");
   };
   const threads = () => JSON.parse(ok(F, 'owner', ['thread', 'list', '--all', '--json']));
@@ -192,14 +196,20 @@ export async function storyWorld(t) {
     await pressSel(V, `#${id}`, id);
     await V.soon(`${cardUp(key)} && TS.ready && !avStep.want`, `${what}: ${id === 'av-next' ? '›' : '‹'} lands on ${key}'s card`);
   };
-  const landsOn = async (V, key, file, hash, what) => {
+  const landsOn = async (V, key, file, hash, what, { forced = false } = {}) => {
     await V.soon(`TS.ready && TS.path === ${J(file)} && TS.hash === ${J(hash)} && ${cardUp(key)}`, `${what}: the viewer lands on ${file}${hash} with ${key}'s card`);
     const want = idOfKey(key);
     await V.p.ev(FRAMES);
     // one read of all it claims: a reload between two reads takes the page's path, view and pins away for a moment (kit-2013)
     const now = `(() => { const pin = [...document.querySelectorAll('#av-pins [data-tl-pin]')].some((b) => b.dataset.tlPin === ${J(want)} && b.getBoundingClientRect().width > 0 && getComputedStyle(b).visibility !== 'hidden'); return { path: TS.path, hash: TS.hash, open: TL.open, pin }; })()`;
-    const seen = await V.settle(`((s) => s.path === ${J(file)} && s.hash === ${J(hash)} && s.open === ${J(want)} && s.pin)(${now})`, 5000);
-    assert.ok(seen, `${what}: ${key}'s pin is shown on ${file}${hash} (shown: ${J(await pins(V))}; the viewer has ${J(await V.p.ev(now))})`);
+    const holds = `((s) => s.path === ${J(file)} && s.hash === ${J(hash)} && s.open === ${J(want)} && s.pin)(${now})`;
+    let seen = await V.settle(holds, 5000);
+    // a page Chrome left without layout has no place for the pin until the next resize (kit-1247, kit-2078); a drawn page with no pin fails
+    if (!seen && await V.p.ev(UNDRAWN)) {
+      await nudge(V, `!${UNDRAWN}`, `the stage's page said every place 0x0 as ${key}'s pin was waited for`, forced);
+      seen = await V.settle(holds, 5000);
+    }
+    assert.ok(seen, `${what}: ${key}'s pin is shown on ${file}${hash} (shown: ${J(await pins(V))}; the viewer has ${J(await V.p.ev(now))}; the page last said ${J(await V.p.ev(SAID))})`);
   };
   // Show me on a note's row in the Threads panel (the panel the page was opened with)
   const showMeOnRow = async (V, key) => {
