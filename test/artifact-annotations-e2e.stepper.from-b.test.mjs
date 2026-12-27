@@ -22,8 +22,15 @@ test('artifact annotations, end to end: 7 (e), 7 (f)', { skip: canDrive ? false 
     await landsOn(V, 'N2', 'a.html', '#tab2', 'C6e (i) (e)');
   }, { timeout: 180000 });
 
+  // a page opened from an older listing reloads once by itself, and would take its frame from under a click in it: Chrome
+  // may never answer that click (kit-2013), so it is waited for first
+  const draftAsNow = async (V, what) => {
+    const fp = await V.p.ev(`fetch('/api/artifact-fp?' + new URLSearchParams({ slug: TS.slug, at: TS.at })).then((r) => r.json()).then((j) => j.fp)`);
+    await V.soon(`TS.fp === ${J(fp)} && AV_LOADS.get(tsFrame()) > 0 && TS.ready`, `${what}: the stage has the draft as it is now`);
+  };
   await step('step 7 (f): from b.html, Show me on N2\'s Threads row lands on a.html#tab2 with N2\'s pin and card', async () => {
     const V = await openDraftWithPanel();
+    await draftAsNow(V, 'C6e (ii) (f)');
     await V.frameClick('to-b', 'pricing/b.html');
     await V.soon(`TS.path === 'b.html' && TL.open === null`, 'C6e (ii) (f): the viewer is up on b.html with no card open');
     await showMeOnRow(V, 'N2');
@@ -50,9 +57,7 @@ test('artifact annotations, end to end: 7 (e), 7 (f)', { skip: canDrive ? false 
   ];
   for (const [name, { held, back = false, lost = false, landed = false }] of CROSS) await step(`step 7 (f), as the draft reloads: Show me on N2's row, ${name}, ${back || lost ? 'stays where the link went' : 'lands on a.html#tab2'}`, async () => {
     const V = await openDraftWithPanel(), what = `C6e (ii) (f), ${name}`;
-    // a page opened from an older listing reloads once by itself, and would take its frame from under the click below
-    const fp = await V.p.ev(`fetch('/api/artifact-fp?' + new URLSearchParams({ slug: TS.slug, at: TS.at })).then((r) => r.json()).then((j) => j.fp)`);
-    await V.soon(`TS.fp === ${J(fp)} && AV_LOADS.get(tsFrame()) > 0 && TS.ready`, `${what}: the stage has the draft as it is now`);
+    await draftAsNow(V, what);
     await V.frameClick('to-b', 'pricing/b.html');
     await V.soon(`TS.path === 'b.html' && TS.hash === '' && TS.ready && TL.open === null`, `${what}: the viewer is up on b.html with no card open`);
     await V.p.ev(`(() => {
