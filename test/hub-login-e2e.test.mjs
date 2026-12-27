@@ -381,12 +381,15 @@ test('E6 SB-S6: revoked under Your computers and apps, the computer\'s next post
   const s = stored();
   const say = (token, text) => send(R.projectHost, 'POST', '/api/thread-say', { token, body: { id: story.thread, text } });
   const refresh = (refresh_token) => send(R.boxHost, 'POST', '/auth/grant/token', { form: { grant_type: 'refresh_token', refresh_token, client_id: 'devteam', resource: `${R.box}/` } });
-  // live until then: it renews, and the new token posts
+  // live until then: it renews, the new token posts, and so do the ones the login stored
   const renewed = await refresh(s.refresh_token);
   assert.equal(renewed.status, 200, renewed.body);
   const { access_token: access, refresh_token: next } = renewed.json;
   const live = await say(access, 'Before the revoke');
   assert.equal(live.status, 200, live.body);
+  const held = await say(s.tokens['/'].access_token, 'Before the revoke, with the stored token');
+  assert.equal(held.status, 200, held.body);
+  served(await mcp(s.tokens['/mcp'].access_token));
 
   const others = (list) => list.filter((g) => g.label !== LABEL).map((g) => [g.id, g.ended]);
   const was = others(await grantsNow());
@@ -403,10 +406,15 @@ test('E6 SB-S6: revoked under Your computers and apps, the computer\'s next post
     assert.ok(was.length, 'no other sign-in to compare with: E4 made none');
     assert.deepEqual(others(grants), was, 'the other client\'s sign-in is as it was');
   });
-  await t.test('E6b the next post with its token is refused', async () => {
-    const r = await say(access, 'After the revoke');
-    assert.equal(r.status, 401, r.body);
-    assert.equal(r.headers['www-authenticate'], 'Bearer error="invalid_token"');
+  await t.test('E6b the next post with its token is refused, and so is every token it holds', async () => {
+    for (const [what, r] of [
+      ['the renewed token', await say(access, 'After the revoke')],
+      ['the stored token', await say(s.tokens['/'].access_token, 'After the revoke, with the stored token')],
+      ['the stored /mcp token', await mcp(s.tokens['/mcp'].access_token)],
+    ]) {
+      assert.equal(r.status, 401, `${what}: ${r.body}`);
+      assert.match(r.headers['www-authenticate'], /^Bearer error="invalid_token"/, what);
+    }
   });
   await t.test('E6c its refresh is refused', async () => {
     const r = await refresh(next);
