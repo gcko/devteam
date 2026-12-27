@@ -89,13 +89,11 @@ test('the Settings page: each named in plain words, owner-only, and only a value
     const all = () => JSON.parse(F.ok(F.old, ['dashboard-data'])).settings_all;
     const entry = (list, k) => { const e = list.find((x) => x.key === k); assert.ok(e, `an entry for ${k}`); return e; };
     let list = all();
-    for (const k of ['package_name']) {
-      const e = entry(list, k);
-      assert.ok(e.name && !e.name.startsWith('Unnamed setting'), `${k} has a name in words`);
-      assert.ok(e.description && e.description.length <= 140 && !/\n/.test(e.description), `${k} has a one-line description`);
-      assert.equal(e.group, 'Upstream and releases', `${k}'s group`);
-      assert.equal(e.owner_only, 'governance-edit', `${k} is the owner's`);
-    }
+    const e = entry(list, 'package_name');
+    assert.ok(e.name && !e.name.startsWith('Unnamed setting'), 'package_name has a name in words');
+    assert.ok(e.description && e.description.length <= 140 && !/\n/.test(e.description), 'package_name has a one-line description');
+    assert.equal(e.group, 'Upstream and releases', "package_name's group");
+    assert.equal(e.owner_only, 'governance-edit', "package_name is the owner's");
     // the defaults pass their shapes and show
     assert.deepEqual([entry(list, 'package_name').value, entry(list, 'package_name').withheld], ['@sanctuarycomputer/devteam', undefined]);
     // a good value set on main shows
