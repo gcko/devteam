@@ -28,7 +28,7 @@ const all = (head, needles) => { const s = section(head); for (const n of needle
 // ---- the document ----
 test('L1: the guard: its holds, who is gone, the wait, and what never runs inside', () => {
   all('2. The guard', [
-    'One guard per project covers every write', '`run/log-guard/`', '`{ v, pid, start, boot, up, ns, token, at, command, long }`', 'The link fails if that name exists',
+    'One guard per project covers every write', '`run/log-guard/`', '`{ v, pid, start, boot, up, ns, token, at, command, long }`', 'The link fails if that name exists', 'It is `null` when the holder can\'t read its own', 'written whole and linked into place as a hold is',
     'If `n+1` is not the highest number, remove it and start over', 'A hold ends when `<n>.free` appears', '**A number is never used again**', 'Files 100 or more behind',
     'another `boot`: gone', 'state `Z`', 'has another start time: gone', '**not gone, however old the hold is**', `**${LIMITS.unseenS} s** old, or **${LIMITS.unseenLongS} s** for a \`long\` hold`,
     'never by the wall clock', 'An age below zero counts as past the limit', '`<n>.seen`', '**an empty or unreadable note, counts as past the limit**',
@@ -41,12 +41,12 @@ test('L1: the guard: its holds, who is gone, the wait, and what never runs insid
 test('L2: the outer locks: the table is the fake\'s list, their order and their limits', () => {
   const s = section('3. The outer locks');
   assert.deepEqual([...s.matchAll(/^\| `([\w-]+)` \| `/gm)].map((m) => m[1]).sort(), [...OUTER_LOCKS].sort());
-  all('3. The outer locks', ['`run/log-holds/`', '`answer` and `decision` first, then the rest, then the guard, then the file lock', 'are taken in the byte order of their folder names', '60 s if that is less; for `answer` and `decision`, 10 minutes', 'A waiter waits at least 45 s', "makes that kit's lock folder too", 'keep `sopsQuestionLock`']);
+  all('3. The outer locks', ['`run/log-holds/`', '`answer` and `decision` first, then the rest, then the guard, then the file lock', 'are taken in the byte order of their folder names', `${LIMITS.outerUnseenS} s if that is less; for \`answer\` and \`decision\`, ${LIMITS.answerUnseenS / 60} minutes`, `A waiter waits at least ${LIMITS.outerWaitS} s`, "makes that kit's lock folder too", 'keep `sopsQuestionLock`']);
 });
 
 test('L3: saving: one append, a decision made again when the log moved, and what is watched', () => {
   all('4. Saving', [
-    '**Every line goes through `appendLog`**', 'syncs the file before it returns', '`fleetUndo`', '`decideAndAppend({ read, watch, outside, check, lines, keepWaiting })`', 'Look at every line added since that note', 
+    '**Every line goes through `appendLog`**', 'syncs the file before it returns', '`fleetUndo`', '`decideAndAppend({ read, watch, outside, check, lines, keepWaiting })`', 'Look at every line added since that note, in every log file,', 'any line on the question, on what it settles, or on the ticket or goal a planner\'s question names, and any new thread on the question',
     'After **three** rounds', 'the fourth takes a `long` hold and does its read under it', `within **${LIMITS.longReadS} s**`, 'A full replay never runs under the guard but in that fourth round',
     'any owner turn anywhere', "**A goal's own line is matched to its question by `decision.question`.**", "The `refs` of a reading that names the question don't make its goal met",
     '**Once the deciding line is on disk the command has saved.**', 'only its lines are written in the hold',
@@ -59,7 +59,7 @@ test('L4: one answer, one use: a wait and never a new refusal, two locks in orde
     'one given `--approved`, and one given a decision that carries an approval', 'A command that only reads (`check-pr --approved`, `merge --dry-run`) takes none',
     '**Given both an answer and a decision resting on another**, it takes the two locks in the byte order of their folder names', '**It reads the log again once it holds them.**',
     '**The lock only makes a command wait. It decides nothing.**', "keep today's result", 'only waiting for another command that uses the same answer, and can be run again',
-    '**Right before it acts outside the log**', 'is still the highest in its folder', 'It takes the guard with "keep waiting", and its line is always written', '`merge --landed`',
+    '**Right before it acts outside the log**', 'is still the highest in its folder', `A waiter gives up after ${LIMITS.outerWaitS} s with nothing done`, 'they may add a warning to the line and never drop it', 'It takes the guard with "keep waiting", and its line is always written', '`merge --landed`',
     'until its promise settles', 'it is released when the command refuses and exits', 'records `secrets_posted` with a warning and no `answer`',
     '**`remediate` is an exception to `decideAndAppend`**, because it runs a production script between its check and its line',
   ]);
@@ -78,7 +78,7 @@ test('L5: the index and its fallback; the operation ID, its search and what a re
 
 test('L6: the timing record: its fields, who writes each part, and never words', () => {
   const s = section('9. Timings');
-  all('9. Timings', ['`run/cache/saves.jsonl`', 'at most 1 KB', '**It holds a save\'s steps, its path and the reason for that path, and never words**', 'can\'t be written never fails a save', 'a reader adds up those with one `save`', 'never from what was typed', '`nothing`, it was held and let go with nothing to write', '`timeout`, it was never held', '| `part` | Fields | Written by |', '`DEVTEAM_SAVE_ID`']);
+  all('9. Timings', ['`run/cache/saves.jsonl`', 'at most 1 KB', '**It holds a save\'s steps, its path and the reason for that path, and never words**', 'can\'t be written never fails a save', `A \`held_ms\` over ${LIMITS.slowHoldMs}, and a \`read_ms\` over ${LIMITS.slowReadMs}`, `at most ${LIMITS.timingBytes / 1024} KB each`, `over ${LIMITS.timingFileBytes / 1024 / 1024} MB`, 'a reader adds up those with one `save`', 'never from what was typed', '`nothing`, it was held and let go with nothing to write', '`timeout`, it was never held', '| `part` | Fields | Written by |', '`DEVTEAM_SAVE_ID`']);
   for (const [part, by] of [['guard', '`lib/engine/guard.mjs`'], ['decision', '`lib/engine/guard.mjs`, from `decideAndAppend`'], ['action', 'the dashboard server']]) {
     const row = s.split('\n').find((l) => l.startsWith(`| \`${part}\` |`));
     assert.ok(row, `a row for ${part}`);
@@ -211,6 +211,8 @@ test('G4: a holder that can\'t be seen is gone at its limit, by the time since b
   assert.equal(gone(hold, seen(null)), true);
   assert.equal(gone({ ...hold, long: true }, seen(null)), false);
   assert.equal(gone({ ...hold, long: true, up: 1000 - LIMITS.unseenLongS }, seen(null)), true);
+  assert.equal(gone({ ...hold, up: 400 }, { ...seen(null), unseenS: LIMITS.answerUnseenS }), true, 'an outer lock has a limit of its own');
+  assert.equal(gone({ ...hold, up: 401 }, { ...seen(null), unseenS: LIMITS.answerUnseenS }), false);
   assert.equal(gone({ ...hold, up: 1001 }, seen(null)), true, 'an age below zero');
   assert.equal(gone({ ...hold, up: 1000, boot: 'before' }, seen(null)), true, 'another boot');
   const mine = { ...hold, ns: 'n', up: 0 };
@@ -281,6 +283,26 @@ test('G8: a decision is made again when a watched line or something outside move
     F.setOutside('main-2');
     assert.equal(a.run(), 'freed');
     assert.equal(a.reads, 2, `main moved at ${step}`);
+  });
+  for (const [by, where] of [['supervisor', 'the file it read'], ['owner', "another writer's file"], ['worker', 'a file made since']]) withFake((F) => {
+    const a = F.actor({ decide: { watch, lines } }).runTo('read');
+    F.append({ id: QUESTION, type: 'question', note: 'x' }, by);
+    assert.equal(a.run(), 'freed');
+    assert.equal(a.reads, 2, `a watched line in ${where}`);
+  });
+  withFake((F) => { // watch is given what was read
+    const a = F.actor({ decide: { watch: (l, state) => l.type === 'goal' && state.has(QUESTION), lines } }).runTo('read');
+    F.append({ id: 'g-20261201-090000000-supervisor', type: 'goal', note: 'x' }, 'supervisor');
+    assert.equal(a.run(), 'freed');
+    assert.equal(a.reads, 2);
+  });
+  withFake((F) => { // refused in the fourth round: the long hold is let go
+    const a = F.actor({ decide: { watch, check, lines } });
+    moving(F, a);
+    a.runTo('held');
+    F.append({ id: QUESTION, type: 'question', status: 'withdrawn' }, 'supervisor');
+    assert.equal(a.run(), 'refused');
+    assert.deepEqual([a.why, a.readUnderGuard, F.isFree(F.highest())], ['it is closed', true, true]);
   });
   withFake((F) => { // two answers from one read of the log: the second sees the first and is refused
     const a = F.actor({ decide: { watch, check, lines } }).runTo('read'), b = F.actor({ decide: { watch, check, lines } }).runTo('read');

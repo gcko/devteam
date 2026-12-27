@@ -14,7 +14,7 @@ One guard per project covers every write to its log. Its folder is `run/log-guar
 
 **A hold** is a file named by a whole number, with no leading zero (`41`). It holds one JSON object: `{ v, pid, start, boot, up, ns, token, at, command, long }`.
 
-- `pid`, `start`: the holder's process, and when that process started, as text. On Linux it is the start time in `/proc/<pid>/stat`; on macOS it is what `ps -o lstart=` prints under `TZ=UTC LC_ALL=C`. The holder reads it once, at its first hold, and a waiter reads it the same way.
+- `pid`, `start`: the holder's process, and when that process started, as text. On Linux it is the start time in `/proc/<pid>/stat`; on macOS it is what `ps -o lstart=` prints under `TZ=UTC LC_ALL=C`. The holder reads it once, at its first hold, and a waiter reads it the same way. It is `null` when the holder can't read its own.
 - `boot`: which boot of the machine. `up`: seconds since that boot, when the hold was made. `ns`: the process namespace. `token`: random, for this hold alone.
 - `at`: the wall-clock time, for people; no rule reads it. `command`: the command's words, no argument. `long`: whether this is a long hold.
 
@@ -38,7 +38,7 @@ A hold ends when `<n>.free` appears. **A number is never used again**, so two wa
 
 Age is counted in seconds since boot (`up`), never by the wall clock. An age below zero counts as past the limit.
 
-**A hold that can't be read** (empty, or not a hold by the shape above) has no `up` of its own. The first waiter to see it leaves a synced note beside it, `<n>.seen`, holding `{ v, boot, up }`, and its age runs from that note. A note from another boot, and **an empty or unreadable note, counts as past the limit**. A note is never rewritten.
+**A hold that can't be read** (empty, or not a hold by the shape above) has no `up` of its own. The first waiter to see it leaves a synced note beside it, `<n>.seen`, holding `{ v, boot, up }`, written whole and linked into place as a hold is, and its age runs from that note. A note from another boot, and **an empty or unreadable note, counts as past the limit**. A note is never rewritten.
 
 **Before each write** every holder checks that its number is still the highest and that its hold is no older than half its limit (30 s, or 90 s for a `long` hold): it can't know whether a waiter sees it. If either fails it writes nothing more and lets the hold go. Then: with nothing written, it stops and nothing was saved, or, with "keep waiting", it starts again at step 1 of §4, reading the log anew (the hold of its step 6 is taken again as it was, with no read); with its deciding line written, it has saved, and names what is missing (§4), or, with "keep waiting", takes the guard again and writes the rest as they stand: they follow from a line that is on disk. A lost hold counts as one of §4's rounds.
 

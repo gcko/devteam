@@ -218,14 +218,14 @@ export function makeLogEngineFake({ dir = fs.mkdtempSync(path.join(os.tmpdir(), 
     if (n === 0 || isFree(n)) return true;
     const hold = holdAt(n);
     if (hold) return gone(hold, seenBy(p));
-    try { fs.writeFileSync(at(`${n}.seen`), JSON.stringify({ v: 1, boot: now.boot, up: now.up }), { flag: 'wx' }); } catch (e) { if (e.code !== 'EEXIST') throw e; }
+    link(`${n}.seen`, { v: 1, boot: now.boot, up: now.up });
     const note = parsed(readText(at(`${n}.seen`)) ?? '');
     return gone(null, { ...seenBy(p), note: isObj(note) && !shapeErrors('note', note).length ? note : null });
   };
-  // Linked whole into place: false when the number is taken.
-  const link = (n, hold) => {
-    const tmp = at(`tmp-${hold.token}`);
-    fs.writeFileSync(tmp, JSON.stringify(hold));
+  // Linked whole into place, a hold or a note: false when the name is taken.
+  const link = (n, what) => {
+    const tmp = at(`tmp-${crypto.randomBytes(8).toString('hex')}`);
+    fs.writeFileSync(tmp, JSON.stringify(what));
     try { fs.linkSync(tmp, at(String(n))); return true; } catch (e) { if (e.code === 'EEXIST') return false; throw e; } finally { fs.rmSync(tmp, { force: true }); }
   };
   const clearOld = (n) => { for (const f of fs.readdirSync(guardDir)) { const m = /^([1-9]\d*)(\.free|\.seen)?$/.exec(f); if (m && Number(m[1]) <= n - LIMITS.keepHolds) fs.rmSync(at(f), { force: true }); } };
