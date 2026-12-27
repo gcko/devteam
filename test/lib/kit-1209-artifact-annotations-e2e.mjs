@@ -196,11 +196,10 @@ export async function storyWorld(t) {
     await V.soon(`TS.ready && TS.path === ${J(file)} && TS.hash === ${J(hash)} && ${cardUp(key)}`, `${what}: the viewer lands on ${file}${hash} with ${key}'s card`);
     const want = idOfKey(key);
     await V.p.ev(FRAMES);
-    const seen = await V.settle(`[...document.querySelectorAll('#av-pins [data-tl-pin]')].some((b) => b.dataset.tlPin === ${J(want)} && b.getBoundingClientRect().width > 0 && getComputedStyle(b).visibility !== 'hidden')`, 5000);
-    assert.ok(seen, `${what}: ${key}'s pin is shown on ${file}${hash} (shown: ${J(await pins(V))})`);
-    assert.equal(await V.p.ev('TS.path'), file, `${what}: TS.path`);
-    assert.equal(await V.p.ev('TS.hash'), hash, `${what}: TS.hash`);
-    assert.equal(await V.p.ev('TL.open'), want, `${what}: TL.open is ${key}`);
+    // one read of all it claims: a reload between two reads takes the page's path, view and pins away for a moment (kit-2013)
+    const now = `(() => { const pin = [...document.querySelectorAll('#av-pins [data-tl-pin]')].some((b) => b.dataset.tlPin === ${J(want)} && b.getBoundingClientRect().width > 0 && getComputedStyle(b).visibility !== 'hidden'); return { path: TS.path, hash: TS.hash, open: TL.open, pin }; })()`;
+    const seen = await V.settle(`((s) => s.path === ${J(file)} && s.hash === ${J(hash)} && s.open === ${J(want)} && s.pin)(${now})`, 5000);
+    assert.ok(seen, `${what}: ${key}'s pin is shown on ${file}${hash} (shown: ${J(await pins(V))}; the viewer has ${J(await V.p.ev(now))})`);
   };
   // Show me on a note's row in the Threads panel (the panel the page was opened with)
   const showMeOnRow = async (V, key) => {
