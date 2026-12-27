@@ -6,20 +6,41 @@ import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { canDrive } from './lib/chrome.mjs';
 import { J, FRAMES } from './fixtures/artifact-viewer/harness.mjs';
-import { storyWorld, replayNotes, replayHandoff, replayMarks, replayPanel, WIN, stepAt } from './lib/kit-1209-artifact-annotations-e2e.mjs';
+import { storyWorld, nudges, replayNotes, replayHandoff, replayMarks, replayPanel, WIN, stepAt } from './lib/kit-1209-artifact-annotations-e2e.mjs';
 import { oneWorld } from './lib/kit-1206-world.mjs';
 
 const WORLD = oneWorld(async (t) => { const w1 = await storyWorld(t); Object.assign(w1, await replayNotes(t, w1)); Object.assign(w1, await replayHandoff(t, w1)); Object.assign(w1, await replayMarks(t, w1)); Object.assign(w1, await replayPanel(t, w1)); return { ...w1 }; }, canDrive ? false : 'needs Chrome and a Node with WebSocket');
 
 test('artifact annotations, end to end: 7 (e), 7 (f)', { skip: canDrive ? false : 'needs Chrome and a Node with WebSocket', timeout: 900000 }, async (t) => {
   const { visit, ran, step, openDraft, TOCHECK, stepBy, landsOn, showMeOnRow, openDraftWithPanel, stack } = await WORLD(t);
-  await step('step 7 (e): from N4\'s card on b.html, ‹ lands on a.html#tab2 with N2\'s pin and card', async () => {
+  const backFromN4 = async (what) => {
     const V = await visit('#library', WIN);
     await openDraft(V);
-    for (const key of TOCHECK) await stepBy(V, 'av-next', key, `C6e (i) (e) stepping to ${key}`);
-    await V.soon(`TS.path === 'b.html'`, 'C6e (i) (e): N4\'s card is open on b.html');
-    await stepBy(V, 'av-prev', 'N2', 'C6e (i) (e)');
+    for (const key of TOCHECK) await stepBy(V, 'av-next', key, `${what} stepping to ${key}`);
+    await V.soon(`TS.path === 'b.html'`, `${what}: N4's card is open on b.html`);
+    await stepBy(V, 'av-prev', 'N2', what);
+    return V;
+  };
+  await step('step 7 (e): from N4\'s card on b.html, ‹ lands on a.html#tab2 with N2\'s pin and card', async () => {
+    const V = await backFromN4('C6e (i) (e)');
     await landsOn(V, 'N2', 'a.html', '#tab2', 'C6e (i) (e)');
+  }, { timeout: 180000 });
+
+  // kit-2078: Chrome can leave a page it loaded on the stage without layout until its window is resized (kit-1247). Its
+  // elements are 0x0, so N2's has no pin, and only N3's, a bare point, shows. a.html is kept that way here until
+  // a resize of a window that had a width: a frame loaded at width 0 gets its size by one of its own
+  const aHtml = `${stack.WT}/docs/devteam/project/artifacts/pricing/a.html`;
+  await step('step 7 (e), a.html left undrawn: ‹ lands on a.html#tab2 with N2\'s pin and card once the window is nudged', async () => {
+    const drawn = readFileSync(aHtml, 'utf8'), what = 'C6e (i) (e), undrawn';
+    const undrawn = drawn.replace('</head>', `<style id="undrawn">html { display: none; }</style><script>let w = innerWidth; addEventListener('resize', () => { if (w && innerWidth !== w) document.getElementById('undrawn')?.remove(); w = innerWidth; });</script></head>`);
+    assert.ok(undrawn !== drawn, "the undrawn edit left a.html as it was: it has no '</head>' to replace");
+    writeFileSync(aHtml, undrawn);
+    try {
+      const V = await backFromN4(what), before = nudges;
+      await landsOn(V, 'N2', 'a.html', '#tab2', what, { forced: true });
+      assert.equal(nudges - before, 1, `${what}: landsOn nudged the undrawn page once`);
+      assert.equal(await V.p.ev('innerWidth + "x" + innerHeight'), `${WIN.width}x${WIN.height}`, `${what}: the window is back to its size after the nudge`);
+    } finally { writeFileSync(aHtml, drawn); }
   }, { timeout: 180000 });
 
   // a page opened from an older listing reloads once by itself, and would take its frame from under a click in it: Chrome
@@ -43,10 +64,9 @@ test('artifact annotations, end to end: 7 (e), 7 (f)', { skip: canDrive ? false 
   // (back: the page check's only once the owner has then followed a link back; landed: only once the step has landed).
   // Both must hold: the step lands, and the page it lands on was loaded again, so the change is on it. A link the
   // owner follows wins over both. N2's note is far down its page here: the viewer must be left scrolled to it (landsOn: its pin shows).
-  const tall = `${stack.WT}/docs/devteam/project/artifacts/pricing/a.html`;
-  const page = readFileSync(tall, 'utf8'), taller = page.replace('</style>', 'body { min-height: 4000px; } #annual-price { top: 2400px !important; } #to-b { position: fixed; }</style>');
+  const page = readFileSync(aHtml, 'utf8'), taller = page.replace('</style>', 'body { min-height: 4000px; } #annual-price { top: 2400px !important; } #to-b { position: fixed; }</style>');
   assert.ok(taller !== page, "the tall-page edit left a.html as it was: it has no '</style>' to replace");
-  writeFileSync(tall, taller);
+  writeFileSync(aHtml, taller);
   const CROSS = [
     ['sent while the reload checks b.html', { held: '/pricing/b.html' }],
     ['sent just before the reload starts', { held: '/api/artifact-fp' }],
