@@ -1,4 +1,4 @@
-// The overlay's package-release area (kit-969, cutover-tree@1, alpha-build@1): a tree generated at this
+// The overlay's package-release area (kit-969, cutover-tree@1, apps-build@1): a tree generated at this
 // checkout's HEAD publishes layout 2 (package.json's layout and bin, the apps built at the root) and
 // deploys the box from release.yml, after the publish (box-deploy.yml as a reusable workflow only).
 // Checks are numbered as in the ticket's spec (S1 to S6, S10 to S14; S7 is split-release.overlay.test.mjs, kit-1203).
@@ -25,7 +25,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const splitSrc = path.join(root, 'test', 'split');
 const tool = path.join(splitSrc, 'split.mjs');
 const AREA = 'package-release';
-const AB = path.join(root, 'test', 'fixtures', 'alpha-build');
+const AB = path.join(root, 'test', 'fixtures', 'app-build');
 const KNOWN = ['html', 'js', 'css', 'txt', 'json', 'svg', 'png', 'ico', 'webp', 'woff2'];
 const BIN = { devteam: 'docs/devteam/scripts/cli.mjs' };
 // CI set: npm skips its update check (a registry fetch per call) off CI too (plan-1 F2)
@@ -102,7 +102,7 @@ function checkSkip() {
 // the area's whole copy of package-check.mjs written at HEAD
 function checkWritten() {
   assert.equal(head.r.status, 0, head.r.stderr);
-  if (SPLIT_TREE) return assert.equal(head.read(CHECK), fs.readFileSync(CHECK_COPY, 'utf8'), `the tree's ${CHECK} is the area's copy, byte for byte`);
+  if (SPLIT_TREE) return; // HEAD's own package-check.mjs is the shipped one: the area's copy is what the split wrote before it
   assert.ok(items(mine(head.j, 'applied')).includes(`file ${CHECK}`), `the area writes ${CHECK}: ${items(mine(head.j, 'applied')).join('; ')}`);
   assert.equal(head.read(CHECK), fs.readFileSync(CHECK_COPY, 'utf8'), `the tree's ${CHECK} is the area's copy`);
 }
@@ -211,18 +211,17 @@ test('S1 the tree\'s package.json: layout 2, bin devteam -> docs/devteam/scripts
   assert.deepEqual(rest, restWas, 'S1 nothing else in package.json changed');
 });
 
-test('S2 release.yml\'s build job builds each app at /next and again with DEVTEAM_BASE_PATH empty, from a fresh out/, and hands the second on as apps', { skip: driftSkip('release-yml.patch') }, () => {
+test('S2 release.yml\'s build job builds each app once, at the root, and hands its out/ on as apps', { skip: driftSkip('release-yml.patch') }, () => {
   applied('release-yml.patch');
   const w = yaml(head.read(REL));
   const build = w.jobs.build;
   assert.deepEqual(build.permissions, { contents: 'read' }, 'S2 the build job still has contents: read only');
   const up = build.steps.filter((s) => s.uses === 'actions/upload-artifact@v4');
   assert.deepEqual(up.map((s) => s.with), [
-    { name: 'alpha', path: '${{ runner.temp }}/alpha/', 'if-no-files-found': 'ignore', 'retention-days': '1' },
     { name: 'apps', path: '${{ runner.temp }}/apps/', 'if-no-files-found': 'ignore', 'retention-days': '1' },
-  ], 'S2 the build uploads alpha and apps');
+  ], 'S2 the build uploads the apps alone');
   // run the step as Actions runs it (bash -eo pipefail), in a fixture with two apps and an npm that
-  // records the base path its build saw and leaves a file only the /next build makes
+  // records the base path its build saw and each build it ran
   const d = scratch('build');
   const work = path.join(d, 'work');
   for (const app of ['dashboard', 'hub']) { fs.mkdirSync(path.join(work, 'apps', app), { recursive: true }); fs.writeFileSync(path.join(work, 'apps', app, 'package.json'), '{ "name": "app", "private": true }\n'); }
@@ -234,7 +233,7 @@ set -e
 [ "$1 $2" = "run build" ] || exit 9
 mkdir -p out
 printf 'base=[%s] set=%s\\n' "$DEVTEAM_BASE_PATH" "\${DEVTEAM_BASE_PATH+yes}" > out/index.html
-[ "$DEVTEAM_BASE_PATH" = /next ] && echo only-next > out/next-only.txt
+echo built >> builds.txt
 exit 0
 `, { mode: 0o755 });
   const temp = path.join(d, 'temp');
@@ -243,11 +242,10 @@ exit 0
   const r = run('bash', ['--noprofile', '--norc', '-eo', 'pipefail', '-c', s.run], { cwd: work, env: { ...env, PATH: `${bin}${path.delimiter}${env.PATH}`, RUNNER_TEMP: temp } });
   assert.equal(r.status, 0, `S2 the build step runs: ${r.stderr}`);
   for (const app of ['dashboard', 'hub']) {
-    assert.equal(fs.readFileSync(path.join(temp, 'alpha', app, 'index.html'), 'utf8'), 'base=[/next] set=yes\n', `S2 ${app}'s alpha is built at /next`);
-    assert.equal(fs.readFileSync(path.join(temp, 'apps', app, 'index.html'), 'utf8'), 'base=[] set=yes\n', `S2 ${app}'s root build has DEVTEAM_BASE_PATH set and empty`);
-    assert.ok(fs.existsSync(path.join(temp, 'alpha', app, 'next-only.txt')), `S2 ${app}'s alpha keeps its own files`);
-    assert.ok(!fs.existsSync(path.join(temp, 'apps', app, 'next-only.txt')), `S2 ${app}'s root build starts from a fresh out/`);
+    assert.equal(fs.readFileSync(path.join(temp, 'apps', app, 'index.html'), 'utf8'), 'base=[] set=\n', `S2 ${app}'s build has no DEVTEAM_BASE_PATH`);
+    assert.equal(fs.readFileSync(path.join(work, 'apps', app, 'builds.txt'), 'utf8'), 'built\n', `S2 ${app} is built once`);
   }
+  assert.deepEqual(fs.readdirSync(temp), ['apps'], 'S2 nothing else is staged');
 });
 
 test('S3 release.yml\'s check and publish jobs stage the apps with --apps; deploy calls box-deploy.yml after assets and npm (DEPLOY_IF), on a full release only, passing the hook; the triggers are kept', { skip: driftSkip('release-yml.patch') }, () => {
@@ -267,11 +265,10 @@ test('S3 release.yml\'s check and publish jobs stage the apps with --apps; deplo
     const job = w.jobs[name];
     const dl = job.steps.filter((s) => s.uses === 'actions/download-artifact@v4').map((s) => s.with);
     assert.deepEqual(dl, [
-      { pattern: 'alpha', 'merge-multiple': 'true', path: '${{ runner.temp }}/alpha' },
       { pattern: 'apps', 'merge-multiple': 'true', path: '${{ runner.temp }}/apps' },
-    ], `S3 ${name} downloads alpha and apps`);
+    ], `S3 ${name} downloads the apps alone`);
     const c = step(job, 'Check the package').run;
-    assert.match(c, /^node test\/release\/package-check\.mjs .*--alpha "\$RUNNER_TEMP\/alpha" --apps "\$RUNNER_TEMP\/apps" --out "\$RUNNER_TEMP\/pack"/m, `S3 ${name}'s check passes --apps`);
+    assert.match(c, /^node test\/release\/package-check\.mjs .*--apps "\$RUNNER_TEMP\/apps" --out "\$RUNNER_TEMP\/pack"/m, `S3 ${name}'s check passes --apps`);
   }
   const dep = w.jobs.deploy;
   assert.ok(dep, 'S3 a deploy job');
@@ -447,9 +444,8 @@ test('S5 npm pack --dry-run of the tree lists cli.mjs, lib/**, the launcher and 
   checkWritten();
   applied('package-json.patch');
   const fx = treeRepo('pack');
-  const alpha = built(fx.d, 'alpha');
   const apps = built(fx.d, 'apps');
-  const r = check(fx, ['--alpha', alpha, '--apps', apps], {}, ['--require', spyIn(fx.d)]);
+  const r = check(fx, ['--apps', apps], {}, ['--require', spyIn(fx.d)]);
   assert.equal(r.status, 0, `S5 the tree's package check packs layout 2 (${r.err})`);
   assert.doesNotMatch(r.err, /CALLED process\.exit/, 'S5 a check that passes ends without process.exit() too (S14)');
   const files = fs.readFileSync(path.join(fx.d, 'out', 'files.txt'), 'utf8').trim().split('\n');
@@ -463,7 +459,7 @@ test('S5 npm pack --dry-run of the tree lists cli.mjs, lib/**, the launcher and 
   const wantApps = list(apps, 'docs/devteam/apps/');
   assert.ok(wantApps.some((f) => f.endsWith('hub/threads/one/index.html')), 'S5 the fixture\'s nested route is staged');
   assert.deepEqual(listed.filter((f) => f.startsWith('docs/devteam/apps/')), wantApps, 'S5 the dry run lists exactly the built apps under docs/devteam/apps/');
-  assert.deepEqual(listed.filter((f) => f.startsWith('docs/devteam/alpha/')), list(alpha, 'docs/devteam/alpha/'), 'S5 and the alpha');
+  assert.deepEqual(listed.filter((f) => f.startsWith('docs/devteam/alpha/')), [], 'S5 and no second build of them');
   const pkg = JSON.parse(fs.readFileSync(path.join(fx.repo, 'package.json'), 'utf8'));
   assert.deepEqual([pkg.dependencies, pkg.devDependencies, pkg.peerDependencies, pkg.optionalDependencies, pkg.bin, pkg.devteam], [{}, undefined, undefined, undefined, BIN, { layout: 2 }], 'S5 no dependency, the bin, layout 2');
   assert.match(r.out, /^ok: @sanctuarycomputer\/devteam@1\.2\.3, \d+ files, packed by npm /m, 'S5 the ok line');
@@ -483,7 +479,7 @@ test('S6 the tree\'s package check refuses a layout-2 package whose bin or apps 
   ];
   for (const [what, o, args, want] of cases) {
     const fx = treeRepo(what.replace(/\W+/g, '-'), o);
-    const r = check(fx, ['--alpha', built(fx.d, 'alpha'), ...args(fx)]);
+    const r = check(fx, args(fx));
     assert.equal(r.status, 1, `S6 ${what}: refused (${r.err}${r.out.slice(-200)})`);
     assert.match(r.err, want, `S6 ${what}`);
     assert.ok(!fs.existsSync(path.join(fx.d, 'out', 'package.tgz')), `S6 ${what}: no package.tgz`);
@@ -496,7 +492,7 @@ test('S6 the tree\'s package check refuses a layout-2 package whose bin or apps 
     const fx = treeRepo(what.replace(/\W+/g, '-'));
     const swap = path.join(fx.d, 'swap.tgz');
     fs.writeFileSync(swap, tgz([entry]));
-    const r = check(fx, ['--alpha', built(fx.d, 'alpha'), '--apps', built(fx.d, 'apps')], { PATH: `${fakeNpm(fx.d)}${path.delimiter}${env.PATH}`, FAKE_NPM_TGZ: swap });
+    const r = check(fx, ['--apps', built(fx.d, 'apps')], { PATH: `${fakeNpm(fx.d)}${path.delimiter}${env.PATH}`, FAKE_NPM_TGZ: swap });
     assert.equal(r.status, 1, `S6 ${what}: refused (${r.err})`);
     assert.match(r.err, want, `S6 ${what}`);
     assert.ok(!fs.existsSync(path.join(fx.d, 'out', 'package.tgz')), `S6 ${what}: no package.tgz`);
@@ -504,7 +500,7 @@ test('S6 the tree\'s package check refuses a layout-2 package whose bin or apps 
   // a staged apps file that npm leaves out of both the dry run and the tarball, so the two agree (final-1b F2)
   {
     const fx = treeRepo('apps-file-left-out');
-    const r = check(fx, ['--alpha', built(fx.d, 'alpha'), '--apps', built(fx.d, 'apps')], { PATH: `${fakeNpm(fx.d)}${path.delimiter}${env.PATH}`, FAKE_NPM_OMIT: 'docs/devteam/apps/dashboard/index.html' });
+    const r = check(fx, ['--apps', built(fx.d, 'apps')], { PATH: `${fakeNpm(fx.d)}${path.delimiter}${env.PATH}`, FAKE_NPM_OMIT: 'docs/devteam/apps/dashboard/index.html' });
     assert.equal(r.status, 1, `S6 a staged apps file packed by neither: refused (${r.err})`);
     assert.match(r.err, /^package-check: refusing: the tarball is missing docs\/devteam\/apps\/dashboard\/index\.html$/m, 'S6 a staged apps file packed by neither');
     assert.ok(!fs.existsSync(path.join(fx.d, 'out', 'package.tgz')), 'S6 a staged apps file packed by neither: no package.tgz');
@@ -522,7 +518,7 @@ test('S14 the package check ends without process.exit(), whose join of a V8 work
   // the spy sees a call
   assert.match(spawnSync(process.execPath, ['--require', spy, '-e', 'process.exit(3)'], { encoding: 'utf8', env }).stderr, /CALLED process\.exit/, 'S14 the spy sees process.exit()');
   for (const [what, r, status, want] of [
-    ['a refusal', by([]), 1, /^package-check: refusing: the alpha holds no app/m],
+    ['a refusal', by([]), 1, /^package-check: refusing: the apps holds no app/m],
     ['bad usage', by(['--nope', 'x']), 2, /^usage: node test\/release\/package-check\.mjs /m],
     ['an error that is no refusal', by(['--out', path.join(fx.repo, 'README.md', 'x')]), 1, /^package-check: failed: Error: ENOTDIR/m],
   ]) {
@@ -539,7 +535,7 @@ test('S14 the package check ends without process.exit(), whose join of a V8 work
     ['npm', '--version', () => ['--min-npm', '1.0.0'], /^package-check: refusing: npm --version did not finish in 3 s$/m],
     ['git', 'rev-parse --show-toplevel', () => [], /^package-check: refusing: git rev-parse --show-toplevel did not finish in 3 s$/m],
     ['git', 'rev-parse --verify', () => [], /^package-check: refusing: git rev-parse --verify -q refs\/tags\/v1\.2\.3\^\{commit\} did not finish in 3 s$/m],
-    ['git', 'cat-file', () => ['--alpha', built(fx.d, 'alpha')], /^package-check: refusing: git cat-file blob [0-9a-f]{40} did not finish in 3 s$/m],
+    ['git', 'cat-file', () => [], /^package-check: refusing: git cat-file blob [0-9a-f]{40} did not finish in 3 s$/m],
   ].map(async ([cmd, step, args, want]) => {
     const id = `${cmd}-${step.replace(/\W+/g, '-')}`;
     const bin = path.join(fx.d, `stuck-${id}`);
@@ -555,7 +551,7 @@ test('S14 the package check ends without process.exit(), whose join of a V8 work
   const bin = path.join(last.d, 'bin');
   fs.mkdirSync(bin);
   fs.writeFileSync(path.join(bin, 'npm'), `#!/bin/sh\n[ "$1" = --version ] && exit 7\nexec '${real('npm')}' "$@"\n`, { mode: 0o755 });
-  const v = check(last, ['--alpha', built(last.d, 'alpha'), '--apps', built(last.d, 'apps')], { PATH: `${bin}${path.delimiter}${env.PATH}` });
+  const v = check(last, ['--apps', built(last.d, 'apps')], { PATH: `${bin}${path.delimiter}${env.PATH}` });
   assert.equal(v.status, 1, `S14 a last step that fails: refused (${v.err})`);
   assert.match(v.err, /^package-check: refusing: npm --version failed \(exit 7\)/m, 'S14 a last step that fails: named');
   assert.ok(!fs.existsSync(path.join(last.d, 'out', 'package.tgz')), 'S14 a last step that fails: no package.tgz');

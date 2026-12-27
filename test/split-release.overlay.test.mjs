@@ -17,7 +17,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const splitSrc = path.join(root, 'test', 'split');
 const tool = path.join(splitSrc, 'split.mjs');
 const AREA = 'package-release';
-const AB = path.join(root, 'test', 'fixtures', 'alpha-build');
+const AB = path.join(root, 'test', 'fixtures', 'app-build');
 const KNOWN = ['html', 'js', 'css', 'txt', 'json', 'svg', 'png', 'ico', 'webp', 'woff2'];
 const BIN = { devteam: 'docs/devteam/scripts/cli.mjs' };
 // CI set: npm skips its update check (a registry fetch per call) off CI too (plan-1 F2)

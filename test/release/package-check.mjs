@@ -2,19 +2,17 @@
 // The check .github/workflows/release.yml runs before it publishes the kit to npm (kit-954), and that
 // its pull_request run shows. Node 18 or later, built-ins only.
 //
-//   node test/release/package-check.mjs --tag vX.Y.Z --out <dir> [--tree <rev>] [--alpha <dir>] [--apps <dir>] [--min-npm x.y.z]
+//   node test/release/package-check.mjs --tag vX.Y.Z --out <dir> [--tree <rev>] [--apps <dir>] [--min-npm x.y.z]
 //
 // Run from the root of a checkout of the release's commit. In order, refusing at the first problem:
 //  1. The tag is vX.Y.Z (each number at most 9 digits); --tree (default refs/tags/<tag>) names a commit;
-//     --out is a new or empty folder outside docs/devteam/ (a file is refused, as for --alpha); the npm on
+//     --out is a new or empty folder outside docs/devteam/ (a file is refused, as for --apps); the npm on
 //     PATH is at least --min-npm.
-//  2. The alpha (alpha-build@1): --alpha holds one folder per app, each the build job's apps/<app>/out/.
-//     Its apps are exactly those with an apps/<app>/package.json in the tree (none, when the tree has
-//     none; nothing else under apps/ is read), and it holds only folders and regular files of the known types (KNOWN). They are copied to
-//     docs/devteam/alpha/<app>/, which must not exist before. No apps: no alpha folder.
-//  2b. Layout 2 (package.json's "devteam": { "layout": 2 }): --apps holds the same apps built at the root,
-//     checked as the alpha is, and copied to docs/devteam/apps/<app>/, which must not exist before. A
-//     layout-1 tree refuses --apps: the apps ship at the root from layout 2 only.
+//  2. Layout 2 (package.json's "devteam": { "layout": 2 }): --apps (apps-build@1) holds one folder per app, each
+//     the build job's apps/<app>/out/. Its apps are exactly those with an apps/<app>/package.json in the tree
+//     (none, when the tree has none; nothing else under apps/ is read), and it holds only folders and regular
+//     files of the known types (KNOWN). They are copied to docs/devteam/apps/<app>/, which must not exist
+//     before. A layout-1 tree refuses --apps: the apps ship at the root from layout 2 only.
 //  3. package.json gets the tag's version (the number without its v), and nothing else changes in it.
 //  4. npm pack --dry-run --json lists the files, then npm pack writes the tarball into <out>, each with
 //     --ignore-scripts, no user or global npm config and no npm_config_* variable.
@@ -23,10 +21,10 @@
 //       {}, and no devDependencies, peerDependencies, optionalDependencies or bundled ones) and no
 //       scripts; its bin is none, or from layout 2 exactly { "devteam": "docs/devteam/scripts/cli.mjs" },
 //       a file the tree has;
-//     - README.md and every file under docs/devteam/ but alpha/ and apps/ is byte-identical to the tree's;
-//     - every file under docs/devteam/alpha/ (docs/devteam/apps/) is one the alpha (the apps) staged,
-//       byte for byte;
-//     - every staged alpha and apps file is in it, and so is every file of the tree's docs/devteam/ but
+//     - nothing under docs/devteam/alpha/, the second build of the apps that the package no longer carries;
+//     - README.md and every file under docs/devteam/ but apps/ is byte-identical to the tree's;
+//     - every file under docs/devteam/apps/ is one the apps staged, byte for byte;
+//     - every staged apps file is in it, and so is every file of the tree's docs/devteam/ but
 //       project/, run/ and dotfiles (npm leaves out .gitignore and .npmrc).
 //     Only a tarball that passed all of it is renamed <out>/package.tgz, the path the publish step reads.
 // It prints the packed files, one per line, writes them to <out>/files.txt and ends "ok: <name>@<version>,
@@ -41,7 +39,7 @@ import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
 import { isDeepStrictEqual } from 'node:util';
 
-// alpha-build@1's known types, by extension
+// apps-build@1's known types, by extension
 export const KNOWN = ['html', 'js', 'css', 'txt', 'json', 'svg', 'png', 'ico', 'webp', 'woff2'];
 const APP = /^[a-z0-9][a-z0-9-]*$/;
 export const BIN = { devteam: 'docs/devteam/scripts/cli.mjs' };
@@ -54,7 +52,7 @@ function args(argv) {
   const o = {};
   for (let i = 0; i < argv.length; i += 2) {
     const k = argv[i];
-    if (!['--tag', '--out', '--tree', '--alpha', '--apps', '--min-npm'].includes(k) || argv[i + 1] === undefined) return null;
+    if (!['--tag', '--out', '--tree', '--apps', '--min-npm'].includes(k) || argv[i + 1] === undefined) return null;
     o[k.slice(2)] = argv[i + 1];
   }
   return o.tag && o.out ? o : null;
@@ -136,25 +134,25 @@ function treeFiles(root, commit, paths) {
   return out;
 }
 
-// The alpha's (or the apps') files, as "<app>/<path>" -> absolute source path, after its checks.
-function alphaFiles(dir, apps, what = 'alpha', flag = '--alpha') {
+// The staged apps' files, as "<app>/<path>" -> absolute source path, after their checks.
+function appFiles(dir, apps) {
   const files = new Map();
-  if (dir && fs.existsSync(dir) && !fs.lstatSync(dir).isDirectory()) refuse(`${flag} ${dir} isn't a folder`);
+  if (dir && fs.existsSync(dir) && !fs.lstatSync(dir).isDirectory()) refuse(`--apps ${dir} isn't a folder`);
   const have = dir && fs.existsSync(dir) ? fs.readdirSync(dir).sort() : [];
   for (const app of have) {
     const st = fs.lstatSync(path.join(dir, app));
-    if (!st.isDirectory() || !APP.test(app)) refuse(`the ${what}'s ${app} isn't an app's folder`);
+    if (!st.isDirectory() || !APP.test(app)) refuse(`the apps's ${app} isn't an app's folder`);
   }
   const want = [...apps].sort();
-  if (!isDeepStrictEqual(have, want)) refuse(`the ${what} holds ${have.length ? have.join(', ') : 'no app'}, but the tree's apps are ${want.length ? want.join(', ') : 'none'}`);
+  if (!isDeepStrictEqual(have, want)) refuse(`the apps holds ${have.length ? have.join(', ') : 'no app'}, but the tree's apps are ${want.length ? want.join(', ') : 'none'}`);
   const walk = (abs, rel) => {
     for (const name of fs.readdirSync(abs).sort()) {
       const a = path.join(abs, name);
       const r = `${rel}/${name}`;
       const st = fs.lstatSync(a);
       if (st.isDirectory()) walk(a, r);
-      else if (!st.isFile()) refuse(`the ${what}'s ${r} isn't a regular file`);
-      else if (!KNOWN.includes(path.extname(name).slice(1).toLowerCase())) refuse(`the ${what}'s ${r} is of an unknown type (known: ${KNOWN.join(', ')})`);
+      else if (!st.isFile()) refuse(`the apps's ${r} isn't a regular file`);
+      else if (!KNOWN.includes(path.extname(name).slice(1).toLowerCase())) refuse(`the apps's ${r} is of an unknown type (known: ${KNOWN.join(', ')})`);
       else files.set(r, a);
     }
   };
@@ -203,20 +201,7 @@ export function check(o, root = process.cwd()) {
     if (!/^\d+\.\d+\.\d+/.test(have) || !newer(have, o['min-npm'])) refuse(`npm ${have} is older than ${o['min-npm']}`);
   }
 
-  // 2. the alpha
   const tree = treeFiles(root, commit, ['package.json', 'README.md', 'LICENSE', 'docs/devteam']);
-  if ([...tree.keys()].some((p) => p.startsWith('docs/devteam/alpha/'))) refuse('the tree already has docs/devteam/alpha/');
-  // the tree's apps: each apps/<app>/package.json; nothing else under apps/ is read
-  const appPaths = git(root, ['ls-tree', '-r', '-z', '--name-only', '--full-tree', commit, '--', 'apps']).toString('utf8').split('\0');
-  const apps = new Set(appPaths.map((p) => /^apps\/([^/]+)\/package\.json$/.exec(p)?.[1]).filter(Boolean));
-  const alpha = alphaFiles(o.alpha ? path.resolve(o.alpha) : null, apps);
-  const alphaDir = path.join(root, 'docs', 'devteam', 'alpha');
-  if (fs.existsSync(alphaDir)) refuse('docs/devteam/alpha/ exists before the alpha is staged');
-  for (const [r, a] of alpha) {
-    const dest = path.join(alphaDir, ...r.split('/'));
-    fs.mkdirSync(path.dirname(dest), { recursive: true });
-    fs.copyFileSync(a, dest);
-  }
 
   // 3. the version
   if (!tree.has('package.json')) refuse('the tree has no package.json');
@@ -225,15 +210,18 @@ export function check(o, root = process.cwd()) {
   try { treePkg = JSON.parse(git(root, ['cat-file', 'blob', tree.get('package.json')]).toString('utf8')); } catch (e) { if (e instanceof Refusal) throw e; /* else refused below */ }
   if (!object(treePkg)) refuse(`${rev}'s package.json isn't a JSON object`);
 
-  // 2b. the apps at the root (layout 2)
+  // 2. the apps (layout 2)
   const layout2 = treePkg.devteam?.layout === 2;
   if (!layout2 && o.apps !== undefined) refuse('--apps is for a layout-2 package: the apps ship at the root from layout 2 only');
   if (layout2 && !tree.has(BIN.devteam)) refuse(`the tree has no ${BIN.devteam}, the bin layout 2 names`);
   if ([...tree.keys()].some((p) => p.startsWith('docs/devteam/apps/'))) refuse('the tree already has docs/devteam/apps/');
-  const rootApps = layout2 ? alphaFiles(o.apps ? path.resolve(o.apps) : null, apps, 'apps', '--apps') : new Map();
+  // the tree's apps: each apps/<app>/package.json; nothing else under apps/ is read
+  const appPaths = git(root, ['ls-tree', '-r', '-z', '--name-only', '--full-tree', commit, '--', 'apps']).toString('utf8').split('\0');
+  const apps = new Set(appPaths.map((p) => /^apps\/([^/]+)\/package\.json$/.exec(p)?.[1]).filter(Boolean));
+  const staged = layout2 ? appFiles(o.apps ? path.resolve(o.apps) : null, apps) : new Map();
   const appsDir = path.join(root, 'docs', 'devteam', 'apps');
   if (fs.existsSync(appsDir)) refuse('docs/devteam/apps/ exists before the apps are staged');
-  for (const [r, a] of rootApps) {
+  for (const [r, a] of staged) {
     const dest = path.join(appsDir, ...r.split('/'));
     fs.mkdirSync(path.dirname(dest), { recursive: true });
     fs.copyFileSync(a, dest);
@@ -266,12 +254,10 @@ export function check(o, root = process.cwd()) {
       const problem = depsProblem(packed);
       if (problem) refuse(problem);
       if (!isDeepStrictEqual(packed, { ...treePkg, version })) refuse('the packed package.json isn\'t the tree\'s with the tag\'s version');
-    } else if (rel.startsWith('docs/devteam/alpha/')) {
-      const src = alpha.get(rel.slice('docs/devteam/alpha/'.length));
-      if (!src) refuse(`the tarball holds ${rel}, which the alpha didn't stage`);
-      if (!bytes.equals(fs.readFileSync(src))) refuse(`the tarball's ${rel} differs from the alpha's`);
+    } else if (`${rel}/`.startsWith('docs/devteam/alpha/')) {
+      refuse(`the tarball holds ${rel}: the package carries no docs/devteam/alpha/`);
     } else if (rel.startsWith('docs/devteam/apps/')) {
-      const src = rootApps.get(rel.slice('docs/devteam/apps/'.length));
+      const src = staged.get(rel.slice('docs/devteam/apps/'.length));
       if (!src) refuse(`the tarball holds ${rel}, which the apps didn't stage`);
       if (!bytes.equals(fs.readFileSync(src))) refuse(`the tarball's ${rel} differs from the apps'`);
     } else if (rel === 'README.md' || rel === 'LICENSE' || rel.startsWith('docs/devteam/')) {
@@ -281,7 +267,7 @@ export function check(o, root = process.cwd()) {
   }
   names.sort();
   if (!isDeepStrictEqual(names, listed)) refuse(`npm pack --dry-run listed ${listed.length} files and the tarball holds ${names.length}: they differ`);
-  const want = ['package.json', ...[...alpha.keys()].map((r) => `docs/devteam/alpha/${r}`), ...[...rootApps.keys()].map((r) => `docs/devteam/apps/${r}`), ...[...tree.keys()].filter((p) => p !== 'package.json' && !/^docs\/devteam\/(project|run)\//.test(p) && !path.posix.basename(p).startsWith('.'))];
+  const want = ['package.json', ...[...staged.keys()].map((r) => `docs/devteam/apps/${r}`), ...[...tree.keys()].filter((p) => p !== 'package.json' && !/^docs\/devteam\/(project|run)\//.test(p) && !path.posix.basename(p).startsWith('.'))];
   for (const w of want) if (!entries.has(`package/${w}`)) refuse(`the tarball is missing ${w}`);
   const npmVersion = npm(['--version'], out).trim(); // the last step that can be refused
   // only a tarball that passed every check is at the path the publish step reads
@@ -295,7 +281,7 @@ export function check(o, root = process.cwd()) {
 function main() {
   const o = args(process.argv.slice(2));
   if (!o) {
-    process.stderr.write('usage: node test/release/package-check.mjs --tag vX.Y.Z --out <dir> [--tree <rev>] [--alpha <dir>] [--apps <dir>] [--min-npm x.y.z]\n');
+    process.stderr.write('usage: node test/release/package-check.mjs --tag vX.Y.Z --out <dir> [--tree <rev>] [--apps <dir>] [--min-npm x.y.z]\n');
     process.exitCode = 2;
     return;
   }

@@ -17,8 +17,8 @@ import { pipeline } from 'node:stream';
 // page, and its own pages. Only the hub's JSON (its list, and the owner's threads with the operator)
 // and the terminal's socket come from behind it. An agent's page can exist only on a project's or a
 // preview's host. The gateway also sends the hub's notifications, by Web Push.
-// The box's name also serves the alpha hub at /next/, from the image's own verified install of the
-// kit's package, and /alpha.json, both behind the session (alpha@1: alphaState, alphaServe below).
+// The hub is the kit's built hub app, in the image's own verified install of the kit's package
+// (DEVTEAM_HUB_APP); an old link to /next/ moves to the same path at the root (nextRedirect below).
 // Behind it the kit runs unchanged: every proxied request looks to the kit like a local browser's,
 // and the kit's loopback origins in its response headers are mapped to the public ones.
 // A file the owner drops on the terminal is the one thing it stores for the agents' side: under a
