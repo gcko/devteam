@@ -2,7 +2,7 @@
 
 - Version: 1
 - Between: the contract (this file, both app skeletons, `COMPAT.md`) and every port of a view of `index.html`, `hub.html`, `canvas.html` or `browser.html` into `apps/dashboard` and `apps/hub`.
-- Inside: `apps@1` (the apps' place in the package) and `alpha-build@1` (what `npm run build` leaves in `out/`).
+- Inside: `apps@1` (the apps' place in the package) and the build's own contract, `test/fixtures/`'s (what `npm run build` leaves in `out/`).
 - Checked by: `test/apps-build.test.mjs` (this file's parts, the layout, the build, `lib-dist/`) and `test/apps-compat.test.mjs` (`COMPAT.md` and the built pages).
 
 A change to anything below is a new version, `apps-src@2`, in a ticket of its own, with two exceptions: a shell ticket adds, within version 1, the export list of each view stub it creates (The view stubs' exports); and kit-1012 adds, within version 1, the carried globals (`CARRIED` in `scripts/compat-scan.mjs`) to the hub's COMPAT.md, with its new sha256 below (d-20261201-154740833). Changing or removing an entry of a list already here is a new version.
@@ -16,10 +16,10 @@ Each app, `apps/dashboard/` and `apps/hub/`, holds:
 | `package.json` | `private`, `devDependencies` only, each pinned exactly and published at least 7 days before it was pinned; the same pins in both apps. Its `build` script: `next build && node ../dashboard/scripts/csp-hashes.mjs out && node ../dashboard/scripts/lib-build.mjs` (the hub's); the dashboard's writes the design-system page's catalog first: `node ../dashboard/scripts/ui-catalog.mjs && next build && node ../dashboard/scripts/csp-hashes.mjs out && node ../dashboard/scripts/lib-build.mjs`, and it has `dev` (`next dev`) with `predev` (`node ../dashboard/scripts/ui-catalog.mjs`). |
 | `package-lock.json` | lockfile version 3; both apps lock the same packages at the same versions. Installed with `npm ci --ignore-scripts`. |
 | `.gitignore` | `node_modules/`, `.next/`, `out/`, `lib-dist/`, `next-env.d.ts`; the dashboard's also `src/views/design-system/catalog.gen.ts` (generated) |
-| `next.config.mjs` | `output: 'export'`, `trailingSlash: true`, `basePath` from `DEVTEAM_BASE_PATH` (empty when unset), images unoptimized, the base path passed to the page as `process.env.DEVTEAM_BASE_PATH`, and `turbopack.root` at `apps/` (so the hub can import the dashboard's `src/shared/`). |
+| `next.config.mjs` | `output: 'export'`, `trailingSlash: true`, images unoptimized, and `turbopack.root` at `apps/` (so the hub can import the dashboard's `src/shared/`). |
 | `tsconfig.json` | the pages' types, in the form `next build` writes it back (committed that way, so a build leaves it unchanged). |
 | `tsconfig.lib.json` | `src/lib/**/*.ts` (and in the dashboard `src/shared/**/*.ts`) compiled to ES2020 modules for Node, with ES2020's and the DOM's types and no `jsx`. |
-| `src/app/` | the routes (Next's App Router): `layout.tsx`, a `page.tsx` per route, `not-found.tsx`, `app.css`. |
+| `src/app/` | the routes (Next's App Router): `layout.tsx`, a `page.tsx` per route, `not-found.tsx`. |
 | `src/views/<view>/` | a view's components, `index.tsx` (or `.ts`) first. |
 | `src/lib/<module>.ts` | logic with no React and no DOM at import, which `node:vm` tests test today. |
 | `src/instrumentation-client.ts` | the dashboard's only (`apps-src@3`, below): the file Next runs before it hydrates the page, which imports only the modules that section names. |
@@ -27,7 +27,7 @@ Each app, `apps/dashboard/` and `apps/hub/`, holds:
 
 The dashboard also holds `src/shared/` (shared code), `APPS.md` (this file) and `scripts/`:
 
-- `scripts/csp-hashes.mjs <out>`: the hash step. It reads each exported page as the HTML parser does and writes `out/csp-hashes.json`, `{ "v": 1, "pages": { "<route>": ["sha256-…", …] } }`, one entry per `index.html` keyed by its route without the base path (`/`, `/view/canvas/`), each inline script's hash once. A page it can't read (a script or a tag that never ends) fails the build (exit 1). It also prints each page's inline styles, which a route under `style-src 'self'` must not have.
+- `scripts/csp-hashes.mjs <out>`: the hash step. It reads each exported page as the HTML parser does and writes `out/csp-hashes.json`, `{ "v": 1, "pages": { "<route>": ["sha256-…", …] } }`, one entry per `index.html` keyed by its route (`/`, `/view/canvas/`), each inline script's hash once. A page it can't read (a script or a tag that never ends) fails the build (exit 1). It also prints each page's inline styles, which a route under `style-src 'self'` must not have.
 - `scripts/lib-build.mjs`: `tsc -p tsconfig.lib.json` into a fresh `lib-dist/`, then `lib-dist/package.json` `{"type":"module"}` so Node 18 loads the files as modules. An app with no module yet gets the marker alone.
 - `scripts/compat-scan.mjs`: writes both `COMPAT.md` files from the tests at a base, and checks them and the root stubs (`--check`).
 - `scripts/ui-catalog.mjs`: writes the design-system page's catalog from `src/shared/ui/`, and with `--duplicates` prints the duplicates scan (`apps-src@2`, below).
@@ -40,7 +40,6 @@ Build, from a clean checkout, on Node 24:
 
 ```sh
 cd apps/dashboard && npm ci --ignore-scripts && npm run build   # then the same in apps/hub
-DEVTEAM_BASE_PATH=/next npm run build                           # the alpha's build, served under /next
 ```
 
 The pages run the React that Next vendors for the App Router (`next/dist/compiled/react`), not the `react` package the app pins; the pin is for the types and the tools.
@@ -54,20 +53,13 @@ The pages run the React that Next vendors for the App Router (`next/dist/compile
 | `apps/dashboard` | `/browser/` | `browser/index.html` | `browser` | the browser view server's `/` |
 | `apps/hub` | `/` | `index.html` | `hub-shell` | `/` |
 
-No other route. Each route's `page.tsx` renders its root view's `index.tsx` and nothing else, but `/`'s, which renders the shell through the design-system gate (`src/views/design-system/gate.tsx`, `apps-src@2`): loaded at `#design-system` or `#design-system/<name>` on the app's `/` (`appPath()`), the page shows the design-system view in the shell's place. The page is a hash on `/`, not a route of its own. `/browser/` has no inline style: its policy is `style-src 'self'`.
+No other route. Each route's `page.tsx` renders its root view's `index.tsx` and nothing else, but `/`'s, which renders the shell through the design-system gate (`src/views/design-system/gate.tsx`, `apps-src@2`): loaded at `#design-system` or `#design-system/<name>` on the app's `/`, the page shows the design-system view in the shell's place. The page is a hash on `/`, not a route of its own. `/browser/` has no inline style: its policy is `style-src 'self'`.
 
 ## Paths
 
-Every read of `location.pathname` goes through `appPath()` in `src/shared/paths.ts`:
+Both apps are built to be served at the root, and only there (`apps-src@4`). A check on the path, such as the viewer's `/view/artifact/` or the canvas's slug, reads `location.pathname` as it is. A link or a file the page writes into its own markup is root-relative, like `/api/...` (see API calls) and `/vendor/...`, or is made with Next's `<Link>`.
 
-```ts
-export const BASE_PATH: string;                                   // the build's base path: '' or '/next'
-export function appPath(pathname?: string, base?: string): string; // pathname without the base path
-```
-
-`appPath()` takes `location.pathname` and `BASE_PATH` by default. It strips the base path only where it is a whole leading segment (`/next/view/canvas/x` → `/view/canvas/x`, `/next` and `/next/` → `/`, `/nextish` unchanged) and gives `/` for an empty path. So a check on the path, such as the viewer's `/view/artifact/` or the canvas's slug, holds under `/next` and at the root. A link the page writes into its own markup is root-relative, like `/api/...` (see API calls), or is made with Next's `<Link>`, which adds the base path.
-
-The one exception is the viewer's mark, `src/app/page.tsx`'s inline script (kit-1954): it runs before any module loads, so it reads `location.pathname` itself, by `appPath()`'s rule with the build's base path written in, and `test/app-viewer-first-paint.test.mjs` V5 holds it to that rule.
+The viewer's mark, `src/app/page.tsx`'s inline script (kit-1954), runs before any module loads, so it carries `viewerOf`'s own pattern; `test/app-viewer-first-paint.test.mjs` V4 and V5 hold it to that.
 
 ## The view stubs
 
@@ -132,7 +124,7 @@ The hub imports it as `@shared/<module>` (its `tsconfig.json` maps `@shared/*` t
 
 ## API calls
 
-Every call a page makes to its server is root-absolute: the dashboard's `/api/...` and `/upload` as today, and the hub's `/box.json`, `/instances.json`, `/operator/<action>`, `/operator/threads`, `/push/subscribe` and `/push/test`, which `hub.html` writes relative today. The servers answer them at the origin's root only; under `/next` a relative `box.json` would resolve to `/next/box.json`, which the export folder answers 404. So one build works under `/next` and at the root. Only the page's own files (`_next/`, the routes) carry the base path, which Next adds.
+Every call a page makes to its server is root-absolute: the dashboard's `/api/...` and `/upload` as today, and the hub's `/box.json`, `/instances.json`, `/operator/<action>`, `/operator/threads`, `/push/subscribe` and `/push/test`, which `hub.html` writes relative today. The servers answer them at the origin's root only.
 
 ## Third-party code
 
@@ -167,16 +159,6 @@ Port tickets don't edit it. An item a later regular test adds is a carry-over, n
 
 `--check` re-runs the scan at the same base and fails on any difference in either file, or in a root stub's exports as The view stubs says.
 
-## The back link
-
-Each app's layout renders `src/shared/back-link.tsx` on every page. Under a base path (the alpha at `/next`) it is
-
-```html
-<a class="alpha-back" id="alpha-back" href="/">Back to the stable page</a>
-```
-
-the alpha's own way back to the stable page (`alpha@1`), styled by `app.css` (no inline style). At the root it renders nothing. It is decided at build time from the base path, so the exported HTML and the hydrated page agree.
-
 ## Test changes
 
 - They live in the overlay area `test/split/overlay/apps-tests/`: `files/test/<name>` for a replaced test file, `patches/<name>.patch` for a changed one.
@@ -191,7 +173,7 @@ the alpha's own way back to the stable page (`alpha@1`), styled by `app.css` (no
 - Between: the design-system page (`kit-1040`) and every port, the components' tickets and the sweeps after it.
 - Checked by: `test/apps-design-system.test.mjs`, and `test/apps-build.test.mjs` (the dashboard's build string).
 
-**The page.** `/#design-system` on the dashboard's `/`, linked from nowhere: no tab, side-bar entry, `SHELL_ROUTES` entry or link names it. `src/app/page.tsx` renders `<Root><Shell /></Root>`. The gate (`src/views/design-system/gate.tsx`) reads the page's address once, at load: at `#design-system`, or any hash that starts with `#design-system/`, with `appPath()` `/`, the shell's server-rendered markup is left unhydrated (its `Activity` boundary waits on a promise that never settles, so no effect of the shell or of a view inside it runs: no data loop, no `/api/` call, no poll, no socket), and the view (`src/views/design-system/index.tsx`), loaded by a dynamic `import()` into a chunk `/` never fetches, takes its place. Anywhere else the gate renders the shell as before. A view's module starts no work at its top level (a fetch, a poll, a socket, a listener; registering a global is not work): it starts in an effect, so a page that never hydrates it runs none of it. The page shows the tokens (every custom property a `:root` rule of the page's stylesheets defines, media rules included, but the build's own `--lightningcss-*`, with its value read at run time; colours as swatches) and every component of the catalog with its specimens, its file and its props' names, each under the anchor `#design-system/<name>` (a page loaded at an anchor scrolls to it), with a filter by name and an event list. It follows the system theme, as the dashboard does.
+**The page.** `/#design-system` on the dashboard's `/`, linked from nowhere: no tab, side-bar entry, `SHELL_ROUTES` entry or link names it. `src/app/page.tsx` renders `<Root><Shell /></Root>`. The gate (`src/views/design-system/gate.tsx`) reads the page's address once, at load: at `#design-system`, or any hash that starts with `#design-system/`, with the path `/`, the shell's server-rendered markup is left unhydrated (its `Activity` boundary waits on a promise that never settles, so no effect of the shell or of a view inside it runs: no data loop, no `/api/` call, no poll, no socket), and the view (`src/views/design-system/index.tsx`), loaded by a dynamic `import()` into a chunk `/` never fetches, takes its place. Anywhere else the gate renders the shell as before. A view's module starts no work at its top level (a fetch, a poll, a socket, a listener; registering a global is not work): it starts in an effect, so a page that never hydrates it runs none of it. The page shows the tokens (every custom property a `:root` rule of the page's stylesheets defines, media rules included, but the build's own `--lightningcss-*`, with its value read at run time; colours as swatches) and every component of the catalog with its specimens, its file and its props' names, each under the anchor `#design-system/<name>` (a page loaded at an anchor scrolls to it), with a filter by name and an event list. It follows the system theme, as the dashboard does.
 
 **Components.** `apps/dashboard/src/shared/ui/` holds only:
 
@@ -230,6 +212,13 @@ A component whose props type it can't find lists no props (not a refusal).
 
 - `./views/shell/pop` (kit-1100-dashboard-behaviour): the popstate gate, whose listener must be added before Next's app router's, which reloads the page on a Back onto an entry the page stamped; it adds that listener and nothing else: no fetch, poll, socket or other work.
 - `./views/terminal/early` (kit-1079-terminal-early-boot): the terminal's keeper of the hub's first messages, whose listener must be added before the frame's load event, on which the hub posts `hub-base` and `hub-visible`, since the terminal's own module can run after it; on a framed page only (a top-level page, the browser view among them, adds no listener) it keeps its `hub-base` and `hub-visible` events from its parent (at most 64, the oldest dropped) until `bootTerminal()`, in the terminal's effect, takes them once and runs each through its own listener and guards, and it keeps the last `hub-base` apart for the hub route (`earlyHubBase()`, kit-1806), which `bootData()` runs through the route's own listener and guards; it adds that listener and nothing else: no fetch, poll, socket or other work, on any page.
+
+## `apps-src@4`
+
+- Version: 4 (kit-2033: this section, with what it changes in Paths, the Layout's `next.config.mjs` row, the Build and API calls; every other part of the file holds).
+- Checked by: `test/apps-build.test.mjs` (B3, B6 to B8, B30).
+
+Both apps are built at the root alone. Version 1's `src/shared/paths.ts` (`appPath`, `BASE_PATH`), `src/shared/back-link.tsx` (the back link each layout rendered), and `next.config.mjs`'s reading of a base path from the environment are gone. The servers answer the old `/next/...` addresses with a 308 to the same path at the root.
 
 ## The view stubs' exports
 
@@ -274,7 +263,7 @@ The shell view (index.html at 8ea96ace). Its 34 functions other views call:
 
 kit-1450: `flash`, `unflash`, `toast`, `flashState` and `toastState` (flash@1, `shared/flash/flash.ts`) are window globals, carry-overs registered by `bootShell()` right after its binds, so a page never has them before its zone is bound, as index.html's one script never does (final-1 F1): `flashState` called in the page by test/flash-dashboard-load.test.mjs:56 and test/dashboard.typing.test.mjs:140; `flash` (:19), `unflash` (:18), `toast` and `toastState` (:204) by test/flash-measure.test.mjs. `drawOrHold` is one too, registered by data's client (test/flash-dashboard-load.test.mjs:238; :249 in its apps tree copy).
 
-kit-1675: data's boot gains index.html's reload-wiring region (kit-1537): an updated page reloads a tab with nothing unsent by itself, keeping its hash; it reads `ATTACH` from attachments' pills and `toastState` from flash@2; check's GET of the page reads `location.pathname` raw, not through `appPath()`, since it asks for the page itself, base path and all (apps-src@1 Paths' exception, as threads-panel's panel.ts does). The carry-overs test/flash-dashboard-load.test.mjs's R1-R8 read in the page: `drafts`, `VIEWER` (each a getter whose assignment throws, as for a const) and `PAGE_VERSION` (a getter and setter over `shell.PAGE_VERSION`), defined by shell's client; `SECRET_DRAFTS` (a getter whose assignment throws), by words' client; `SENDING` (a getter and setter over boot.ts's own `let`, as press.ts defines `SAVING`), by data's boot.
+kit-1675: data's boot gains index.html's reload-wiring region (kit-1537): an updated page reloads a tab with nothing unsent by itself, keeping its hash; it reads `ATTACH` from attachments' pills and `toastState` from flash@2; check's GET of the page asks for `location.pathname`, the page itself. The carry-overs test/flash-dashboard-load.test.mjs's R1-R8 read in the page: `drafts`, `VIEWER` (each a getter whose assignment throws, as for a const) and `PAGE_VERSION` (a getter and setter over `shell.PAGE_VERSION`), defined by shell's client; `SECRET_DRAFTS` (a getter whose assignment throws), by words' client; `SENDING` (a getter and setter over boot.ts's own `let`, as press.ts defines `SAVING`), by data's boot.
 
 kit-1664: data's `afterPress` (`views/data/boot.ts`, beside `holding()`, as index.html has it since kit-1650) holds the fleet check's draws (`views/settings/fleet.ts`'s `loadFleet`) and a peek's (`lib/peeks-cache.ts`'s `fetchPeek`, wired by `views/peeks/wire.ts`, which now calls `oaPaint` through `window`, so a test's wrap sees the call) until the press that is down is over. The carry-overs test/flash-not-saved.test.mjs reads in the page: `afterPress` and `PRESS_HOLD`, registered by data's client; `fetchPeek`, `PEEK_FLIGHT` and `PEEK_FAIL`, by peeks' client; `oaPaint` (assigned) and `OA_PEEKS`, by words' client. Each value is a getter whose assignment throws, as for a const.
 

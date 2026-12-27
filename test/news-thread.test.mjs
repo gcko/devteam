@@ -481,7 +481,7 @@ test('news A5: the row reads News with no Your move mark, in no count; after the
   assert.doesNotMatch((await look(news)).where, /^News/);
   assert.deepEqual(await p.ev(`tCounts(TL.threads)`), { open: 2, you: 1, ready: 0, wait: 1, with: 0 }, 'answered, it is counted');
   // it runs by itself once the app has hubCountsPost, and fails if that port counts News
-  await t.test('news A5: the hub is told no News count', { skip: posts ? false : 'the app has no hubCountsPost: kit-286 is not ported (kit-1768-apps-port-hub-grants-counts-alpha-link ports it)' }, async () => {
+  await t.test('news A5: the hub is told no News count', { skip: posts ? false : 'the app has no hubCountsPost: kit-286 is not ported (kit-1768 ports it)' }, async () => {
     assert.deepEqual(quiet, { you: 1, waiting: 0, ready: 0 }, 'News posts no hub count');
     assert.deepEqual(await p.ev(hub), { you: 1, waiting: 1, ready: 0 }, 'an answered one is counted');
   });

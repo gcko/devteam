@@ -40,7 +40,7 @@ export const empty = (html: string): string => `<p class="empty">${html}</p>`;
 
 // The viewer (spec §7): this page at /view/artifact/<slug>[?at=main|<worktree>|tree:<id>] or
 // /view/preview/<name>, one artifact or preview on the stage. index.html's VIEWER, as a function of the
-// two things it read: the path within the app (appPath(), so /next/view/... is /view/...) and location.search.
+// two things it read: location.pathname and location.search.
 export function viewerOf(pathname: string, search: string): { kind: 'artifact' | 'preview'; name: string; at: string } | null {
   const m = /^\/view\/(artifact|preview)\/([a-z][a-z0-9]*(?:-[a-z0-9]+)*)$/.exec(pathname);
   // m[1] is one of the regex's two kinds

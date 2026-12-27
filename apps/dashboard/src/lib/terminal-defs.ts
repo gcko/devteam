@@ -13,7 +13,7 @@ type Loose = any;
 // id (terminal@1 §8), whether the hub said its frame is hidden, and each tab's state (termTab).
 // kit-1966: @xterm/xterm 5.5.0's lib/xterm.js and css/xterm.css, vendored byte for byte under public/vendor/xterm/
 // (test/apps-vendor-render.test.mjs), so the page's own script-src 'self' allows them; the hashes are jsdelivr's as
-// before. The paths are the app's; termLib() puts the base path before them (this module imports nothing).
+// before. The paths are the app's own, from the root (this module imports nothing).
 export const TERM_LIB = {
   js: '/vendor/xterm/xterm.js', jsSri: 'sha384-M169f14mRZOXm3hD/v2Ti0ThIT/RnAQagXA9nlE15yHAtrW19gdePJh/HaTzUOe/',
   css: '/vendor/xterm/xterm.css', cssSri: 'sha384-8Xk9wy/gzEDUKrXtrmCFa2bBuK3BpjpDuL/p0SeKQX19Khl/M+lHOgD/CyYf7efP',

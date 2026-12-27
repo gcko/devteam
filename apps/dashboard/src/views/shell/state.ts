@@ -1,6 +1,5 @@
 // kit-988: the shell's page state (spec, State other views read). index.html's top-level lets, which other views
 // assign, as one object: an import can't be assigned, so a view reads and writes shell.<name>. Imports no view.
-import { appPath } from '../../shared/paths';
 import { viewerOf } from '../../lib/shell-page';
 
 export const shell: { DATA: unknown; INBOX_D: unknown; PAGE_VERSION: string | null; PUBLIC: unknown; PREVIEWS: boolean; drafts: Record<string, string>; PAGE_NOW: string | null | undefined } = {
@@ -20,11 +19,11 @@ export const shell: { DATA: unknown; INBOX_D: unknown; PAGE_VERSION: string | nu
   PAGE_NOW: undefined,
 };
 
-// The viewer (spec §7): index.html's VIEWER, read once from this page's path within the app and its search.
+// The viewer (spec §7): index.html's VIEWER, read once from this page's path and its search.
 // null with no location (the build prerendering on Node), and null outside /view/.
 let VIEWER: ReturnType<typeof viewerOf> | undefined;
 export function viewer(): ReturnType<typeof viewerOf> {
   if (typeof location === 'undefined') return null;
-  if (VIEWER === undefined) VIEWER = viewerOf(appPath(), location.search);
+  if (VIEWER === undefined) VIEWER = viewerOf(location.pathname, location.search);
   return VIEWER;
 }
