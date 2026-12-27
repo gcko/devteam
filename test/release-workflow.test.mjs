@@ -15,7 +15,7 @@ const CHECK_STEPS = [
   MAIN_CHECK_STEPS[0],
   ...SETUP,
   APPS_DOWNLOAD,
-  { name: 'Check the package', shell: 'bash', run: `set -euo pipefail\nnode test/release/package-check.mjs --tag v0.0.0 --tree HEAD --alpha "$RUNNER_TEMP/alpha" --apps "$RUNNER_TEMP/apps" --out "$RUNNER_TEMP/pack" --min-npm 11.5.1\n${SUMMARY}` },
+  { name: 'Check the package', shell: 'bash', run: `set -euo pipefail\nnode test/release/package-check.mjs --tag v0.0.0 --tree HEAD --apps "$RUNNER_TEMP/apps" --out "$RUNNER_TEMP/pack" --min-npm 11.5.1\n${SUMMARY}` },
 ];
 const RELEASE_ONLY = "github.event_name == 'release' && github.repository == 'sanctuarycomputer/devteam' && !github.event.release.prerelease";
 const BIN = { devteam: 'docs/devteam/scripts/cli.mjs' };
@@ -54,7 +54,7 @@ test('R3 on a pull_request the publish job is skipped and check runs the same pa
   assert.equal(w.jobs.check.needs, 'build', 'R3 check needs build');
   assert.deepEqual(w.jobs.check.permissions, { contents: 'read' }, 'R3 check: contents: read only');
   assert.equal(w.jobs.check.environment, undefined, 'R3 check: no environment');
-  assert.match(runs(w.jobs.check), /^node test\/release\/package-check\.mjs --tag v0\.0\.0 --tree HEAD --alpha "\$RUNNER_TEMP\/alpha" --apps "\$RUNNER_TEMP\/apps" --out "\$RUNNER_TEMP\/pack" --min-npm 11\.5\.1$/m, 'R3 check runs package-check, staging the apps');
+  assert.match(runs(w.jobs.check), /^node test\/release\/package-check\.mjs --tag v0\.0\.0 --tree HEAD --apps "\$RUNNER_TEMP\/apps" --out "\$RUNNER_TEMP\/pack" --min-npm 11\.5\.1$/m, 'R3 check runs package-check, staging the apps');
   assert.match(runs(w.jobs.check), /cat "\$RUNNER_TEMP\/pack\/files\.txt"; echo '```'; \} >> "\$GITHUB_STEP_SUMMARY"/, 'R3 the packed file list in the summary');
   assert.deepEqual(w.jobs.check.steps, CHECK_STEPS, 'R3 the check job\'s steps, exactly');
   // the deploy job: box-deploy.yml called after assets, and after npm unless npm was skipped, on a full release
@@ -68,7 +68,7 @@ test('R3 on a pull_request the publish job is skipped and check runs the same pa
   }, 'R3 deploy calls box-deploy.yml after assets and npm, on a full release here, passing only the hook');
 });
 
-test('R4 build: contents: read only, no secrets, builds each apps/<app>/ with npm ci --ignore-scripts and npm run build at /next, uploads only out/', () => {
+test('R4 build: contents: read only, no secrets, builds each apps/<app>/ once with npm ci --ignore-scripts and npm run build, uploads only out/', () => {
   const w = wf();
   const b = w.jobs.build;
   assert.deepEqual(b.permissions, { contents: 'read' }, 'R4 contents: read only');
@@ -77,16 +77,13 @@ test('R4 build: contents: read only, no secrets, builds each apps/<app>/ with np
   assert.doesNotMatch(text, /\bsecrets\b|id-token|NODE_AUTH_TOKEN|NPM_TOKEN/, 'R4 no secret and no token');
   const r = runs(b);
   assert.match(r, /for pj in apps\/\*\/package\.json; do/, 'R4 each apps/<app>/ present');
-  assert.match(r, /\(cd "apps\/\$app" && npm ci --ignore-scripts && DEVTEAM_BASE_PATH=\/next npm run build\)/, 'R4 npm ci --ignore-scripts, then npm run build at /next');
-  assert.match(r, /cp -R "apps\/\$app\/out" "\$RUNNER_TEMP\/alpha\/\$app"/, 'R4 only out/ is staged');
-  // layout 2: each app again at the root, from a fresh out/, staged as the apps
-  assert.match(r, /rm -rf "apps\/\$app\/out"\n\s*\(cd "apps\/\$app" && DEVTEAM_BASE_PATH= npm run build\)\n\s*cp -R "apps\/\$app\/out" "\$RUNNER_TEMP\/apps\/\$app"/, 'R4 each app built again with DEVTEAM_BASE_PATH empty, from a fresh out/, staged as the apps');
+  assert.match(r, /\(cd "apps\/\$app" && npm ci --ignore-scripts && npm run build\)\n\s*cp -R "apps\/\$app\/out" "\$RUNNER_TEMP\/apps\/\$app"/, 'R4 npm ci --ignore-scripts, then npm run build; only out/ is staged');
+  assert.equal(r.split('npm run build').length, 2, 'R4 one build of each app');
   const up = b.steps.filter((s) => s.uses?.startsWith('actions/upload-artifact@'));
-  assert.equal(up.length, 2, 'R4 two uploads');
+  assert.equal(up.length, 1, 'R4 one upload');
   assert.deepEqual(up.map((s) => s.with), [
-    { name: 'alpha', path: '${{ runner.temp }}/alpha/', 'if-no-files-found': 'ignore', 'retention-days': '1' },
     { name: 'apps', path: '${{ runner.temp }}/apps/', 'if-no-files-found': 'ignore', 'retention-days': '1' },
-  ], 'R4 it uploads only the staged out/ folders: the alpha, and the apps');
+  ], 'R4 it uploads only the staged out/ folders');
   assert.equal(b.steps.find((s) => s.uses?.startsWith('actions/checkout@'))?.with?.['persist-credentials'], 'false', 'R4 no token left in the checkout');
 });
 
