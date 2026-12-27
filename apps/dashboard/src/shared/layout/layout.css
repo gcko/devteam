@@ -33,7 +33,7 @@
   :where(.shell) .pagebar .extra:not(:where(.no-shell, .no-shell *)) { display: inline-flex; align-items: center; gap: 8px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
   :where(.shell) .pagebar .tt:not(:where(.no-shell, .no-shell *)) { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; flex: none; }
   :where(.shell) .tt .n:not(:where(.no-shell, .no-shell *)) { color: var(--blue-fg); font-variant-numeric: tabular-nums; } :where(.shell) .tt .n.hot:not(:where(.no-shell, .no-shell *)) { color: var(--red-fg); }
-  /* a page's address is its section's id, so Chrome scrolls to the section a frame after the page has gone to its top:
+  /* most pages' address is their section's id, so Chrome scrolls to the section a frame after the page has gone to its top:
      with a window's height of margin, that scroll ends at the top too */
   :where(.shell) main.page > section[data-page]:not(:where(.no-shell, .no-shell *)) { scroll-margin-top: 100vh; }
   /* the page: at most --page-max, its first content --page-top below the bar, measured to what the eye sees first */

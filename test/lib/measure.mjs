@@ -101,7 +101,10 @@ export function measureInPage(o) {
     };
     // the flash zone under the bar (flash@1) pushes the page down by its height: the page starts below it (kit-733)
     const zone = document.getElementById('flashes');
-    const under = Math.max(bar.getBoundingClientRect().bottom, zone && shown(zone) ? zone.getBoundingClientRect().bottom : -Infinity);
+    // so does the menu, a strip between the bar and the page at 900px and below (beside the page above that)
+    const strip = document.querySelector('.shell .side'), sr = strip && shown(strip) ? strip.getBoundingClientRect() : null;
+    const above = sr && sr.right > view.getBoundingClientRect().left + 1 && sr.bottom <= view.getBoundingClientRect().top + 1;
+    const under = Math.max(bar.getBoundingClientRect().bottom, zone && shown(zone) ? zone.getBoundingClientRect().bottom : -Infinity, above ? sr.bottom : -Infinity);
     if (first) { const gap = visualTop(first) - under; if (Math.abs(gap - pageTop) > 1) fail('page-top', `${name(first)} starts ${Math.round(gap)}px below the bar, not --page-top ${pageTop}px`); }
   }
   for (const tab of all.filter((t) => t.matches('[role="tab"]'))) {
