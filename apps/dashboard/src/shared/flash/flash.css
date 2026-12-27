@@ -3,18 +3,26 @@
    one alone and Chrome computes backdrop-filter as none (layout.css says so for the scrim), so the strip would lose its
    header's blur. Both apps import this file. */
   /* devteam-flash-css start */
-  /* The flash bar and the toast (flash@2, test/contracts/flash.md), byte-identical in index.html and hub.html.
-     A zone (.flashes) is in the page's flow under its header; while it is live (.fl-live) it is one bar tall,
-     a message or none, so a bar coming or going moves nothing below it. Empty, it is a strip in its header's
+  /* The flash bar and the toast (flash@3, test/contracts/flash.md), byte-identical in index.html and hub.html.
+     The page's zone (.fl-over) holds no height: its bar floats over the page's own top padding (flash@3). Any other
+     zone (.flashes) is in its surface's flow under its header; while it is live (.fl-live) it is one bar tall, a
+     message or none. So a bar coming or going moves nothing. Empty, such a zone is a strip in its header's
      background and blur (--fl-bg, --fl-blur). The summary's list and a bar's Details drop down over the page
      under it. bindFlash gives it the header's side padding (--fl-pad-l, --fl-pad-r), height (--flash-bar-h),
      background and blur. Its buttons are the header's 28 px bordered ones, styled here at a specificity no
      page rule for a bare button reaches. */
   .flashes { flex: none; min-width: 0; }
-  .flashes.fl-live { box-sizing: border-box; height: var(--flash-bar-h, var(--bar-h)); background: var(--fl-bg, var(--bg)); backdrop-filter: var(--fl-blur, none); }
+  .flashes.fl-live:not(.fl-over) { box-sizing: border-box; height: var(--flash-bar-h, var(--bar-h)); background: var(--fl-bg, var(--bg)); backdrop-filter: var(--fl-blur, none); }
   :where(.flashes.fl-live) { position: relative; }
-  .flashes.fl-live:empty { border-bottom: 1px solid var(--line); }
+  /* the page zone holds no height: its bar lies over the page's own top padding, --fl-y under the zone's place */
+  :where(.flashes.fl-over) { height: 0; z-index: 5; }
+  .flashes.fl-over > :first-child { position: absolute; left: 0; right: 0; top: var(--fl-y, 0px); }
+  /* the dashboard at 900px and below has its nav strip (--side-h, shell/page.ts) under the page bar: the bar lies under
+     that; with the viewer or a review over the page it lies at the zone's place, over the room these keep at their top */
+  @media (max-width: 900px) { .shell:not(.av-open) .main:not(:has(> main.reviewing)) > .flashes.fl-over { --fl-y: var(--side-h, 0px); } }
+  .flashes.fl-live:not(.fl-over):empty { border-bottom: 1px solid var(--line); }
   .flashes.fl-live > :not(:first-child) { position: absolute; left: 0; right: 0; top: 100%; z-index: 1; box-shadow: 0 10px 24px rgba(0, 0, 0, .18); }
+  .flashes.fl-over > :not(:first-child) { top: calc(var(--fl-y, 0px) + var(--flash-bar-h, var(--bar-h))); }
   /* the list or Details open: the zone rises over what sits under it (a page raises it further over its own layers) */
   .flashes.fl-live.fl-drop { z-index: 6; }
   .flash { --c: var(--blue); --cf: var(--blue-fg); position: relative; box-sizing: border-box; height: var(--flash-bar-h, var(--bar-h)); display: flex; align-items: center; gap: 10px; padding: 0 var(--fl-pad-r, var(--header-pad)) 0 var(--fl-pad-l, var(--header-pad)); background: color-mix(in srgb, var(--c) 7%, var(--bg)); border-bottom: 1px solid color-mix(in srgb, var(--c) 28%, var(--line)); overflow: hidden; color: var(--fg); font: 13px/18px var(--sans); text-align: left; }

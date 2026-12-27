@@ -22,7 +22,7 @@
      any .no-shell region in it (:where(.shell) … :not(:where(.no-shell, .no-shell *))), at the specificity
      of its bare selector: nothing changes on a page until it adopts the shell, region by region. */
   :root {
-    --page-max: 1200px; --page-top: 42px; --page-pad: 32px; --header-pad: 16px; --panel-pad: 16px; --head-h: 41px; --bar-h: 49px;
+    --page-max: 1200px; --page-top: 64px; --page-pad: 32px; --header-pad: 16px; --panel-pad: 16px; --head-h: 41px; --bar-h: 49px;
     --gap: 16px; --ease: cubic-bezier(.32, .72, 0, 1); --dur: 280ms; --threads-w: 380px; --backdrop: rgba(0, 0, 0, .7);
     --measure: calc((var(--page-max) - 2 * var(--page-pad) - 11 * var(--gap)) / 2 + 5 * var(--gap));
   }
