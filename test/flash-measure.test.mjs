@@ -327,7 +327,8 @@ test('flash@3: a one-line flash covers no control and moves none, coming or goin
     for (const [w, h] of SIZES) { await size(p, w, h); await one(`dashboard ${w}x${h} ${pg} with data`); }
     await p.send('Page.removeScriptToEvaluateOnNewDocument', { identifier });
   }
-  assert.deepEqual(covered, [], 'no control is under the bar');
+  // the first line names them: the parity report keeps no more of a failure than that
+  assert.deepEqual(covered, [], `no control is under the bar: ${covered.length} are, first ${covered.slice(0, 2).join('; ')}`);
   // these four have none on a bare project, so they are judged on the menu's and the page bar's alone
   assert.deepEqual(pages.filter((pg) => !own.has(pg)), ['#overview', '#efficiency', '#awareness', '#retros'], 'every other page was judged on its own controls');
 });
