@@ -450,30 +450,55 @@ export async function harness(t, fixture) {
     };
     // A real click (CDP) inside the stage's frame on an element of the page there, at the place that
     // page last said it is, then a wait for the page it leads to (and, for a load, the frame's load event).
+    // The dashboard can replace that frame under the click (a draft reloading itself): Chrome may then never
+    // answer the mouse event sent to the frame that went, for the 30 s send() waits (kit-2077, kit-2013). So a
+    // click not answered in 2 s is let go of once its frame is no longer the stage's, and a click whose frame
+    // went before it led anywhere is aimed again at the new one, three frames at most. One still unanswered with
+    // its frame in place is waited for as before.
     V.frameClick = async (id, next, { hash = null, load = true } = {}) => {
-      // the frame's box read the same twice running: the bar above it can still be settling
-      await soon(STEADY, "setup: the stage's frame at rest");
-      // the page now on the stage, by its own frame's word (a moved stage: the new page's, once it says it)
-      if (!(await settle(`${AIM(id)} !== null`, 20000))) assert.fail(`setup: the page on the stage (${await p.ev(STAGE).catch(() => '?')}) never said where #${id} is`);
-      const at = await p.ev(AIM(id));
-      assert.ok(at, `setup: the page on the stage (${await p.ev(STAGE).catch(() => '?')}) no longer says where #${id} is`);
-      assert.ok(at.hit, `setup: the point at #${id} is not on the stage's frame (it is on ${at.on})`);
-      const n = await V.mark(), loads = await p.ev('window.__loads.length');
-      // drawn first and the mouse moved there; a press the frame never acted on (no word from the page it
-      // leads to in 3 s) is pressed once more: the next page has nothing at this point, so a second
-      // press after a slow first one does nothing
-      let went = false;
-      for (let i = 0; i < 2 && !went; i++) {
-        if (i) t.diagnostic(`the press on #${id} in the frame did nothing in 3 s: pressed again`);
-        await p.ev(FRAMES);
-        await p.move(at.x, at.y);
-        await p.ev(FRAMES);
-        await p.clickAt(at.x, at.y);
-        went = await settle(said(n, next, hash), i ? 10000 : 3000);
-      }
-      if (!went) {
-        const seen = await p.ev(`({ own: window.__own.slice(${n}), loads: window.__loads.slice(${loads}), active: document.activeElement?.id || document.activeElement?.tagName, frame: (() => { const r = tsFrame().getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; })(), hidden: document.hidden, focus: document.hasFocus() })`);
-        assert.fail(`setup: the click on #${id} at ${J(at)} never took the frame to ${next}${hash ? hash : ''}; since: ${J(seen)}`);
+      const GONE = 'tsFrame() !== window.__aim.frame';
+      const click = async (at) => {
+        const sent = (async () => { await p.ev(FRAMES); await p.move(at.x, at.y); await p.ev(FRAMES); await p.clickAt(at.x, at.y); return true; })();
+        sent.catch(() => {});
+        for (;;) {
+          let timer;
+          const answered = await Promise.race([sent, new Promise((r) => { timer = setTimeout(r, 2000, false); })]).finally(() => clearTimeout(timer));
+          if (answered || await p.ev(GONE).catch(() => false)) return;
+        }
+      };
+      let went = false, n = null, at, loads;
+      const there = () => (n === null ? 'false' : said(n, next, hash));
+      for (let frames = 1; ; frames++) {
+        // the frame's box read the same twice running: the bar above it can still be settling
+        await soon(STEADY, "setup: the stage's frame at rest");
+        // the page now on the stage, by its own frame's word (a moved stage: the new page's, once it says it), with
+        // the frame aimed at and what has been heard so far, all read at once; or, aimed again, word that the click
+        // before led there after all. A new frame is aimed at only once its own load is heard: later, that load would
+        // be taken below for the next page's
+        const aim = `(window.__aim = ${there()} ? { went: true } : ((at) => at && { at, frame: tsFrame(), n: window.__own.length, loads: window.__loads.length })(${frames > 1 ? `(AV_LOADS.get(tsFrame()) ?? 0) > 0 ? ${AIM(id)} : null` : AIM(id)})) !== null`;
+        if (!(await settle(aim, 20000))) assert.fail(`setup: the page on the stage (${await p.ev(STAGE).catch(() => '?')}) never said where #${id} is`);
+        const read = await p.ev('({ ...window.__aim, frame: null })');
+        if (read.went) break;
+        ({ at, n, loads } = read);
+        assert.ok(at.hit, `setup: the point at #${id} is not on the stage's frame (it is on ${at.on})`);
+        // drawn first and the mouse moved there; a press the frame never acted on (no word from the page it
+        // leads to in 3 s) is pressed once more: the next page has nothing at this point, so a second
+        // press after a slow first one does nothing
+        let gone = false;
+        for (let i = 0; i < 2 && !went && !gone; i++) {
+          if (i) t.diagnostic(`the press on #${id} in the frame did nothing in 3 s: pressed again`);
+          await click(at);
+          await settle(`${there()} || ${GONE}`, i ? 10000 : 3000);
+          went = await p.ev(there());
+          gone = !went && await p.ev(GONE);
+        }
+        if (went) break;
+        if (!gone) {
+          const seen = await p.ev(`({ own: window.__own.slice(${n}), loads: window.__loads.slice(${loads}), active: document.activeElement?.id || document.activeElement?.tagName, frame: (() => { const r = tsFrame().getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; })(), hidden: document.hidden, focus: document.hasFocus() })`);
+          assert.fail(`setup: the click on #${id} at ${J(at)} never took the frame to ${next}${hash ? hash : ''}; since: ${J(seen)}`);
+        }
+        if (frames === 3) assert.fail(`setup: the stage's frame was replaced under each of ${frames} clicks on #${id}`);
+        t.diagnostic(`the stage's frame was replaced under the click on #${id}: aimed again`);
       }
       if (load) await soon(`window.__loads.slice(${loads}).some((l) => l.id === tsFrame().id)`, `setup: the stage's frame fired load after the click on #${id}`);
     };

@@ -218,7 +218,9 @@ export function tlCardBody(t: Loose) {
   tlMarkU();
   // each bubble's age, as of now, with no redraw of the chat
   for (const a of turns!.querySelectorAll('[data-age]') as Loose) { const w = thAgo(a.dataset.age) || 'now'; if (a.textContent !== w) a.textContent = w; }
-  const said = !t ? '' : t.status === 'resolved' ? `Resolved${t.outcome ? `: ${t.outcome}` : ''}. Writing reopens it.` : tCardState(t, Date.now(), threadsPanelState.TL.typed[t.id] === 'held' && !askShown() ? true : threadsPanelState.TL.typed[t.id], threadsPanelState.TL.pane) ?? '';
+  // how the page's last Send here went, only while the newest turn is that Send's: one sent since from elsewhere has its own (kit-1528)
+  const typed = t && t.turns?.at(-1)?.client === (threadsPanelState.TL as Loose).typedFor?.[t.id] ? threadsPanelState.TL.typed[t.id] : undefined;
+  const said = !t ? '' : t.status === 'resolved' ? `Resolved${t.outcome ? `: ${t.outcome}` : ''}. Writing reopens it.` : tCardState(t, Date.now(), typed === 'held' && !askShown() ? true : typed, threadsPanelState.TL.pane) ?? '';
   const line = said;
   // a live region: written only when the words change, so a poll with the same stage announces nothing
   const state = tlEl('tl-c-state');
@@ -305,12 +307,21 @@ export function tlPlaceCard(t: Loose) {
   fit();
   watch();
 }
+// The Threads panel's slide (its own, and .main's margin) read as over while f measures, then put back where it was, in the
+// one task, so nothing of it is painted: a card placed as the panel opens or closes stands where it will stay, not
+// beside the panel's old edge until the slide's end moves it (kit-1528).
+function atSlideEnd(f: () => void) {
+  const slides = [$('threads'), document.querySelector('.main')].flatMap((e: Loose) => e?.getAnimations?.() ?? []).filter((a: Loose) => a instanceof CSSTransition && a.playState === 'running');
+  const was = slides.map((a: Loose) => a.currentTime);
+  for (const a of slides as Loose[]) a.currentTime = a.effect.getComputedTiming().endTime;
+  try { f(); } finally { slides.forEach((a: Loose, i: number) => { a.currentTime = was[i]; }); }
+}
 // The pins and a floating card placed again where their subjects now are, nothing redrawn: on a scroll of #th-body,
 // the panel's slide ending and a change of tab (kit-100 spec §2.6); a resize redraws the lot.
 export function tlReplace() {
   tlPins();
   const card = tlEl('tl-card'), t = threadsPanelState.TL.open ? threadsPanelState.TL.threads.find((x: Loose) => x.id === threadsPanelState.TL.open) : null;
-  if (!card!.hidden && (t || (!threadsPanelState.TL.open && threadsPanelState.TL.draft))) tlPlaceCard(t);
+  if (!card!.hidden && (t || (!threadsPanelState.TL.open && threadsPanelState.TL.draft))) atSlideEnd(() => tlPlaceCard(t));
 }
 // Each draft with when it was last written; one for a thread never started is let go after 7 days.
 export const tlDraftGet = (key: Loose) => { const d = lsGet(tlDraftKey(key)); return typeof d === 'string' ? d : typeof d?.text === 'string' ? d.text : ''; };
@@ -398,7 +409,7 @@ export function tlCard() {
   tlCardBody(t);
   tlChipDraw(t);
   tlSessionDraw(t);
-  tlPlaceCard(t);
+  atSlideEnd(() => tlPlaceCard(t));
   // the composer had the focus when a rebuild took the card away (a forced redraw under it): it has it again
   if (lost && (threadsPanelState.TL as Loose).cardFocus && document.activeElement !== tlEl('tl-c-text')) tlEl('tl-c-text')?.focus({ preventScroll: true });
   // one card poll at a time, for the thread open: reads slower than 2 s don't pile up
