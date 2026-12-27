@@ -68,7 +68,7 @@ async function build() {
   const r = { F, laptop: path.join(F.base, 'laptop') };
 
   // the image's hub, and the project's dashboard registering with it (they share the fixture's HOME)
-  const env = F.env(F.withSup({ DEVTEAM_IMAGE_HUB: String(HUB) }));
+  const env = F.env(F.withSup({ DEVTEAM_IMAGE_HUB: String(HUB), DEVTEAM_MEMORY_RECORD: 'off' }));
   const hub = spawn(process.execPath, [path.join(kit, 'scripts', 'devteam.mjs'), 'hub'], { cwd: F.base, env, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
   let hubOut = '';
   for (const s of [hub.stdout, hub.stderr]) s.on('data', (b) => { hubOut += b; });
