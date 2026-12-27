@@ -1,7 +1,7 @@
 // kit-1767: the box strip on the page (kit-847, #1293's maximum workers), moved from hub.html's
 // box-memory block statement for statement, with its comments. The rules are lib/hub-overview-box-health.ts. Its
 // changes: `export `, the types, the shell's variables through hubShellState, and the read made root-absolute
-// (`/${url}`: the hub is served at / and under /next), as memory.ts's. Its three stubs keep their regions, for
+// (`/${url}`), as memory.ts's. Its three stubs keep their regions, for
 // kit-848, kit-849 and kit-850 to fill.
 import { hubShellState as hs } from '../hub-shell/state';
 import { BH_ASK_MS, BH_H, BH_W, BH_WK_H, bhMax, bhWorkersView, boxHealthAnswer, boxHealthPlan, boxHealthView } from '../../lib/hub-overview-box-health';

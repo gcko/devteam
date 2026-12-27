@@ -407,7 +407,7 @@ test('presence A17e: a viewer tab says page view with art <slug>@<version> in a 
   const { F, port } = await fleet();
   const slug = 'faces-mock';
   const tree = landArtifact(F, slug, VIEWER_MOCK);
-  // a preview record as test/alpha-dashboard-route.test.mjs writes one (its port neither the hub's nor in the base's block)
+  // a preview record (its port neither the hub's nor in the base's block)
   const prev = path.join(F.old, 'docs', 'devteam', 'run', 'previews');
   fs.mkdirSync(prev, { recursive: true });
   fs.writeFileSync(path.join(prev, 'quiet-otter.json'), JSON.stringify({ v: 1, name: 'quiet-otter', project: 'alpha', session: 'supervisor', label: 'alpha', port: PORTS + 99, cwd: F.old, at: new Date().toISOString(), expires: new Date(Date.now() + 86400000).toISOString() }));

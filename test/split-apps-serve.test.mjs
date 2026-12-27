@@ -350,12 +350,9 @@ const hashesOf = (app, route) => JSON.parse(fs.readFileSync(path.join(APPS, app,
 
 // The spec's §Policies rule, the test's own copy (never the tree's): script-src becomes 'self' plus the
 // hashes; style-src gets 'self' first (the browser view's is 'self' alone); a missing script-src or
-// style-src is appended; with default-src 'none', font-src 'self' and img-src 'self' data: are appended
-// if absent (never on the browser view).
-// the shell's font and icon origins a dashboard route's style-src and font-src (where it has one) name (kit-1033),
-// and jsdelivr in its script-src, for the terminal's xterm.js (kit-1077)
-const ORIGINS = { 'style-src': ['https://fonts.googleapis.com', 'https://cdn.jsdelivr.net'], 'font-src': ['https://fonts.gstatic.com', 'https://cdn.jsdelivr.net'], 'script-src': ['https://cdn.jsdelivr.net'] };
-function transform(policy, hashes, { browser = false, dashboard = false } = {}) {
+// style-src is appended; font-src 'self' and, with default-src 'none', img-src 'self' data: are
+// appended if absent (never on the browser view). No other origin is added (kit-2033).
+function transform(policy, hashes, { browser = false } = {}) {
   const ds = policy.split(';').map((d) => d.trim()).filter(Boolean);
   const H = hashes.map((h) => `'${h}'`);
   const has = (n) => ds.some((d) => d.split(/\s+/)[0] === n);
@@ -367,8 +364,8 @@ function transform(policy, hashes, { browser = false, dashboard = false } = {}) 
   });
   if (!has('script-src')) out.push(['script-src', "'self'", ...H].join(' '));
   if (!has('style-src')) out.push(browser ? "style-src 'self'" : "style-src 'self' 'unsafe-inline'");
-  if (!browser && ds.includes("default-src 'none'")) { if (!has('font-src')) out.push("font-src 'self'"); if (!has('img-src')) out.push("img-src 'self' data:"); }
-  if (dashboard) for (let i = 0; i < out.length; i++) { const [n, ...v] = out[i].split(/\s+/); if (ORIGINS[n]) out[i] = [n, ...v, ...ORIGINS[n].filter((o) => !v.includes(o))].join(' '); }
+  if (!browser && !has('font-src')) out.push("font-src 'self'");
+  if (!browser && ds.includes("default-src 'none'") && !has('img-src')) out.push("img-src 'self' data:");
   return out.join('; ');
 }
 
@@ -570,7 +567,7 @@ const scriptSrcs = (csp) => csp.split('; ').filter((d) => d.startsWith('script-s
 const shapeOk = (csp) => { const s = scriptSrcs(csp); assert.equal(s.length, 1, `one script-src in ${csp}`); assert.doesNotMatch(s[0], /unsafe-inline/); };
 const NOTICE = "<!doctype html><meta charset=\"utf-8\"><title>devteam</title><p>This kit's pages aren't installed. They return at its next sync.</p>";
 
-test('D1: the dashboard serves the build\'s index.html at / and /index.html, under today\'s policy with script-src \'self\', the route\'s hashes and jsdelivr', { skip: skipFor('D1') }, async () => {
+test('D1: the dashboard serves the build\'s index.html at / and /index.html, under today\'s policy with script-src \'self\' and the route\'s hashes, and no other origin', { skip: skipFor('D1') }, async () => {
   started();
   for (const p of ['/', '/index.html']) {
     const r = await req(DASH_PORT, p);
@@ -578,8 +575,8 @@ test('D1: the dashboard serves the build\'s index.html at / and /index.html, und
     assert.equal(r.headers['content-type'], 'text/html; charset=utf-8');
     assert.equal(r.headers['cache-control'], 'no-store');
     assert.deepEqual(r.body, readApp('dashboard/index.html'), `${p} is the build's page`);
-    assert.match(r.headers['content-security-policy'], /^frame-src 'self'.*; frame-ancestors 'self' http:\/\/127\.0\.0\.1:\d+; script-src 'self' 'sha256-[^']+' https:\/\/cdn\.jsdelivr\.net; style-src 'self' 'unsafe-inline' https:\/\/fonts\.googleapis\.com https:\/\/cdn\.jsdelivr\.net$/, `${p} names jsdelivr in script-src and the shell's style origins`);
-    assert.equal(r.headers['content-security-policy'], transform(src('dash', p).csp, hashesOf('dashboard', '/'), { dashboard: true }));
+    assert.match(r.headers['content-security-policy'], /^frame-src 'self'.*; frame-ancestors 'self' http:\/\/127\.0\.0\.1:\d+; script-src 'self' 'sha256-[^']+'; style-src 'self' 'unsafe-inline'; font-src 'self'$/, `${p} names no other origin`);
+    assert.equal(r.headers['content-security-policy'], transform(src('dash', p).csp, hashesOf('dashboard', '/')));
     shapeOk(r.headers['content-security-policy']);
   }
 });
@@ -591,7 +588,7 @@ test('D2: /view/artifact/<id> serves the build\'s index.html under the viewer\'s
   assert.equal(r.status, 200, String(r.body));
   assert.deepEqual(r.body, readApp('dashboard/index.html'));
   assert.equal(r.headers['referrer-policy'], 'no-referrer');
-  assert.equal(r.headers['content-security-policy'], transform(src('dash', p).csp, hashesOf('dashboard', '/'), { dashboard: true }));
+  assert.equal(r.headers['content-security-policy'], transform(src('dash', p).csp, hashesOf('dashboard', '/')));
   const bad = await req(DASH_PORT, '/view/artifact/!');
   assert.deepEqual(answerOf(bad), src('dash', '/view/artifact/!'));
 });
@@ -602,7 +599,7 @@ test('D3: /view/preview/<name> serves the build\'s index.html under the preview\
   const r = await req(DASH_PORT, p);
   assert.equal(r.status, 200, String(r.body));
   assert.deepEqual(r.body, readApp('dashboard/index.html'));
-  assert.equal(r.headers['content-security-policy'], transform(src('dash', p).csp, hashesOf('dashboard', '/'), { dashboard: true }));
+  assert.equal(r.headers['content-security-policy'], transform(src('dash', p).csp, hashesOf('dashboard', '/')));
   assert.deepEqual(answerOf(await req(DASH_PORT, '/view/preview/nonexistent-name')), src('dash', '/view/preview/nonexistent-name'));
 });
 
@@ -665,7 +662,7 @@ test('N1: with no build, every page route serves the notice (503) under its poli
       assert.equal(r.body.toString(), NOTICE);
       assert.equal(r.headers['content-security-policy'], policy, p);
     };
-    for (const p of ['/', '/index.html', `/view/artifact/${LINK0}`, `/view/preview/${PREVIEW}`]) await notice(DASH_PORT, p, transform(src('dash', p).csp, [], { dashboard: true }));
+    for (const p of ['/', '/index.html', `/view/artifact/${LINK0}`, `/view/preview/${PREVIEW}`]) await notice(DASH_PORT, p, transform(src('dash', p).csp, []));
     await notice(HUB_PORT, '/', transform(src('hub', '/').csp, []));
     await notice(VIEW_PORT, '/', "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'");
     assert.equal((await req(DASH_PORT, '/api/data')).headers['x-devteam-page'], '');
@@ -768,8 +765,8 @@ test("S2: a dashboard route's page carries pageCsp()'s base with that route's ha
   if (!SPLIT_TREE) assert.equal(src('dash', `/view/artifact/${LINK0}`).csp, dashBase, "the export's base is main's pageCsp()");
   const r = await req(DASH_PORT, '/threads/one/');
   assert.equal(r.status, 200);
-  assert.match(r.headers['content-security-policy'], /' https:\/\/cdn\.jsdelivr\.net; style-src 'self' 'unsafe-inline' https:\/\/fonts\.googleapis\.com https:\/\/cdn\.jsdelivr\.net$/, "/threads/one/ names jsdelivr in script-src and the shell's style origins");
-  assert.equal(r.headers['content-security-policy'], transform(dashBase, hashesOf('dashboard', '/threads/one/'), { dashboard: true }));
+  assert.match(r.headers['content-security-policy'], /'; style-src 'self' 'unsafe-inline'; font-src 'self'$/, "/threads/one/ names no other origin");
+  assert.equal(r.headers['content-security-policy'], transform(dashBase, hashesOf('dashboard', '/threads/one/')));
 });
 
 test('S3: a static file under a reserved first segment never answers for a route', { skip: skipFor('S3') }, async () => {
@@ -833,7 +830,7 @@ test("S6: the dashboard serves no /view/ or /browser/ page from its export; the 
 
 test("S7: HEAD /, /?_rsc= and /index.html?x are the root page under the base with / hashes", { skip: skipFor('S7') }, async () => {
   started();
-  const policy = transform(dashBase, hashesOf('dashboard', '/'), { dashboard: true });
+  const policy = transform(dashBase, hashesOf('dashboard', '/'));
   const h = await req(DASH_PORT, '/', { method: 'HEAD' });
   assert.equal(h.status, 200);
   assert.equal(h.body.length, 0);
@@ -1027,7 +1024,7 @@ test("M1: the tree's devteam.mjs dashboard serves the build's index.html at / an
     const r = await req(DASH_PORT, p);
     assert.equal(r.status, 200, `${p}: ${r.body}`);
     assert.deepEqual(r.body, readApp('dashboard/index.html'), `${p} is the build's page`);
-    assert.equal(r.headers['content-security-policy'], transform(src('dash', p).csp, hashesOf('dashboard', '/'), { dashboard: true }));
+    assert.equal(r.headers['content-security-policy'], transform(src('dash', p).csp, hashesOf('dashboard', '/')));
   }
   assert.equal((await req(DASH_PORT, '/api/data')).headers['x-devteam-page'], sha256(readApp('dashboard/index.html')).slice(0, 16));
   await assetOk(DASH_PORT, 'dashboard', '_next/static/chunks/app.js');

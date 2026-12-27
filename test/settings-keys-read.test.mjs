@@ -3,8 +3,8 @@
 // that keeps a renamed owner key declared but unread would hide the rename. Read means named in code
 // outside the three declarations (SETTINGS_DEFAULTS, OWNER_SETTINGS, SETTINGS_WORDS) and outside
 // comments: as a property (.key, ['key']) or a quoted string, in any script under
-// docs/devteam/scripts/. Any such mention counts, so an unrelated `.alpha` (a colour's) reads as a
-// read of alpha: this catches a key left with no mention at all, not every unread one, and it is
+// docs/devteam/scripts/. Any such mention counts, so an unrelated `.release` (a lock's) reads as a
+// read of release: this catches a key left with no mention at all, not every unread one, and it is
 // not merge's wall. merge checks the fleet's own keys itself (ownerSettingsChanged: a kit sync that
 // reads an owner key settings.md sets in fewer places gets no new-key relief).
 import { test } from 'node:test';

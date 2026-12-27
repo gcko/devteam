@@ -303,9 +303,8 @@ export function bootData() {
   // reloads by itself at most RELOAD_MAX times in RELOAD_SPAN_MS, so a server whose page keeps changing
   // can't keep reloading it.
   // kit-1675: index.html's region (0731575f8) in bootData, as the page ran it at load: VIEWER is viewer(), drafts
-  // shell.drafts, SECRET_DRAFTS and ASK their views' state, AV viewerState.AV; the rest is the page's. check's GET reads
-  // location.pathname raw, not appPath() (apps-src@1 Paths): it asks for this page itself, so its base path stays, as
-  // threads-panel/panel.ts:468's raw read does.
+  // shell.drafts, SECRET_DRAFTS and ASK their views' state, AV viewerState.AV; the rest is the page's. check's GET asks
+  // for location.pathname, this page itself.
   (() => {
     if (viewer()) return;
     const RELOAD_CHECK_MS = 1000, RELOAD_MAX = 3, RELOAD_SPAN_MS = 600000, KEY = 'devteam-auto-reloads';

@@ -7,7 +7,6 @@ import { oaToast, paintSettings } from '../hub-settings';
 import { boxAlertNow, ownAlert, tlActive, tlFlushFailures, tlOpen, tlRefresh } from '../hub-threads';
 import { $, TERM, byRoot, dom, frameFor, getTerm, hexOf, installPanes, keyOf, lookUp, select, selectOverview, selectSettings, selectTerminal, setTerm, showOnly } from './panes';
 import { installFleet } from './fleet';
-import { alphaLink } from './alpha-link';
 import { countsOf, countsShaped, sameCounts } from './counts';
 import { hubFind, hubTab, hubTabId, installRoute, nav } from './route';
 import { hubSettingsState } from '../hub-settings/state';
@@ -145,8 +144,6 @@ export async function draw() {
   const { tabsEl, empty } = dom;
   // the memory line asks on its own one-minute timer, never on this 10 s one
   memoryStart();
-  // the "Try the alpha" link, on the same 10 s
-  alphaLink();
   let data: Loose;
   try {
     const r = await fetch('/instances.json', { cache: 'no-store' });

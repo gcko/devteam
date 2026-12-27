@@ -42,8 +42,8 @@ import { writerClass } from './log.mjs';
 // kit-install@1 (feature kit-package-dist): an instance pins the kit's npm package in two files, installs
 // it verified beside the copy it runs, and from layout 2 runs it. The rules every package, merge, chore,
 // dashboard and launcher step keeps:
-// - Settings. package_name (default @sanctuarycomputer/devteam) and alpha (default true) are owner
-//   settings. Every check reads package_name and upstream_repo from main's committed settings
+// - Settings. package_name (default @sanctuarycomputer/devteam) is an owner
+//   setting. Every check reads package_name and upstream_repo from main's committed settings
 //   (settingsAt(main)), never from a PR's head or loadSettings().
 // - The pin pair. docs/devteam/package.json and docs/devteam/package-lock.json are packagePinPair's output
 //   for the registry's manifest of the version, byte for byte. layout is the manifest's devteam.layout (1

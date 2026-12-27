@@ -26,7 +26,7 @@ export default function HubShell() {
   return (
     <>
       <script dangerouslySetInnerHTML={{ __html: SHELL_CLASS }} />
-      {/* hub.html's head (1-12), its two links root-absolute: the hub is served at / and under /next */}
+      {/* hub.html's head (1-12), its two links root-absolute */}
       <link rel="manifest" href="/manifest.webmanifest" />
       <link rel="apple-touch-icon" href="/icon-180.png" />
       <meta name="mobile-web-app-capable" content="yes" />

@@ -21,7 +21,7 @@ const IMAGE_RUNS = {
     'probeHello', 'HUB_BODY_MAX', 'hubTurnOk', 'HUB_ACTIONS', 'startHub', 'hubLogger', 'imageHub',
     // the seam the hub sends its page through, and asks before its 404 (page-seam@1, kit-983), and the
     // export reader its files come from
-    'servePage', 'servePageAsset', 'serveAppFiles',
+    'servePage', 'servePageAsset', 'serveAppFiles', 'pagePolicy', 'pageHashes', 'dashRoutesNext',
     // recover --machine (a project's own recover runs from that project's kit, never the image's;
     // its recoverOne is listed below as a crossing, since it writes supervisor-up.json)
     'siblingOf', 'isAdopted', 'machineProjects', 'projectKit', 'projectJson', 'kitHasRecover', 'kitStartsGuarded', 'notedPaneOf', 'tmuxName', 'readUpList', 'recoverMachine',

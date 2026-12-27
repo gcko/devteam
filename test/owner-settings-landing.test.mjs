@@ -37,7 +37,7 @@ const landedSettings = (F, branch) => {
   return JSON.parse(F.g(['show', `${tree}:${SETTINGS}`], F.old).match(BLOCK)[1]);
 };
 // main with one key per line (onMain re-serialises), the owner's start
-const start = (name) => { const F = fleetFixture(name); onMain(F, (j) => { j.alpha = true; }); return F; };
+const start = (name) => { const F = fleetFixture(name); onMain(F, (j) => { j.merge_admin = false; }); return F; };
 
 test('A1: a chore that only repeats agent_command, behind the owner\'s change of it on main, is refused, not a revert', () => {
   const F = start('osl-dup');
@@ -88,7 +88,6 @@ const KEYS = {
   ignored_checks: [[], ['lint']],
   agent_command: ['true', 'echo owner'],
   worker_denied_commands: [['git push --force'], ['git push --force', 'git reset --hard']],
-  alpha: [true, false],
   usage_command: ['echo usage', 'echo owner-usage'],
   package_name: ['a-pkg', 'owner-pkg'],
 };
@@ -230,12 +229,12 @@ test('A12: under merge_method rebase, a repeat hidden behind a merge of main is 
 test('A13: a kit change behind main is read from the tree that lands: an owner default it moves is still the owner\'s', () => {
   const F = fleetFixture('osl-drift');
   try {
-    onMain(F, (j) => { delete j.alpha; j.max_active_tickets = 3; });
-    chore(F, 'drift', kitEdit('\n  alpha: true,\n', '\n  alpha: false,\n'));
+    onMain(F, (j) => { delete j.merge_admin; j.max_active_tickets = 3; });
+    chore(F, 'drift', kitEdit('\n  merge_admin: false,\n', '\n  merge_admin: true,\n'));
     onMain(F, (j) => { j.agent_command = 'echo owner'; });
     const r = merge(F, 'drift', '--approved', ask(F, 'gate-change'));
     assert.notEqual(r.status, 0, r.text);
-    assert.match(r.text, /changing alpha's default changes from true to false, and settings\.md leaves it unset \(governance-edit\) needs an answered/);
+    assert.match(r.text, /changing merge_admin's default changes from false to true, and settings\.md leaves it unset \(governance-edit\) needs an answered/);
     assert.doesNotMatch(r.text, /agent_command/, 'main\'s own change is not the branch\'s');
   } finally { F.done(); }
 });

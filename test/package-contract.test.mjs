@@ -767,7 +767,7 @@ test('C16 the comment above packagePinPair states kit-install@1, and the alpha-b
   const c = prose(contractComment());
   for (const [what, re] of [
     ['its name', /kit-install@1/],
-    ['the settings', /package_name[\s\S]*alpha[\s\S]*settingsAt\(main\)|package_name[\s\S]*alpha[\s\S]*main's committed settings/],
+    ['the settings', /package_name[\s\S]*(?:settingsAt\(main\)|main's committed settings)/],
     ['the pair and its expected version', /docs\/devteam\/package\.json[\s\S]*package-lock\.json[\s\S]*upstream_base/],
     ['the forced registry and the scrubbed config', /--registry=[\s\S]*--ignore-scripts[\s\S]*npm_config_userconfig and npm_config_globalconfig naming two different empty files[\s\S]*no other variable whose name starts with npm_config_ in any letter case/],
     ['the two config names are lower-case', /those two names are lower-case, and NPM_CONFIG_USERCONFIG or any other spelling is another variable to drop/],

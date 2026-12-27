@@ -122,11 +122,11 @@ test('B1: a sync that only moves the pin to a release with another owner default
     const R = releases(P);
     R.sync('1.2.0');
     assert.match(merge(P, 'devteam-sync-v1.2.0'), MOVED);
-    assert.match(merge(P, 'devteam-sync-v1.2.0', '--approved', askWith(P, 'gate-change')), /changing alpha's default changes from true to false, and settings\.md leaves it unset \(governance-edit\) needs an answered/);
+    assert.match(merge(P, 'devteam-sync-v1.2.0', '--approved', askWith(P, 'gate-change')), /changing merge_admin's default changes from false to true, and settings\.md leaves it unset \(governance-edit\) needs an answered/);
     // the owner's answer of its class settles it; what is left is the pin, which this test's npm can't check
     const ok = merge(P, 'devteam-sync-v1.2.0', '--approved', askWith(P, 'governance-edit'));
     assert.match(ok, /can't verify the layout-2 pin/);
-    assert.doesNotMatch(ok, /alpha/);
+    assert.doesNotMatch(ok, /merge_admin/);
     // a release that moves no owner default asks nothing
     R.sync('1.1.0');
     const same = merge(P, 'devteam-sync-v1.1.0');
@@ -226,9 +226,9 @@ test('B6: a pinned release that drops an owner setting settings.md sets needs th
   const P = project('facts-dropped');
   try {
     const R = releases(P);
-    onMain(P, (j) => { j.alpha = true; });
+    onMain(P, (j) => { j.merge_admin = false; });
     R.sync('1.4.0');
-    assert.match(merge(P, 'devteam-sync-v1.4.0'), /settings\.md sets alpha, which this kit no longer has as an owner setting/);
+    assert.match(merge(P, 'devteam-sync-v1.4.0'), /settings\.md sets merge_admin, which this kit no longer has as an owner setting/);
   } finally { P.done(); }
 });
 

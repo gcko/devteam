@@ -6,11 +6,10 @@
 // design-system view, loaded by a dynamic import (a chunk of its own that / never fetches), takes its
 // place. The choice is made once, at load: a later hash change doesn't switch.
 import { Activity, use, useEffect, useState, type ComponentType, type ReactNode } from 'react';
-import { appPath } from '../../shared/paths';
 
 export const HASH = '#design-system';
 
-/** Whether a page at this path (within the app) and hash shows the design-system view. */
+/** Whether a page at this path and hash shows the design-system view. */
 export function isDesignSystem(pathname: string, hash: string): boolean {
   return pathname === '/' && (hash === HASH || hash.startsWith(`${HASH}/`));
 }
@@ -27,7 +26,7 @@ function Hold(): null {
 
 export default function Root({ children }: { children: ReactNode }) {
   // read once: false on the server (no location), so the export holds the shell
-  const [ds] = useState(() => typeof location !== 'undefined' && isDesignSystem(appPath(), location.hash));
+  const [ds] = useState(() => typeof location !== 'undefined' && isDesignSystem(location.pathname, location.hash));
   const [View, setView] = useState<ComponentType | null>(null);
   useEffect(() => {
     if (!ds) return;
