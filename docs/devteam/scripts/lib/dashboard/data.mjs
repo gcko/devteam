@@ -533,7 +533,7 @@ export const personEnv = (env, person) => (person ? { ...env, DEVTEAM_PERSON: JS
 // owner's words from a turn or from chat refuses it (grantTurn, grantWordsTurn), and every place that
 // shows the turn names the computer (ownerTurnLine, threadView, thread show, the dashboard's thread).
 // Read once, as the script loads, and taken out of this process's environment by envGrant's check
-// there, as the person is (one load-time line: lib/state.mjs sits at its cap).
+// there, as the person is (one load-time line, in lib/state.mjs).
 export const ENV_GRANT = process.env.DEVTEAM_GRANT;
 export const GRANT_ID = /^g-[A-Za-z0-9_-]{1,64}$/;
 export const GRANT_MARK = /^(g-[A-Za-z0-9_-]{1,64});owner-act=([01]);label=((?:[A-Za-z0-9\-_.!~*'()]|%[0-9A-Fa-f]{2})+)$/;

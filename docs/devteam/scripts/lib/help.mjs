@@ -71,7 +71,7 @@ import { cmdRemediate } from './remediation.mjs';
 import { cmdRepair } from './questions.mjs';
 import { cmdResponder } from './responder.mjs';
 import { cmdRetro } from './chore-idle.mjs';
-import { cmdReview } from './canvas-command.mjs';
+import { cmdReview } from './review-pages.mjs';
 import { cmdReviewWorktree } from './pr-checks.mjs';
 import { cmdRoadmap } from './goals.mjs';
 import { cmdSearch } from './observe.mjs';
