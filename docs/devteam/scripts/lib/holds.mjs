@@ -8,6 +8,7 @@ import { FULL_SHA } from './base.mjs';
 import { HOLD_RANK } from './panes.mjs';
 import { LINE_MAX } from './log.mjs';
 import { MAIN_LOG_FORMAT } from './repos.mjs';
+import { NO_STAMP } from './log-sync.mjs';
 import { RECENT_DAYS } from './reviews.mjs';
 import { RECORDS_ONLY_FIX } from './panes.mjs';
 import { RESERVED_LINKS } from './links.mjs';
@@ -141,6 +142,7 @@ import { sendLine } from './sessions.mjs';
 import { sessionOf } from './fleet.mjs';
 import { sessionSuspended } from './accounts.mjs';
 import { setDieThrows } from './base.mjs';
+import { setNO_STAMP } from './log-sync.mjs';
 import { settledByLanding } from './sessions.mjs';
 import { sevScope } from './probes.mjs';
 import { sh } from './base.mjs';
@@ -1163,7 +1165,15 @@ export function cmdStatus() {
     const owed = / WAITING ON SUPERVISOR /.test(mergeLineStatus(q, r.minutes_silent > loadSettings().stale_after_minutes));
     return { ...r, merge_line: { repo: q.repo, n: q.n, of: q.of, stopped: q.stopped, owed, fixed: q.fixed, confirming: !!q.confirming, ...(q.hold && !q.hold.ended ? { hold: { id: q.hold.id, reason: q.hold.reason, until: q.hold.until } } : {}) } };
   };
-  if (flags.json) return json({ generated_at: nowIso(), tickets: rows.map(lineOf), reviews: reviewStats(), ...(holds.length ? { merge_holds: holds } : {}) });
+  // status --json wrote nothing before it read the line, and reads it without stamping: the line reads
+  // questions(), whose first-sight stamp resolves the writer, refused in a checkout that names none
+  if (flags.json) {
+    const was = NO_STAMP;
+    setNO_STAMP(true);
+    let tickets;
+    try { tickets = rows.map(lineOf); } finally { setNO_STAMP(was); }
+    return json({ generated_at: nowIso(), tickets, reviews: reviewStats(), ...(holds.length ? { merge_holds: holds } : {}) });
+  }
   const stale = loadSettings().stale_after_minutes;
   const asking = idsAwaitingReply();
   for (const r of rows) {
