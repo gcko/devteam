@@ -70,7 +70,7 @@ The states. A `#part` is judged by itself: if it is still in its file it fits, h
 - a `#part` that was in the file at the judged commit, is declared in exactly one other file at main now, was not in that file at the judged commit, has the same text there (apart from `export`, indentation and blank lines at its end) with more in it than a heading or region marks, and lies in the same component line;
 - a whole file, not empty, whose exact content is exactly one file at main now, which wasn't there at the judged commit and lies in the same component line. A rename with any edit is `unclear`.
 
-Two new files, changed text or another component's line are `unclear`, with the places in `to`. Markdown parts are looked for in Markdown files, all others in every other file.
+Two new files, changed text, another component's line, or a new path that no entry can name (one with a `#`, or a glob's `*`, `?`, `{` or `[`) are `unclear`, with the places in `to`. Markdown parts are looked for in Markdown files, all others in every other file.
 
 **By its lines.** A file is compared by its lines when it had no parts at the judged commit, or when all it had were marked regions, whatever kind of file it is, and it has none now. The marks themselves are never counted, so putting them in or taking them out is no split. Lost lines are looked for in the other files of its extension that have no parts and didn't hold them at the judged commit: a file counts when it has a tenth of them, and they are found when such files together have most. Only lines of 12 characters or more say anything.
 
