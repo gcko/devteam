@@ -21,7 +21,7 @@ const near = (a, b, d) => Math.hypot(a.x - b.x, a.y - b.y) <= d;
 test("the viewer's box, its narrowing for the panel, and the frames that fill a stage", { skip: SKIP, timeout: 900000 }, async (t) => {
   const { TA, TR, AV_A, PV, visit, sub } = await harness(t, 'artifact-viewer-box');
 
-  await sub('DW5: the modal sits under the page bar and the flash strip (flash@2), 16px from the sides and bottom; 8px under 600px, still under the strip', async () => {
+  await sub('DW5: the modal sits one bar under the page bar, room a page flash lies over (flash@3), 16px from the sides and bottom; 8px under 600px, the same room above it', async () => {
     const V = await visit('#library');
     await V.open(AV_A);
     assert.equal(await V.p.ev(BAR_H), '49px', '--bar-h on :root');
@@ -30,8 +30,8 @@ test("the viewer's box, its narrowing for the panel, and the frames that fill a 
       await V.soon(`${BOX} === ${J(box)}`, `the box at ${w}x${h} is ${box}`).catch(async (e) => { assert.equal(await V.p.ev(BOX), box, `the box at ${w}x${h} (top/right/bottom/left): ${e.message}`); });
     }
     await V.size(1280, 800);
-    // flash@2: the page zone is one bar tall with no message, so the top is --bar-h and --flash-h
-    assert.equal(await V.p.ev(`${BOX}.split('/')[0] === (parseFloat(${BAR_H}) + parseFloat(getComputedStyle(document.body).getPropertyValue('--flash-h'))) + 'px'`), true, 'top is --bar-h + --flash-h');
+    // flash@3: the page zone holds no height, so the room above the viewer is its own: two bars, --flash-h 0
+    assert.equal(await V.p.ev(`${BOX}.split('/')[0] === 2 * parseFloat(${BAR_H}) + 'px' && (parseFloat(getComputedStyle(document.body).getPropertyValue('--flash-h')) || 0) === 0`), true, 'top is two bars, and --flash-h is 0');
   });
 
   await sub('DW5: in the viewer tab the box is the bar and the strip, then the whole tab', async () => {

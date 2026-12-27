@@ -330,7 +330,11 @@ export function bootHub() {
   if (booted) return;
   booted = true;
   // the hub's flash zone under its header, and its toasts (flash@1, test/contracts/flash.md)
-  bindFlash(document.getElementById('flashes'), { align: document.querySelector('body > header') });
+  // the hub's own messages show on its Overview alone: raised elsewhere they wait for it (flash@3). Before any view
+  // is chosen (its list can't be read yet) they show too, or the page would never say why it is empty
+  const overview = document.getElementById('overview')!;
+  const zone = bindFlash(document.getElementById('flashes'), { align: document.querySelector('body > header'), live: () => !hs.selected || !overview.hidden });
+  new MutationObserver(() => zone?.draw()).observe(overview, { attributes: true, attributeFilter: ['hidden'] });
   bindToasts(document.getElementById('toasts'));
   // kit-1450 (final-1 F1): flash@1's five names on window only now, once the zone is bound, as hub.html's one script has
   // them: never a flash() a test can call before a zone draws it. The tests call them in the page (APPS.md, the kit-1450

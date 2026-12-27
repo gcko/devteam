@@ -1,6 +1,6 @@
-// The flash bar and the toast in headless Chrome (flash@2, test/contracts/flash.md): on the dashboard
-// and the hub, every bar lines up with its header to the pixel (A5); the zone keeps its place, one bar
-// tall when empty (flash@2), takes its own row at 900 px and below, keeps a focused field in place, caps its list, and the toast
+// The flash bar and the toast in headless Chrome (flash@3, test/contracts/flash.md): on the dashboard
+// and the hub, every bar lines up with its header to the pixel (A5); the page's zone holds
+// no height, and its bar lies over the page's own top padding and covers no control (flash@3), keeps a focused field in place, caps its list, and the toast
 // is the chip the owner chose (A6). One dashboard, with the hub it starts on DEVTEAM_HUB_PORT.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -9,7 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { PORTS, bareProject, dashboardOnFreePort, serverUp, until } from './lib/kit.mjs';
 import { canDrive, cleanup, openChrome } from './lib/chrome.mjs';
-import { SIZES } from './lib/measure.mjs';
+import { PAGES, SIZES } from './lib/measure.mjs';
 
 const THEMES = ['light', 'dark'];
 // what each state flashes: one error with Retry; then a warning with Open and an info with no action
@@ -114,7 +114,7 @@ test('flash A5: on both pages, every bar lines up with its header to the pixel, 
   // the hub, with the project's tab in its strip: first as it loads, with no resize after (its tabs come
   // after bindFlash), then at each size
   await size(p, 1440, 900);
-  await open(p, hubUrl, "document.querySelector('#tabs .tab')");
+  await open(p, hubUrl, "document.querySelector('#overview:not([hidden])') && document.querySelector('#tabs .tab')");
   await p.ev(SHOW(1, false));
   await p.ev(SETTLE);
   check('hub at load, no resize', { ...(await p.ev(MEASURE({ head: 'body > header', title: '#tabs .tab' }))), hub: true }, 1);
@@ -134,7 +134,7 @@ test('flash A5: on both pages, every bar lines up with its header to the pixel, 
   assert.deepEqual(off, [], 'every bar lines up');
 });
 
-test('flash A6: the zone keeps its place and covers nothing, sits between the page bar and the nav strip at 720x800, keeps a focused field in place, caps its list at 30vh; the toast is the chip', { skip: canDrive ? false : 'needs Chrome and a Node with WebSocket', timeout: 280000 }, async (t) => {
+test('flash A6: a page flash lies over the top padding and moves nothing, under the nav strip at 720x800 and 390x844, keeps a focused field in place, caps its list at 30vh; the toast is the chip', { skip: canDrive ? false : 'needs Chrome and a Node with WebSocket', timeout: 280000 }, async (t) => {
   const { p, dashUrl, hubUrl } = await boot(t);
   const R = (sel) => `(() => { const e = document.querySelector(${JSON.stringify(sel)}); const r = e.getBoundingClientRect(); return { top: Math.round(r.top), bottom: Math.round(r.bottom), left: Math.round(r.left), right: Math.round(r.right), h: Math.round(r.height) }; })()`;
   await open(p, dashUrl, DASH_READY);
@@ -142,28 +142,28 @@ test('flash A6: the zone keeps its place and covers nothing, sits between the pa
   // Chrome scrolls to that section as parsing ends (kit-1869, the page's to fix). open returns after that: back to the top
   await p.ev('(window.scrollTo(0, 0), true)');
   await theme(p, 'light');
-  // pushes down, covering nothing: the page starts where the zone ends, and the zone is what's on top of its own box
+  // over the padding: the page starts where it does with no flash, and the bar is what's on top of its own box
   for (const [w, h] of [[1440, 900], [720, 800], [390, 844]]) {
     await size(p, w, h);
+    await p.ev("(unflash('*'), true)");
+    await p.ev(SETTLE);
+    const pg0 = await p.ev(R('main.page'));
     for (const [name, k, isOpen] of STATES) {
       await p.ev(SHOW(k, isOpen));
       await p.ev(SETTLE);
-      const bar = await p.ev(R('.pagebar')), z = await p.ev(R('#flashes')), pg = await p.ev(R('main.page'));
+      const head = await p.ev(R('.pagebar')), z = await p.ev(R('#flashes')), b = await p.ev(R('#flashes .flash')), pg = await p.ev(R('main.page'));
       const where = `${w}x${h} ${name}`;
-      assert.equal(z.top, bar.bottom, `${where}: the zone starts under the page bar`);
-      assert.ok(z.h >= 49, `${where}: the zone has its bars (${z.h}px)`);
-      if (w > 900) assert.equal(pg.top, z.bottom, `${where}: the page starts where the zone ends`);
-      else {
-        const side = await p.ev(R('.side'));
-        assert.equal(side.top, z.bottom, `${where}: the nav strip sits right under the zone`);
-        assert.ok(pg.top >= side.bottom, `${where}: the page starts under the nav strip`);
-      }
-      const hit = await p.ev(`(() => { const z = document.getElementById('flashes').getBoundingClientRect(); const e = document.elementFromPoint(z.left + z.width / 2, z.bottom - 3); return !!e && document.getElementById('flashes').contains(e); })()`);
-      assert.ok(hit, `${where}: nothing covers the zone`);
+      const over = w > 900 ? head : await p.ev(R('.side'));
+      if (w <= 900) assert.equal(over.top, head.bottom, `${where}: the nav strip sits right under the page bar`);
+      assert.equal(z.h, 0, `${where}: the zone holds no height`);
+      assert.equal(b.top, over.bottom, `${where}: the bar starts under ${w > 900 ? 'the page bar' : 'the nav strip'}`);
+      assert.equal(pg.top, pg0.top, `${where}: the page has not moved`);
+      assert.equal(pg.top, over.bottom, `${where}: the page starts there too, its padding under the bar`);
+      const hit = await p.ev(`(() => { const z = document.querySelector('#flashes .flash').getBoundingClientRect(); const e = document.elementFromPoint(z.left + z.width / 2, z.bottom - 3); return !!e && document.getElementById('flashes').contains(e); })()`);
+      assert.ok(hit, `${where}: nothing covers the bar`);
     }
   }
-  // scrolled down, the zone stays under the page bar, the nav strip (at 900 px and below) stays under the zone,
-  // and nothing covers the zone: --flash-h follows the zone once its bar has opened
+  // scrolled down, the bar stays under the page bar (the nav strip, at 900 px and below), and nothing covers it
   await p.ev("(() => { const pad = document.createElement('div'); pad.id = 'fl-tall'; pad.style.height = '4000px'; document.querySelector('main.page').append(pad); return true; })()");
   for (const [w, h] of [[1440, 900], [720, 800]]) {
     await size(p, w, h);
@@ -176,10 +176,12 @@ test('flash A6: the zone keeps its place and covers nothing, sits between the pa
     const where = `${w}x${h} scrolled`;
     assert.ok(await p.ev('window.scrollY > 0'), `${where}: the page scrolled`);
     assert.equal(z.top, bar.bottom, `${where}: the zone stays under the page bar`);
-    assert.equal(z.h, 49, `${where}: the zone is its bar's height`);
-    if (w <= 900) assert.equal((await p.ev(R('.side'))).top, z.bottom, `${where}: the nav strip stays under the zone`);
-    const hit = await p.ev(`(() => { const z = document.getElementById('flashes').getBoundingClientRect(); const e = document.elementFromPoint(z.left + 40, z.top + z.height / 2); return !!e && document.getElementById('flashes').contains(e); })()`);
-    assert.ok(hit, `${where}: nothing covers the zone`);
+    assert.equal(z.h, 0, `${where}: the zone holds no height`);
+    const over = w > 900 ? bar : await p.ev(R('.side'));
+    if (w <= 900) assert.equal(over.top, bar.bottom, `${where}: the nav strip stays under the page bar`);
+    assert.equal((await p.ev(R('#flashes .flash'))).top, over.bottom, `${where}: the bar stays under it`);
+    const hit = await p.ev(`(() => { const z = document.querySelector('#flashes .flash').getBoundingClientRect(); const e = document.elementFromPoint(z.left + 40, z.top + z.height / 2); return !!e && document.getElementById('flashes').contains(e); })()`);
+    assert.ok(hit, `${where}: nothing covers the bar`);
   }
   await p.ev("(document.getElementById('fl-tall').remove(), unflash('*'), window.scrollTo(0, 0), true)");
   // the controls, pressed for real: × on a warning, Dismiss all, the summary by keyboard, Details, the action
@@ -264,36 +266,113 @@ test('flash A6: the zone keeps its place and covers nothing, sits between the pa
     assert.match(got.uLine, /underline/, `${th}: Undo is underlined`);
     assert.equal(got.uColor, got.color, `${th}: in the chip's text colour`);
   }
-  // the hub: the zone under its header pushes the frames down
-  await open(p, hubUrl, "document.getElementById('flashes')");
+  // the hub: the bar lies over the Overview, and the frames start under the header, a bar or none
+  await open(p, hubUrl, "document.querySelector('#overview:not([hidden])')");
   for (const [w, h] of SIZES) {
     await size(p, w, h);
     await p.ev(SHOW(3, true));
     await p.ev(SETTLE);
     const hd = await p.ev(R('body > header')), z = await p.ev(R('#flashes')), m = await p.ev(R('main#frames'));
     assert.equal(z.top, hd.bottom, `hub ${w}x${h}: the zone starts under the header`);
-    assert.equal(m.top, z.bottom, `hub ${w}x${h}: the frames start where the zone ends`);
+    assert.equal(m.top, hd.bottom, `hub ${w}x${h}: the frames start under the header, the bar over them`);
   }
 });
 
-// flash@2 (kit-1479): a live zone is one bar tall with no message, a strip in its header's background and blur
-// with a line under it; a zone that isn't live holds no height; a system theme flip recolours the strip (C5)
-test('flash@2: each live zone is one bar, empty, in its header\'s background and blur; a dead zone is 0 tall; a theme flip recolours it', { skip: canDrive ? false : 'needs Chrome and a Node with WebSocket', timeout: 280000 }, async (t) => {
+// every shown control outside the zone, with its top; and those whose box crosses the bar's, when there is one
+const COVERS = `(() => {
+  const b = document.querySelector('#flashes .flash')?.getBoundingClientRect() ?? { top: 0, bottom: 0, left: 0, right: 0 };
+  const all = [...document.querySelectorAll('button, a[href], input, select, textarea, summary, [role="tab"], [tabindex="0"]')].filter((e) => !e.closest('#flashes') && e.checkVisibility({ visibilityProperty: true })).map((e) => [e, e.getBoundingClientRect()]).filter(([, r]) => r.width > 0 && r.height > 0);
+  const name = (e) => (e.id || e.className || e.tagName) + ' ' + e.textContent.trim().slice(0, 24);
+  return { own: all.filter(([e]) => e.closest('main.page')).length, tops: all.map(([e, r]) => name(e) + ' ' + Math.round(r.top)), bars: document.querySelectorAll('#flashes .flash').length, hit: all.filter(([, r]) => r.top < b.bottom && r.bottom > b.top && r.left < b.right && r.right > b.left).map(([e, r]) => name(e) + ' at ' + Math.round(r.top) + '-' + Math.round(r.bottom) + ', the bar ' + Math.round(b.top) + '-' + Math.round(b.bottom)) };
+})()`;
+test('flash@3: a one-line flash covers no control and moves none, coming or going, on every dashboard page at three sizes', { skip: canDrive ? false : 'needs Chrome and a Node with WebSocket', timeout: 280000 }, async (t) => {
+  const { p, dashUrl } = await boot(t);
+  const covered = [];
+  // the pages judged on controls of their own, not on the menu's and the page bar's alone
+  const own = new Set();
+  // the bar floats, so it is judged with the page at its top
+  const atTop = async (where) => {
+    const { y, state } = await p.ev('({ y: Math.round(window.scrollY), state: document.readyState })');
+    assert.equal(y, 0, `${where}: the page is at its top, not scrolled to ${y} (${state})`);
+  };
+  const one = async (where) => {
+    await p.ev("(window.scrollTo(0, 0), unflash('*'), true)");
+    await p.ev(SETTLE);
+    await atTop(where);
+    const none = await p.ev(COVERS);
+    assert.ok(none.tops.length > 0, `${where}: there are controls to keep clear`);
+    if (none.own) own.add(where.split(' ')[2]);
+    await p.ev("(flash({ key: 'o1', tone: 'error', text: 'Not saved.', action: { label: 'Retry', run: () => {} } }), true)");
+    await p.ev(SETTLE);
+    await atTop(`${where}, a flash up`);
+    const c = await p.ev(COVERS);
+    assert.equal(c.bars, 1, `${where}: the bar shows`);
+    assert.deepEqual(c.tops, none.tops, `${where}: the bar coming moved no control`);
+    covered.push(...c.hit.map((x) => `${where}: ${x}`));
+    await p.ev("(unflash('o1'), true)");
+    await p.ev(SETTLE);
+    assert.deepEqual((await p.ev(COVERS)).tops, none.tops, `${where}: the bar going moved no control`);
+  };
+  await open(p, dashUrl, DASH_READY);
+  const pages = await p.ev("[...document.querySelectorAll('.side .nav a, .side a.set')].map((a) => a.getAttribute('href'))");
+  assert.ok(pages.length >= 7 && pages.includes('#goals') && pages.includes('#settings'), `the dashboard's pages, from its nav: ${pages}`);
+  for (const [w, h] of SIZES) {
+    await size(p, w, h);
+    for (const pg of pages) {
+      await p.ev(`(location.hash = ${JSON.stringify(pg)}, true)`);
+      // the page asked for, not the one before it: the address changes at once, the section when the change is routed
+      await until(() => p.ev(`document.querySelector('main.page > section[data-page].on')?.dataset.page === ${JSON.stringify(pg.slice(1))}`).catch(() => false), `${pg} shown`);
+      // before the test scrolls: a page opens at its top, where the bar covers nothing (Chrome's own scroll is a frame late)
+      await p.ev(SETTLE);
+      await atTop(`opened, dashboard ${w}x${h} ${pg}`);
+      await one(`dashboard ${w}x${h} ${pg}`);
+    }
+  }
+  // Board and Library have none on a bare project: again, with test/lib/measure.mjs's data for them
+  for (const pg of ['#board', '#library']) {
+    const { init, ready } = PAGES.find((x) => x.hash === pg);
+    const { identifier } = await p.send('Page.addScriptToEvaluateOnNewDocument', { source: init });
+    await p.send('Page.navigate', { url: 'about:blank' });
+    await until(() => p.ev("location.href === 'about:blank' && document.readyState === 'complete'").catch(() => false), 'a blank page');
+    await open(p, dashUrl + pg, `${DASH_READY} && ${ready}`);
+    for (const [w, h] of SIZES) { await size(p, w, h); await one(`dashboard ${w}x${h} ${pg} with data`); }
+    await p.send('Page.removeScriptToEvaluateOnNewDocument', { identifier });
+  }
+  // the first line names them: the parity report keeps no more of a failure than that
+  assert.deepEqual(covered, [], `no control is under the bar: ${covered.length} are, first ${covered.slice(0, 2).join('; ')}`);
+  // these four have none on a bare project, so they are judged on the menu's and the page bar's alone
+  assert.deepEqual(pages.filter((pg) => !own.has(pg)), ['#overview', '#efficiency', '#awareness', '#retros'], 'every other page was judged on its own controls');
+});
+
+// flash@3 (kit-1856): the page's zone holds no height, a message or none, and --flash-h stays 0; a live zone in a peek
+// or in Threads is still one bar tall with no message (flash@2, kit-1479), a strip in its header's background and blur
+// with a line under it; a zone that isn't live holds no height; a system theme flip recolours a strip
+test('flash@3: with no flash the dashboard and the hub keep no bar or strip; a live peek or Threads zone is one, in its header\'s background and blur; a theme flip recolours it', { skip: canDrive ? false : 'needs Chrome and a Node with WebSocket', timeout: 280000 }, async (t) => {
   const { p, dashUrl, hubUrl } = await boot(t);
   // a zone's height and line, and its background and blur against its header's
   const STRIP = (zone, head) => `(() => {
     const z = document.querySelector(${JSON.stringify(zone)}), h = document.querySelector(${JSON.stringify(head)});
     const zc = getComputedStyle(z), hc = getComputedStyle(h);
-    return { h: Math.round(z.getBoundingClientRect().height), headH: Math.round(h.getBoundingClientRect().height), line: zc.borderBottomWidth, bars: z.querySelectorAll('.flash').length, bg: zc.backgroundColor, headBg: hc.backgroundColor, blur: zc.backdropFilter, headBlur: hc.backdropFilter };
+    return { h: Math.round(z.getBoundingClientRect().height), line: zc.borderBottomWidth, bars: z.querySelectorAll('.flash').length, bg: zc.backgroundColor, headBg: hc.backgroundColor, blur: zc.backdropFilter, headBlur: hc.backdropFilter };
   })()`;
-  const strip = async (where, zone, head, h = 49) => {
+  const strip = async (where, zone, head) => {
     const s = await p.ev(STRIP(zone, head));
     assert.equal(s.bars, 0, `${where}: no message`);
-    assert.equal(s.h, h, `${where}: the zone is one bar tall with no message (${s.h}px)`);
+    assert.equal(s.h, 49, `${where}: the zone is one bar tall with no message (${s.h}px)`);
     assert.equal(s.line, '1px', `${where}: a line under it`);
     assert.equal(s.bg, s.headBg, `${where}: its background is its header's`);
     assert.equal(s.blur, s.headBlur, `${where}: its blur is its header's`);
     return s;
+  };
+  // the page zone, with no message and then with one: no height, no line, --flash-h 0, and what is under it starts at its place
+  const none = async (where, under) => {
+    for (const on of [false, true]) {
+      await p.ev(on ? "(flash({ key: 'n1', tone: 'error', text: 'Not saved.' }), true)" : "(unflash('*'), true)");
+      await p.ev(SETTLE);
+      const s = await p.ev(`(() => { const z = document.getElementById('flashes'), r = z.getBoundingClientRect(); return { bars: z.querySelectorAll('.flash').length, h: r.height, line: getComputedStyle(z).borderBottomWidth, flashH: parseFloat(getComputedStyle(document.body).getPropertyValue('--flash-h')) || 0, gap: Math.round(document.querySelector(${JSON.stringify(under)}).getBoundingClientRect().top - r.top) }; })()`);
+      assert.deepEqual(s, { bars: on ? 1 : 0, h: 0, line: '0px', flashH: 0, gap: 0 }, `${where}, ${on ? 'a' : 'no'} flash: no bar or strip is kept`);
+    }
+    await p.ev("(unflash('*'), true)");
   };
   const threads = async (on) => {
     await p.ev(`(() => { if (document.body.classList.contains('threads-open') !== ${on}) document.getElementById(${JSON.stringify(on ? 'inbox-btn' : 'th-close')}).click(); return true; })()`);
@@ -301,28 +380,23 @@ test('flash@2: each live zone is one bar, empty, in its header\'s background and
     await p.ev(SETTLE);
   };
   await open(p, dashUrl, DASH_READY);
+  await p.ev('(window.scrollTo(0, 0), true)');
   await theme(p, 'light');
-  await p.ev("(unflash('*'), true)");
   for (const [w, h] of [[1440, 900], [720, 800]]) {
     await size(p, w, h);
-    await p.ev(SETTLE);
-    await strip(`page zone ${w}x${h}`, '#flashes', '.pagebar');
-    assert.equal(await p.ev("getComputedStyle(document.querySelector('.shell')).getPropertyValue('--flash-h').trim()"), '49px', `${w}x${h}: --flash-h is the strip's height`);
+    await none(`page zone ${w}x${h}`, w > 900 ? 'main.page' : '.side');
   }
-  // the theme flips: the strip takes the page bar's new background
   await size(p, 1440, 900);
-  const light = await strip('page zone, light', '#flashes', '.pagebar');
-  await theme(p, 'dark');
-  await p.ev(SETTLE);
-  const dark = await strip('page zone, dark', '#flashes', '.pagebar');
-  assert.notEqual(dark.headBg, light.headBg, 'the page bar\'s background changed with the theme');
-  await theme(p, 'light');
-  await p.ev(SETTLE);
-  // the peek's zone, under the drawer head
+  // the peek's zone, under the drawer head; the theme flips: the strip takes the head's new background
   await p.ev("(location.hash = '#file?path=docs/devteam/project/settings.md', true)");
   await until(() => p.ev("document.body.classList.contains('peek-open') && !document.getElementById('drawer').hidden").catch(() => false), 'the peek');
   await p.ev(SETTLE);
-  await strip('peek zone', '#peek-flashes', '#drawer .drawer-head');
+  const light = await strip('peek zone, light', '#peek-flashes', '#drawer .drawer-head');
+  await theme(p, 'dark');
+  await p.ev(SETTLE);
+  const dark = await strip('peek zone, dark', '#peek-flashes', '#drawer .drawer-head');
+  assert.notEqual(dark.headBg, light.headBg, "the drawer head's background changed with the theme");
+  await theme(p, 'light');
   await p.ev("(location.hash = '#overview', true)");
   await until(() => p.ev("!document.body.classList.contains('peek-open')").catch(() => false), 'the peek closed');
   // Threads' zone: live (one bar) at 720 with Threads open, dead (0 tall) at 1440
@@ -333,11 +407,6 @@ test('flash@2: each live zone is one bar, empty, in its header\'s background and
   await p.ev(SETTLE);
   assert.equal(await p.ev("Math.round(document.getElementById('th-flashes').getBoundingClientRect().height)"), 0, 'Threads zone at 1440: not live, 0 tall');
   await threads(false);
-  // the hub: the zone is its header row's height, in the header's background
-  await open(p, hubUrl, "document.getElementById('flashes')");
-  await p.ev("(unflash('*'), true)");
-  await p.ev(SETTLE);
-  const s = await p.ev(STRIP('#flashes', 'body > header'));
-  assert.ok(s.headH >= 40, `the hub's header row has its height (${s.headH}px)`);
-  await strip('hub zone', '#flashes', 'body > header', s.headH);
+  await open(p, hubUrl, "document.querySelector('#overview:not([hidden])')");
+  await none('hub zone', '#frames');
 });
