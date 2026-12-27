@@ -95,7 +95,7 @@ import { redactUrl } from './links.mjs';
 import { responderGit } from './responder.mjs';
 import { rest } from './state.mjs';
 import { reviewMemo } from './reviews.mjs';
-import { reviewStatus } from './canvas-command.mjs';
+import { reviewStatus } from './review-pages.mjs';
 import { runDir } from './state.mjs';
 import { sameAnswer } from './questions.mjs';
 import { seedOwnerCursor } from './sessions.mjs';

@@ -105,7 +105,7 @@ import { parseSecretSource } from './secrets.mjs';
 import { parseSink } from './secrets.mjs';
 import { pickLabelMax } from './log-sync.mjs';
 import { pickLineBytes } from './log-sync.mjs';
-import { pinReview } from './canvas-command.mjs';
+import { pinReview } from './review-pages.mjs';
 import { planFeature } from './log.mjs';
 import { plannerDefaultWait } from './log-sync.mjs';
 import { plannerLinkRef } from './log.mjs';

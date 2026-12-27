@@ -12,7 +12,7 @@ import { STUCK_CLASS } from './move-findings.mjs';
 import { TURN_ID } from './threads.mjs';
 import { UNSAFE_TEXT } from './links.mjs';
 import { UNSAFE_TEXT_ALL } from './links.mjs';
-import { acceptReviewResult } from './canvas-command.mjs';
+import { acceptReviewResult } from './review-pages.mjs';
 import { ackFromAnswer } from './acks.mjs';
 import { acksList } from './acks.mjs';
 import { appendLog } from './log-sync.mjs';
