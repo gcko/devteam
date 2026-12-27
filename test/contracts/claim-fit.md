@@ -54,9 +54,16 @@ The states. A `#part` is judged by itself: if it is still in its file it fits, h
 | `gone` | it isn't at main, was there or was deleted before the entry was written with no judgement since, and no place for it was found; or a `#part` neither the file nor a dependency has | plan again |
 | `wide` | a folder of more than one file, or a glob matching every file under its fixed folder (or every one directly in it), with no judgement since it was written. | ask for a ruling, or narrow it |
 
-**Which is said first.** For a `#+part`: `added`; main has it otherwise (`unclear`); a dependency landed it and it has left (`unclear`); its file is `split`; its file has left main (`unclear`); `new`. For a folder or glob, `split` comes before `wide`. An entry inside the ticket's own record folder is `fits` when it is at main and `new` when it isn't, never `wide`, `gone` or `unclear`; a folder or glob there can still be `split`.
+**Which is said first.** For a `#+part`: `added`; main has it otherwise (`unclear`); a dependency landed it and it has left (`unclear`); its file is `split`; its file has left main (`unclear`); `new`. For a folder or glob, `split` comes before `wide`. An entry inside the ticket's own record folder is `fits` when its file or folder is at main and `new` when it isn't, whatever part it names, and never `wide`, `gone` or `unclear`; a folder or glob there can still be `split`.
 
-**An unreadable judged commit:** a file, folder or `#part` main has is `fits` (or `wide`); one it hasn't is `unclear`, or `new` when an unmerged dependency brings it. A `#+part` goes by the order above, all but the `split` of its file, which can't be told. So one that isn't in a file main has, and that no dependency landed, isn't missing, only not built yet: it is `new`.
+**When the judged commit can't be read,** nothing is compared, and an entry reads:
+
+| the entry | main has it | main hasn't |
+|---|---|---|
+| a file, folder or glob | `fits`, or `wide` | `unclear` |
+| a `#part` | `fits` | `new` when an unmerged dependency adds it, or makes its file and main never had that file; else `unclear` |
+| a `#+part`, its file at main | `added` or `unclear`, as always | `unclear` when a dependency landed it and it has left, else `new`: it isn't missing, only not built yet |
+| a `#+part`, its file not at main | | `unclear` |
 
 **`moved` is certain** only for:
 
