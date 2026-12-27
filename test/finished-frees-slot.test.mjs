@@ -173,6 +173,9 @@ test('merge\'s line for a worker that planned ahead waits for those building on 
   // replaced: no line for it, and no wait on it for its replacement
   running('ch-28-replaced', 'blocked', H, { depends_on: [D], touches: ['four/**'], superseded_by: 'ch-30-replaces' });
   running('ch-30-replaces', 'blocked', H, { depends_on: [D], touches: ['four/x.js'] });
+  // replaced, and still building: its files are held until it is parked
+  running('ch-31-old', 'build', H, { touches: ['five/**'], superseded_by: 'ch-32-new' });
+  running('ch-32-new', 'blocked', H, { depends_on: [D], touches: ['five/x.js'] });
   // a goal of its own each, held so
   for (const [id, mode] of [['ch-25-parked', 'park'], ['ch-29-drained', 'drain']]) {
     const goal = cli('goal', 'add', '--title', id, '--outcome', 'it holds', '--measure', 'the owner says it holds', '--target', '1', '--unit', 'attested', '--direction', 'up', '--source', 'owner', '--question', 'Does it hold?', '--non-goals', 'none', '--preconditions', 'a', '--priority', '2', '--from', origin).split('\n')[0].trim();
@@ -180,7 +183,7 @@ test('merge\'s line for a worker that planned ahead waits for those building on 
     ok(old, ['goal', 'hold', goal, mode, '--owner']);
     running(id, 'plan', H, { depends_on: [D], feature: mode });
   }
-  assert.deepEqual(merged(D), [lineAfter('ch-21-ahead', D, 'ch-20-builds'), line('ch-22-first', D), lineAfter('ch-23-second', D, 'ch-22-first'), lineAfter('ch-27-ahead', D, 'ch-26-free'), line('ch-29-drained', D), line('ch-30-replaces', D)].sort());
+  assert.deepEqual(merged(D), [lineAfter('ch-21-ahead', D, 'ch-20-builds'), line('ch-22-first', D), lineAfter('ch-23-second', D, 'ch-22-first'), lineAfter('ch-27-ahead', D, 'ch-26-free'), line('ch-29-drained', D), line('ch-30-replaces', D), lineAfter('ch-32-new', D, 'ch-31-old')].sort());
 });
 
 test('merge of the ticket whose files it waited for tells the worker that planned ahead its wait is over', () => {
