@@ -1154,7 +1154,10 @@ export function idsAwaitingReply() {
 export function cmdStatus() {
   const rows = deriveStatus();
   const holds = mergeHoldsNow();
-  if (flags.json) return json({ generated_at: nowIso(), tickets: rows, reviews: reviewStats(), ...(holds.length ? { merge_holds: holds } : {}) });
+  // a ticket in its repo's merge line (mergeLines) carries its place, so a stall audit reading the JSON
+  // tells one queued, or held by a merge hold, from a stuck session, as the text's flag does
+  const lineOf = (r) => { const q = mergeLines().get(r.id); return q ? { ...r, merge_line: { repo: q.repo, n: q.n, of: q.of, stopped: q.stopped, ...(q.hold && !q.hold.ended ? { hold: { id: q.hold.id, reason: q.hold.reason, until: q.hold.until } } : {}) } } : r; };
+  if (flags.json) return json({ generated_at: nowIso(), tickets: rows.map(lineOf), reviews: reviewStats(), ...(holds.length ? { merge_holds: holds } : {}) });
   const stale = loadSettings().stale_after_minutes;
   const asking = idsAwaitingReply();
   for (const r of rows) {

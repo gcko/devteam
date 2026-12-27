@@ -200,3 +200,48 @@ test('once its answers are kept, a line of seven costs metrics and status no git
   for (const t of SEVEN) phase(t.id, 'verify', MIN);
   for (const cmd of ['metrics', 'status']) assert.deepEqual(warm[cmd], count(cmd), `${cmd}: the same calls as with no line`);
 });
+
+// A worker that sent its merge-request and then logged merging or blocked (worker.md lets it log either
+// while it waits) is in line as one in awaiting-word is: the ticket behind one mid-merge reads its place,
+// not WAITING ON SUPERVISOR, and one queued under a merge hold reads the hold.
+test('one ahead mid-merge (merge-request, then phase merging) keeps the ticket behind it in line: WAITING TO MERGE, 2 of 2', () => {
+  world(SEVEN.slice(0, 2));
+  ask('ch-01-a', 30 * MIN);
+  phase('ch-01-a', 'merging', 29 * MIN);
+  const line = statusOf('ch-02-b');
+  assert.match(line, /WAITING TO MERGE: 2 of 2, last landing 60 min ago\]/);
+  assert.doesNotMatch(line, /WAITING ON SUPERVISOR/);
+  const row = json(ok(old, ['status', '--json'], SUP)).tickets.find((r) => r.id === 'ch-02-b');
+  assert.deepEqual(row.merge_line, { repo: row.merge_line.repo, n: 2, of: 2, stopped: false });
+  // its request ruled on (what's missing): out of line again until it asks anew
+  tell('ch-01-a', 'ruling', 20 * MIN);
+  assert.match(statusOf('ch-02-b'), /\[awaiting-word, \d+m WAITING ON SUPERVISOR TO MERGE\]/);
+});
+
+test('queued under a merge hold (merge-request, then phase blocked) reads the hold, not WAITING ON SUPERVISOR, and raises no blocked finding', () => {
+  world(SEVEN.slice(0, 3));
+  const X = 'ch-03-c';
+  ask(X, 2 * H);
+  phase(X, 'blocked', 119 * MIN);
+  sup(['merge', 'hold', 'home', '--reason', 'kit release freeze', '--until', '6h']);
+  const line = statusOf(X);
+  assert.match(line, /\[blocked, \d+m WAITING TO MERGE: 3 of 3, last landing 60 min ago, HELD: kit release freeze \(until .*Z\)\]/);
+  assert.doesNotMatch(line, /WAITING ON SUPERVISOR/);
+  const row = json(ok(old, ['status', '--json'], SUP)).tickets.find((r) => r.id === X);
+  assert.equal(row.merge_line.n, 3);
+  assert.equal(row.merge_line.hold.reason, 'kit release freeze');
+  const m = metrics();
+  assert.deepEqual(m.findings.filter((f) => f.subject === X && ['blocked', 'blocked-without-question', 'stale-worker', 'waiting-on-supervisor'].includes(f.kind)), []);
+  assert.equal(move(X).move, 'merge-held');
+});
+
+test('alone at the front with nothing merging and no hold, a blocked ticket whose merge-request stands still reads WAITING ON SUPERVISOR TO MERGE; blocked with no request reads WAITING ON SUPERVISOR', () => {
+  world([SEVEN[0]]);
+  ask('ch-01-a', 2 * H);
+  phase('ch-01-a', 'blocked', 119 * MIN);
+  assert.match(statusOf('ch-01-a'), /\[blocked, \d+m WAITING ON SUPERVISOR TO MERGE\]/);
+  world([SEVEN[0]]);
+  phase('ch-01-a', 'blocked', 119 * MIN);
+  assert.match(statusOf('ch-01-a'), /\[blocked, \d+m WAITING ON SUPERVISOR\]/);
+  assert.equal(json(ok(old, ['status', '--json'], SUP)).tickets.find((r) => r.id === 'ch-01-a').merge_line, undefined);
+});

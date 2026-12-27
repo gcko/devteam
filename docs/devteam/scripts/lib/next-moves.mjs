@@ -1234,7 +1234,8 @@ export function openAsksBy() {
 }
 // The merge line of each code repo: the tickets its supervisor can merge, each waiting its turn
 // (owner, 2026-12-03: stalled means stuck or broken only). In line: the finals approve its head
-// (finalsHold), its phase is awaiting-word or final-review, and it has no other open ask, owner
+// (finalsHold), its phase is awaiting-word or final-review (merging or blocked with its merge-request
+// standing: a worker waiting on its merge, as worker.md has it log either), and it has no other open ask, owner
 // question, hold or parked goal, nor a ruling since its last approval or merge-request (none is needed).
 // One fixed since its finals joins as linePlace says.
 // By id: { repo, n, of, landed, clock, stopped, lead }: its place, by its first approval or request
@@ -1307,9 +1308,16 @@ export function mergeLines() {
     const openQs = questions().filter((q) => q.status === 'open');
     const told = logObjects('message').filter((m) => m.kind === 'ruling' || m.kind === 'merge-request');
     const lines = new Map();
+    // a worker that sent its merge-request and then logged merging or blocked waits on its merge as one in
+    // awaiting-word does: in line while that request stands (none from the supervisor ruled on it since)
+    const requested = (id) => {
+      const ruled = Math.max(0, ...told.filter((m) => m.kind === 'ruling' && m.to === id).map((m) => Date.parse(m.created_at)));
+      return told.some((m) => m.kind === 'merge-request' && m.created_by === id && Date.parse(m.created_at) > ruled);
+    };
+    const inPhase = (id) => { const p = workerState(id)?.phase; return ['awaiting-word', 'final-review'].includes(p) || (['merging', 'blocked'].includes(p) && requested(id)); };
     for (const t of tickets().values()) {
       const { id } = t;
-      if (!isActive(t) || isHeld(t) || !['awaiting-word', 'final-review'].includes(workerState(id)?.phase) || landedSha(id) || ['park', 'let-go'].includes(ticketMode(t))) continue;
+      if (!isActive(t) || isHeld(t) || !inPhase(id) || landedSha(id) || ['park', 'let-go'].includes(ticketMode(t))) continue;
       if (openQs.some((q) => questionWaitsOn(q, id)) || openAsks().some((m) => m.kind !== 'merge-request' && [m.created_by, m.ticket].includes(id))) continue;
       const ok = finalsHold(t);
       // aged out past next_move_stall_hours, unless its repo's merges are held on purpose (merge hold):
