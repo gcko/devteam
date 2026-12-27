@@ -125,8 +125,9 @@ test('CI\'s rest shards pass --carry-alone, the chrome shards don\'t', () => {
 // dealt by run.mjs's own deal with RUN_ARGS's --carry-alone, put no rest shard's test step over 75% of its
 // 11-minute limit: weighed seconds over the files the step runs at once (CI's 4 CPUs x CONCURRENCY_HALVES / 2).
 // Files with no weight yet are left out, so this fails when a refresh of timings.json outgrows the count, not
-// on a PR that adds a file; the gap from the rule's 225 s to 75% leaves room for those. Red names the
-// fewest count up to 16 that fits.
+// on a PR that adds a file. The room for those is what the worst shard leaves of the 495 s, not the rule's
+// 225 s: with kit-1840's times 15 shards weigh 411 s at worst, so about 84 s a shard. Red names the fewest
+// count up to 16 that fits.
 const HEADROOM_S = 0.75 * 11 * 60;
 function restSteps(root, n, carry, atOnce) {
   const times = R.timingsFor(JSON.parse(cliRead(fs.readFileSync, fs, path.join(root, 'test', 'timings.json'), 'utf8')), 24);
@@ -163,6 +164,22 @@ test('test.yml states the shard counts\' rule: under 225 s a shard, at most 16 a
   for (const g of ['rest', 'chrome']) assert.ok(jobs.filter((j) => j === g).length <= 16, `${g}: at most 16 shards`);
   assert.ok(jobs.length <= 30, `${jobs.length} kit jobs, at most 30`);
 });
+
+// kit-1840: the deal kit-1977 set is a floor. The 75% test above passes at 13 or 14 rest shards too, and it doesn't
+// judge the chrome shards, but with fewer a slow runner takes one to the 11-minute limit (test.yml's comment). The
+// parity jobs in test-stress.yml run the same parts.
+const LEAST = { rest: 15, chrome: 8 };
+for (const [wf, row] of [['test.yml', '\\{ node: 24, part:'], ['test-stress.yml', '\\{ part:']]) {
+  test(`${wf} deals Node 24 over at least ${LEAST.rest} rest and ${LEAST.chrome} chrome shards`, () => {
+    const y = cliRead(fs.readFileSync, fs, path.join(testDir, '..', '.github', 'workflows', wf), 'utf8');
+    assert.doesNotMatch(y, /^\s*exclude:/m, `${wf}: no exclude, which would drop a shard its rows still name`);
+    for (const [g, least] of Object.entries(LEAST)) {
+      const shards = [...y.matchAll(new RegExp(`^\\s*- ${row} ${g} (\\d+/\\d+),`, 'gm'))].map((m) => m[1]);
+      assert.ok(shards.length >= least, `${wf}: ${shards.length} ${g} shards on Node 24, fewer than the ${least} kit-1977 set`);
+      assert.deepEqual(shards, shards.map((_, k) => `${k + 1}/${shards.length}`), `${wf}: its ${g} rows are 1/n to n/n, each once`);
+    }
+  });
+}
 
 // kit-1830: test-stress.yml's scheduled stress run deals the chrome and rest groups over its shards, so its repeats
 // end well inside the job's limit. In one job they came to 5.7 hours of a 4-hour limit, so the daily run was cut.
