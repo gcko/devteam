@@ -215,7 +215,7 @@ A component whose props type it can't find lists no props (not a refusal).
 
 ## `apps-src@4`
 
-- Version: 4 (kit-2033: this section, with what it changes in Paths, the Layout's `next.config.mjs` and `src/app/` rows, Shared code's list of files, the Build and API calls, and version 1's part on the back link, removed; every other part of the file holds).
+- Version: 4 (kit-2033: this section, with what it changes in Paths, the Layout's `next.config.mjs` and `src/app/` rows, Shared code's list of files, the Build and API calls, the Inside line's pointer to the build's contract, and version 1's part on the back link, removed; `appPath()` is no longer named in Routes, `apps-src@2`'s page or kit-1675's note; every other part of the file holds).
 - Checked by: `test/apps-build.test.mjs` (B3, B6 to B8, B30).
 
 Both apps are built at the root alone. Version 1's `src/shared/paths.ts` (`appPath`, `BASE_PATH`), `src/shared/back-link.tsx` (the back link each layout rendered), and `next.config.mjs`'s reading of a base path from the environment are gone. The dashboard server and the laptop hub answer the old `/next/...` addresses with a 308 to the same path at the root.

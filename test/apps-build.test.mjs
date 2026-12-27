@@ -271,6 +271,7 @@ function checkExport(out, a) {
     for (const u of assets) assert.ok(u.startsWith('/_next/'), `${a}: ${r} loads ${u} at the root`);
     // a relative stylesheet would load on / and be lost on /view/artifact/<id>, the same page at a deeper path
     const sheets = [...h.matchAll(/<link\b[^>]*>/g)].map((x) => x[0]).filter((l) => /\srel="stylesheet"/.test(l));
+    if (ROUTES[a].includes(r)) assert.ok(sheets.length, `${a}: ${r} links a stylesheet`);
     for (const l of sheets) assert.match(l, /\shref="\/(?!\/)/, `${a}: ${r}'s stylesheet is linked from the root: ${l}`);
     assert.doesNotMatch(h, /alpha-(?:link|back)/, `${a}: ${r} has no link to or from the alpha`);
     if (r === '/browser/') assert.doesNotMatch(h, /<style\b|\sstyle\s*=/i, `${a}: the browser view's route has no inline style (its policy is style-src 'self')`);
