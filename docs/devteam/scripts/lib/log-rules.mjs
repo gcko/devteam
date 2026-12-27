@@ -354,13 +354,14 @@ export function cmdLogCheck() {
   let n = 0;
   for (const f of [...names].sort()) {
     const r = parseLines(logFileText(f), f);
-    fails.push(...r.errors);
-    newer.push(...r.unknown);
+    // one at a time: a list spread into a call is its arguments, and a long file has more than Node takes
+    for (const e of r.errors) fails.push(e);
+    for (const u of r.unknown) newer.push(u);
     n += r.lines.length;
   }
   // what only the outside lines together show (outsideLog), on a line not failed above
   const failed = new Set(fails.map((e) => e.split(': ')[0]));
-  fails.push(...outside.errors.filter((e) => !failed.has(e.split(': ')[0])));
+  for (const e of outside.errors) if (!failed.has(e.split(': ')[0])) fails.push(e);
   for (const u of newer) out(`a newer kit's line, or a mistyped name: upgrade, or check ${u}`);
   for (const i of readLog().ignored) out(`ignored: ${i.line.__file}:${i.line.__line} ${i.line.id}: ${i.why}`);
   // a line no writer may write, which readers leave out (planner-asks-1's scope), fails the check
@@ -407,7 +408,7 @@ export function cmdLogCheck() {
   // an answered order question showed the owner its order: its context ends with the kit's list of change.order
   for (const q of logObjects('question')) { const v = questionView(q); const p = v.order && v.status === 'answered' ? orderContextProblem(v, readLog().byType.get('goal') ?? []) : null; if (p) fails.push(p); }
   for (const w of rw.warnings) out(`warn: ${w}`);
-  fails.push(...rw.errors);
+  for (const e of rw.errors) fails.push(e);
   // An applied default that approves nothing (defaultGap): applied before its deadline, or asked on
   // rung 1, however its lines were written. A call that stands on one fails; the default alone warns.
   const voidDefaults = new Map();
