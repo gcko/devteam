@@ -494,6 +494,7 @@ const rare = once(() => {
     'web/data/a.json': times(100, 3), 'web/data/b.json': times(100, 5), 'web/zones/a.mjs': `${zone}${prose(9)}`, 'web/zones/b.mjs': 'run(2);\n',
     'web/h1.mjs': fn('hashed') + fn('stay5'), 'web/h2.mjs': fn('wholly'), 'web/h3.mjs': fn('globbed') + fn('stay6'),
     'web/tab.mjs': `export\tfunction\ttabbed() {}\n${fn('stay7')}`, 'web/fence.md': '# Setup\n\nwords\n\n# Rest\n\nmore\n', 'web/list.md': '# Listed\n\nwords\n\n# Rest\n\nmore\n',
+    'web/readme/a.txt': words('readme', 30), 'web/module/a.txt': words('module', 30), 'web/marked/a.txt': words('marked', 30), 'web/shell.md': '# Install\n\nwords\n\n# Rest\n\nmore\n', 'web/swap/x.mjs': fn('swapped'),
     'web/was': 'a file\n', 'web/twice.mjs': fn('t1') + fn('t2'), 'web/older.mjs': fn('o1') + fn('o2'), 'web/older2.mjs': fn('o1') + fn('o2'), 'web/merged.mjs': fn('merged'),
   });
   M.commit(1, { 'web/was': null });
@@ -501,18 +502,23 @@ const rare = once(() => {
   const T = {
     'w-01-parts': ['web/[id].mjs#page', 'web/[id].mjs#neverwas', 'web/[id].mjs#+soon', 'web/tofold.mjs#tf'],
     'w-02-built': ['web/b1.mjs#inbuilt', 'web/b2.mjs#onlybuilt', 'web/b3.mjs#withnul'],
-    'w-03-folders': ['web/texts', 'web/texts/**', 'web/inner', 'web/mixed', 'web/data', 'web/zones'],
+    'w-03-folders': ['web/texts', 'web/texts/**', 'web/inner', 'web/mixed', 'web/data', 'web/zones', 'web/readme', 'web/module', 'web/marked'],
+    'w-08-later': ['web/later', 'web/later/**', 'web/emptied', 'web/emptied/**', 'web/swap'],
+    'w-09-early': ['web/later', 'web/emptied'],
     'w-04-hash': ['web/h1.mjs#hashed', 'web/h2.mjs', 'web/h3.mjs#globbed'],
-    'w-05-odd': ['web/tab.mjs#tabbed', 'web/fence.md#setup', 'web/was'],
+    'w-05-odd': ['web/tab.mjs#tabbed', 'web/fence.md#setup', 'web/was', 'web/shell.md#install'],
     'w-06-went': ['web/twice.mjs', 'web/older.mjs'],
     'w-07-set': ['web/list.md#listed', 'web/merged.mjs', 'web/b1.mjs#inbuilt'],
   };
   for (const [id, touches] of Object.entries(T)) M.ticket(2, id, touches);
   for (const e of T['w-03-folders']) M.judge(2.5, 'w-03-folders', `entry:${e}`, at);
+  for (const e of T['w-09-early']) M.judge(2.5, 'w-09-early', `entry:${e}`, at);
   G(3, 'checkout', '-qb', 'side');
   M.commit(3, { 'web/merged.mjs': null });
   G(3, 'checkout', '-q', 'main');
-  M.commit(3.5, { 'web/while.mjs': fn('meanwhile') });
+  M.commit(3.2, { 'web/swap/x.mjs': null });
+  fs.rmSync(path.join(M.root, 'web/swap'), { recursive: true, force: true });
+  M.commit(3.5, { 'web/later/n.mjs': fn('n1') + fn('n2'), 'web/emptied/e.mjs': many(list('q', 6)), 'web/swap': words('swap', 30) });
   G(4, 'merge', '-q', '--no-ff', '-m', 'merge side', 'side');
   M.commit(5, { 'web/tofold.mjs': null });
   M.commit(6, {
@@ -522,6 +528,9 @@ const rare = once(() => {
     'web/data/a.json': times(100, 7), 'web/data/b.json': times(100, 11), 'web/zones/a.mjs': `run(1);\n${prose(9)}`,
     'web/h1.mjs': fn('stay5'), 'web/c#/h.mjs': fn('hashed'), 'web/h2.mjs': null, 'web/h#2.mjs': fn('wholly'), 'web/h3.mjs': fn('stay6'), 'web/[h].mjs': fn('globbed'),
     'web/tab.mjs': fn('stay7'), 'web/tab2.mjs': 'export\tfunction\ttabbed() {}\n', 'web/fence.md': '# Rest\n\nmore\n', 'web/fence2.md': '# Other\n\n```\n# setup\n```\n', 'web/list.md': '# Rest\n\nmore\n', 'web/list2.md': '# Listed\n\nwords\n',
+    'web/readme/a.txt': 'stub\n', 'web/readme/README.md': '# Moved\n\nSee ../else.\n', 'web/else/r.txt': words('readme', 30), 'web/module/a.txt': 'stub\n', 'web/module/index.mjs': fn('entrance'), 'web/else/mo.txt': words('module', 30), 'web/marked/a.txt': '# zone start\nstub\n# zone end\n', 'web/else/ma.txt': words('marked', 30),
+    'web/later/n.mjs': null, 'web/after/n.mjs': fn('n1') + fn('n2'), 'web/emptied/e.mjs': '// emptied\n', 'web/emptied2.mjs': many(list('q', 6)), 'web/swap': 'stub\n', 'web/swap2': words('swap', 30),
+    'web/shell.md': '# Rest\n\nmore\n', 'web/inst.md': '# Install\n\nwords\n', ...Object.fromEntries(list('web/doc', 6).map((f, i) => [`${f}.md`, `# Doc ${i}\n\n~~~sh\n\`\`\`\n# install\n~~~\n`])),
     'web/was/x.mjs': null, 'web/is/x.mjs': fn('wasx'), 'web/twice.mjs': null, 'web/twice1.mjs': fn('t1') + fn('t2'), 'web/twice2.mjs': fn('t1') + fn('t2'), 'web/older.mjs': null,
   });
   return { M, all: M.ask({ fits: Object.keys(T) }) };
@@ -552,8 +561,27 @@ test('a folder of files with no parts is compared by its lines', () => {
     ['web/mixed', 'fits', [], false], // it has a part, and that is still there
     ['web/data', 'fits', [], false], // refreshed
     ['web/zones', 'fits', [], false], // a mark taken out
+    // what it has now doesn't matter: a README left behind, a new module, a marked region
+    ['web/readme', 'split', ['web/else/r.txt'], false],
+    ['web/module', 'split', ['web/else/mo.txt'], false],
+    ['web/marked', 'split', ['web/else/ma.txt'], false],
   ]);
   assert.ok(rare().all['w-03-folders'][0].lost > 0.9);
+});
+
+test('a folder made after its entry was written is judged from its making', () => {
+  const { all } = rare();
+  assert.deepEqual(all['w-08-later'].map(short), [
+    ['web/later', 'unclear', ['web/after/n.mjs'], false],
+    ['web/later/**', 'unclear', ['web/after/n.mjs'], false],
+    ['web/emptied', 'split', ['web/emptied2.mjs'], false],
+    ['web/emptied/**', 'split', ['web/emptied2.mjs'], false],
+    ['web/swap', 'split', ['web/swap2'], false], // a folder when it was written, then a file
+  ]);
+  assert.deepEqual(all['w-09-early'].map(short), [
+    ['web/later', 'unclear', ['web/after/n.mjs'], false],
+    ['web/emptied', 'split', ['web/emptied2.mjs'], false],
+  ]);
 });
 
 test("a place no entry could name isn't certain", () => {
@@ -569,6 +597,7 @@ test('tabs in a declaration, a # in a code fence, and a folder where a file was'
     ['web/tab.mjs#tabbed', 'moved', ['web/tab2.mjs#tabbed'], true],
     ['web/fence.md#setup', 'gone', [], false],
     ['web/was', 'unclear', ['web/is/x.mjs'], false],
+    ['web/shell.md#install', 'moved', ['web/inst.md#install'], true], // six others say it in a code block
   ]);
 });
 
