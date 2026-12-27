@@ -717,7 +717,8 @@ export function readyData({ planAhead = false } = {}) {
 // own last dependency landed whose files it touches, as one may have been told to wait for it; and any such one
 // that a line here tells another to wait for. Nothing else tells such a worker its wait is over.
 // overlaps_active, as a ready row has it, but only the workers building on its files, or free to and before it
-// in line. The line is the first freed first, then by id; one still planning ahead isn't in it yet, and waits
+// in line. The line is the first freed first, then by id; one superseded isn't in it, as it won't build, and one
+// still planning ahead isn't in it yet, and waits
 // for this one instead. So no two wait on each other in one merge's lines. One waited for whose goal is parked,
 // or whose resume is still setting up, gets no line.
 export function freedBy(id, data = readyData()) {
@@ -740,7 +741,7 @@ export function freedBy(id, data = readyData()) {
   ];
   // planned grows as it is walked: the one waited for may wait too
   for (const r of planned) {
-    const hits = touching(r.id, active).filter((y) => built(y) || (landed(y) && before(y, r.id)));
+    const hits = touching(r.id, active).filter((y) => built(y) || (isActive(ts.get(y)) && landed(y) && before(y, r.id)));
     Object.assign(r, { mode: 'planned-ahead', on: id }, hits.length ? { overlaps_active: hits } : {});
     for (const y of hits) if (ahead.includes(y) && !planned.some((p) => p.id === y)) planned.push({ id: y, by: 'line', first: r.id });
   }
