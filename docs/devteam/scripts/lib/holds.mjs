@@ -712,7 +712,7 @@ export function readyData({ planAhead = false } = {}) {
 // goal-held and running tickets are left out as ready leaves them) that depend on id. merge names them
 // with their start command, so the supervisor starts them at once instead of at its next ready read.
 // First the workers that planned ahead and may build by now: running (data.active, not still starting), every
-// dependency landed, their goal not parked or let go, not building (their last working phase since they last
+// dependency landed, not superseded, their goal not parked or let go, not building (their last working phase since they last
 // parked is spec or plan, if any). Of those: the ones it was the last dependency of; the ones begun before their
 // own last dependency landed whose files it touches, as one may have been told to wait for it; and any such one
 // that a line here tells another to wait for. Nothing else tells such a worker its wait is over.
@@ -732,7 +732,7 @@ export function freedBy(id, data = readyData()) {
   const freeAt = (x) => Math.max(0, ...(ts.get(x)?.depends_on ?? []).map((d) => freedAt(d) ?? 0));
   const before = (y, x) => (freeAt(y) - freeAt(x) || y.localeCompare(x)) < 0;
   const touching = (x, ids) => overlapsActive(ts.get(x), ids, ts);
-  const free = active.filter((x) => !data.starting.includes(x) && landed(x) && ['run', 'drain'].includes(ticketMode(ts.get(x))) && !built(x));
+  const free = active.filter((x) => !data.starting.includes(x) && isActive(ts.get(x)) && landed(x) && ['run', 'drain'].includes(ticketMode(ts.get(x))) && !built(x));
   const ahead = free.filter((x) => Date.parse(phases(x)[0]?.at) < freeAt(x));
   const planned = [
     ...free.filter(on).map((x) => ({ id: x, by: 'dependency' })),

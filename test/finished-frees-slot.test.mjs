@@ -145,6 +145,7 @@ test('merge names the worker that planned ahead, once its last dependency lands,
   // began to build early, and was told to go back to its plan
   running('ch-17-back', 'build', H, { depends_on: [D2] });
   phase('ch-17-back', 'plan', 30 * MIN);
+  running('ch-19-contract', 'contract', H, { depends_on: [D2] });
   // building, and waiting on an answer
   running('ch-18-asks', 'build', H, { depends_on: [D2] });
   phase('ch-18-asks', 'blocked', 30 * MIN);
@@ -158,7 +159,7 @@ test('merge names the worker that planned ahead, once its last dependency lands,
   assert.deepEqual(merged(D2), [line('ch-10-ahead', D2), line('ch-15-again', D2), line('ch-17-back', D2), 'now ready: ch-14-new (start it: worker ch-14-new)'].sort());
 });
 
-test('merge\'s line for a worker that planned ahead waits for those building on its files, and names none under a parked goal', () => {
+test('merge\'s line for a worker that planned ahead waits for those building on its files, and names none replaced or under a parked goal', () => {
   const D = 'ch-07-dep';
   world([]);
   mergeable(D);
@@ -169,11 +170,15 @@ test('merge\'s line for a worker that planned ahead waits for those building on 
   running('ch-26-free', 'plan', H, { touches: ['three/**'] });
   running('ch-27-ahead', 'blocked', H, { depends_on: [D], touches: ['three/x.js'] });
   running('ch-24-plans', 'plan', H, { depends_on: ['ch-20-builds'], touches: ['two/**'] });
-  const P2 = cli('goal', 'add', '--title', 'Parked', '--outcome', 'it holds', '--measure', 'the owner says it holds', '--target', '1', '--unit', 'attested', '--direction', 'up', '--source', 'owner', '--question', 'Does it hold?', '--non-goals', 'none', '--preconditions', 'a', '--priority', '2', '--from', origin).split('\n')[0].trim();
-  cli('feature', 'add', 'parked', '--json', JSON.stringify({ title: 'Parked', goals: [P2], stories: [{ id: 'PARKED-S1', text: 'it works', release: 'v1.0.0' }] }));
-  ok(old, ['goal', 'hold', P2, 'park', '--owner']);
-  running('ch-25-parked', 'plan', H, { depends_on: [D], feature: 'parked' });
-  assert.deepEqual(merged(D), [lineAfter('ch-21-ahead', D, 'ch-20-builds'), line('ch-22-first', D), lineAfter('ch-23-second', D, 'ch-22-first'), lineAfter('ch-27-ahead', D, 'ch-26-free')].sort());
+  running('ch-28-replaced', 'blocked', H, { depends_on: [D], superseded_by: 'ch-22-first' });
+  // a goal of its own each, held so
+  for (const [id, mode] of [['ch-25-parked', 'park'], ['ch-29-drained', 'drain']]) {
+    const goal = cli('goal', 'add', '--title', id, '--outcome', 'it holds', '--measure', 'the owner says it holds', '--target', '1', '--unit', 'attested', '--direction', 'up', '--source', 'owner', '--question', 'Does it hold?', '--non-goals', 'none', '--preconditions', 'a', '--priority', '2', '--from', origin).split('\n')[0].trim();
+    cli('feature', 'add', mode, '--json', JSON.stringify({ title: mode, goals: [goal], stories: [{ id: `${mode.toUpperCase()}-S1`, text: 'it works', release: 'v1.0.0' }] }));
+    ok(old, ['goal', 'hold', goal, mode, '--owner']);
+    running(id, 'plan', H, { depends_on: [D], feature: mode });
+  }
+  assert.deepEqual(merged(D), [lineAfter('ch-21-ahead', D, 'ch-20-builds'), line('ch-22-first', D), lineAfter('ch-23-second', D, 'ch-22-first'), lineAfter('ch-27-ahead', D, 'ch-26-free'), line('ch-29-drained', D)].sort());
 });
 
 test('merge of the ticket whose files it waited for tells the worker that planned ahead its wait is over', () => {
@@ -241,4 +246,14 @@ test('ending a worker that held no slot leaves a ready ticket\'s wait for a star
   const landed = since();
   act('ended worker ch-90-done: its worktree removed', MIN);
   assert.equal(since(), landed, 'merged: the merge freed the slot, not the end');
+  const set = (o) => add(sv, { id: A, type: 'ticket', op: 'set', by: 'supervisor', ...o }, 2 * H);
+  for (const [why, o] of [['held: the hold freed it', { held: 'waits' }], ['closed: the close freed it', { done_elsewhere: { commit: g(['rev-parse', 'origin/main~1'], old), repo: 'home' } }]]) {
+    world([]);
+    ticket(B);
+    running(A, 'build', 3 * H);
+    set(o);
+    const was = since();
+    act(`ended worker ${A}: told to stop`, MIN);
+    assert.equal(since(), was, `${why}, not the end`);
+  }
 });

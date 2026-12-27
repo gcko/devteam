@@ -1370,14 +1370,21 @@ export function ticketMoves() {
     let memFull;
     // when a slot last freed: the latest merge of any ticket, the latest park, or a worker's latest end
     let freed;
-    // (an end of one already merged or parked, as worker --remove writes, frees none)
-    const endFreed = (a) => {
-      const [, w] = /^ended worker ([^\s:]+)/.exec(String(a.what)) ?? [];
-      const was = logObjects('phase').filter((p) => p.created_by === w && p.created_at < a.created_at).at(-1)?.to;
-      const merged = w && mergedAt(w);
-      return !!was && !['parked', 'done'].includes(was) && !(merged && merged <= Date.parse(a.created_at));
+    // (an end of one already merged, closed, parked or held, as worker --remove writes, frees none). Read newest
+    // first, up to the first that counts, on one grouping of the phase lines: home has hundreds of ends
+    const endFreed = () => {
+      const phasesBy = new Map();
+      for (const p of logObjects('phase')) { const l = phasesBy.get(p.created_by); if (l) l.push(p); else phasesBy.set(p.created_by, [p]); }
+      const ends = logObjects('act').filter((a) => a.class === 'worker-slots').map((a) => ({ w: /^ended worker ([^\s:]+)/.exec(String(a.what))?.[1], at: Date.parse(a.created_at) || 0 })).filter((e) => e.w).sort((a, b) => b.at - a.at);
+      const last = (xs, at, of) => (xs ?? []).filter((x) => Date.parse(x[of]) <= at).at(-1);
+      return ends.find(({ w, at }) => {
+        const was = last(phasesBy.get(w), at, 'created_at')?.to;
+        const held = last(ts.get(w)?.updates?.filter((u) => u.held !== undefined), at, 'at')?.held;
+        const out = freedAt(w);
+        return !!was && !['parked', 'done'].includes(was) && !held && !(out && out <= at);
+      })?.at ?? 0;
     };
-    const slotFreed = () => (freed ??= Math.max(0, ...[...ts.keys()].map((id) => mergedAt(id) ?? 0), ...logObjects('phase').filter((p) => p.to === 'parked' && writerClass(p.created_by) !== 'planner').map((p) => Date.parse(p.created_at) || 0), ...logObjects('act').filter((a) => a.class === 'worker-slots' && endFreed(a)).map((a) => Date.parse(a.created_at) || 0)));
+    const slotFreed = () => (freed ??= Math.max(0, ...[...ts.keys()].map((id) => mergedAt(id) ?? 0), ...logObjects('phase').filter((p) => p.to === 'parked' && writerClass(p.created_by) !== 'planner').map((p) => Date.parse(p.created_at) || 0), endFreed()));
     // when it became ready: the later of its line and its dependencies' latest merge (or close as
     // done elsewhere: its evidence may be days older than the close that freed it)
     const done = new Map();
