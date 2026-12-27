@@ -15,6 +15,7 @@ import { die } from './base.mjs';
 import { flags } from './state.mjs';
 import { fold } from './log.mjs';
 import { git } from './base.mjs';
+import { gitBatch } from './base.mjs';
 import { gitRun } from './reviews.mjs';
 import { gitTooOld } from './reviews.mjs';
 import { gitVersion } from './reviews.mjs';
@@ -991,31 +992,49 @@ export function loadSettings({ origin = false, until = null } = {}) {
     let unreadable = null;
     if (launch) ({ ref, onMain } = readOrigin((why) => die(`${command}: ${why}`)));
     else {
-      // main's ref never from the working tree's main_branch, which an uncommitted edit moves
-      // (kit-1707 final-1 F1): origin's HEAD, else the main_branch a commit (HEAD) holds, else the default
-      // answer's git processes are capped (speed.test): HEAD's settings are read only when origin's HEAD
-      // holds none, and a ref is read at once, with cat-file -e (does it hold settings.md?) only where the
-      // read finds no block. ref is still the first that holds settings.md; onMain its settings, as before.
+      // main's ref never from the working tree's main_branch, which an uncommitted edit moves (kit-1707
+      // final-1 F1), nor from a branch's own commit where main can speak for itself (kit-1898): origin's HEAD,
+      // else the main_branch the default branch's settings name, and only where that branch holds none, HEAD's.
+      // ref is the first of main's refs that holds settings.md, onMain its settings: the defaults where the
+      // file has no block, null where the block isn't JSON.
+      // answer's git processes are capped (speed.test): origin's HEAD is one git show, the rest one or two
+      // batched reads, and a file that has been read is never read again.
+      const file = `${projectRel}/settings.md`;
       const head = git(['symbolic-ref', '--short', 'refs/remotes/origin/HEAD']);
+      const texts = new Map();
+      let failed = false;
+      const read = (rs) => {
+        const asked = [...new Set(rs)].filter((r) => !texts.has(r));
+        const got = asked.length ? gitBatch(asked.map((r) => `${r}:${file}`)) : new Map();
+        if (!got) failed = true;
+        for (const r of asked) { const o = got?.get(`${r}:${file}`); texts.set(r, o?.type === 'blob' ? o.bytes.toString('utf8') : null); }
+      };
       const firstHolding = (rs) => {
-        for (const r of rs) {
-          const s = settingsAt(r, { orNull: true });
-          if (s) return [r, s];
-          if (git(['cat-file', '-e', `${r}:${projectRel}/settings.md`]) !== null) return [r, settingsAt(r)];
-        }
-        return [undefined, null];
+        const r = rs.find((x) => typeof texts.get(x) === 'string');
+        if (!r) return [undefined, null];
+        const block = texts.get(r).match(/```json devteam\s*\n([\s\S]*?)\n```/);
+        if (!block) return [r, { ...SETTINGS_DEFAULTS }];
+        try { return [r, { ...SETTINGS_DEFAULTS, ...JSON.parse(block[1]) }]; } catch { return [r, null]; }
       };
       let refs = [head].filter((r) => typeof r === 'string' && r);
+      // a show that gives nothing (a missing file or a failed git) or a folder's listing: the batch asks again, and can tell
+      for (const r of refs) { const text = git(['show', `${r}:${file}`]); if (text !== null && !text.startsWith(`tree ${r}:${file}\n`)) texts.set(r, text); }
       [ref, onMain] = firstHolding(refs);
       if (!ref) {
-        const branch = settingsAt('HEAD', { orNull: true })?.main_branch ?? SETTINGS_DEFAULTS.main_branch;
+        const usual = SETTINGS_DEFAULTS.main_branch;
+        const naming = [...refs, `origin/${usual}`, usual, 'HEAD'];
+        read(naming);
+        const branch = firstHolding(naming)[1]?.main_branch ?? usual;
         refs = [...new Set([head, `origin/${branch}`, branch])].filter((r) => typeof r === 'string' && r);
-        [ref, onMain] = firstHolding(refs.filter((r) => r !== head));
+        read(refs);
+        [ref, onMain] = firstHolding(refs);
       }
+      // git failed on a read (not "no such file"): never taken for "not adopted yet"
+      if (failed) { ref = null; onMain = null; unreadable = 'git can\'t read settings.md on main'; }
       // adopted but main not readable: settings.md is on a main ref and doesn't parse, or no main ref
       // resolves while some commit (any ref or HEAD) holds settings.md. Only a main ref git reads with no
       // settings.md, or a repo where no commit has one, is "not adopted yet": the working tree is all there is.
-      if (!onMain && (ref || (!refs.some((r) => git(['rev-parse', '--verify', '-q', `${r}^{commit}`]) !== null) && !!git(['rev-list', '-1', '--all', '--', `:(top)${projectRel}/settings.md`])))) {
+      else if (!onMain && (ref || (!refs.some((r) => git(['rev-parse', '--verify', '-q', `${r}^{commit}`]) !== null) && !!git(['rev-list', '-1', '--all', '--', `:(top)${projectRel}/settings.md`])))) {
         unreadable = ref ? `settings.md on ${ref} has no valid json devteam block` : `no main ref (${refs.join(', ')}) resolves here`;
       }
     }
