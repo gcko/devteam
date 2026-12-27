@@ -11,7 +11,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { canDrive } from './lib/chrome.mjs';
-import { J, VIEWER_UP } from './fixtures/artifact-viewer/harness.mjs';
+import { J, VIEWER_UP, setupWait } from './fixtures/artifact-viewer/harness.mjs';
 import { notes } from './fixtures/artifact-notes-viewer/kit.mjs';
 
 test('a late answer to the viewer\'s ask leaves what the reader did since (kit-1478, kit-1586)', { skip: canDrive ? false : 'needs Chrome and a Node with WebSocket', timeout: 280000 }, async (t) => {
@@ -23,6 +23,9 @@ test('a late answer to the viewer\'s ask leaves what the reader did since (kit-1
   const go = (V, h) => V.p.ev('location.hash = ' + J(h) + '; void 0');
   const noteOf = "(() => { const n = document.getElementById('av-note'); return n.hidden ? null : n.textContent; })()";
   const up = (at) => VIEWER_UP + " && TS.kind === 'artifact' && TS.slug === 'pricing' && AV.at === " + J(at) + " && TS.at === " + J(at);
+  // the Library's row of pricing read, before a case counts the asks: with no row of the artifact at all the viewer asks
+  // /api/view for its title too, the stage up meanwhile (kit-1940), and the page's first data can be older than the artifact
+  const listed = (V, what) => setupWait(V.p, "!!DATA?.library?.artifacts?.some((a) => a.slug === 'pricing')", what + ' setup: the Library lists pricing');
   await sub('E1: a gone draft and a tree this checkout lacks open main, each saying so', async () => {
     const V = await tabOf({}, '#library');
     await go(V, '#artifact/wt/x-gone/pricing');
@@ -37,6 +40,7 @@ test('a late answer to the viewer\'s ask leaves what the reader did since (kit-1
   await sub('E2: only a 404 falls back: a 500, no answer and a 200 open the version asked for, with no note', async () => {
     const V = await tabOf({}, '#library');
     await V.p.ev(VIEWSTUB);
+    await listed(V, 'E2');
     for (const say of [500, 'fail', 200]) {
       await V.p.ev('(window.__view = ' + J(say) + ', window.__asks.length = 0, true)');
       await go(V, '#artifact/wt/x-gone/pricing');
@@ -63,7 +67,7 @@ test('a late answer to the viewer\'s ask leaves what the reader did since (kit-1
   await sub('E4: main and a draft the Library lists open at once, unasked; the stage shown already is not asked again', async () => {
     const V = await tabOf({}, '#library');
     await V.p.ev(VIEWSTUB);
-    await V.soon('!!DATA?.library?.artifacts', 'E4 setup: the Library read');
+    await listed(V, 'E4');
     for (const [h, at] of [['#artifact/wt/x-listed/pricing', 'x-listed'], ['#artifact/main/pricing', 'main'], ['#artifact/wt/origin%3Aticket%2Fx/pricing', 'origin:ticket/x']]) {
       assert.equal(await V.p.ev('(DATA.library.artifacts = [{ slug: "pricing", at: "x-listed" }], history.replaceState(history.state, "", ' + J(h) + '), route(), AV?.at ?? null)'), at, 'E4 ' + at + ': on the stage as route() returns');
     }
