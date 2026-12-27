@@ -1,5 +1,5 @@
 // The overlay's package-box area (kit-968, cutover-tree@1, kit-install@1): in the generated tree the box
-// image runs the hub and the box's commands from the stamp's verified install (kit-963's /opt/devteam/alpha,
+// image runs the hub and the box's commands from the stamp's verified install (kit-963's /opt/devteam/package,
 // rulings m-20261129-102344898 Q1, Q2), through one link made at build time, /opt/devteam/cli.mjs, which
 // names the kit's own script when there is no such install. The tree's hub.html copy goes (the tree
 // deletes the page) and DEVTEAM_HUB_APP names the install's hub app. box-image.yml's smoke test follows
@@ -31,13 +31,13 @@ const PATCHES = { 'box-image-yml.patch': '.github/workflows/box-image.yml', 'doc
 const BEFORE = { 'cloud/Dockerfile': ['gateway', 'dockerfile-gateway-modules.patch'], '.github/workflows/box-image.yml': ['apps-serve', 'box-image-yml.patch'] };
 const FIXTURES = path.join(root, 'test', 'fixtures', 'kit-install', 'kit-link');
 const NAME = '@sanctuarycomputer/devteam';
-const HUB_APP = `/opt/devteam/alpha/node_modules/${NAME}/docs/devteam/apps/hub`;
+const HUB_APP = `/opt/devteam/package/node_modules/${NAME}/docs/devteam/apps/hub`;
 const KIT_CLI = '/opt/devteam/kit/scripts/devteam.mjs';
 // the kit's own entry, the link's fallback where it is a file: the tree's docs/devteam/scripts/cli.mjs
 // (the tree's devteam.mjs becomes the launcher, kit-966; spec-1 F1-2)
 const KIT_ENTRY = '/opt/devteam/kit/scripts/cli.mjs';
-// kit-963's step, as test/dockerfile-alpha.test.mjs reads it (kit-1059 reworks it: never this area's)
-const ALPHA = 'node /opt/devteam/kit/scripts/devteam.mjs package install --version "$DEVTEAM_RELEASE" --into /opt/devteam/alpha --source github';
+// kit-963's step, as test/dockerfile-package.test.mjs reads it (kit-1059 reworks it: never this area's)
+const INSTALL = 'node /opt/devteam/kit/scripts/devteam.mjs package install --version "$DEVTEAM_RELEASE" --into /opt/devteam/package --source github';
 const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(GIT_|DEVTEAM_|TMUX|NODE_TEST_CONTEXT$|npm_config_)/i.test(k)));
 const run = (cmd, args, o = {}) => spawnSync(cmd, args, { encoding: 'utf8', env, maxBuffer: 1 << 28, timeout: 240e3, ...o });
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'split-box-'));
@@ -88,7 +88,7 @@ function drift(patch) {
 }
 const skipFor = (patch) => (SPLIT_TREE ? false : drift(patch) ?? false);
 
-// the Dockerfile's instructions as docker reads them (test/dockerfile-alpha.test.mjs's reading): comment
+// the Dockerfile's instructions as docker reads them (test/dockerfile-package.test.mjs's reading): comment
 // and blank lines dropped, continuation lines joined, a heredoc's body kept apart as `body`
 function instructions(src) {
   const lines = src.split('\n');
@@ -167,25 +167,25 @@ test('B2b: every command the box runs after the build runs /opt/devteam/cli.mjs,
   assert.match(boot, CLI('machine limit-state'), 'and its limit state');
   // outside comments, the kit's script is named only by kit-963's step and the link's own fallback
   const named = src.split('\n').filter((l) => !/^\s*#/.test(l) && l.includes(KIT_CLI));
-  assert.deepEqual(named.map((l) => l.includes(ALPHA) ? 'alpha' : l === `  if [ -f ${KIT_ENTRY} ]; then entry=${KIT_ENTRY}; else entry=${KIT_CLI}; fi` ? 'fallback' : l), ['alpha', 'fallback']);
+  assert.deepEqual(named.map((l) => l.includes(INSTALL) ? 'install' : l === `  if [ -f ${KIT_ENTRY} ]; then entry=${KIT_ENTRY}; else entry=${KIT_CLI}; fi` ? 'fallback' : l), ['install', 'fallback']);
   assert.match(src, /^COPY docs\/devteam \/opt\/devteam\/kit$/m, '/opt/devteam/kit is copied as on main');
 });
 
-test('B2c: the link\'s RUN comes after kit-963\'s alpha step, which is unchanged and still the only package install', { skip: skipFor('dockerfile-package-box.patch') }, () => {
+test('B2c: the link\'s RUN comes after kit-963\'s install step, which is unchanged and still the only package install', { skip: skipFor('dockerfile-package-box.patch') }, () => {
   const ins = instructions(dockerfile());
   const arg = ins.findIndex((x) => x.keyword === 'ARG' && /^DEVTEAM_RELEASE=/.test(x.text));
   const installs = ins.filter((x) => x.keyword === 'RUN' && /\bpackage install\b/.test(`${x.text}\n${x.body ?? ''}`));
   assert.equal(installs.length, 1, 'one RUN runs package install');
-  assert.ok(installs[0].text.includes(ALPHA), 'kit-963\'s command line, as written');
-  const alpha = ins.indexOf(installs[0]);
+  assert.ok(installs[0].text.includes(INSTALL), 'kit-963\'s command line, as written');
+  const install = ins.indexOf(installs[0]);
   const link = ins.indexOf(linkRun(ins));
   assert.equal(linkRun(ins)?.text, "<<'EOF'", 'the link\'s RUN is a quoted heredoc, so docker expands nothing in it (spec-1 F1-3)');
-  assert.ok(arg >= 0 && alpha > arg && link > alpha, `ARG DEVTEAM_RELEASE (${arg}) < the alpha's RUN (${alpha}) < the link's RUN (${link})`);
-  // the alpha step's comment and lines as on main (kit-1059 owns them: m-20261129-102410320); in the tree
+  assert.ok(arg >= 0 && install > arg && link > install, `ARG DEVTEAM_RELEASE (${arg}) < the install's RUN (${install}) < the link's RUN (${link})`);
+  // the install step's comment and lines as on main (kit-1059 owns them: m-20261129-102410320); in the tree
   // the Dockerfile is HEAD's own, so this compare is the source's alone
   if (SPLIT_TREE) return;
   const block = (s) => { const L = s.split('\n'); const e = L.findIndex((l) => l.startsWith('RUN node /opt/devteam/kit/scripts/devteam.mjs package install')); let b = e; while (b > 0 && L[b - 1].startsWith('#')) b--; return L.slice(b, e + 3).join('\n'); };
-  assert.equal(block(dockerfile()), block(atHead('cloud/Dockerfile')), 'the alpha\'s comment and RUN are main\'s');
+  assert.equal(block(dockerfile()), block(atHead('cloud/Dockerfile')), 'the install\'s comment and RUN are main\'s');
 });
 
 test('B2d: and nothing else changes from the gateway\'s tree Dockerfile, but comments', { skip: (SPLIT_TREE && TOOL_ONLY) || skipFor('dockerfile-package-box.patch') }, () => {
@@ -193,7 +193,7 @@ test('B2d: and nothing else changes from the gateway\'s tree Dockerfile, but com
   assert.ok(b !== null, 'the gateway\'s patch applies to main\'s Dockerfile');
   const code = (s) => s.split('\n').filter((l) => !/^\s*#/.test(l));
   const want = code(b).filter((l) => l !== 'COPY --chmod=644 docs/devteam/dashboard/hub.html /opt/devteam/hub.html').map((l) => l.split(`/usr/local/bin/node ${KIT_CLI} `).join('/usr/local/bin/node /opt/devteam/cli.mjs '));
-  // the new block: the ENV and the link's RUN heredoc, after the alpha's step
+  // the new block: the ENV and the link's RUN heredoc, after the install's step
   const got = code(dockerfile());
   const env0 = got.indexOf(`ENV DEVTEAM_HUB_APP=${HUB_APP}`);
   const end = got.indexOf('EOF', env0);
@@ -204,13 +204,13 @@ test('B2d: and nothing else changes from the gateway\'s tree Dockerfile, but com
 
 // The link's RUN body, run under /bin/sh as docker runs a heredoc RUN, in a scratch box: /opt/devteam
 // is <box>, /usr/local/bin/node this test's node, DEVTEAM_RELEASE the stamp as docker sets a build ARG.
-function boxWith(name, { alpha = null, edit = null, kitCli = true } = {}) {
+function boxWith(name, { install = null, edit = null, kitCli = true } = {}) {
   const box = path.join(scratch(name), 'opt-devteam');
   fs.mkdirSync(path.join(box, 'kit', 'scripts'), { recursive: true });
   fs.writeFileSync(path.join(box, 'kit', 'scripts', 'devteam.mjs'), "console.log('the image\\'s kit');\n");
   if (kitCli) fs.writeFileSync(path.join(box, 'kit', 'scripts', 'cli.mjs'), "console.log('the image\\'s kit cli');\n");
-  if (alpha) fs.cpSync(path.join(FIXTURES, alpha), path.join(box, 'alpha'), { recursive: true, verbatimSymlinks: true });
-  if (edit) edit(path.join(box, 'alpha'));
+  if (install) fs.cpSync(path.join(FIXTURES, install), path.join(box, 'package'), { recursive: true, verbatimSymlinks: true });
+  if (edit) edit(path.join(box, 'package'));
   return box;
 }
 function link(box, stamp) {
@@ -225,19 +225,19 @@ function link(box, stamp) {
 }
 const L2 = '1.0.0-bace410cc73c', L1 = '0.101.0-63959e27d616';
 const CASES = [
-  ['a verified layout-2 install of the stamp: its cli.mjs', { alpha: L2 }, 'v1.0.0', `/opt/devteam/alpha/node_modules/${NAME}/docs/devteam/scripts/cli.mjs`, 'devteam 1.0.0 cli (a test fixture)', null],
-  ['a verified layout-1 install of the stamp: its devteam.mjs, the whole script', { alpha: L1 }, 'v0.101.0', `/opt/devteam/alpha/node_modules/${NAME}/docs/devteam/scripts/devteam.mjs`, null, null],
-  ['no install (an unpublished stamp): the kit', {}, 'v0.110.0', KIT_ENTRY, "the image's kit cli", /no \/opt\/devteam\/alpha\/verified\.json/],
-  ['no install, and a kit with no cli.mjs (main\'s layout): its devteam.mjs', { kitCli: false }, 'v0.110.0', KIT_CLI, "the image's kit", /no \/opt\/devteam\/alpha\/verified\.json/],
-  ['an install of another version: the kit', { alpha: L1 }, 'v0.110.0', KIT_ENTRY, "the image's kit cli", /names "0\.101\.0", not the stamp/],
-  ['provenance_ok false: the kit', { alpha: L2, edit: (a) => { const f = path.join(a, 'verified.json'); fs.writeFileSync(f, JSON.stringify({ ...JSON.parse(fs.readFileSync(f, 'utf8')), provenance_ok: false })); } }, 'v1.0.0', KIT_ENTRY, "the image's kit cli", /does not say both checks passed/],
-  ['a verified.json that is not JSON: the kit', { alpha: L2, edit: (a) => fs.writeFileSync(path.join(a, 'verified.json'), '{"v": 1,') }, 'v1.0.0', KIT_ENTRY, "the image's kit cli", /verified\.json: /],
-  ['another package\'s install: the kit', { alpha: L2, edit: (a) => { const f = path.join(a, 'verified.json'); fs.writeFileSync(f, JSON.stringify({ ...JSON.parse(fs.readFileSync(f, 'utf8')), name: 'devteam-other' })); } }, 'v1.0.0', KIT_ENTRY, "the image's kit cli", /names "devteam-other"/],
-  ['a verified.json of another version of the record (v 2): the kit', { alpha: L2, edit: (a) => { const f = path.join(a, 'verified.json'); fs.writeFileSync(f, JSON.stringify({ ...JSON.parse(fs.readFileSync(f, 'utf8')), v: 2 })); } }, 'v1.0.0', KIT_ENTRY, "the image's kit cli", /does not say both checks passed/],
-  ['integrity_ok false: the kit', { alpha: L2, edit: (a) => { const f = path.join(a, 'verified.json'); fs.writeFileSync(f, JSON.stringify({ ...JSON.parse(fs.readFileSync(f, 'utf8')), integrity_ok: false })); } }, 'v1.0.0', KIT_ENTRY, "the image's kit cli", /does not say both checks passed/],
-  ['a layout this image doesn\'t know (3): the kit', { alpha: L2, edit: (a) => { const f = path.join(a, 'verified.json'); fs.writeFileSync(f, JSON.stringify({ ...JSON.parse(fs.readFileSync(f, 'utf8')), layout: 3 })); } }, 'v1.0.0', KIT_ENTRY, "the image's kit cli", /layout is 3/],
-  ['a layout-2 install with no cli.mjs: the kit', { alpha: L2, edit: (a) => fs.rmSync(path.join(a, 'node_modules', NAME, 'docs', 'devteam', 'scripts', 'cli.mjs')) }, 'v1.0.0', KIT_ENTRY, "the image's kit cli", /no .*cli\.mjs/],
-  ['a cli.mjs that links out of the install: the kit', { alpha: L2, edit: (a) => { const f = path.join(a, 'node_modules', NAME, 'docs', 'devteam', 'scripts', 'cli.mjs'); fs.rmSync(f); fs.symlinkSync(path.join(a, '..', 'kit', 'scripts', 'devteam.mjs'), f); } }, 'v1.0.0', KIT_ENTRY, "the image's kit cli", /is not a file inside the install/],
+  ['a verified layout-2 install of the stamp: its cli.mjs', { install: L2 }, 'v1.0.0', `/opt/devteam/package/node_modules/${NAME}/docs/devteam/scripts/cli.mjs`, 'devteam 1.0.0 cli (a test fixture)', null],
+  ['a verified layout-1 install of the stamp: its devteam.mjs, the whole script', { install: L1 }, 'v0.101.0', `/opt/devteam/package/node_modules/${NAME}/docs/devteam/scripts/devteam.mjs`, null, null],
+  ['no install (an unpublished stamp): the kit', {}, 'v0.110.0', KIT_ENTRY, "the image's kit cli", /no \/opt\/devteam\/package\/verified\.json/],
+  ['no install, and a kit with no cli.mjs (main\'s layout): its devteam.mjs', { kitCli: false }, 'v0.110.0', KIT_CLI, "the image's kit", /no \/opt\/devteam\/package\/verified\.json/],
+  ['an install of another version: the kit', { install: L1 }, 'v0.110.0', KIT_ENTRY, "the image's kit cli", /names "0\.101\.0", not the stamp/],
+  ['provenance_ok false: the kit', { install: L2, edit: (a) => { const f = path.join(a, 'verified.json'); fs.writeFileSync(f, JSON.stringify({ ...JSON.parse(fs.readFileSync(f, 'utf8')), provenance_ok: false })); } }, 'v1.0.0', KIT_ENTRY, "the image's kit cli", /does not say both checks passed/],
+  ['a verified.json that is not JSON: the kit', { install: L2, edit: (a) => fs.writeFileSync(path.join(a, 'verified.json'), '{"v": 1,') }, 'v1.0.0', KIT_ENTRY, "the image's kit cli", /verified\.json: /],
+  ['another package\'s install: the kit', { install: L2, edit: (a) => { const f = path.join(a, 'verified.json'); fs.writeFileSync(f, JSON.stringify({ ...JSON.parse(fs.readFileSync(f, 'utf8')), name: 'devteam-other' })); } }, 'v1.0.0', KIT_ENTRY, "the image's kit cli", /names "devteam-other"/],
+  ['a verified.json of another version of the record (v 2): the kit', { install: L2, edit: (a) => { const f = path.join(a, 'verified.json'); fs.writeFileSync(f, JSON.stringify({ ...JSON.parse(fs.readFileSync(f, 'utf8')), v: 2 })); } }, 'v1.0.0', KIT_ENTRY, "the image's kit cli", /does not say both checks passed/],
+  ['integrity_ok false: the kit', { install: L2, edit: (a) => { const f = path.join(a, 'verified.json'); fs.writeFileSync(f, JSON.stringify({ ...JSON.parse(fs.readFileSync(f, 'utf8')), integrity_ok: false })); } }, 'v1.0.0', KIT_ENTRY, "the image's kit cli", /does not say both checks passed/],
+  ['a layout this image doesn\'t know (3): the kit', { install: L2, edit: (a) => { const f = path.join(a, 'verified.json'); fs.writeFileSync(f, JSON.stringify({ ...JSON.parse(fs.readFileSync(f, 'utf8')), layout: 3 })); } }, 'v1.0.0', KIT_ENTRY, "the image's kit cli", /layout is 3/],
+  ['a layout-2 install with no cli.mjs: the kit', { install: L2, edit: (a) => fs.rmSync(path.join(a, 'node_modules', NAME, 'docs', 'devteam', 'scripts', 'cli.mjs')) }, 'v1.0.0', KIT_ENTRY, "the image's kit cli", /no .*cli\.mjs/],
+  ['a cli.mjs that links out of the install: the kit', { install: L2, edit: (a) => { const f = path.join(a, 'node_modules', NAME, 'docs', 'devteam', 'scripts', 'cli.mjs'); fs.rmSync(f); fs.symlinkSync(path.join(a, '..', 'kit', 'scripts', 'devteam.mjs'), f); } }, 'v1.0.0', KIT_ENTRY, "the image's kit cli", /is not a file inside the install/],
 ];
 for (const [what, setup, stamp, to, ran, why] of CASES) {
   test(`B3: the link's RUN, ${what}`, { skip: skipFor('dockerfile-package-box.patch') }, () => {
@@ -261,13 +261,13 @@ function inBox(src) {
   const ind = /^\s*/.exec(L[a])[0].length;
   return L.slice(a + 1, b).map((l) => l.slice(ind)).join('\n');
 }
-function boxImageCheck(fn, { argv, linkTo = null, alpha = false, kitCli = true }) {
+function boxImageCheck(fn, { argv, linkTo = null, install = false, kitCli = true }) {
   const d = scratch('in-box');
   const box = path.join(d, 'opt-devteam');
   fs.mkdirSync(path.join(box, 'kit', 'scripts'), { recursive: true });
   fs.writeFileSync(path.join(box, 'kit', 'scripts', 'devteam.mjs'), '');
   if (kitCli) fs.writeFileSync(path.join(box, 'kit', 'scripts', 'cli.mjs'), '');
-  if (alpha) fs.cpSync(path.join(FIXTURES, L2), path.join(box, 'alpha'), { recursive: true });
+  if (install) fs.cpSync(path.join(FIXTURES, L2), path.join(box, 'package'), { recursive: true });
   if (linkTo) fs.symlinkSync(linkTo.split('/opt/devteam').join(box), path.join(box, 'cli.mjs'));
   fs.mkdirSync(path.join(d, 'proc', '4242'), { recursive: true });
   fs.writeFileSync(path.join(d, 'proc', '4242', 'cmdline'), `${argv.map((a) => a.split('/opt/devteam').join(box)).join('\0')}\0`);
@@ -278,16 +278,16 @@ function boxImageCheck(fn, { argv, linkTo = null, alpha = false, kitCli = true }
   const r = run('bash', ['-c', `${body.split('/opt/devteam').join(box).split('/proc/').join(`${d}/proc/`)}\n${fn}`], { env: { ...env, PATH: `${path.join(d, 'bin')}:${env.PATH}` }, timeout: 30e3 });
   return { status: r.status, out: r.stdout.trim().split(box).join('/opt/devteam') };
 }
-const CLI_L2 = `/opt/devteam/alpha/node_modules/${NAME}/docs/devteam/scripts/cli.mjs`;
+const CLI_L2 = `/opt/devteam/package/node_modules/${NAME}/docs/devteam/scripts/cli.mjs`;
 test('B4a: the smoke test\'s holder check takes the hub run as /opt/devteam/cli.mjs hub, and no longer the kit\'s path', { skip: skipFor('box-image-yml.patch') }, () => {
   assert.deepEqual(boxImageCheck('holder_in', { argv: ['/usr/local/bin/node', '/opt/devteam/cli.mjs', 'hub', '--release', 'v1.0.0'] }), { status: 0, out: '4242' });
   assert.equal(boxImageCheck('holder_in', { argv: ['/usr/local/bin/node', KIT_CLI, 'hub', '--release', 'v1.0.0'] }).status, 1, 'the kit\'s path is not the box\'s hub');
 });
 test('B4b: its from-the-install check passes only when cli.mjs names the install the image has, or the kit with none', { skip: skipFor('box-image-yml.patch') }, () => {
   const argv = ['/usr/local/bin/node', '/opt/devteam/cli.mjs', 'hub'];
-  assert.deepEqual(boxImageCheck('from_install_in', { argv, linkTo: CLI_L2, alpha: true }), { status: 0, out: CLI_L2 }, 'an install: the link names it');
-  assert.equal(boxImageCheck('from_install_in', { argv, linkTo: KIT_CLI, alpha: true }).status, 1, 'an install, but the link names the kit');
-  assert.equal(boxImageCheck('from_install_in', { argv, linkTo: `/opt/devteam/alpha/node_modules/${NAME}/docs/devteam/scripts/gone.mjs`, alpha: true }).status, 1, 'an install, but the link names no file in it (task-3 T3-1)');
+  assert.deepEqual(boxImageCheck('from_install_in', { argv, linkTo: CLI_L2, install: true }), { status: 0, out: CLI_L2 }, 'an install: the link names it');
+  assert.equal(boxImageCheck('from_install_in', { argv, linkTo: KIT_CLI, install: true }).status, 1, 'an install, but the link names the kit');
+  assert.equal(boxImageCheck('from_install_in', { argv, linkTo: `/opt/devteam/package/node_modules/${NAME}/docs/devteam/scripts/gone.mjs`, install: true }).status, 1, 'an install, but the link names no file in it (task-3 T3-1)');
   assert.deepEqual(boxImageCheck('from_install_in', { argv, linkTo: KIT_ENTRY }), { status: 0, out: KIT_ENTRY }, 'no install: the kit\'s cli.mjs');
   assert.equal(boxImageCheck('from_install_in', { argv, linkTo: KIT_CLI }).status, 1, 'no install, a kit with cli.mjs, but the link names its devteam.mjs');
   assert.deepEqual(boxImageCheck('from_install_in', { argv, linkTo: KIT_CLI, kitCli: false }), { status: 0, out: KIT_CLI }, 'no install, a kit with no cli.mjs: its devteam.mjs');
@@ -301,6 +301,8 @@ test('B4c: the hub step runs both checks and the gateway\'s DEVTEAM_HUB_APP; not
   assert.match(step, /^ {10}ENTRY=\$\(from_install\) \|\|/m);
   assert.match(step, /^ {10}GWENV=\$\(docker exec -u gw box cat "\/proc\/\$GWPID\/environ" \|/m, 'the gateway\'s environment is read as gw, its own user (spec-1 F1-1)');
   assert.ok(step.includes(`grep -qxF 'DEVTEAM_HUB_APP=${HUB_APP}' <<<"$GWENV"`), 'the gateway\'s environment holds the image\'s DEVTEAM_HUB_APP');
+  assert.match(step, /^ {10}case \$ENTRY in \/opt\/devteam\/package\/\*\)\n {12}docker exec -u gw box test -r (\S+)\/index\.html \|\| \{ .*exit 1; \}$/m, 'with an install, gw can read the hub page');
+  assert.equal(/box test -r (\S+)\/index\.html/.exec(step)[1], HUB_APP, 'and it is the one in DEVTEAM_HUB_APP');
   // the diff from apps-serve's tree file is the split's: in the tree box-image.yml is HEAD's own
   if (SPLIT_TREE) return;
   const b = base('.github/workflows/box-image.yml');
@@ -320,8 +322,8 @@ test('B4c: the hub step runs both checks and the gateway\'s DEVTEAM_HUB_APP; not
     'from_install_in() {',
     'local real',
     'real=$(readlink -f /opt/devteam/cli.mjs) || return 1',
-    'if [ -f /opt/devteam/alpha/verified.json ]; then',
-    'case $real in /opt/devteam/alpha/node_modules/*) ;; *) return 1 ;; esac',
+    'if [ -f /opt/devteam/package/verified.json ]; then',
+    'case $real in /opt/devteam/package/node_modules/*) ;; *) return 1 ;; esac',
     'elif [ -f /opt/devteam/kit/scripts/cli.mjs ]; then',
     '[ "$real" = /opt/devteam/kit/scripts/cli.mjs ] || return 1',
     'else',

@@ -4,8 +4,6 @@ import fs from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
 import path from 'node:path';
-import { ALPHA_BASE } from './assets.mjs';
-import { ALPHA_WHY_CSP } from './assets.mjs';
 import { BLOCK } from './base.mjs';
 import { BODY_MS } from './assets.mjs';
 import { BRANCH_AT } from './base.mjs';
@@ -46,11 +44,6 @@ import { UPLOAD_STALL_MS } from './assets.mjs';
 import { UPLOAD_TOTAL } from './assets.mjs';
 import { addressProblem } from './base.mjs';
 import { alertNews } from './assets.mjs';
-import { alphaCsp } from './assets.mjs';
-import { alphaHashes } from './assets.mjs';
-import { alphaServe } from './assets.mjs';
-import { alphaState } from './assets.mjs';
-import { alphaWhyPage } from './assets.mjs';
 import { asciiJson } from './pages.mjs';
 import { b64u } from './base.mjs';
 import { boxImage } from './base.mjs';
@@ -83,6 +76,7 @@ import { memoryParams } from './assets.mjs';
 import { methodRows } from './base.mjs';
 import { newClaim } from './base.mjs';
 import { newId } from './base.mjs';
+import { nextRedirect } from './assets.mjs';
 import { ownerRow } from './base.mjs';
 import { ownerSettingSignature } from './base.mjs';
 import { ownerTurnSignature } from './base.mjs';
@@ -2271,21 +2265,11 @@ export function createGateway(opts = {}) {
         }
         return send(res, 404, 'text/plain', 'not found');
       }
-      // The alpha hub (alpha@1, kit-962): every raw path at or under /next, before the hub page (whose
-      // match is on the parsed path, which /next/.. would reach), from the image's own verified install,
-      // else the why-page; and what the hub's link reads, /alpha.json. Both behind the session, as here.
-      if (['GET', 'HEAD'].includes(req.method) && (rawPath === ALPHA_BASE || rawPath.startsWith(`${ALPHA_BASE}/`))) {
-        const a = alphaState(opts.env ?? env, BOX_IMAGE?.release);
-        const head = { 'x-frame-options': 'DENY', 'referrer-policy': 'no-referrer', ...hsts };
-        if (a.why) return send(res, 200, 'text/html; charset=utf-8', alphaWhyPage(a.why, a.release), { 'content-security-policy': ALPHA_WHY_CSP, ...head });
-        // a page load reads the list first, as the hub page does, so its frame-src frames a project listed a moment ago
-        if (rawPath.endsWith('/') || rawPath.endsWith('.html')) await refreshWithin(1000);
-        return alphaServe(a.folder, ALPHA_BASE, req, res, (route) => alphaCsp(hubCsp(), alphaHashes(a.folder, route)), head);
-      }
-      if (['GET', 'HEAD'].includes(req.method) && p === '/alpha.json') {
-        const { on, verified, release, why } = alphaState(opts.env ?? env, BOX_IMAGE?.release);
-        return json(res, 200, { on, verified, release, why });
-      }
+      // /next, where the hub's second build was: a bookmark moves to the same path at the root. Read from the
+      // raw address, before the hub page, whose match is on the parsed path (/next/.. is / there). Not kept
+      // by the browser, and behind the session, as every path here.
+      const moved = ['GET', 'HEAD'].includes(req.method) ? nextRedirect(req.url) : null;
+      if (moved !== null) { res.writeHead(308, { location: moved, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'x-frame-options': 'DENY', 'referrer-policy': 'no-referrer', ...hsts }); return res.end(); }
       // The box's own name: the gateway's copy of the hub page, what it needs to know, and the list.
       if (req.method === 'GET' && (p === '/' || p === '/index.html')) {
         // a project listed a moment ago is framed at once: one shared read first, a second at most

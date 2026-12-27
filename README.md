@@ -207,6 +207,53 @@ Setting up a fleet needs none of this, and a project never copies it: `cloud/` s
 - **The terminal is as trustworthy as the box.** An agent can replace what the terminal connects to and see what is typed there, so prefer logins that don't involve typing a secret (`gh auth login`'s browser flow).
 - **The blast radius** is the box: agents there hold its GitHub and Claude logins. Give `gh` a token scoped to the fleet's repos and protect each repo's main branch.
 
+### Signing in from your computer
+
+A box's hub opens with your passkey, in a browser. A computer, or an app on it, can have a sign-in of its own, which you allow once with that passkey. (A laptop's own hub has no sign-in, so this is for a box.)
+
+From a checkout of any repo that runs devteam:
+
+```
+node docs/devteam/scripts/devteam.mjs login box.example.com    # opens the hub in your browser, where you allow this computer
+node docs/devteam/scripts/devteam.mjs whoami --hub             # each hub this computer is signed in to: as whom, and what it can do
+node docs/devteam/scripts/devteam.mjs logout box.example.com   # the hub ends the sign-in, then its file here is deleted
+```
+
+The computer is then allowed to read your hub, post to your threads as you (unless you are View only) and reach the hub's MCP server. No devteam command does these yet: the sign-in is there for the tools that will. Each post says which computer it came from, and is never taken as your answer to a question (unless you are the owner and signed in with `--owner-act`). The computer goes by its hostname on the hub; `login --label <name>` gives it another name. Over SSH, `login --paste` prints the link and reads back the address your browser ends on. The sign-in is kept in `~/.devteam/hubs/<host>.json`, a file only your user on that computer can read (mode 600), so any program running as you can read it too.
+
+**Connecting an MCP client.** The hub's MCP address is `https://box.example.com/mcp`. A client that can sign in by itself needs no `devteam login`: give it the address, and it opens the hub in your browser for you to allow it. No particular client is needed; the hub takes any that names itself with a Client ID Metadata Document. For example:
+
+```
+# Claude Code
+claude mcp add --scope user --transport http hub https://box.example.com/mcp
+claude mcp login hub
+
+# Codex (adding it signs in; the second line signs in again later)
+codex mcp add hub --url https://box.example.com/mcp
+codex mcp login hub
+
+# OpenCode, with the hub in opencode.json as below
+opencode mcp auth hub
+```
+
+OpenCode 1.x names itself that way only when its config says so (in `~/.config/opencode/opencode.json`, or the project's `opencode.json`):
+
+```json
+{
+  "mcp": {
+    "hub": {
+      "type": "remote",
+      "url": "https://box.example.com/mcp",
+      "oauth": { "clientId": "https://opencode.ai/oauth/opencode/client.json" }
+    }
+  }
+}
+```
+
+Each client keeps its own sign-in, in its own store. The server has no tools yet, so a client shows the hub as connected and finds nothing to call.
+
+**Revoking one.** The hub's Settings list every sign-in under **Your computers and apps** (the sign-in page calls this your People page), with what it can do and when it was last used. **Revoke** signs it out at once; anything it already started stops within the hour. You see your own, and the owner sees and can revoke everyone's. One left unused for 30 days ends by itself, and so does any after 90 days. Every sign-in on the box ends when the owner adds or removes a passkey of their own: sign in again after that.
+
 ## Upgrading a project
 
 `settings.upstream_base` records the release a project materialized from. On its improvement loop the project's supervisor lists newer releases, reads each release's What, Why and Migration, and adopts it: every project adopts verbatim releases (`"upstream_sync": "adopt"`, the default), so a release copied verbatim merges without asking the owner, and only an adaptation, a skip or a Migration step that needs the owner is asked. A project the owner sets to `"ask"` asks per release, or follows a standing rule the owner scoped `chore:devteam-sync` (`process/supervisor.md` §9). `upstream_sync` is the owner's to change (`governance-edit`). Changes land as a `chore-devteam-sync-<tag>` PR that never touches `project/` or `run/`. Improvements a project makes to the kit that other projects would want come back here as PRs (`upstream-pr` on the trust ladder), written generically, with nothing from `project/` or `run/`.

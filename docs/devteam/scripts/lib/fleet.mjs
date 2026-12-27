@@ -124,6 +124,7 @@ import { paneStoppedAtLimit } from './accounts.mjs';
 import { parseSink } from './secrets.mjs';
 import { pastHalfMade } from './check-ticket.mjs';
 import { pinsHint } from './check-ticket.mjs';
+import { planLanded } from './panes.mjs';
 import { plannerLaunchGoals } from './holds.mjs';
 import { planners } from './panes.mjs';
 import { positional } from './state.mjs';
@@ -352,11 +353,13 @@ export function tidyFinished(name, rec, R, gitdir) {
   if (name.startsWith('plan-')) {
     const feature = name.slice('plan-'.length);
     if (R.name !== 'home' || rec.detached || rec.branch !== `refs/heads/plan/${feature}`) return null;
-    // landed as planners() reads it: its plan file on main, or its branch merged in (not a fresh
-    // planner's branch, which sits on main's own first-parent line)
-    if (main && git(['cat-file', '-e', `${main}:${projectRel}/log/${name}.jsonl`]) !== null) return `the plan for ${feature} landed on main`;
-    if (inMain(rec.head) && !mainLog().some((c) => c.sha === rec.head)) return `plan/${feature} is merged into main`;
-    return mergedAtSha(`plan/${feature}`, rec.head) ? `plan/${feature} was merged at its head` : null;
+    // landed as planners() reads it (planLanded): merged in, merged at its head by a merge act, or its
+    // plan file on main holding every line the branch's does (squash or rebase); not a fresh
+    // planner's branch, which sits on main's own first-parent line with no plan file there yet
+    const merged = inMain(rec.head);
+    if (!planLanded(feature, rec.head, { main, inMain: merged })) return null;
+    if (merged && !mainLog().some((c) => c.sha === rec.head)) return `plan/${feature} is merged into main`;
+    return mergedAtSha(`plan/${feature}`, rec.head) ? `plan/${feature} was merged at its head` : `the plan for ${feature} landed on main`;
   }
   if (name.startsWith('review-') && rec.detached) {
     const short = /^review-(.+?-\d+)-[0-9a-f]{8}(-|$)/.exec(name)?.[1] ?? /^review-(.+)-[0-9a-f]{12}$/.exec(name)?.[1];
