@@ -71,51 +71,51 @@ test('C2: check-pr on a chore-devteam-sync head whose script is not the release\
   } finally { F.done(); }
 });
 
-// The kit's one read of alpha, and the release that moves it onto a new key, live_alpha, keeping
-// alpha declared (its default and its owner class) so nothing reads as dropped.
-const ALPHA_READ = '      on = s?.alpha !== false;\n';
-// mode 'rewrite': the read becomes another line reading live_alpha (alpha read in one place fewer);
-// mode 'swap': the same line with the name swapped, and another mention of alpha added, so the
+// The kit's one read of merge_admin, and the release that moves it onto a new key, live_admin, keeping
+// merge_admin declared (its default and its owner class) so nothing reads as dropped.
+const OWNED_READ = "    const merged = R.gh(['pr', 'merge', String(pr.number), `--${S.merge_method}`, ...(S.merge_admin === true";
+// mode 'rewrite': the read becomes another line reading live_admin (merge_admin read in one place fewer);
+// mode 'swap': the same line with the name swapped, and another mention of merge_admin added, so the
 // count of its reads stays the same
-const moveAlpha = (mode = 'rewrite') => (w) => {
-  kitEdit(ALPHA_READ, mode === 'swap' ? '      on = s?.live_alpha !== false;\n      void s?.alpha;\n' : '      on = !(s?.live_alpha === false);\n')(w);
-  addOwnerKey('live_alpha')(w);
+const moveOwned = (mode = 'rewrite') => (w) => {
+  kitEdit(OWNED_READ, mode === 'swap' ? "    void S.merge_admin;\n    const merged = R.gh(['pr', 'merge', String(pr.number), `--${S.merge_method}`, ...(S.live_admin === true" : "    const merged = R.gh(['pr', 'merge', String(pr.number), `--${S.merge_method}`, ...(!(S.live_admin !== true)")(w);
+  addOwnerKey('live_admin')(w);
 };
 
 test('R1: a release that moves the read of an owner key settings.md sets onto a new key is the owner\'s (fewer reads, or a swapped read)', () => {
   for (const mode of ['rewrite', 'swap']) {
     const F = fleetFixture(`newkey-moveread-${mode}`);
     try {
-      kitFileOf(kitOf(F.old), ALPHA_READ); // the kit reads alpha on that line
-      const sync = release(F, null, moveAlpha(mode));
-      onMain(F, (j) => { j.alpha = false; });
+      kitFileOf(kitOf(F.old), OWNED_READ); // the kit reads merge_admin on that line
+      const sync = release(F, null, moveOwned(mode));
+      onMain(F, (j) => { j.merge_admin = true; });
       sync();
       const r = merge(F, 'devteam-sync-v0.3.0');
       assert.notEqual(r.status, 0, `refused (${mode}): ${r.text}`);
-      assert.match(r.text, /live_alpha's default changes from none to null, and settings\.md leaves it unset \(governance-edit\)/, mode);
+      assert.match(r.text, /live_admin's default changes from none to null, and settings\.md leaves it unset \(governance-edit\)/, mode);
     } finally { F.done(); }
   }
 });
 
-test('R1c: the same release where settings.md does not set alpha keeps the relief: only the owner\'s own keys hold it back', () => {
+test('R1c: the same release where settings.md does not set merge_admin keeps the relief: only the owner\'s own keys hold it back', () => {
   const F = fleetFixture('newkey-moveread-unset');
   try {
-    release(F, null, moveAlpha())();
+    release(F, null, moveOwned())();
     const r = merge(F, 'devteam-sync-v0.3.0');
     assert.equal(r.status, 0, r.text);
-    assert.doesNotMatch(r.text, /owner settings|live_alpha/);
+    assert.doesNotMatch(r.text, /owner settings|live_admin/);
   } finally { F.done(); }
 });
 
 test('R2: a release that takes an owner key settings.md sets out of OWNER_SETTINGS, keeping its default, is the owner\'s', () => {
   const F = fleetFixture('newkey-deowned');
   try {
-    const sync = release(F, null, (w) => { kitEdit(" alpha: 'governance-edit',", '')(w); addOwnerKey('fresh_knob')(w); });
-    onMain(F, (j) => { j.alpha = false; });
+    const sync = release(F, null, (w) => { kitEdit(" merge_admin: 'governance-edit',", '')(w); addOwnerKey('fresh_knob')(w); });
+    onMain(F, (j) => { j.merge_admin = true; });
     sync();
     const r = merge(F, 'devteam-sync-v0.3.0');
     assert.notEqual(r.status, 0, `refused: ${r.text}`);
-    assert.match(r.text, /settings\.md sets alpha, which this kit no longer has as an owner setting \(governance-edit\)/);
+    assert.match(r.text, /settings\.md sets merge_admin, which this kit no longer has as an owner setting \(governance-edit\)/);
     assert.match(r.text, /fresh_knob's default changes from none to null/);
   } finally { F.done(); }
 });
@@ -123,12 +123,12 @@ test('R2: a release that takes an owner key settings.md sets out of OWNER_SETTIN
 test('R2b: a release that moves an owner key settings.md sets to another class is the owner\'s', () => {
   const F = fleetFixture('newkey-reclassed');
   try {
-    const sync = release(F, null, (w) => { kitEdit(" alpha: 'governance-edit',", " alpha: 'gate-change',")(w); addOwnerKey('fresh_knob')(w); });
-    onMain(F, (j) => { j.alpha = false; });
+    const sync = release(F, null, (w) => { kitEdit(" merge_admin: 'governance-edit',", " merge_admin: 'gate-change',")(w); addOwnerKey('fresh_knob')(w); });
+    onMain(F, (j) => { j.merge_admin = true; });
     sync();
     const r = merge(F, 'devteam-sync-v0.3.0');
     assert.notEqual(r.status, 0, `refused: ${r.text}`);
-    assert.match(r.text, /settings\.md sets alpha, whose owner class this kit changes from governance-edit to gate-change \(governance-edit\)/);
+    assert.match(r.text, /settings\.md sets merge_admin, whose owner class this kit changes from governance-edit to gate-change \(governance-edit\)/);
   } finally { F.done(); }
 });
 

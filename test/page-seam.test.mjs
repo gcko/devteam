@@ -25,13 +25,13 @@ const RECORD = process.env.DEVTEAM_TEST_PAGE_SEAM_RECORD === '1';
 const sha = (b) => crypto.createHash('sha256').update(b).digest('hex');
 // kit-1783 (apps@1 Serving): in the tree a page is the built app's route index.html, under the caller's
 // policy with script-src 'self' plus the route's hashes from the build's csp-hashes.json; a dashboard
-// page also names the shell's hosts (kit-1033, kit-1077), written out here; no build is the 503 notice.
+// page's fonts are its own too, and it names no other origin (kit-2033); no build is the 503 notice.
 // No expected policy is read back from a response or from the tree's own builder.
 const builtHashes = (app, route) => JSON.parse(cliRead(fs.readFileSync, fs, path.join(kit, 'apps', app, 'csp-hashes.json'), 'utf8')).pages[route];
 const builtFile = (app, ...f) => cliRead(fs.readFileSync, fs, path.join(kit, 'apps', app, ...f));
 const quoted = (hs) => hs.map((h) => ` '${h}'`).join('');
 // what a dashboard page's policy gains after the caller's directives (which have no script-src or style-src)
-const dashTail = (hs) => `; script-src 'self'${quoted(hs)} https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net`;
+const dashTail = (hs) => `; script-src 'self'${quoted(hs)}; style-src 'self' 'unsafe-inline'; font-src 'self'`;
 const NOTICE = "<!doctype html><meta charset=\"utf-8\"><title>devteam</title><p>This kit's pages aren't installed. They return at its next sync.</p>";
 const FAKE_H1 = `sha256-${'A'.repeat(43)}=`;
 const FAKE_H2 = `sha256-${'B'.repeat(43)}=`;
@@ -47,7 +47,7 @@ const has = (start) => src.includes(`\n${start}`);
 const NEXT = Symbol('next route');
 // The seam and the browser view, under node:vm with the kit's own fs, path and http.
 function seam(kitDir = kit) {
-  const parts = ['function servePage(', 'function pageVersion(', 'function servePageAsset(', 'function serveAppFiles(', 'function browserViewServer('].filter((s) => RECORD ? has(s) : true).map(decl);
+  const parts = ['function pagePolicy(', 'function pageHashes(', 'function servePage(', 'function pageVersion(', 'function servePageAsset(', 'function serveAppFiles(', 'function browserViewServer('].filter((s) => RECORD ? has(s) : true).map(decl);
   const one = (name) => { const m = new RegExp(`^const ${name} = .*$`, 'm').exec(src); assert.ok(m, `devteam.mjs declares ${name}`); return m[0]; };
   const code = [one('browserViewHost'), decl('function browserOneHeader('), ...parts].join('\n').replaceAll('import.meta.url', '__kitUrl');
   // kit-1783 (apps@1 Serving): the tree's servePageAsset builds the hub's and the dashboard's policies from
@@ -219,7 +219,7 @@ test('S8 servePage answers 500 for a page it cannot read; serveAppFiles refuses 
   fs.writeFileSync(path.join(K, 'apps', 'hub', 'index.html'), '<!doctype html><title>hub</title>');
   fs.writeFileSync(path.join(K, 'apps', 'hub', 'csp-hashes.json'), JSON.stringify({ v: 1, pages: { '/': [FAKE_H1] } }));
   const last = await listen(t, (req, res) => servePage(null, req, res, 'hub', 'the policy', { 'content-security-policy': 'a header' }));
-  assert.equal((await ask(last, '/')).headers['content-security-policy'], `the policy; script-src 'self' '${FAKE_H1}'; style-src 'self' 'unsafe-inline'`, "S8 a caller's header doesn't replace the policy");
+  assert.equal((await ask(last, '/')).headers['content-security-policy'], `the policy; script-src 'self' '${FAKE_H1}'; style-src 'self' 'unsafe-inline'; font-src 'self'`, "S8 a caller's header doesn't replace the policy");
   // policyFor that throws is a 500, never a throw out of serveAppFiles (task-1 F4)
   const AB0 = scratch('ab0');
   t.after(() => fs.rmSync(AB0, { recursive: true, force: true }));
@@ -394,6 +394,26 @@ test('S3 the dashboard and its hub send every page, review helper, 404 and refus
   // the hub this dashboard started
   for (let i = 0; i < 300; i++) { try { if ((await ask(HUB, '/instances.json')).status === 200) break; } catch {} await new Promise((r) => setTimeout(r, 100)); }
   for (const [name, p, o] of [['hub GET /', '/', {}], ['hub GET /nope', '/nope', {}], ['hub GET /_next/static/chunks/app.js', '/_next/static/chunks/app.js', {}], ['hub HEAD /', '/', { method: 'HEAD' }], ['hub POST /', '/', { method: 'POST', body: '' }]]) compare(shape(await ask(HUB, p, o), ports, files), name, TREE);
+  // kit-2033: the alpha is gone. /next, where it was, moves to the same path at the root, on both servers: a bookmark
+  // lands on the page it named (the hub takes GET alone, as for its every page). The target is always a path on this server, whatever follows /next
+  const MOVED = [['/next', '/'], ['/next/', '/'], ['/next?x=1', '/?x=1'], ['/next/threads/one/?a=/next/', '/threads/one/?a=/next/'], [`/next/view/artifact/${ARTIFACT}`, `/view/artifact/${ARTIFACT}`], ['/next//evil.example/x', '/evil.example/x'], ['/next/\\evil.example', '/evil.example'], ['/next/%2f%2fevil.example', '/%2f%2fevil.example']];
+  for (const [who, p] of [['dash', port], ['hub', HUB]]) {
+    for (const [from, to] of MOVED) for (const method of who === 'hub' ? ['GET'] : ['GET', 'HEAD']) {
+      const r = await ask(p, from, { method });
+      assert.deepEqual([r.status, r.headers.location, r.headers['cache-control'], r.headers['x-content-type-options'], r.body.length], [308, to, 'no-store', 'nosniff', 0], `S3 ${who} ${method} ${from} moves to ${to}, never cached`);
+    }
+    for (const gone of ['/api/alpha', '/alpha.json', '/nextish', '/x/next/']) assert.equal((await ask(p, gone)).status, 404, `S3 ${who} GET ${gone} is a 404`);
+    const post = await ask(p, '/next/', { method: 'POST', body: '' });
+    assert.ok(post.status >= 400 && !post.headers.location, `S3 ${who} POST /next/ is refused, not moved (${post.status})`);
+  }
+  // the route on its own, for what a Node before 22 lets into a request's target (a raw tab, a form feed): never another site, and always a location writeHead takes
+  const next = vm.runInNewContext(`${decl('function dashRoutesNext(')}\n;dashRoutesNext`, { DASH_NEXT: NEXT });
+  for (const url of ['/next/\t/evil.example', '/next\t//evil.example', '/next/\t\\\t/evil.example', '/next///evil.example', '/next/\r\n/evil.example', '/next/a\fb?c=\x01d\x7f']) {
+    let to = null;
+    const r = next(null, { method: 'GET', url }, { writeHead: (_, h) => { to = h.location; }, end: () => null });
+    assert.ok(r === NEXT || /^[\x20-\x7e]*$/.test(to), `S3 ${JSON.stringify(url)} makes a location a header can carry (${JSON.stringify(to)})`);
+    assert.ok(r === NEXT || new URL(to, 'http://here.example/').origin === 'http://here.example', `S3 ${JSON.stringify(url)} stays on this server (${JSON.stringify(to)})`);
+  }
   // /api/data's x-devteam-page: the first 16 hex of index.html's sha256, as at the base
   const d = await ask(port, '/api/data');
   assert.equal(d.status, 200, `S3 /api/data: ${d.body.toString().slice(0, 300)}`);
@@ -472,26 +492,21 @@ test('S5 each server sends its page through servePage and its assets through ser
   const routes = /^const DASHBOARD_ROUTES = \[([^\]]*)\];$/m.exec(src)[1].split(',').map((s) => s.trim());
   assert.deepEqual(routes.slice(-2), ['dashRoutesApp', 'dashRoutesOwner'], 'S5 dashRoutesApp is second to last, just before dashRoutesOwner (ruling m-20261126-174823122)');
   assert.equal(routes.filter((r) => r === 'dashRoutesApp').length, 1, 'S5 once');
-  // serveAppFiles' one caller at main is alphaServe (kit-961), the dashboard's and the hub's /next/;
-  // they reach it only through alphaServe, and nothing serves /next/ by a function of its own
+  // serveAppFiles has one caller, servePageAsset: nothing else serves the built apps
   const callers = src.split(/\n(?=(?:async )?function \w+\(|const \w+ = )/).filter((d) => /serveAppFiles\(/.test(d) && !d.startsWith('function serveAppFiles(')).map((d) => /^(?:async )?(?:function|const) (\w+)/.exec(d)?.[1]);
-  // kit-1783 (apps@1 Serving): in the tree servePageAsset serves the built apps through it too
-  assert.deepEqual(callers, ['servePageAsset', 'alphaServe'], 'S5 serveAppFiles is called by servePageAsset and alphaServe alone');
-  assert.equal(decl('function alphaServe(').match(/serveAppFiles\(/g).length, 1, 'S5 alphaServe calls it once');
-  const alphaRoutes = decl('function dashRoutesAlpha(');
-  assert.match(alphaRoutes, /return alphaServe\('dashboard', req, res, \(\) => pageCsp\(stageFrames\(\)\), true\);/, "S5 the dashboard's /next/ is alphaServe under / route's policy");
-  assert.match(alphaRoutes, /const root = \{ method: req\.method, url: '\/next\/' \};[\s\S]*return alphaServe\('dashboard', root, res, policy, true\);/, "S5 the viewer's paths are alphaServe asked for /next/");
-  assert.doesNotMatch(alphaRoutes, /\bfs\.|readFile|createReadStream|writeHead/, 'S5 dashRoutesAlpha reads and sends no file of its own');
-  // each viewer path keeps its own policy, as /view/artifact and /view/preview send it today
-  assert.match(alphaRoutes, /return viewer\(\(\) => pageCsp\(\)\);/, "S5 /next/view/artifact/ is pageCsp()'s");
-  assert.match(alphaRoutes, /previewStage\(rec\)\.then\(\(\{ origin \}\) => viewer\(\(\) => pageCsp\(origin \? \[origin\] : \[\]\)\)\)/, "S5 /next/view/preview/ is pageCsp(origin ? [origin] : [])'s");
-  assert.match(decl('function startHub('), /if \(alphaServe\('hub', req, res, \(\) => hubPolicy, !standalone\) !== DASH_NEXT\) return;/, "S5 the hub's /next/ is alphaServe under the hub page's policy");
-  assert.deepEqual(routes.slice(-3), ['dashRoutesAlpha', 'dashRoutesApp', 'dashRoutesOwner'], 'S5 dashRoutesAlpha sits just before dashRoutesApp');
+  assert.deepEqual(callers, ['servePageAsset'], 'S5 serveAppFiles is called by servePageAsset alone');
+  assert.deepEqual(routes.slice(-3), ['dashRoutesNext', 'dashRoutesApp', 'dashRoutesOwner'], 'S5 dashRoutesNext sits just before dashRoutesApp');
+  assert.match(decl('function startHub('), /if \(dashRoutesNext\(null, req, res\) !== DASH_NEXT\) return;/, "S5 the hub's /next is dashRoutesNext's too");
+  // one policy builder (kit-2033): both senders build a page's policy with pagePolicy, and neither writes one of its own
+  for (const f of ['servePage', 'servePageAsset']) {
+    assert.match(decl(`function ${f}(`), /\bpagePolicy\(/, `S5 ${f} builds its policy with pagePolicy`);
+    assert.doesNotMatch(decl(`function ${f}(`), /https:|font-src|sha256-/, `S5 ${f} adds no source to a policy itself`);
+  }
 });
 
 // ---- the hub's seam is what the box image runs ---------------------------------------------------
 
-test("S7 box-pins changed names an edit to servePage or servePageAsset as an image change (the hub sends through them); serveAppFiles is not one", { timeout: 300000 }, (t) => {
+test("S7 box-pins changed names an edit to servePage, servePageAsset or pagePolicy as an image change (the hub sends through them); serveAppFiles is not one", { timeout: 300000 }, (t) => {
   // a kit repo from this checkout's tracked files, as they are in the working tree, tagged v9.1.0
   const R = scratch('image');
   t.after(() => fs.rmSync(R, { recursive: true, force: true }));
@@ -511,7 +526,7 @@ test("S7 box-pins changed names an edit to servePage or servePageAsset as an ima
   git(['commit', '-qm', 'v9.1.0']);
   git(['tag', 'v9.1.0']);
   const SCRIPT_REL = 'docs/devteam/scripts/devteam.mjs';
-  for (const [name, image] of [['servePage', true], ['servePageAsset', true], ['serveAppFiles', false]]) {
+  for (const [name, image] of [['servePage', true], ['servePageAsset', true], ['pagePolicy', true], ['serveAppFiles', false]]) {
     git(['checkout', '-q', '-B', `edit-${name}`, 'v9.1.0']);
     // the edit goes into the file under the kit's scripts/ that declares it (at the source devteam.mjs, in a
     // split tree its module); the command run is still devteam.mjs

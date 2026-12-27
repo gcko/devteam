@@ -149,15 +149,14 @@ const STRICT = process.env.DEVTEAM_APPS_COMPAT_STRICT === '1';
 
 const TYPES = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8', txt: 'text/plain; charset=utf-8', json: 'application/json', svg: 'image/svg+xml', png: 'image/png', ico: 'image/x-icon', webp: 'image/webp', woff2: 'font/woff2' };
 // The route's policy as apps@1 serves it: script-src 'self' plus its hashes; the browser view's style-src 'self' alone;
-// the dashboard app's routes but /browser/ also name the shell's font and icon origins (kit-1033), and jsdelivr in
-// script-src, for the terminal's xterm.js (kit-1077).
+// no route names another origin (kit-2033).
 // The hub's adds manifest-src 'self', as the box's own hub policy has (cloud/gateway.mjs, hubCsp): its head links the manifest (kit-1008).
 const policyFor = (route, hashes, app) => [
   "default-src 'none'",
-  `script-src 'self' ${hashes.map((h) => `'${h}'`).join(' ')}${app === 'dashboard' && route !== '/browser/' ? ' https://cdn.jsdelivr.net' : ''}`,
-  route === '/browser/' ? "style-src 'self'" : `style-src 'self' 'unsafe-inline'${app === 'dashboard' ? ' https://fonts.googleapis.com https://cdn.jsdelivr.net' : ''}`,
+  `script-src 'self' ${hashes.map((h) => `'${h}'`).join(' ')}`,
+  route === '/browser/' ? "style-src 'self'" : "style-src 'self' 'unsafe-inline'",
   route === '/browser/' ? "img-src 'none'" : "img-src 'self' data:",
-  route === '/browser/' ? "font-src 'self'" : `font-src 'self'${app === 'dashboard' ? ' https://fonts.gstatic.com https://cdn.jsdelivr.net' : ''}`, "connect-src 'self'", ...(app === 'hub' ? ["manifest-src 'self'"] : []), "base-uri 'none'", "form-action 'none'", "frame-ancestors 'none'",
+  "font-src 'self'", "connect-src 'self'", ...(app === 'hub' ? ["manifest-src 'self'"] : []), "base-uri 'none'", "form-action 'none'", "frame-ancestors 'none'",
 ].join('; ');
 
 // A server for one built app at the root: a route's index.html under its policy, every other exported file as is.
@@ -217,7 +216,7 @@ test('C3 each route of each built app hydrates its root view under its hashed po
         assert.equal(await p.ev(`document.querySelector('[data-view="${view}"]') !== null`), true, `${a}${route} renders the ${view} view (ported)`);
         assert.equal(await p.ev(hydrated(view, true)), true, `${a}${route}: React owns [data-view="${view}"] (ported)`);
       }
-      assert.equal(await p.ev("document.getElementById('alpha-back')"), null, `${a}${route}: no back link at the root`);
+      assert.equal(await p.ev("document.querySelector('#alpha-back, #alpha-link') === null && typeof window.alphaLink"), 'undefined', `${a}${route}: no link to or from the alpha, and no alphaLink global`);
       assert.deepEqual(await p.ev('window.__cspv'), [], `${a}${route}: no policy violation`);
       const globals = globalsOf(md, page);
       // the page's own: a top-level declaration or expose() is on window itself, never only inherited (window.when is EventTarget's)
@@ -233,22 +232,27 @@ test('C3 each route of each built app hydrates its root view under its hashed po
   if (STRICT) assert.deepEqual(missing, [], 'DEVTEAM_APPS_COMPAT_STRICT=1: every COMPAT global is on its page');
 });
 
-// the apps-serve policy builder's own text, from servePage.mjs between its marker lines, run on its own (C5, C6)
-const treeBuild = () => {
-  const t = cliRead(fs.readFileSync, fs, path.join(ROOT, 'test', 'split', 'overlay', 'apps-serve', 'overrides', 'servePage.mjs'), 'utf8');
-  const text = /\n[ \t]*\/\/ policy builder start\n([\s\S]*?)\n[ \t]*\/\/ policy builder end\n/.exec(t)?.[1];
-  assert.ok(text, 'servePage.mjs has the policy builder between its marker lines');
-  return new Function(`${text}\nreturn build;`)();
+// the kit's one policy builder (kit-2033), its own text run on its own (C5, C6)
+const kitBuild = () => {
+  const t = cliRead(fs.readFileSync, fs, path.join(ROOT, 'docs', 'devteam', 'scripts', 'devteam.mjs'), 'utf8');
+  const i = t.indexOf('\nfunction pagePolicy(');
+  assert.ok(i >= 0, 'the kit declares pagePolicy');
+  return new Function(`${t.slice(i, t.indexOf('\n}\n', i) + 3)}\nreturn pagePolicy;`)();
 };
 
-// policyFor's origins are the tree's: the apps-serve policy builder's own text, run for a dashboard route, the
-// browser view and the hub, names in script-src, style-src and font-src exactly the https origins policyFor names
-// (kit-1033, kit-1077)
-test("C5 policyFor names exactly the origins the tree's policy builder gives the dashboard, the browser view and the hub", () => {
-  const build = treeBuild();
-  const origins = (csp, n) => (csp.split(';').map((d) => d.trim().split(/\s+/)).find((d) => d[0] === n) ?? []).filter((x) => x.startsWith('https://'));
-  const cases = [['dashboard', '/', build("default-src 'none'", [], false, true)], ['dashboard', '/browser/', build("default-src 'none'", [], true, false)], ['hub', '/', build("default-src 'none'", [], false, false)]];
-  for (const [a, route, tree] of cases) for (const n of ['script-src', 'style-src', 'font-src']) assert.deepEqual(origins(policyFor(route, [], a), n), origins(tree, n), `${a}${route}: ${n}'s origins are the tree's`);
+// policyFor's sources are the kit's: pagePolicy, run for a dashboard route, the browser view and the hub, gives
+// script-src and style-src exactly policyFor's sources, font-src 'self' on every page but the browser view's, and
+// names no origin but the page's own
+test("C5 policyFor's sources are the kit's own policy builder's, and neither names another origin", () => {
+  const build = kitBuild();
+  const of = (csp, n) => csp.split(';').map((d) => d.trim().split(/\s+/)).find((d) => d[0] === n)?.slice(1);
+  const H = `sha256-${'A'.repeat(43)}=`;
+  for (const [a, route, kit] of [['dashboard', '/', build("frame-src 'self'", [H])], ['dashboard', '/browser/', build("default-src 'none'; style-src 'unsafe-inline'", [H], true)], ['hub', '/', build("default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'", [H])]]) {
+    const own = policyFor(route, [H], a);
+    for (const n of ['script-src', 'style-src']) assert.deepEqual(of(kit, n), of(own, n), `${a}${route}: ${n}`);
+    assert.deepEqual(of(kit, 'font-src'), route === '/browser/' ? undefined : ["'self'"], `${a}${route}: font-src`);
+    for (const p of [kit, own]) assert.doesNotMatch(p, /https?:/, `${a}${route}: no other origin`);
+  }
 });
 
 // The terminal's xterm.js, as index.html pins it (TERM_LIB: the jsdelivr URL and its integrity), and its CSS, loaded
@@ -257,7 +261,7 @@ test("C5 policyFor names exactly the origins the tree's policy builder gives the
 // In the tree the app serves xterm itself (kit-1966): the files are its vendored public/vendor/xterm/, served here.
 test("C6 index.html's xterm.js loads, integrity-checked, under the tree's dashboard policy and policyFor's, with no violation", { skip: canDrive ? false : 'no Chrome here', timeout: 60000 }, async (t) => {
   // kit-1782: in the tree the pins are the dashboard app's (views/terminal/term.ts loads them); kit-1966: each file is
-  // the app's own vendored copy (termLib() puts the base path before it), under the integrity it had on jsdelivr
+  // the app's own vendored copy, under the integrity it had on jsdelivr
   const page = cliRead(fs.readFileSync, fs, path.join(ROOT, 'apps', 'dashboard', 'src', 'lib', 'terminal-defs.ts'), 'utf8');
   const m = /\nexport const TERM_LIB = \{\n {2}js: '([^']+)', jsSri: '([^']+)',\n {2}css: '([^']+)', cssSri: '([^']+)',/.exec(page);
   assert.ok(m, "the app's TERM_LIB names xterm.js and its CSS, each with its integrity");
@@ -266,7 +270,7 @@ test("C6 index.html's xterm.js loads, integrity-checked, under the tree's dashbo
   const files = Object.fromEntries([js, css].map((p) => [p, cliRead(fs.readFileSync, fs, path.join(ROOT, 'apps', 'dashboard', 'public', ...p.split('/').filter(Boolean)))]));
   assert.match(jsSri, /^sha384-[A-Za-z0-9+/]{64}$/, "TERM_LIB.jsSri is a sha384 integrity");
   const policies = {
-    tree: treeBuild()(`frame-src 'self'; frame-ancestors 'self' http://127.0.0.1:1`, [], false, true),
+    tree: kitBuild()(`frame-src 'self'; frame-ancestors 'self' http://127.0.0.1:1`, []),
     policyFor: policyFor('/', [], 'dashboard'),
   };
   const html = `<!doctype html><meta charset="utf-8"><title>term</title><link rel="stylesheet" href="${css}" integrity="${cssSri}" crossorigin="anonymous"><script src="${js}" integrity="${jsSri}" crossorigin="anonymous"></script>`;

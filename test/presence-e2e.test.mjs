@@ -354,11 +354,16 @@ async function presenceOn(p) {
   await p.send('Debugger.disable');
   const parts = presenceParts(scripts);
   assert.throws(() => presenceParts(scripts.map((s) => ({ ...s, fns: s.fns.filter(([x, y]) => !parts.some((f) => f.name === 'presence' && f.id === s.id && x <= f.start && y >= f.end)) }))), /^AssertionError.*: presence found once in the page's scripts, not 0 times/, 'a page without the presence client is no pass');
-  // a frame's line and column: the document's for a script written in it, else the script's
+  // a frame's line and column: the document's for a script written in it (its url is the document's own), else the
+  // script's. One the fetched document does not hold has no place in it, and would count other functions: it fails
+  const doc = await p.ev("location.href.split('#')[0]");
   const html = await p.ev('fetch(location.pathname).then((r) => r.text())');
+  const own = scripts.filter((s) => s.url === doc);
+  assert.ok(own.length, `the page's scripts written in its document, at ${doc}`);
+  for (const s of own) assert.ok(html.includes(s.text), `a script of the document's own is in the document as fetched: ${J(s.text.slice(0, 80))}`);
   const spans = parts.map((f) => {
-    const { text } = scripts.find((s) => s.id === f.id);
-    const at = Math.max(0, html.indexOf(text)), whole = html.includes(text) ? html : text;
+    const script = scripts.find((s) => s.id === f.id), { text } = script;
+    const [whole, at] = own.includes(script) ? [html, html.indexOf(text)] : [text, 0];
     const pos = (n) => { const before = whole.slice(0, at + n); return [before.split('\n').length - 1, before.length - before.lastIndexOf('\n') - 1]; };
     return { id: f.id, from: pos(f.start), to: pos(f.end) };
   });
@@ -607,6 +612,23 @@ function judge(where, m) {
   // the people path ran under the load: person 5 left and came back three times, inside the window
   assert.ok(!m.churned.error && m.churned.rounds.length === 3 && m.churned.rounds[2].at <= 10000, `${where}: person 5 left and came back three times inside the 10 s (${JSON.stringify(m.churned)})`);
 }
+
+test("presence A32, its look-up: any script of the document's own that the fetched document does not hold fails it", { skip, timeout: 120000 }, async () => {
+  const a = await page('ann', `${site()}/#board`, { cover: true });
+  await live(a, 'Ann');
+  const texts = await a.ev('[...document.scripts].filter((s) => !s.src && s.textContent.trim()).map((s) => s.textContent)');
+  assert.ok(texts.length, 'the page has scripts of its own');
+  // V8 gives a page's functions once: each look-up here is handed the same list
+  let list = null, cuts = 0;
+  const less = (text) => ({
+    send: async (m, x) => (m === 'Profiler.takePreciseCoverage' ? (list ??= await a.send(m, x)) : a.send(m, x)),
+    ev: async (x) => { const v = await a.ev(x); if (!text || !v.includes(text)) return v; cuts++; return v.replace(text, () => ''); },
+  });
+  await presenceOn(less(null));
+  for (const text of texts) await assert.rejects(presenceOn(less(text)), /a script of the document's own is in the document as fetched/, `without ${J(text.slice(0, 80))}`);
+  assert.equal(cuts, texts.length, 'each script taken out of the document once');
+  await shutAll();
+});
 
 test('presence A32: five people moving at 15 a second for 10 s, on Board and in an open artifact: no presence run over 50 ms in a 1 ms profile, a median frame interval of at most 20 ms, dashboard-data at most four times', { skip, timeout: 240000 }, async (t) => {
   // Bo's page on Board too: a page that reads /api/data on changed, as any page does

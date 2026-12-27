@@ -99,12 +99,9 @@ test('C7a C7b C7c requests go to the capture and the allowed hosts alone', async
 test('C7d one list of hosts, one set of headers', () => {
   const csp = /const artifactCsp = [\s\S]*?\n};/.exec(SRC)[0];
   assert.ok(csp.includes('ARTIFACT_FONT_HOSTS') && !csp.includes('https://fonts.'));
-  // kit-1783 (apps@1 Serving): the tree's CLI text also holds the two page-policy builders (servePage's and
-  // servePageAsset's), which name the shell's font hosts (kit-1033); they are cut out first, and are two
-  const builders = SRC.match(/\/\/ policy builder start\n[\s\S]*?\/\/ policy builder end\n/g) ?? [];
-  assert.equal(builders.length, 2, 'the two policy builders');
-  const rest = builders.reduce((s, b) => s.replace(b, ''), SRC);
-  for (const h of ['https://fonts.googleapis.com', 'https://fonts.gstatic.com']) assert.equal(count(rest.slice(rest.indexOf('const ARTIFACT_CDNS')), `'${h}'`) , 1, `${h} written once`);
+  // the pages' own policy names no font host (kit-2033), so each host is written once in the whole CLI
+  const rest = SRC.slice(SRC.indexOf('const ARTIFACT_CDNS'));
+  for (const h of ['https://fonts.googleapis.com', 'https://fonts.gstatic.com']) assert.equal(count(rest, `'${h}'`), 1, `${h} written once`);
   const allowed = body('shotRequestAllowed');
   assert.ok(allowed.includes('ARTIFACT_CDNS') && allowed.includes('ARTIFACT_FONT_HOSTS'));
   assert.ok(body('shotServe').includes('artifactHeaders('), 'the capture server');

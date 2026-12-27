@@ -7,11 +7,11 @@ import { chore, copyRelease, editSettings, kitEdit, kitOf, onMain } from './kit-
 export const CONSTITUTION = 'docs/devteam/governance/constitution.md';
 
 // the release's script edit: add fresh_knob, the owner's, with default value
-export const addKnob = (value) => kitEdit('\n  alpha: true,\n', `\n  alpha: true,\n  fresh_knob: ${JSON.stringify(value)},\n`, 'const OWNER_SETTINGS = {\n', 'const OWNER_SETTINGS = {\n  fresh_knob: \'governance-edit\',\n');
-// the release's script edit: rename the owner's alpha to name (default def, true as alpha's, the same class)
-export const renameAlpha = (name, def = true) => kitEdit('\n  alpha: true,\n', `\n  ${JSON.stringify(name)}: ${JSON.stringify(def)},\n`, " alpha: 'governance-edit',", ` ${JSON.stringify(name)}: 'governance-edit',`);
+export const addKnob = (value) => kitEdit('\n  merge_admin: false,\n', `\n  merge_admin: false,\n  fresh_knob: ${JSON.stringify(value)},\n`, 'const OWNER_SETTINGS = {\n', 'const OWNER_SETTINGS = {\n  fresh_knob: \'governance-edit\',\n');
+// the release's script edit: rename the owner's merge_admin to name (default def, false as merge_admin's, the same class)
+export const renameOwned = (name, def = false) => kitEdit('\n  merge_admin: false,\n', `\n  ${JSON.stringify(name)}: ${JSON.stringify(def)},\n`, " merge_admin: 'governance-edit',", ` ${JSON.stringify(name)}: 'governance-edit',`);
 // the release's script edit: add a new owner key name, null by default (a second key, beside fresh_knob)
-export const addOwnerKey = (name) => kitEdit('\n  alpha: true,\n', `\n  alpha: true,\n  ${name}: null,\n`, 'const OWNER_SETTINGS = {\n', `const OWNER_SETTINGS = {\n  ${name}: 'governance-edit',\n`);
+export const addOwnerKey = (name) => kitEdit('\n  merge_admin: false,\n', `\n  merge_admin: false,\n  ${name}: null,\n`, 'const OWNER_SETTINGS = {\n', `const OWNER_SETTINGS = {\n  ${name}: 'governance-edit',\n`);
 
 // An upstream whose v0.2.0 is this instance's kit and whose v0.3.0 is the script edit (by default
 // adding fresh_knob with default `value`); main on v0.2.0 under "adopt". Returns sync(edit, slug): a

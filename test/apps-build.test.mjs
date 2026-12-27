@@ -2,9 +2,10 @@
 // logic. Always: each app's files, its pinned dev-only dependencies (the same in both apps), its config, the
 // hub's @shared import, the hash step (apps/dashboard/scripts/csp-hashes.mjs) on HTML it must read as a
 // browser does, APPS.md and the root view stubs. On a built app only (the parity run's tree, or after
-// `npm ci --ignore-scripts && npm run build` in apps/<app>): the export against alpha-build@1 at the root and
-// under /next (built here, in a scratch copy), lib-dist/ importing on this Node, and every locked package's
-// publish date at least 7 days back where the registry answers. With nothing built it skips, saying so.
+// `npm ci --ignore-scripts && npm run build` in apps/<app>): the export against alpha-build@1, and again as
+// built here in a scratch copy with DEVTEAM_BASE_PATH=/next set, which changes nothing; lib-dist/ importing on this
+// Node, and every locked package's publish date at least 7 days back where the registry answers. With nothing
+// built it skips, saying so.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
@@ -62,7 +63,7 @@ test('B2 dependencies: dev only, exact pins, the same in both apps, and both loc
   assert.deepEqual(locked('hub'), locked('dashboard'), 'both lockfiles lock the same packages at the same versions');
 });
 
-test('B3 next.config.mjs: a trailing-slash static export, the base path from DEVTEAM_BASE_PATH, turbopack at apps/', async () => {
+test('B3 next.config.mjs: a trailing-slash static export at the root, whatever DEVTEAM_BASE_PATH says, turbopack at apps/', async () => {
   const was = process.env.DEVTEAM_BASE_PATH;
   try {
     for (const a of APP_NAMES) for (const base of ['', '/next']) {
@@ -70,9 +71,8 @@ test('B3 next.config.mjs: a trailing-slash static export, the base path from DEV
       const c = (await import(`${pathToFileURL(app(a, 'next.config.mjs')).href}?base=${encodeURIComponent(base)}`)).default;
       assert.equal(c.output, 'export', `apps/${a}: output export`);
       assert.equal(c.trailingSlash, true, `apps/${a}: trailingSlash`);
-      assert.equal(c.basePath, base, `apps/${a}: basePath "${base}"`);
       assert.equal(c.images?.unoptimized, true, `apps/${a}: images unoptimized`);
-      assert.equal(c.env?.DEVTEAM_BASE_PATH, base, `apps/${a}: the base path reaches the page as DEVTEAM_BASE_PATH`);
+      assert.deepEqual([c.basePath, c.assetPrefix, c.env], [undefined, undefined, undefined], `apps/${a}: no base path, with DEVTEAM_BASE_PATH "${base}"`);
       assert.equal(path.resolve(c.turbopack?.root ?? ''), path.resolve(APPS), `apps/${a}: turbopack.root is apps/`);
     }
   } finally { if (was === undefined) delete process.env.DEVTEAM_BASE_PATH; else process.env.DEVTEAM_BASE_PATH = was; }
@@ -91,7 +91,7 @@ test('B4 the hub imports apps/dashboard/src/shared/ as @shared/* and holds no co
   const ts = readJson(app('hub', 'tsconfig.json'));
   assert.deepEqual(ts.compilerOptions?.paths?.['@shared/*'], ['./../dashboard/src/shared/*'], 'the hub maps @shared/* to the dashboard\'s shared folder');
   assert.equal(fs.existsSync(app('hub', 'src', 'shared')), false, 'apps/hub/src/shared/ does not exist');
-  assert.match(cliRead(fs.readFileSync, fs, app('hub', 'src', 'app', 'layout.tsx'), 'utf8'), /from '@shared\/back-link'/, 'the hub\'s layout imports the shared back link');
+  assert.ok(walk(app('hub', 'src')).some((x) => /\.tsx?$/.test(x.rel) && /from '@shared\//.test(cliRead(fs.readFileSync, fs, app('hub', 'src', x.rel), 'utf8'))), 'the hub imports shared code by that name');
 });
 
 const html = (...parts) => parts.join('');
@@ -146,21 +146,21 @@ test('B6 APPS.md states apps-src@1 at version 1, every part the design gives it,
   const md = cliRead(fs.readFileSync, fs, app('dashboard', 'APPS.md'), 'utf8');
   assert.match(md, /^# `apps-src@1`/m, 'APPS.md names the contract');
   assert.match(md, /^- Version: 1$/m, 'at version 1');
-  for (const h of ['Layout', 'Routes', 'Paths', 'The view stubs', 'Shared code', 'API calls', 'Third-party code', 'The compatibility surface', 'COMPAT.md', 'The back link', 'Test changes']) assert.match(md, new RegExp(`^## ${h}$`, 'm'), `APPS.md has "${h}"`);
+  for (const h of ['Layout', 'Routes', 'Paths', 'The view stubs', 'Shared code', 'API calls', 'Third-party code', 'The compatibility surface', 'COMPAT.md', 'Test changes', '`apps-src@4`']) assert.match(md, new RegExp(`^## ${h}$`, 'm'), `APPS.md has "${h}"`);
   // each section's load-bearing line, so an emptied section fails
   const part = (h) => { const at = md.indexOf(`\n## ${h}\n`); const next = md.indexOf('\n## ', at + 1); return md.slice(at, next < 0 ? md.length : next); };
   const PINS = {
     Layout: [BUILDS.dashboard, BUILDS.hub, '`node_modules/`, `.next/`, `out/`, `lib-dist/`', 'lib-dist/lib/<module>.js'],
     Routes: ['| `apps/dashboard` | `/view/canvas/` |', '| `apps/dashboard` | `/browser/` |', '| `apps/hub` | `/` |'],
-    Paths: ['export function appPath(pathname?: string, base?: string): string;'],
+    Paths: ['served at the root', '`location.pathname`'],
     'The view stubs': ["throw new Error('not ported: <view>');"],
     'Shared code': ['@shared/<module>'],
     'API calls': ['root-absolute', '`/box.json`'],
     'Third-party code': ["no `'unsafe-inline'`"],
     'The compatibility surface': ['export function expose(', 'POLL_MS = 10000', 'window.__polls', 'at the top level of its module'],
     'COMPAT.md': ['**Tests by view**', 'sha256'],
-    'The back link': ['<a class="alpha-back" id="alpha-back" href="/">Back to the stable page</a>'],
     'Test changes': ['test/split/overlay/apps-tests/'],
+    '`apps-src@4`': ['- Version: 4', '`appPath`', '`BASE_PATH`', 'back link'],
   };
   for (const [h, pins] of Object.entries(PINS)) for (const pin of pins) assert.ok(part(h).includes(pin), `APPS.md's "${h}" says ${pin}`);
   for (const [view, stub] of Object.entries(STUBS)) {
@@ -250,47 +250,70 @@ const walk = (d, rel = '') => fs.readdirSync(path.join(d, rel), { withFileTypes:
 // the test's own reading of a page's inline scripts, apart from the hash step's
 const inlineScripts = (h) => [...h.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi)].filter((m) => !/\ssrc\s*=/i.test(m[1])).map((m) => m[2]);
 
-// One export against alpha-build@1, at a base path.
-function checkExport(out, a, base) {
+// One export against alpha-build@1, at the root.
+function checkExport(out, a) {
   const files = walk(out);
   for (const f of files) {
-    assert.ok(f.file && !f.link, `${a}${base}: ${f.rel} is a regular file`);
-    assert.ok(KNOWN.includes(path.extname(f.rel).slice(1).toLowerCase()), `${a}${base}: ${f.rel} is of a known type`);
+    assert.ok(f.file && !f.link, `${a}: ${f.rel} is a regular file`);
+    assert.ok(KNOWN.includes(path.extname(f.rel).slice(1).toLowerCase()), `${a}: ${f.rel} is of a known type`);
   }
   const pages = files.filter((f) => f.rel === 'index.html' || f.rel.endsWith('/index.html')).map((f) => (f.rel === 'index.html' ? '/' : `/${f.rel.slice(0, -'index.html'.length)}`)).sort();
-  for (const r of ROUTES[a]) assert.ok(pages.includes(r), `${a}${base}: the route ${r} is exported as ${r.slice(1)}index.html`);
+  for (const r of ROUTES[a]) assert.ok(pages.includes(r), `${a}: the route ${r} is exported as ${r.slice(1)}index.html`);
   const m = readJson(path.join(out, 'csp-hashes.json'));
-  assert.equal(m.v, 1, `${a}${base}: csp-hashes.json v 1`);
-  assert.deepEqual(Object.keys(m.pages).sort(), pages, `${a}${base}: csp-hashes.json has every exported page, keyed by route without the base path`);
+  assert.equal(m.v, 1, `${a}: csp-hashes.json v 1`);
+  assert.deepEqual(Object.keys(m.pages).sort(), pages, `${a}: csp-hashes.json has every exported page, keyed by route`);
   for (const r of pages) {
     const h = cliRead(fs.readFileSync, fs, path.join(out, r.slice(1), 'index.html'), 'utf8');
-    assert.deepEqual([...m.pages[r]].sort(), [...new Set(inlineScripts(h).map(sha))].sort(), `${a}${base}: ${r}'s hashes are its inline scripts'`);
-    assert.ok(m.pages[r].length > 0, `${a}${base}: ${r} has inline scripts to hash`);
+    assert.deepEqual([...m.pages[r]].sort(), [...new Set(inlineScripts(h).map(sha))].sort(), `${a}: ${r}'s hashes are its inline scripts'`);
+    assert.ok(m.pages[r].length > 0, `${a}: ${r} has inline scripts to hash`);
     const assets = [...h.matchAll(/(?:src|href)="([^"]*\/_next\/[^"]*)"/g)].map((x) => x[1]);
-    assert.ok(assets.length, `${a}${base}: ${r} loads files from _next/`);
-    for (const u of assets) assert.ok(u.startsWith(`${base}/_next/`), `${a}${base}: ${r} loads ${u} under the base path`);
-    const back = /<a\b[^>]*id="alpha-back"[^>]*>([^<]*)<\/a>/.exec(h);
-    if (base) { assert.ok(back, `${a}${base}: ${r} shows the back link`); assert.match(back[0], /href="\/"/); assert.equal(back[1], 'Back to the stable page'); }
-    else assert.equal(back, null, `${a} at the root: ${r} has no back link`);
-    if (r === '/browser/') assert.doesNotMatch(h, /<style\b|\sstyle\s*=/i, `${a}${base}: the browser view's route has no inline style (its policy is style-src 'self')`);
+    assert.ok(assets.length, `${a}: ${r} loads files from _next/`);
+    for (const u of assets) assert.ok(u.startsWith('/_next/'), `${a}: ${r} loads ${u} at the root`);
+    // a relative stylesheet would load on / and be lost on /view/artifact/<id>, the same page at a deeper path
+    const sheets = [...h.matchAll(/<link\b[^>]*>/g)].map((x) => x[0]).filter((l) => /\srel="stylesheet"/.test(l));
+    if (ROUTES[a].includes(r)) assert.ok(sheets.length, `${a}: ${r} links a stylesheet`);
+    for (const l of sheets) assert.match(l, /\shref="\/(?!\/)/, `${a}: ${r}'s stylesheet is linked from the root: ${l}`);
+    assert.doesNotMatch(h, /alpha-(?:link|back)/, `${a}: ${r} has no link to or from the alpha`);
+    if (r === '/browser/') assert.doesNotMatch(h, /<style\b|\sstyle\s*=/i, `${a}: the browser view's route has no inline style (its policy is style-src 'self')`);
   }
 }
 
-test('B7 each built app\'s export (DEVTEAM_BASE_PATH empty) is alpha-build@1\'s', { skip: skipUnbuilt }, () => {
-  for (const a of APP_NAMES) checkExport(builtAt(a), a, '');
+// kit-2033: the live alpha is gone. Every line of the apps' and the CLI's own code that says "alpha" is about a colour's.
+const COLOUR = new Set(['docs/devteam/scripts/canvas.mjs', 'apps/dashboard/src/views/canvas/core/checkers.ts', 'apps/dashboard/src/views/canvas/history/paste.ts', 'apps/dashboard/src/views/words/words.css']);
+test('B30 the apps and the CLI hold nothing of the live alpha: no link to or from it, no base path, no mention', () => {
+  for (const f of ['dashboard/src/views/shell/alpha-link.ts', 'hub/src/views/hub-shell/alpha-link.ts', 'dashboard/src/shared/back-link.tsx', 'dashboard/src/shared/paths.ts']) assert.equal(fs.existsSync(app(f)), false, `apps/${f} is deleted`);
+  const said = [], based = [];
+  const skip = /^(?:node_modules|\.next|out|lib-dist|vendor)$/;
+  const own = (d) => fs.readdirSync(path.join(ROOT, d), { withFileTypes: true }).flatMap((e) => (skip.test(e.name) ? [] : e.isDirectory() ? own(`${d}/${e.name}`) : e.isFile() ? [`${d}/${e.name}`] : []));
+  for (const top of ['apps', 'docs/devteam/scripts']) for (const rel of own(top)) {
+    if (!/\.(?:m?js|tsx?|css|md|json|html)$/.test(rel)) continue;
+    cliRead(fs.readFileSync, fs, path.join(ROOT, rel), 'utf8').split('\n').forEach((l, k) => {
+      // "alphabet" and "alphanumeric" are other words; "finalPhase" holds the letters and not the word
+      if (!COLOUR.has(rel) && /(?<![A-Za-z])alpha(?!bet|numeric)|Alpha(?!bet|numeric)|ALPHA/.test(l)) said.push(`${rel}:${k + 1}`);
+      if (rel !== 'apps/dashboard/APPS.md' && /\bBASE_PATH\b|\bappPath\b|DEVTEAM_BASE_PATH|\bbase path\b|under \/next\b/.test(l)) based.push(`${rel}:${k + 1}`);
+    });
+  }
+  assert.deepEqual(said, [], 'no line mentions the alpha');
+  assert.deepEqual(based, [], 'no line reads a base path');
+  // the documents that say which settings are the owner's no longer name it
+  for (const f of ['process/supervisor.md', 'governance/quality.md']) assert.doesNotMatch(cliRead(fs.readFileSync, fs, path.join(ROOT, 'docs', 'devteam', f), 'utf8'), /`alpha`/, `${f} names no alpha setting`);
+});
+
+test('B7 each built app\'s export is alpha-build@1\'s', { skip: skipUnbuilt }, () => {
+  for (const a of APP_NAMES) checkExport(builtAt(a), a);
 });
 
 const before24 = Number(process.versions.node.split('.')[0]) < 24;
 const installed = APP_NAMES.every((a) => fs.existsSync(app(a, 'node_modules', '.bin', 'next')));
-// The apps build on Node 24 (APPS.md's Build), so before 24 the /next build skips, in CI too: the release check
-// runs the suite on Node 18, 20 and 22 with the apps built. On Node 24 or later in CI a built tree must check /next
+// The apps build on Node 24 (APPS.md's Build), so before 24 B8's build skips, in CI too: the release check
+// runs the suite on Node 18, 20 and 22 with the apps built. On Node 24 or later in CI a built tree must run it
 // (so each app must be installed); elsewhere it says why it can't.
 const skipNext = !built ? NOT_BUILT
-  : before24 ? `the /next build runs on Node 24 or later (apps/dashboard/APPS.md); this is Node ${process.versions.node}`
-  : installed || process.env.CI ? false : 'the /next build needs apps/<app>/node_modules (not installed)';
+  : before24 ? `B8's build runs on Node 24 or later (apps/dashboard/APPS.md); this is Node ${process.versions.node}`
+  : installed || process.env.CI ? false : 'B8 builds with apps/<app>/node_modules (not installed)';
 
-test('B8 both apps build with DEVTEAM_BASE_PATH=/next, in a scratch copy, into alpha-build@1\'s export', { skip: skipNext, timeout: 200000 }, () => {
-  assert.ok(installed, `on Node 24 or later in CI the /next build runs: it needs each app installed (Node ${process.versions.node}, installed: ${installed})`);
+test('B8 both apps build at the root with DEVTEAM_BASE_PATH=/next set, in a scratch copy, into alpha-build@1\'s export', { skip: skipNext, timeout: 200000 }, () => {
+  assert.ok(installed, `on Node 24 or later in CI this build runs: it needs each app installed (Node ${process.versions.node}, installed: ${installed})`);
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'apps-build-next-'));
   try {
     const to = path.join(tmp, 'apps');
@@ -303,22 +326,19 @@ test('B8 both apps build with DEVTEAM_BASE_PATH=/next, in a scratch copy, into a
     const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('DEVTEAM_')));
     for (const a of APP_NAMES) {
       const r = spawnSync('npm', ['run', 'build'], { cwd: path.join(to, a), env: { ...env, DEVTEAM_BASE_PATH: '/next', NEXT_TELEMETRY_DISABLED: '1' }, encoding: 'utf8', timeout: 90000, maxBuffer: 1 << 26 });
-      assert.equal(r.status, 0, `npm run build in apps/${a} with /next:\n${`${r.stdout}\n${r.stderr}`.slice(-3000)}`);
-      checkExport(path.join(to, a, 'out'), a, '/next');
+      assert.equal(r.status, 0, `npm run build in apps/${a} with DEVTEAM_BASE_PATH=/next:\n${`${r.stdout}\n${r.stderr}`.slice(-3000)}`);
+      checkExport(path.join(to, a, 'out'), a);
     }
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });
 
-test('B9 lib-dist/ imports on this Node: appPath, expose and POLL_MS do what apps-src@1 says', { skip: skipUnbuilt }, async () => {
+test('B9 lib-dist/ imports on this Node: expose and POLL_MS do what apps-src@1 says', { skip: skipUnbuilt }, async () => {
   for (const a of APP_NAMES) {
     const marker = app(a, 'lib-dist', 'package.json');
     assert.ok(fs.existsSync(marker), `apps/${a}/lib-dist/package.json marks lib-dist/ as ES modules (Node 18 reads .js as CommonJS without it)`);
     assert.deepEqual(readJson(marker), { type: 'module' }, `apps/${a}/lib-dist/ is ES modules`);
   }
   const lib = (m) => import(pathToFileURL(app('dashboard', 'lib-dist', 'shared', `${m}.js`)).href);
-  const { appPath } = await lib('paths');
-  const cases = [['/next/view/canvas/x', '/next', '/view/canvas/x'], ['/next', '/next', '/'], ['/next/', '/next', '/'], ['/next/', '/next/', '/'], ['/nextish', '/next', '/nextish'], ['/other/next/', '/next', '/other/next/'], ['/view/artifact/a', '', '/view/artifact/a'], ['', '', '/'], ['', '/next', '/']];
-  for (const [p, b, want] of cases) assert.equal(appPath(p, b), want, `appPath(${JSON.stringify(p)}, ${JSON.stringify(b)})`);
   const { expose } = await lib('compat');
   const w = {};
   const f = () => 1;

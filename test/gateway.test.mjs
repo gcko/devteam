@@ -263,7 +263,7 @@ test('behind the gateway the kit runs as on a laptop: hub, dashboard, owner acti
     // a dashboard on its own subdomain, exactly as the kit serves it, its policy pointed at the box
     const dash = await gw.req('GET', '/', { on: 'alpha' });
     assert.equal(dash.status, 200);
-    assert.equal(dash.headers['content-security-policy'], `frame-src 'self'; frame-ancestors 'self' ${gw.publicUrl}; script-src 'self'${JSON.parse(cliRead(fs.readFileSync, fs, path.join(kit, 'apps', 'dashboard', 'csp-hashes.json'), 'utf8')).pages['/'].map((h) => ` '${h}'`).join('')} https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net`);
+    assert.equal(dash.headers['content-security-policy'], `frame-src 'self'; frame-ancestors 'self' ${gw.publicUrl}; script-src 'self'${JSON.parse(cliRead(fs.readFileSync, fs, path.join(kit, 'apps', 'dashboard', 'csp-hashes.json'), 'utf8')).pages['/'].map((h) => ` '${h}'`).join('')}; style-src 'self' 'unsafe-inline'; font-src 'self'`);
     assert.equal((await gw.req('GET', '/api/hello', { on: 'alpha' })).json.port, P);
     assert.equal((await gw.req('GET', '/api/file?path=README.md', { on: 'alpha' })).status === 403, false, 'a committed file is served by path, as a review page asks for it');
     // an owner action passes the kit's own same-origin check, as from the page

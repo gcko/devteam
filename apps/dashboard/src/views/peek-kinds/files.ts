@@ -8,7 +8,6 @@ import { attrs, drawerFor, historySection, peekOf, redraw, showDrawer } from '..
 import { peeksState } from '../peeks/state';
 import { bindTabBar, esc, headFor, parseHead, tabBar } from '../shell';
 import { tabPanel } from '../../shared/shell/shell';
-import { BASE_PATH } from '../../shared/paths';
 import { $ } from '../shell/page';
 import { replaceEntry } from '../shell/pop';
 // `Loose` is `any`: index.html's values have no declared types. A cast `(x as Loose)` or a `!` is a type only (SWC
@@ -184,7 +183,7 @@ export let MERMAID: Loose = null;
 // kit-998: the page's MERMAID (client.tsx) reads and writes this module's let through MERMAID_SLOT (spec, The view modules)
 export const MERMAID_SLOT = { get: () => MERMAID, set: (v: Loose) => { MERMAID = v; } };
 // kit-1966: mermaid 11.4.1's single-file dist/mermaid.min.js, vendored byte for byte under public/vendor/mermaid/
-// (test/apps-vendor-render.test.mjs), loaded by a <script> under the base path with its integrity, so the page's own
+// (test/apps-vendor-render.test.mjs), loaded by a <script> with its integrity, so the page's own
 // script-src 'self' allows it. It sets globalThis.mermaid. (The ESM build's .mjs chunks are no type the app's server serves.)
 export const MERMAID_LIB = {
   js: '/vendor/mermaid/mermaid.min.js', sri: 'sha384-rbtjAdnIQE/aQJGEgXrVUlMibdfTSa4PQju4HDhN3sR2PmaKFzhEafuePsl9H/9I',
@@ -193,7 +192,7 @@ export const loadMermaid = async () => {
   try {
     MERMAID ??= new Promise((ok: Loose, no: Loose) => {
       const s = document.createElement('script');
-      s.src = BASE_PATH + MERMAID_LIB.js; s.integrity = MERMAID_LIB.sri; s.crossOrigin = 'anonymous';
+      s.src = MERMAID_LIB.js; s.integrity = MERMAID_LIB.sri; s.crossOrigin = 'anonymous';
       s.onload = () => ((globalThis as Loose).mermaid?.render ? ok((globalThis as Loose).mermaid) : no(new Error('no mermaid')));
       s.onerror = () => no(new Error('Mermaid did not load'));
       document.head.append(s);

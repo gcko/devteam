@@ -16,10 +16,10 @@ test('a sync that moves an unset owner key\'s default is refused without a gover
     sync('v0.3.0');
     const none = merge(F, 'devteam-sync-v0.3.0');
     assert.notEqual(none.status, 0, `refused without --approved, even under "adopt": ${none.text}`);
-    assert.match(none.text, /changes owner settings: alpha's default changes from true to false, and settings\.md leaves it unset/);
+    assert.match(none.text, /changes owner settings: merge_admin's default changes from false to true, and settings\.md leaves it unset/);
     const gc = merge(F, 'devteam-sync-v0.3.0', '--approved', ask(F, 'gate-change'));
     assert.notEqual(gc.status, 0, 'a gate-change answer (enough for kit files) does not approve the owner default');
-    assert.match(gc.text, /changing alpha's default changes from true to false, and settings\.md leaves it unset \(\S+\) needs an answered/);
+    assert.match(gc.text, /changing merge_admin's default changes from false to true, and settings\.md leaves it unset \(\S+\) needs an answered/);
     const ok = merge(F, 'devteam-sync-v0.3.0', '--approved', ask(F, 'governance-edit'));
     assert.equal(ok.status, 0, ok.text);
   } finally { F.done(); }
@@ -41,7 +41,7 @@ test('an owner key settings.md sets keeps its value: the same sync merges under 
   const F = fleetFixture('drift-set');
   try {
     const sync = upstream(F);
-    onMain(F, (j) => { j.alpha = true; });
+    onMain(F, (j) => { j.merge_admin = false; });
     sync('v0.3.0');
     const r = merge(F, 'devteam-sync-v0.3.0');
     assert.equal(r.status, 0, r.text);
@@ -52,7 +52,7 @@ test('an owner key settings.md sets keeps its value: the same sync merges under 
 test('a kit whose owner defaults do not read as literals is refused without a governance-edit answer, fail closed', () => {
   const F = fleetFixture('drift-unread');
   try {
-    chore(F, 'kit-unread', kitEdit('\n  alpha: true,\n', '\n  alpha: process.env.X === \'1\',\n'));
+    chore(F, 'kit-unread', kitEdit('\n  merge_admin: false,\n', '\n  merge_admin: process.env.X === \'1\',\n'));
     const r = merge(F, 'kit-unread', '--approved', ask(F, 'gate-change'));
     assert.notEqual(r.status, 0, `refused: ${r.text}`);
     assert.match(r.text, /SETTINGS_DEFAULTS in docs\/devteam\/scripts\/ does not read at the head/);
@@ -64,7 +64,7 @@ test('a kit whose owner defaults do not read as literals is refused without a go
 test('a kit change that gives an owner key a default it had none of is the owner\'s too', () => {
   const F = fleetFixture('drift-new');
   try {
-    chore(F, 'kit-newdefault', kitEdit('\n  alpha: true,\n', '\n  alpha: true,\n  responder_command: \'x\',\n'));
+    chore(F, 'kit-newdefault', kitEdit('\n  merge_admin: false,\n', '\n  merge_admin: false,\n  responder_command: \'x\',\n'));
     const r = merge(F, 'kit-newdefault', '--approved', ask(F, 'gate-change'));
     assert.notEqual(r.status, 0, `refused: ${r.text}`);
     assert.match(r.text, /responder_command's default changes from none to "x", and settings\.md leaves it unset/);

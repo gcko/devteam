@@ -1,10 +1,10 @@
-// kit-1963: the alpha's icons and fonts render. The dashboard app serves Lucide's icon font and Geist / Geist Mono
-// itself (apps/dashboard/public/fonts/, copied into the export), so the alpha's page policy (alphaCsp: style-src
+// kit-1963: the dashboard's icons and fonts render. The dashboard app serves Lucide's icon font and Geist / Geist Mono
+// itself (apps/dashboard/public/fonts/, copied into the export), so the page's policy (pagePolicy: style-src
 // 'self' 'unsafe-inline', font-src 'self') allows them as it is, with no CDN named in any policy.
 // I1: the shell's source links no stylesheet from another origin (no http:, https: or // href), and the export's /
 //     links none either where the app is built.
 // I2: the vendored files are the upstream packages' own bytes (lucide-static 0.460.0, geist 1.10.0), each with its licence.
-// I3: on the built dashboard app, served by the kit's own serveAppFiles under the kit's own alphaCsp (both read from
+// I3: on the built dashboard app, served by the kit's own serveAppFiles under the kit's own pagePolicy (both read from
 //     the kit's source here, so a change to either is what this runs), a Chrome tab hydrates the shell within 15 s (the
 //     startup bound apps-compat C3 holds a route to), shows a side-bar icon in the lucide
 //     font (its face loaded, the glyph wider than zero) and the page in Geist (its face loaded, the body's first family),
@@ -108,16 +108,13 @@ const LOOK = `(async () => {
   };
 })()`;
 
-test('I3 under alphaCsp, the built dashboard starts within the bound and shows its icons in lucide and its text in Geist, all from its own origin', { skip: SKIP_CHROME, timeout: 120000 }, async (t) => {
+test('I3 under pagePolicy, the built dashboard starts within the bound and shows its icons in lucide and its text in Geist, all from its own origin', { skip: SKIP_CHROME, timeout: 120000 }, async (t) => {
   const later = cleanup(t);
-  const { alphaCsp, serveAppFiles } = new Function('fs', 'path', 'DASH_NEXT', `${kitFunction('alphaCsp')}\n${kitFunction('serveAppFiles')}\nreturn { alphaCsp, serveAppFiles };`)(fs, path, Symbol('next'));
-  const html = cliRead(fs.readFileSync, fs, path.join(builtAt, 'index.html'), 'utf8');
-  // the build's base path ('' at the root, '/next' for the alpha), as its own pages name their scripts
-  const base = /(?:src|href)="([^"]*)\/_next\//.exec(html)?.[1] ?? '';
+  const { pagePolicy, serveAppFiles } = new Function('fs', 'path', 'DASH_NEXT', `${kitFunction('pagePolicy')}\n${kitFunction('serveAppFiles')}\nreturn { pagePolicy, serveAppFiles };`)(fs, path, Symbol('next'));
   const hashes = JSON.parse(cliRead(fs.readFileSync, fs, path.join(builtAt, 'csp-hashes.json'), 'utf8')).pages;
   let port = 0;
   const server = http.createServer((req, res) => {
-    const r = serveAppFiles(builtAt, base, req, res, (route) => alphaCsp(`frame-src 'self'; frame-ancestors 'self' http://127.0.0.1:${port}`, hashes[route] ?? []));
+    const r = serveAppFiles(builtAt, '', req, res, (route) => pagePolicy(`frame-src 'self'; frame-ancestors 'self' http://127.0.0.1:${port}`, hashes[route] ?? []));
     if (typeof r === 'symbol') { res.writeHead(404, { 'content-type': 'text/plain' }); res.end('not found\n'); }
   });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
@@ -131,7 +128,7 @@ test('I3 under alphaCsp, the built dashboard starts within the bound and shows i
   await p.send('Runtime.enable');
   await p.send('Page.addScriptToEvaluateOnNewDocument', { source: WATCH });
   const sent = Date.now();
-  await p.send('Page.navigate', { url: `http://127.0.0.1:${port}${base}/` });
+  await p.send('Page.navigate', { url: `http://127.0.0.1:${port}/` });
   // the faces load once the page lays out text that uses them: wait for both, up to 20 s
   let seen = null, hydratedIn = null;
   for (let i = 0; i < 200; i++) {
@@ -141,16 +138,16 @@ test('I3 under alphaCsp, the built dashboard starts within the bound and shows i
     await new Promise((r) => setTimeout(r, 100));
   }
   assert.ok(seen, 'the page answered');
-  t.diagnostic(`base ${JSON.stringify(base)}; faces ${seen.faces.join(', ')}; violations ${JSON.stringify(seen.cspv)}`);
+  t.diagnostic(`faces ${seen.faces.join(', ')}; violations ${JSON.stringify(seen.cspv)}`);
   const mono = await p.ev("document.fonts.load('400 12px \"Geist Mono\"').then((fs) => fs.map((f) => f.family.replace(/[\"']/g, '') + ':' + f.status), (e) => [`load failed: ${e.name}`])");
   const after = await p.ev(LOOK);
-  const own = (name) => after.fetched.some((u) => new URL(u).origin === after.origin && new URL(u).pathname === `${base}/fonts/${name}`);
+  const own = (name) => after.fetched.some((u) => new URL(u).origin === after.origin && new URL(u).pathname === `/fonts/${name}`);
   // every way it falls short, at once, so a red run names each
   const wrong = [];
   // the startup bound apps-compat C3 holds a route to: React owns the shell within 15 s of the navigation
   if (hydratedIn === null || hydratedIn > 15000) wrong.push(`the shell did not hydrate within 15 s (${hydratedIn === null ? 'not in 20 s' : `${hydratedIn} ms`})`);
   const cspv = after.cspv.filter((v) => /^(style-src|font-src)/.test(v));
-  if (cspv.length) wrong.push(`style-src or font-src violations under alphaCsp: ${cspv.join(', ')}`);
+  if (cspv.length) wrong.push(`style-src or font-src violations under pagePolicy: ${cspv.join(', ')}`);
   if (!seen.icon) wrong.push('the side bar has no icon');
   else {
     if (!/^"?lucide"?/.test(seen.iconFamily)) wrong.push(`the icon (${seen.icon}) is not set in the lucide family: ${seen.iconFamily}`);
@@ -161,6 +158,6 @@ test('I3 under alphaCsp, the built dashboard starts within the bound and shows i
   if (!/^"?Geist"?,/.test(seen.bodyFamily)) wrong.push(`Geist is not the body's first family: ${seen.bodyFamily}`);
   if (!seen.geist) wrong.push('no Geist face loaded');
   if (!mono.includes('Geist Mono:loaded')) wrong.push(`Geist Mono does not load: ${JSON.stringify(mono)}`);
-  for (const name of ['lucide.woff2', 'Geist-Variable.woff2', 'GeistMono-Variable.woff2']) if (!own(name)) wrong.push(`${base}/fonts/${name} was not fetched from the page's own origin`);
+  for (const name of ['lucide.woff2', 'Geist-Variable.woff2', 'GeistMono-Variable.woff2']) if (!own(name)) wrong.push(`/fonts/${name} was not fetched from the page's own origin`);
   assert.deepEqual(wrong, [], `faces: ${seen.faces.join(', ') || 'none'}`);
 });

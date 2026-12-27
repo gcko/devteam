@@ -28,8 +28,8 @@ test('the base side is the base commit\'s kit, not the running one: a branch fro
   const { old, g } = F;
   try {
     const before = g(['rev-parse', 'HEAD'], old);
-    // main moves alpha's default (the running kit is now this one)
-    editKit(kitOf(old), '\n  alpha: true,\n', '\n  alpha: false,\n');
+    // main moves merge_admin's default (the running kit is now this one)
+    editKit(kitOf(old), '\n  merge_admin: false,\n', '\n  merge_admin: true,\n');
     g(['commit', '-qam', 'main moves a default'], old);
     g(['push', '-q', 'origin', 'main'], old);
     // a branch cut before that, changing only a comment in the script
@@ -58,17 +58,17 @@ test('defaults moved into a module as export const are read there: the move alon
     const moved = merge(F, 'kit-module', '--approved', gc);
     assert.equal(moved.status, 0, moved.text);
     assert.doesNotMatch(moved.text, /owner settings/);
-    chore(F, 'kit-module-alpha', toModule(kitEdit('\n  alpha: true,\n', '\n  alpha: false,\n')));
-    const r = merge(F, 'kit-module-alpha', '--approved', gc);
+    chore(F, 'kit-module-moved', toModule(kitEdit('\n  merge_admin: false,\n', '\n  merge_admin: true,\n')));
+    const r = merge(F, 'kit-module-moved', '--approved', gc);
     assert.notEqual(r.status, 0, `refused: ${r.text}`);
-    assert.match(r.text, /alpha's default changes from true to false, and settings\.md leaves it unset/);
+    assert.match(r.text, /merge_admin's default changes from false to true, and settings\.md leaves it unset/);
   } finally { F.done(); }
 });
 
 test('a kit script that assigns into SETTINGS_DEFAULTS is unreadable: refused without a governance-edit answer', () => {
   const F = fleetFixture('drift-assign');
   try {
-    chore(F, 'kit-assign', (w) => fs.appendFileSync(path.join(w, SCRIPT), '\nSETTINGS_DEFAULTS.alpha = false;\n'));
+    chore(F, 'kit-assign', (w) => fs.appendFileSync(path.join(w, SCRIPT), '\nSETTINGS_DEFAULTS.merge_admin = true;\n'));
     const r = merge(F, 'kit-assign', '--approved', ask(F, 'gate-change'));
     assert.notEqual(r.status, 0, `refused: ${r.text}`);
     assert.match(r.text, /SETTINGS_DEFAULTS in docs\/devteam\/scripts\/ does not read at the head/);
@@ -84,7 +84,7 @@ test('merge run from a subdirectory of the checkout reads the kit from the repo\
     const r = runNode(path.join(F.old, SCRIPT), ['merge', '--chore', 'devteam-sync-v0.3.0', '--dry-run'], { cwd: sub, env: F.env(SUP) });
     const text = `${r.stdout}\n${r.stderr}`;
     assert.notEqual(r.status, 0, `refused from ${sub}: ${text}`);
-    assert.match(text, /alpha's default changes from true to false, and settings\.md leaves it unset/);
+    assert.match(text, /merge_admin's default changes from false to true, and settings\.md leaves it unset/);
   } finally { F.done(); }
 });
 
@@ -96,7 +96,7 @@ test('a compound assignment into SETTINGS_DEFAULTS is a write; a comment that na
     const r = merge(F, 'kit-qq', '--approved', gc);
     assert.notEqual(r.status, 0, `refused: ${r.text}`);
     assert.match(r.text, /SETTINGS_DEFAULTS in docs\/devteam\/scripts\/ does not read at the head/);
-    chore(F, 'kit-note', (w) => fs.appendFileSync(path.join(w, SCRIPT), '\n// never write SETTINGS_DEFAULTS.alpha = false here\nconst X_SETTINGS_DEFAULTS = {}; X_SETTINGS_DEFAULTS.y = 1;\n'));
+    chore(F, 'kit-note', (w) => fs.appendFileSync(path.join(w, SCRIPT), '\n// never write SETTINGS_DEFAULTS.merge_admin = true here\nconst X_SETTINGS_DEFAULTS = {}; X_SETTINGS_DEFAULTS.y = 1;\n'));
     const n = merge(F, 'kit-note', '--approved', gc);
     assert.equal(n.status, 0, n.text);
     assert.doesNotMatch(n.text, /owner settings/);

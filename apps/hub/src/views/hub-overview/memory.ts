@@ -1,7 +1,7 @@
 // kit-1009: the page's part of the box's memory, moved from hub.html (H:1815-1925 at 38e0ef29) statement for
 // statement, with its comments: MEM, the tick, its start, and the section it draws. The pure part is
 // lib/hub-overview-memory.ts. Its changes: `export `, the types, the shell's variables through hubShellState,
-// the read made root-absolute (`/${url}`: the hub is served at / and under /next) and memoryTick's name kept.
+// the read made root-absolute (`/${url}`) and memoryTick's name kept.
 import { hubShellState as hs } from '../hub-shell/state';
 import { MEMORY_ASK_MS, MEMORY_H, MEMORY_W, memoryAnswer, memoryPlan, memoryView } from '../../lib/hub-overview-memory';
 import { bhShown, boxHealthEl, boxHealthStart } from './box-health';

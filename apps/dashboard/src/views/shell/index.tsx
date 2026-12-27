@@ -5,13 +5,11 @@ import './regions.css';
 import * as ShellJs from '../../shared/shell/shell';
 import '../../lib/shell-routes';
 import * as Page from '../../lib/shell-page';
-import { BASE_PATH } from '../../shared/paths';
 import '../../lib/shell-view-only';
 import './state';
 import './pages';
 import * as Glue from './page';
 import ShellClient from './client';
-import AlphaLink from './alpha-link';
 import Overview from '../overview';
 import Goals from '../goals';
 import Board from '../board';
@@ -69,9 +67,9 @@ export default function Shell() {
   return (
     <>
       {/* Geist, Geist Mono and Lucide's icon font, from the app itself (public/fonts/), so a policy of font-src and
-          style-src 'self' (the alpha's) allows them (kit-1963) */}
-      <link rel="stylesheet" href={`${BASE_PATH}/fonts/geist.css`} precedence="default" />
-      <link rel="stylesheet" href={`${BASE_PATH}/fonts/lucide.css`} precedence="default" />
+          style-src 'self' allows them (kit-1963) */}
+      <link rel="stylesheet" href="/fonts/geist.css" precedence="default" />
+      <link rel="stylesheet" href="/fonts/lucide.css" precedence="default" />
       <script dangerouslySetInnerHTML={{ __html: FRAME_GUARD }} />
       <div className="app" data-view="shell">
         {/* html-side start */}
@@ -91,7 +89,7 @@ export default function Shell() {
         {/* html-side end */}
         <div className="main">
           {/* html-pagebar start */}
-          <header className="pagebar"><h1 id="page-title">Overview</h1><span className="extra"></span><a className="alpha-link" id="alpha-link" href="/next/" hidden style={{ alignSelf: 'center', flex: 'none', fontSize: '12px', color: 'var(--muted)', whiteSpace: 'nowrap' }}>Try the alpha</a><button className="ghost tt" id="inbox-btn" type="button" title="Open questions"><i className="icon-inbox" aria-hidden="true"></i>Inbox{' '}<span className="n q" id="inbox-btn-n"></span></button></header>
+          <header className="pagebar"><h1 id="page-title">Overview</h1><span className="extra"></span><button className="ghost tt" id="inbox-btn" type="button" title="Open questions"><i className="icon-inbox" aria-hidden="true"></i>Inbox{' '}<span className="n q" id="inbox-btn-n"></span></button></header>
           {/* html-pagebar end */}
           {/* html-flash start */}
           <div id="flashes" className="flashes"></div>
@@ -125,7 +123,6 @@ export default function Shell() {
       <Thread />
       <Terminal />
       <ShellClient />
-      <AlphaLink />
     </>
   );
 }

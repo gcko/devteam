@@ -48,11 +48,9 @@ function startHubPresence() {
 // ---- who else is here, on the hub (presence@1 §9 and §11; kit-639) ----
 // The top bar: the shell's own page-bar faces (dashboard-shell@6 §11), in a page bar of their own inside the
 // hub's header, so the header keeps its class, its look and its children's places: the View only badge its last
-// child, right after the tabs (kit-250), and Try the alpha drawn last (kit-964). The bar is drawn with flex
-// order 1, after the tabs, and kept first in the header's DOM, before the alpha link (also order 1, prepended
-// on the first draw), so the link is still drawn after it. Inline styles put back what the shell's .pagebar
-// rule and the hub's header rule would set on it. Made here, before presConnect() starts the client, whose
-// faces() finds header.pagebar and draws the faces, their label and their popover there.
+// child, right after the tabs (kit-250). The bar is drawn with flex order 1, after the tabs, and kept first
+// in the header's DOM. Inline styles put back what the shell's .pagebar rule and the hub's header rule would
+// set on it. Made here, before presConnect() starts the client, whose faces() finds header.pagebar and draws the faces, their label and their popover there.
 // Each welcome also repaints the Overview, so its cards' faces appear once the hub knows which face is its own.
 (() => {
   const head = document.querySelector('body > header');
@@ -61,7 +59,7 @@ function startHubPresence() {
   bar.className = 'pagebar hub-here';
   bar.style.cssText = 'order: 1; position: static; height: auto; align-self: stretch; display: flex; align-items: center; gap: 0; padding: 0; margin: 0 0 0 auto; border: 0; background: none; backdrop-filter: none; flex: none';
   head.prepend(bar);
-  // first again whenever something is prepended before it (the alpha link, once)
+  // first again whenever something is prepended before it
   new MutationObserver(() => { if (head.firstElementChild !== bar) head.prepend(bar); }).observe(head, { childList: true });
   // each welcome repaints the Overview, whose cards draw faces only once the hub knows which face is its own (paintOverview returns unless the Overview shows)
   presence.onLive(() => paintOverview());

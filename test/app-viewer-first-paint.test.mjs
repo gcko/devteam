@@ -6,7 +6,7 @@
 //   V2 /view/preview/<name>: the same, across the viewer's own reload (a relay its ask opened)
 //   V3 /: the dashboard drawn, no viewer mark, the stage hidden: the other routes as before
 //   V4 the app's mark tests the path with viewerOf's own pattern (no Chrome needed)
-//   V5 the mark, run for the root and for /next, marks exactly the viewer paths appPath and viewerOf name (no Chrome)
+//   V5 the mark marks exactly the viewer paths viewerOf names (no Chrome)
 // Runs on the page the kit's CLI serves: the old page in the kit, the built app in the tree (the parity run, or
 // node test/split/apps-try.mjs test/app-viewer-first-paint.test.mjs). V1-V3 are skipped where Chrome can't be driven.
 // Ports: +0/+1..25 lib/kit.mjs's; +62..79 the dashboard's preview relays (DEVTEAM_RELAY_PORTS)
@@ -98,26 +98,18 @@ test("V4 the app's mark tests the path with viewerOf's own pattern", () => {
   const own = /const m = (\/\^.*\$\/)\.exec\(pathname\);/.exec(cliRead(fs.readFileSync, fs, path.join(ROOT, 'apps/dashboard/src/lib/shell-page.ts'), 'utf8'))?.[1];
   assert.ok(own, "viewerOf's pattern read");
   // the mark is a template literal: each \ in the pattern is written \\ there
-  assert.ok(PAGE().includes(`if(${own.replaceAll('\\', '\\\\')}.test(p))document.documentElement.classList.add('viewer')`), "V4 page.tsx's mark carries viewerOf's pattern");
+  assert.ok(PAGE().includes(`if(${own.replaceAll('\\', '\\\\')}.test(location.pathname))document.documentElement.classList.add('viewer')`), "V4 page.tsx's mark carries viewerOf's pattern");
 });
 
-// The mark as the export holds it, for a base path: page.tsx's template with the base put in, run against a path.
-// What it should do is appPath's rule (shared/paths.ts: the base and a slash stripped, a path outside the base as it is)
-// and then viewerOf's (lib/shell-page.ts): the alpha at /next is the one build with a base.
-test('V5 the mark strips the base path as appPath does, and marks only a viewer path', () => {
+// The mark as the export holds it, run against a path: it should mark what viewerOf (lib/shell-page.ts) names.
+test('V5 the mark marks only a viewer path', () => {
   const tpl = /const VIEWER_MARK = `([^`]*)`;/.exec(PAGE())?.[1];
-  assert.ok(tpl && tpl.split('${JSON.stringify(BASE)}').length === 2, 'V5 the mark read, its base put in once');
-  const marks = (base, pathname) => {
+  assert.ok(tpl && !tpl.includes('${'), 'V5 the mark read, with nothing put in at build time');
+  const marks = (pathname) => {
     const added = [];
-    const src = tpl.replace('${JSON.stringify(BASE)}', JSON.stringify(base)).replaceAll('\\\\', '\\');
-    new Function('location', 'document', src)({ pathname }, { documentElement: { classList: { add: (c) => added.push(c) } } });
-    return added.join(' ');
+    new Function('location', 'document', tpl.replaceAll('\\\\', '\\'))({ pathname }, { documentElement: { classList: { add: (c) => added.push(c) } } });
+    return added.join(' ') === 'viewer';
   };
-  const CASES = {
-    '': { '/view/artifact/viewer-mock': true, '/view/preview/cool-tiger2': true, '/': false, '/view/canvas/x': false, '/view/artifact/Bad_Id': false, '/view/artifact/x/': false, '/view/artifact/x/y': false, '/next/view/artifact/x': false },
-    '/next': { '/next/view/artifact/viewer-mock': true, '/next/view/preview/cool-tiger2': true, '/view/artifact/x': true, '/next': false, '/next/': false, '/next/view/canvas/x': false, '/nextish/view/artifact/x': false, '/next/next/view/artifact/x': false },
-  };
-  const got = {};
-  for (const [base, paths] of Object.entries(CASES)) for (const p of Object.keys(paths)) (got[base] ??= {})[p] = marks(base, p) === 'viewer';
-  assert.deepEqual(got, CASES, 'V5 marked exactly the viewer paths, for each base');
+  const CASES = { '/view/artifact/viewer-mock': true, '/view/preview/cool-tiger2': true, '/': false, '/view/canvas/x': false, '/view/artifact/Bad_Id': false, '/view/artifact/x/': false, '/view/artifact/x/y': false, '/next/view/artifact/x': false };
+  assert.deepEqual(Object.fromEntries(Object.keys(CASES).map((p) => [p, marks(p)])), CASES, 'V5 marked exactly the viewer paths');
 });

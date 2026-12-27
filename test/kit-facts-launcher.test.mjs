@@ -21,7 +21,7 @@ test('B8: marking the copied kit as the launcher doesn\'t hide an owner default 
     P.g(['commit', '-qm', 'the kit, copied'], P.old);
     P.push();
     chore(P, 'fix-marked', (w) => ownKit(P, w));
-    asked(P, 'fix-marked', "alpha's default changes from true to false");
+    asked(P, 'fix-marked', "merge_admin's default changes from false to true");
     // nor does a kit bigger than git's output may be
     chore(P, 'fix-big', (w) => fs.appendFileSync(ownKit(P, w, { mark: false }), `//${' '.repeat(65 * 1024 * 1024)}\n`));
     asked(P, 'fix-big', 'git show failed while reading the owner\'s settings');
@@ -157,9 +157,9 @@ test('B12: the copy of the kit beside the launcher, which still runs in places, 
   try {
     const R = releases(P);
     const at = (w, ...p) => path.join(w, SCRIPTS, ...p);
-    const edit = (w) => editKit(path.join(w, 'docs/devteam'), '\n  alpha: true,\n', '\n  alpha: false,\n');
+    const edit = (w) => editKit(path.join(w, 'docs/devteam'), '\n  merge_admin: false,\n', '\n  merge_admin: true,\n');
     const NOT = (f) => `docs/devteam/scripts/${f} at the head isn't its pinned release v1\\.0\\.0's`;
-    const EDITED = '(cli|lib/[a-z-]+)\\.mjs'; // where the kit declares alpha: the single file, or its module
+    const EDITED = '(cli|lib/[a-z-]+)\\.mjs'; // where the kit declares merge_admin: the single file, or its module
     // each is tried before any fails, so a red run names them all
     const open = [];
     const asks = (slug, what) => { try { asked(P, slug, what); } catch (e) { if (e.code !== 'ERR_ASSERTION') throw e; open.push(slug); } };

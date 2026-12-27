@@ -1,7 +1,5 @@
-// The page's start (canvas.html 5471-5501, kit-1013, ruling a-20261127-085009030 D4): the slug, read
-// through appPath() (so it holds under a base path), the doc fetch, and the hand-off to the sections.
-// Its one change from the page: `location.pathname` is `appPath()`. mount() runs it.
-import { appPath } from '../../../shared/paths';
+// The page's start (canvas.html 5471-5501, kit-1013, ruling a-20261127-085009030 D4): the slug, the
+// doc fetch, and the hand-off to the sections. mount() runs it.
 import { $, SLUG_RE, TEXT, fail, frameOk, renderPageSel, renderPages, setState, showRepo, state, type Json } from './page';
 import { connect, syncBody, takeDoc } from '../sync';
 import { showHash } from '../panels';
@@ -12,7 +10,7 @@ const AGAIN_MS = 5000;
 
 export async function start(): Promise<void> {
   setState('loading');
-  const m = /^\/view\/canvas\/([^/]*)$/.exec(appPath());
+  const m = /^\/view\/canvas\/([^/]*)$/.exec(location.pathname);
   const slug = m ? m[1] : '';
   if (!SLUG_RE.test(slug)) return fail(TEXT.notAddress);
   state.slug = slug;

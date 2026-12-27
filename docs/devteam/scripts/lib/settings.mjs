@@ -53,7 +53,7 @@ import { workerCompactWindowProblem } from './hub/operator.mjs';
 export const OWNER_SETTINGS = {
   gates: 'gate-change', worktree_setup: 'gate-change', worktree_files: 'gate-change', generated_regions: 'gate-change',
   autonomy_ceilings: 'governance-edit', agent_command: 'governance-edit', responder_command: 'governance-edit', agent_trust_command: 'governance-edit', resume_command: 'governance-edit', worker_denied_commands: 'governance-edit',
-  forge: 'governance-edit', main_branch: 'governance-edit', merge_method: 'governance-edit', merge_admin: 'governance-edit', upstream_repo: 'governance-edit', upstream_sync: 'governance-edit', package_name: 'governance-edit', package_source: 'governance-edit', alpha: 'governance-edit',
+  forge: 'governance-edit', main_branch: 'governance-edit', merge_method: 'governance-edit', merge_admin: 'governance-edit', upstream_repo: 'governance-edit', upstream_sync: 'governance-edit', package_name: 'governance-edit', package_source: 'governance-edit',
   release: 'governance-edit', worker_compact_window: 'governance-edit', secret_commands: 'governance-edit', incident_slots: 'governance-edit', remediations: 'governance-edit', ignored_checks: 'gate-change', usage_sources: 'governance-edit', usage_command: 'governance-edit', model_prices: 'governance-edit', project: 'governance-edit',
 };
 // The supervisor's own settings the owner may ask for from the dashboard (an owner-setting act the
@@ -161,7 +161,6 @@ export const SETTINGS_WORDS = Object.freeze({
   upstream_check_hours: ['Upstream and releases', 'Check for kit releases every', 'hours between checks for a new devteam release', 'value'],
   package_name: ['Upstream and releases', 'Kit package', 'the package devteam releases are published as and installed from', 'value'],
   package_source: ['Upstream and releases', 'Kit package source', 'where kit releases are installed from; unset: GitHub\'s release files until npm has the same release, then npm by itself', 'value'],
-  alpha: ['Upstream and releases', 'Live alpha', 'whether the new apps are served at /next/ beside the stable pages', 'value'],
   release: ['Upstream and releases', 'How a release reaches production', 'a tag, a production branch, or every merge to main', 'value'],
   sensors: ['Production', 'Sensors', 'the production signals the supervisor reads', 'names'],
   production_sensors: ['Production', 'Production sensors', 'sensors the supervisor marked as watching production, each pinned to the check it runs', 'names'],
@@ -206,7 +205,6 @@ export const SETTING_SHAPES = Object.freeze({
   upstream_sync: (v) => ['adopt', 'ask'].includes(v),
   auto_start_ready: (v) => AUTO_START_MODES.includes(v),
   release: (v) => v !== undefined && releaseProblem(v) === null,
-  alpha: (v) => typeof v === 'boolean',
   // a scoped npm name, by a stricter rule than npm's own: @scope/name, each part lower-case letters,
   // digits, - . _ and starting with a letter, digit or -; at most 214 characters in all
   package_name: (v) => typeof v === 'string' && v.length <= 214 && /^@[a-z0-9-][a-z0-9._-]*\/[a-z0-9-][a-z0-9._-]*$/.test(v),

@@ -67,8 +67,8 @@ export const failing = (P, pattern, fn) => {
 export const noCode = (P) => assert.deepEqual(P.g(['log', '--format=', '--name-only', 'main', '--', SCRIPTS], P.old).split('\n').filter(Boolean).filter((f, i, l) => l.indexOf(f) === i), [`${SCRIPTS}/devteam.mjs`]);
 
 // An upstream of releases of this kit: v1.0.0 as the instance runs it, v1.1.0 moving a default that is the
-// supervisor's, v1.2.0 also the owner's alpha, v1.4.0 with alpha no longer the owner's. v1.1.1 and v1.2.1 are
-// v1.1.0 and v1.2.0 with a later launcher. main pins v1.0.0 and leaves alpha unset.
+// supervisor's, v1.2.0 also the owner's merge_admin, v1.4.0 with merge_admin no longer the owner's. v1.1.1 and v1.2.1 are
+// v1.1.0 and v1.2.0 with a later launcher. main pins v1.0.0 and leaves merge_admin unset.
 export function releases(P) {
   const up = path.join(P.base, 'upstream');
   const g = (...args) => P.g(args, up);
@@ -82,9 +82,9 @@ export function releases(P) {
   release('v1.0.0');
   editKit(K, '\n  stale_after_minutes: 30,\n', '\n  stale_after_minutes: 31,\n');
   release('v1.1.0');
-  editKit(K, '\n  alpha: true,\n', '\n  alpha: false,\n');
+  editKit(K, '\n  merge_admin: false,\n', '\n  merge_admin: true,\n');
   release('v1.2.0');
-  editKit(K, " alpha: 'governance-edit',", '');
+  editKit(K, " merge_admin: 'governance-edit',", '');
   release('v1.4.0');
   for (const [from, tag] of [['v1.1.0', 'v1.1.1'], ['v1.2.0', 'v1.2.1']]) {
     g('checkout', '-q', from);
@@ -93,7 +93,7 @@ export function releases(P) {
   }
   pin(P.old, '1.0.0');
   P.g(['add', '-A'], P.old);
-  onMain(P, (j) => { j.upstream_repo = up; j.upstream_base = 'v1.0.0'; j.upstream_sync = 'adopt'; delete j.alpha; });
+  onMain(P, (j) => { j.upstream_repo = up; j.upstream_base = 'v1.0.0'; j.upstream_sync = 'adopt'; delete j.merge_admin; });
   noCode(P);
   return { up, g, copy: (tag, w) => { g('checkout', '-q', tag); fs.rmSync(path.join(w, SCRIPTS), { recursive: true, force: true }); fs.cpSync(path.join(up, SCRIPTS), path.join(w, SCRIPTS), { recursive: true }); }, sync: (v, edit = () => {}) => chore(P, `devteam-sync-v${v}`, (w) => { pin(w, v); editSettings(w, (j) => { j.upstream_base = `v${v}`; edit(j); }); }) };
 }
@@ -105,16 +105,16 @@ export const copyCode = (P, dir) => {
   write(path.join(to, 'devteam.mjs'), LAUNCHER);
 };
 export const merge = (P, slug, ...extra) => { const r = P.run(P.old, ['merge', '--chore', slug, '--dry-run', ...extra], SUP); return `${r.out}\n${r.err}`; };
-export const MOVED = /changes owner settings: alpha's default changes from true to false, and settings\.md leaves it unset \(governance-edit\); the owner's answer is needed/;
+export const MOVED = /changes owner settings: merge_admin's default changes from false to true, and settings\.md leaves it unset \(governance-edit\); the owner's answer is needed/;
 
-// the kit under test with alpha's default moved, written into a checkout as devteam.mjs (the single file, or the
+// the kit under test with merge_admin's default moved, written into a checkout as devteam.mjs (the single file, or the
 // script that starts the package's) and marked as the launcher on its second line; returns the script that holds it
 export const ownKit = (P, dir, { mark = true, move = true } = {}) => {
   const K = path.join(dir, 'docs/devteam'), f = path.join(K, 'scripts/devteam.mjs');
   fs.rmSync(path.join(K, 'scripts'), { recursive: true });
   fs.cpSync(path.join(P.inst, 'scripts'), path.join(K, 'scripts'), { recursive: true });
   singleScript(K);
-  const holds = path.resolve(K, editKit(K, '\n  alpha: true,\n', move ? '\n  alpha: false,\n' : '\n  alpha: true, // as released\n'));
+  const holds = path.resolve(K, editKit(K, '\n  merge_admin: false,\n', move ? '\n  merge_admin: true,\n' : '\n  merge_admin: false, // as released\n'));
   if (mark) fs.writeFileSync(f, cliRead(fs.readFileSync, fs, f, 'utf8').replace('\n', '\n// devteam-launcher: kit-package@1\n'));
   return holds;
 };

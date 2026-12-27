@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// apps-src@1 The build's hash step (alpha-build@1): the SHA-256 of every inline script in every exported
+// apps-src@1 The build's hash step: the SHA-256 of every inline script in every exported
 // page, written to <out>/csp-hashes.json as { "v": 1, "pages": { "<route>/": ["sha256-…"] } }. Every route's
 // script-src trusts this list, so it fails closed: a page it can't read as the HTML parser would (a <script>
 // with no end) stops the build, and a hash it lists that a page doesn't need costs nothing.
@@ -74,7 +74,7 @@ export function scanHtml(html) {
 /** A CSP source for a script body: 'sha256-' and the base64 SHA-256 of its UTF-8 bytes. */
 export const hashOf = (body) => `sha256-${crypto.createHash('sha256').update(body, 'utf8').digest('base64')}`;
 
-/** The route an exported page is served at, without the base path: index.html → "/", a/b/index.html → "/a/b/". Other .html files (the export's 404.html, a copy of /404/) are no route: null. */
+/** The route an exported page is served at: index.html → "/", a/b/index.html → "/a/b/". Other .html files (the export's 404.html, a copy of /404/) are no route: null. */
 export function routeOf(rel) {
   const r = rel.split(path.sep).join('/');
   if (r === 'index.html') return '/';

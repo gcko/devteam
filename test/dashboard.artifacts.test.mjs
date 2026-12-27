@@ -45,10 +45,9 @@ const builtDir = () => [path.join(ROOT, 'docs', 'devteam', 'apps', 'dashboard'),
 const builtPage = () => fs.readFileSync(path.join(builtDir(), 'index.html'), 'utf8');
 // the policy the server adds for the built page (apps@1 Serving: apps-serve's servePage, kit-984, kit-1033): script-src
 // 'self' and the hash of each of the page's inline scripts in their order, the test's own (as kit-986's dashboard.instances
-// port), never the build's list, so a script the build's csp-hashes.json lost shows; and the shell's style-src
-// kit-1077 (2084ce42, on main): the dashboard routes' script-src also names https://cdn.jsdelivr.net, for xterm.js, after
-// the hashes, as its gateway, dashboard.instances and dashboard.relay patches expect.
-const builtPolicy = () => `; script-src 'self' ${[...builtPage().matchAll(/<script(?![^>]*\ssrc\s*=)[^>]*>([\s\S]*?)<\/script>/g)].map((m) => `'sha256-${crypto.createHash('sha256').update(m[1], 'utf8').digest('base64')}'`).join(' ')} https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net`;
+// port), never the build's list, so a script the build's csp-hashes.json lost shows. No other
+// origin is named (kit-2033).
+const builtPolicy = () => `; script-src 'self' ${[...builtPage().matchAll(/<script(?![^>]*\ssrc\s*=)[^>]*>([\s\S]*?)<\/script>/g)].map((m) => `'sha256-${crypto.createHash('sha256').update(m[1], 'utf8').digest('base64')}'`).join(' ')}; style-src 'self' 'unsafe-inline'; font-src 'self'`;
 
 // The artifact lens's script, run in vm against a stand-in page: what it says to its parent, and to whom.
 function artLensRun({ ancestor = 'http://127.0.0.1:4321', title = 'A mock', pathname = '/artifact/main/viewer-mock/index.html' } = {}) {
