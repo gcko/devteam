@@ -57,7 +57,6 @@ const REQUESTS = (F) => ({
   'hub /presence': [[400, '/presence']],
   'hub /presence?*': [[400, '/presence?x=1']],
   'hub /': [[200, '/']],
-  // the live alpha's state (alpha@1, kit-961): read only, the install and main's settings
   'hub /instances.json': [[200, '/instances.json']],
   // an operator thread's file: the laptop hub's own folder (on a box the gateway serves them)
   'hub /upload/*': [[{ laptop: 200, box: 404 }, `/upload/${F.upload}`], [404, `/upload/2020-01-01-${'0'.repeat(24)}/none.txt`]],

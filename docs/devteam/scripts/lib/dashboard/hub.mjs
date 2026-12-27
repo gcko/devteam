@@ -383,8 +383,7 @@ export function pageVersion(page) {
 // serveAppFiles on the dashboard build under pageCsp()'s base with the route's hashes. The hub: every
 // path, under the hub's / policy (startHub's, built here from PORT_RANGE) with the route's hashes. The
 // browser view: only /_next/…, never a page. A route with no good hashes entry is a 500, through
-// serveAppFiles; with no build it serves 404s. Both
-// policies are pagePolicy's, as servePage's is.
+// serveAppFiles; with no build it serves 404s. Both policies are pagePolicy's, as servePage's is.
 export function servePageAsset(req, res, server) {
   if (req.method !== 'GET' && req.method !== 'HEAD') return DASH_NEXT;
   const p = String(req.url).split('?')[0];
@@ -425,8 +424,8 @@ export function servePageAsset(req, res, server) {
   }
   return DASH_NEXT;
 }
-// A static export served from folder at base, by the serving rules
-// test/page-seam.test.mjs holds it to (S1, S2, S6). A caller's mistake throws before any request is read: a base
+// A static export served from folder at base, by the serving rules test/page-seam.test.mjs holds it to
+// (S1, S2, S6). A caller's mistake throws before any request is read: a base
 // that is not '' (the root) or '/<name>[/<name>…]' (no trailing slash, no empty, '?' or '#' part),
 // or a folder that is not a non-empty string. Then, in order: DASH_NEXT for a method but GET and
 // HEAD, or a path (the query cut off, and ignored from here on) that is neither base nor under
@@ -500,9 +499,10 @@ export function dashRoutesApp(D, req, res, q) {
 // /next was a second build of the apps beside this one; the apps are now only at the root. A link to it
 // still works: /next and /next/<path>, to a GET or a HEAD, answer 308 to the same path without /next, the
 // query kept. DASH_NEXT for anything else. The rest is cut to one leading slash, so //host or /\host after
-// /next stays a path on this origin, never another site's address. Control characters are dropped from the whole address first: Node 18
-// lets a raw tab or form feed in, a browser drops the tab (so /<tab>/host is another site) and writeHead
-// throws on the form feed, which stops the hub. The dashboard's route and the hub's.
+// /next stays a path on this origin, never another site's address. Control characters are dropped from
+// the whole address first: Node 18 lets a raw tab or form feed in, a browser drops the tab (so
+// /<tab>/host is another site) and writeHead throws on the form feed, which stops the hub. The
+// dashboard's route and the hub's.
 export function dashRoutesNext(D, req, res, q) {
   if (req.method !== 'GET' && req.method !== 'HEAD') return DASH_NEXT;
   const m = /^\/next(?=[/?]|$)([^?]*)(\?.*)?$/.exec(String(req.url).replace(/[\x00-\x1f\x7f]/g, ''));
