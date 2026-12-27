@@ -290,14 +290,21 @@ test('flash@3: a one-line flash covers no control and moves none, coming or goin
   const covered = [];
   // the pages judged on controls of their own, not on the menu's and the page bar's alone
   const own = new Set();
+  // the bar floats, so it is judged with the page at its top
+  const atTop = async (where) => {
+    const { y, state } = await p.ev('({ y: Math.round(window.scrollY), state: document.readyState })');
+    assert.equal(y, 0, `${where}: the page is at its top, not scrolled to ${y} (${state})`);
+  };
   const one = async (where) => {
     await p.ev("(window.scrollTo(0, 0), unflash('*'), true)");
     await p.ev(SETTLE);
+    await atTop(where);
     const none = await p.ev(COVERS);
     assert.ok(none.tops.length > 0, `${where}: there are controls to keep clear`);
     if (none.own) own.add(where.split(' ')[2]);
     await p.ev("(flash({ key: 'o1', tone: 'error', text: 'Not saved.', action: { label: 'Retry', run: () => {} } }), true)");
     await p.ev(SETTLE);
+    await atTop(`${where}, a flash up`);
     const c = await p.ev(COVERS);
     assert.equal(c.bars, 1, `${where}: the bar shows`);
     assert.deepEqual(c.tops, none.tops, `${where}: the bar coming moved no control`);
@@ -313,7 +320,11 @@ test('flash@3: a one-line flash covers no control and moves none, coming or goin
     await size(p, w, h);
     for (const pg of pages) {
       await p.ev(`(location.hash = ${JSON.stringify(pg)}, true)`);
-      await until(() => p.ev(`location.hash === ${JSON.stringify(pg)} && !!document.querySelector('main.page > section[data-page].on')`).catch(() => false), `${pg} shown`);
+      // the page asked for, not the one before it: the address changes at once, the section when the change is routed
+      await until(() => p.ev(`document.querySelector('main.page > section[data-page].on')?.dataset.page === ${JSON.stringify(pg.slice(1))}`).catch(() => false), `${pg} shown`);
+      // before the test scrolls: a page opens at its top, where the bar covers nothing (Chrome's own scroll is a frame late)
+      await p.ev(SETTLE);
+      await atTop(`opened, dashboard ${w}x${h} ${pg}`);
       await one(`dashboard ${w}x${h} ${pg}`);
     }
   }
