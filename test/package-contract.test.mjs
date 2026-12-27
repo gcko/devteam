@@ -1,7 +1,7 @@
-// kit-install@1 and alpha-build@1 (kit-952): the pin pair's generator, the install trees, the fake
-// registry and npm, the alpha build's fake, the serving cases, and the package command's skeleton. The
+// kit-install@1 and apps-build@1 (kit-952): the pin pair's generator, the install trees, the fake
+// registry and npm, the apps' build's fake, the serving cases, and the package command's skeleton. The
 // contract is the comment above packagePinPair in docs/devteam/scripts/devteam.mjs; the fakes are
-// test/fixtures/kit-install/, test/fixtures/alpha-build/, test/fixtures/alpha-serving.json and
+// test/fixtures/kit-install/, test/fixtures/app-build/, test/fixtures/app-serving.json and
 // test/lib/fake-registry.mjs. Checks are numbered as in the ticket's spec (C1 to C16).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -17,8 +17,8 @@ import { cliRead } from './lib/cli-source.mjs';
 
 const SRC = cliRead(fs.readFileSync, fs, path.join(kit, 'scripts', 'devteam.mjs'), 'utf8');
 const KI = FIXTURES;
-const AB = path.join(testDir, 'fixtures', 'alpha-build');
-const SERVING = path.join(testDir, 'fixtures', 'alpha-serving.json');
+const AB = path.join(testDir, 'fixtures', 'app-build');
+const SERVING = path.join(testDir, 'fixtures', 'app-serving.json');
 const MARKER = '// devteam-launcher: kit-package@1';
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'dt-package-contract-'));
 after(() => fs.rmSync(tmp, { recursive: true, force: true }));
@@ -595,26 +595,26 @@ test('C14 the fake npm refuses a call that breaks the calling rules', async () =
   } finally { await reg.close(); }
 });
 
-// ---- alpha-build@1 ----------------------------------------------------------------------------
-// alpha-build@1 (feature kit-package-dist, with kit-package-apps): release.yml finds each app at
+// ---- apps-build@1 -----------------------------------------------------------------------------
+// apps-build@1 (feature kit-package-dist, with kit-package-apps): release.yml finds each app at
 // apps/<app>/package.json (dashboard, hub) and, in a job with no id-token and no secrets, runs npm ci
-// --ignore-scripts and npm run build there with DEVTEAM_BASE_PATH=/next. The build leaves apps/<app>/out/:
-// - a static export made with trailingSlash: true, so every route is <route>/index.html;
+// --ignore-scripts and npm run build there, once. The build leaves apps/<app>/out/:
+// - a static export for the root (no base path) made with trailingSlash: true, so every route is
+//   <route>/index.html;
 // - only files of the known types (KNOWN below: .html .js .css .txt .json .svg .png .ico .webp .woff2);
-// - out/csp-hashes.json, { "v": 1, "pages": { "<route without the base path, with a trailing slash>":
-//   ["sha256-…"] } }: the SHA-256 (base64) of the exact text of every inline script (a <script> with no
-//   src) on each page. Styles are not hashed: style-src keeps 'unsafe-inline' and gains 'self'.
-// The build job hands only out/ to the publish job, as an artifact; the publish job refuses any other type
-// and copies it to the package's docs/devteam/alpha/<app>/. No apps/<app>/ means no alpha folder, and the
-// /next/ routes serve the why-page ("no pages yet"). From R (layout 2) the build job also builds each app
-// with DEVTEAM_BASE_PATH empty into the package's docs/devteam/apps/<app>/, which kit-package-apps' serving
-// patch serves at the root. A /next/ server ignores the query for the lookup and passes every case of
-// test/fixtures/alpha-serving.json on a copy of an app's out/ (its outside file and symlinks made as the
+// - out/csp-hashes.json, { "v": 1, "pages": { "<route, with a trailing slash>": ["sha256-…"] } }: the
+//   SHA-256 (base64) of the exact text of every inline script (a <script> with no src) on each page.
+//   Styles are not hashed: style-src keeps 'unsafe-inline' and gains 'self'.
+// The build job hands only out/ to the publish job, as the artifact apps; the publish job refuses any other
+// type and copies it to the package's docs/devteam/apps/<app>/. No apps/<app>/ means no apps folder, and a
+// page route answers with its notice. The package carries no other build: one with a docs/devteam/alpha/ is
+// refused. A server ignores the query for the lookup and passes every case of
+// test/fixtures/app-serving.json on a copy of an app's out/ (its outside file and symlinks made as the
 // table says): a path that leaves the folder, decodes to . or .., a separator or a NUL, names an unknown
 // type, or is over 2048 bytes is a 404, and a folder without its slash a 301 to it. The dashboard, the
 // laptop hub and the gateway each run the whole table, and the gateway keeps its own copy of the serving
-// function; each server's own test also asserts its exact /next/ policy string. The fake:
-// test/fixtures/alpha-build/<app>/out/.
+// function; each server's own test also asserts its exact policy string. The fake:
+// test/fixtures/app-build/<app>/out/.
 
 const KNOWN = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8', txt: 'text/plain; charset=utf-8', json: 'application/json', svg: 'image/svg+xml', png: 'image/png', ico: 'image/x-icon', webp: 'image/webp', woff2: 'font/woff2' };
 const APPS = ['dashboard', 'hub'];
@@ -651,15 +651,14 @@ test('C9 csp-hashes.json holds each page\'s inline script hashes, keyed by route
   }
 });
 
-// A reference /next/ server's lookup (the three real servers each keep their own): the table must be
+// A reference server's lookup (the three real servers each keep their own): the table must be
 // one a careful server passes and a careless one fails.
 function careful(root, raw) {
   const NF = { status: 404, type: KNOWN.txt };
   if (Buffer.byteLength(raw) > 2048) return NF;
   const p = raw.split('?')[0];
-  if (p === '/next') return { status: 301, type: null, location: '/next/' };
-  if (!p.startsWith('/next/')) return NF;
-  const segs = p.slice('/next/'.length).split('/');
+  if (!p.startsWith('/')) return NF;
+  const segs = p.slice(1).split('/');
   const parts = [];
   for (const [i, s] of segs.entries()) {
     let d;
@@ -684,9 +683,8 @@ function careful(root, raw) {
 }
 function careless(root, raw, { twice = false } = {}) {
   let p = raw.split('?')[0];
-  if (p === '/next') return { status: 301, type: null, location: '/next/' };
   try { p = decodeURIComponent(p); if (twice) p = decodeURIComponent(p); } catch { return { status: 400, type: KNOWN.txt }; }
-  let f = path.join(root, p.slice('/next/'.length));
+  let f = path.join(root, p.slice(1));
   try { if (fs.statSync(f).isDirectory()) f = path.join(f, 'index.html'); } catch { return { status: 404, type: KNOWN.txt }; }
   try { fs.accessSync(f); } catch { return { status: 404, type: KNOWN.txt }; }
   return { status: 200, type: KNOWN[path.extname(f).slice(1)] ?? 'application/octet-stream', file: path.relative(root, f).split(path.sep).join('/') };
@@ -703,13 +701,13 @@ function served(app) {
 const outcome = (r) => ({ status: r.status, type: r.type, ...(r.location ? { location: r.location } : {}), ...(r.status === 200 ? { file: r.file } : {}) });
 const expected = (c) => ({ status: c.status, type: c.type, ...(c.location ? { location: c.location } : {}), ...(c.status === 200 ? { file: c.file } : {}) });
 
-test('C10 alpha-serving.json lists every case alpha-build@1 names, each with a status and a content type', () => {
+test('C10 app-serving.json lists every case apps-build@1 names, each with a status and a content type', () => {
   const T = readJson(SERVING);
   assert.equal(T.v, 1, 'C10 v 1');
-  assert.equal(T.base, '/next', 'C10 the base');
+  assert.equal(T.base, '', 'C10 the base: the root');
   for (const c of T.cases) {
     assert.equal(typeof c.name, 'string', 'C10 a name');
-    assert.ok(typeof c.path === 'string' && c.path.startsWith('/next'), `C10 ${c.name}: a request path`);
+    assert.ok(typeof c.path === 'string' && c.path.startsWith('/') && !c.path.startsWith('/next'), `C10 ${c.name}: a request path`);
     assert.ok(Number.isInteger(c.status), `C10 ${c.name}: a status`);
     assert.ok('type' in c && (c.type === null ? c.status === 301 : Object.values(KNOWN).includes(c.type)), `C10 ${c.name}: a content type (null only on a redirect)`);
     if (c.status === 200) for (const app of APPS) assert.ok(fs.existsSync(path.join(AB, app, 'out', c.file)), `C10 ${c.name}: ${c.file} is in ${app}'s out/`);
@@ -721,10 +719,10 @@ test('C10 alpha-serving.json lists every case alpha-build@1 names, each with a s
   has('a double-encoded ..', (c) => /%252e%252e/i.test(c.path) && c.status === 404);
   has('a NUL', (c) => /%00/.test(c.path) && c.status === 404);
   has('a symlink out of the folder', (c) => c.symlink && c.symlink.to.startsWith('../') && c.status === 404);
-  has('an unknown extension (404)', (c) => c.status === 404 && !c.path.includes('%') && !c.symlink && fs.existsSync(path.join(AB, 'dashboard', 'out', c.path.split('?')[0].slice(6))) && !KNOWN[path.extname(c.path.split('?')[0]).slice(1)]);
+  has('an unknown extension (404)', (c) => c.status === 404 && !c.path.includes('%') && !c.symlink && fs.existsSync(path.join(AB, 'dashboard', 'out', c.path.split('?')[0].slice(1))) && !KNOWN[path.extname(c.path.split('?')[0]).slice(1)]);
   has("a route's index.html", (c) => c.status === 200 && c.path.endsWith('/') && c.path.split('/').length > 3 && c.file.endsWith('/index.html'));
   has('a ?_rsc= query', (c) => c.path.includes('?_rsc=') && c.status === 200);
-  has('bare /next', (c) => c.path === '/next' && c.status === 301 && c.location === '/next/');
+  has('a route without its slash', (c) => c.status === 301 && c.location === `${c.path}/`);
   has('a request path over 2048 bytes', (c) => Buffer.byteLength(c.path) > 2048 && c.status === 404);
 });
 
@@ -763,7 +761,7 @@ test('C15 devteam.mjs package prints usage naming pin, install and status; insta
 
 // ---- the contract's text ----------------------------------------------------------------------
 
-test('C16 the comment above packagePinPair states kit-install@1, and the alpha-build comment alpha-build@1', () => {
+test('C16 the comment above packagePinPair states kit-install@1, and the apps-build comment apps-build@1', () => {
   const c = prose(contractComment());
   for (const [what, re] of [
     ['its name', /kit-install@1/],
@@ -808,14 +806,14 @@ test('C16 the comment above packagePinPair states kit-install@1, and the alpha-b
     ['the fakes', /test\/fixtures\/kit-install[\s\S]*test\/lib\/fake-registry\.mjs/],
   ]) assert.match(c, re, `C16 the comment states ${what}`);
   const t = cliRead(fs.readFileSync, fs, new URL(import.meta.url), 'utf8');
-  const a = prose(t.slice(t.indexOf('// alpha-build@1 ('), t.indexOf('\nconst KNOWN = ')));
+  const a = prose(t.slice(t.indexOf('// apps-build@1 ('), t.indexOf('\nconst KNOWN = ')));
   for (const [what, re] of [
-    ['the build job', /no id-token and no secrets[\s\S]*DEVTEAM_BASE_PATH=\/next/],
-    ['trailingSlash and the known types', /trailingSlash: true[\s\S]*only files of the known types/],
+    ['the build job', /no id-token and no secrets[\s\S]*npm run build there, once/],
+    ['the root, trailingSlash and the known types', /for the root \(no base path\)[\s\S]*trailingSlash: true[\s\S]*only files of the known types/],
     ['csp-hashes', /csp-hashes\.json[\s\S]*no src[\s\S]*Styles are not hashed/],
-    ['the hand-over', /hands only out\/[\s\S]*docs\/devteam\/alpha\/<app>\//],
-    ['no app folder', /No apps\/<app>\/ means no alpha folder[\s\S]*why-page/],
-    ['the root build from R', /From R \(layout 2\)[\s\S]*DEVTEAM_BASE_PATH empty[\s\S]*docs\/devteam\/apps\/<app>\//],
-    ['the serving table and the copies', /alpha-serving\.json[\s\S]*keeps its own copy of the serving function/],
-  ]) assert.match(a, re, `C16 alpha-build@1's comment states ${what}`);
+    ['the hand-over', /hands only out\/[\s\S]*docs\/devteam\/apps\/<app>\//],
+    ['no app folder', /No apps\/<app>\/ means no apps folder[\s\S]*its notice/],
+    ['one build only', /carries no other build[\s\S]*docs\/devteam\/alpha\/ is\s+refused/],
+    ['the serving table and the copies', /app-serving\.json[\s\S]*keeps its own copy of the serving function/],
+  ]) assert.match(a, re, `C16 apps-build@1's comment states ${what}`);
 });
