@@ -108,6 +108,7 @@ export const acksList = (a) => (isObj(a) ? [a] : Array.isArray(a) ? a.filter(isO
 export const OWNER_ACK_DAYS_MAX = 90;
 // The lengths an --acks question offers beside Yes (the days asked) and No (ackChoices): fixed words, so a pick is read by its label alone
 export const ACK_LENGTHS = [{ label: 'Yes for 2 weeks', days: 14 }, { label: 'Yes for 30 days', days: 30 }, { label: 'Yes for 90 days', days: 90 }, { label: 'Yes until it changes', days: null }];
+// (A change to these rules ends an --acks set-aside stored as a fingerprint early: FACTS_PRINT.)
 // The facts: the detail as it reads, but for its clock: every number with a time unit ("5 min", "3 h",
 // "5.3h", "2 d", "4 days", "1 day(s)", "12 minutes") is an age or a wait that ticks, and is masked. On
 // the findings whose duration is a measurement (MEASURED_DURATION: a gate's or a test's median, a reply's
@@ -128,13 +129,27 @@ export const SEV_RANK = { low: 0, medium: 1, high: 2 };
 // An --acks question naming more findings than one log line holds with each detail whole keeps, in each
 // finding's detail, the fingerprint of its facts instead (ask, compact): what it says is still compared,
 // by the fingerprint of what it says now. An older kit reads the fingerprint as a detail that never
-// matches, so there the finding stays up: the safe side.
-export const FACTS_PRINT = /^facts sha256:[0-9a-f]{16}$/;
-export const factsPrint = (facts) => `facts sha256:${crypto.createHash('sha256').update(String(facts)).digest('hex').slice(0, 16)}`;
+// matches, so there the finding stays up: the safe side. Such a question offers set lengths only, never
+// Yes until it changes (ackCanChange, ackChoices): an older kit's tick would end a no-end set-aside it
+// can't compare at once, for good. The fingerprint freezes ackFacts' masking as it was when asked: a later
+// change to those rules ends a fingerprinted set-aside early (it comes back up, never stays down); fp1
+// names this hash of these facts, so a new form takes a new prefix.
+export const FACTS_PRINT = /^fp1:[0-9a-f]{16}$/;
+export const factsPrint = (facts) => `fp1:${crypto.createHash('sha256').update(String(facts)).digest('hex').slice(0, 16)}`;
 // The facts the owner ruled on, from a finding as the question stores it: its detail's facts, or their fingerprint
 export const askedFacts = (a) => (FACTS_PRINT.test(String(a.detail ?? '')) ? a.detail : ackFacts(a.detail, a.kind, a.severity));
 // Whether facts ruled on (r: the facts, or their fingerprint) are the facts a finding reads now
 export const sameFacts = (r, now) => r === now || (FACTS_PRINT.test(String(r ?? '')) && r === factsPrint(now));
+// A finding as an --acks question stores it: compact, its facts' fingerprint in place of its detail,
+// but for recurring-failing, whose ruling compares only its detail's start (chores), so it keeps it whole
+export const askedAck = ({ spent, aside, now, ...a }, compact = false) => (compact && a.kind !== 'recurring-failing' ? { ...a, detail: factsPrint(ackFacts(a.detail, a.kind, a.severity)) } : a);
+// A finding in brief, for an --acks question's compact words: its detail up to the first ": " or "; "
+// (where the kit's details put their consequence), cut at a word to at most width characters
+export const ACK_LABEL_WIDTHS = [80, 60, 40];
+export const ackLabel = (a, width) => {
+  const head = String(a.detail ?? '').replace(/\s+/g, ' ').trim().split(/: |; /)[0];
+  return head.length <= width ? head : `${head.slice(0, width - 1).replace(/\s+\S*$/, '')}…`;
+};
 // A finding as the owner's ruling still covers it: what it says reads the same (ackFacts), and its
 // severity (as raised, before the ack budget's raise: x.base) is no higher than when asked.
 export const rulingHolds = (r, x) => {
@@ -157,7 +172,8 @@ export const ownerSaysYes = (v, label = 'Yes') => {
 // that moves or a settled fact, and its words carry no clock ("silent for #t", as ackFacts masks it) and
 // no date ("down since 2026-12-01T…"). Any other kind, one added later too, may word a wait on someone,
 // which reads the same for as long as it lasts: it takes the dated lengths.
-export const ackCanChange = (a) => !/#t|\b\d{4}-\d{2}-\d{2}(?!\d)/.test(ackFacts(a.detail, a.kind, a.severity)) && [
+// a finding stored as its facts' fingerprint (FACTS_PRINT) never takes the no-end length
+export const ackCanChange = (a) => !FACTS_PRINT.test(String(a.detail ?? '')) && !/#t|\b\d{4}-\d{2}-\d{2}(?!\d)/.test(ackFacts(a.detail, a.kind, a.severity)) && [
   'approval-unchecked', 'cert-expiring', 'chat-quote-not-found', 'chore-outgrown', 'cost-hotspot', 'cost-per-point-rising', 'costly-ticket', 'done-elsewhere-gone',
   'escaped-defects', 'exterior-drift', 'exterior-stale', 'fast-tasks-unrouted', 'flaky-test', 'kit-memory', 'line-empty', 'link-behind-auth', 'load-failures',
   'low-cache-hit', 'merged-out-of-order', 'merged-without-merge', 'mis-rated', 'package-pin-skipped', 'package-source-differs', 'parallelism-low', 'phase-hotspot',
@@ -260,7 +276,7 @@ export const ACK_CHOICE_DETAIL_MAX = 600;
 export function ackChoices(acks, { compact = false } = {}) {
   const days = acks[0].days ?? OWNER_ACK_DAYS;
   const one = acks.length === 1;
-  const lengths = ACK_LENGTHS.filter((l) => (l.days === null ? acks.every(ackCanChange) : l.days !== days));
+  const lengths = ACK_LENGTHS.filter((l) => (l.days === null ? !compact && acks.every(ackCanChange) : l.days !== days));
   const named = `Set all ${acks.length} reminders aside for ${plural(days, 'day')} (${acks.map((a) => `${a.kind}: ${a.subject}`).join('; ')}), each until what it says changes.`;
   return [
     one ? { label: 'Yes', detail: `Set the reminder aside for ${plural(days, 'day')}, or until what it says changes.` } : { label: 'Yes', detail: !compact && named.length <= ACK_CHOICE_DETAIL_MAX ? named : `Set all ${acks.length} reminders aside for ${plural(days, 'day')} (each is named in the question), each until what it says changes.` },
