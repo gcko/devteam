@@ -18,6 +18,7 @@ import { RESPONDER_GIT } from './responder.mjs';
 import { RUN_KNOWN } from './state.mjs';
 import { SETTLED_MS } from './accounts.mjs';
 import { TIDY_FILE } from './state.mjs';
+import { TIDY_KEPT_FILE } from './state.mjs';
 import { TMUX_TIMEOUT_MS } from './base.mjs';
 import { UPKEEP_MOVE_SKEW_MS } from './log.mjs';
 import { UPKEEP_MOVE_STALE_HOURS } from './log.mjs';
@@ -77,6 +78,7 @@ import { idBlockFor } from './sessions.mjs';
 import { idBlockText } from './sessions.mjs';
 import { inFlightPlanTickets } from './sessions.mjs';
 import { isActive } from './graph.mjs';
+import { isHarnessRuntime } from './chore-idle.mjs';
 import { isHeld } from './graph.mjs';
 import { isPlanFile } from './log.mjs';
 import { isUpkeep } from './holds.mjs';
@@ -198,6 +200,7 @@ import { within } from './recover.mjs';
 import { workLines } from './chore-idle.mjs';
 import { workerCompactWindow } from './hub/operator.mjs';
 import { workerCompactWindowProblem } from './hub/operator.mjs';
+import { workerState } from './graph.mjs';
 import { worktreeRepo } from './pr-checks.mjs';
 import { writeHold } from './holds.mjs';
 import { writeJson } from './base.mjs';
@@ -310,17 +313,21 @@ export const mergedAtSha = (branch, sha) => logObjects('act').some((a) => String
 // A ticket's work landed on main (landedSha: merged, or done elsewhere) whose worker never logged
 // phase done: its session ended without the closing line, so the done rule alone kept its worktree
 // for ever (one fleet held a dozen, ~26 GB). It counts as finished too, the same safety checks
-// applying, unless the ticket is superseded, held, or under a goal or fleet not running, or its
-// worker logged parked, or its session is suspended. No pane, process or window may be in it, which
-// the tidy checks for every kind. The reason, or null.
+// applying, unless the ticket is superseded, held, or under a goal or fleet not running, its worker's
+// last phase is parked or a wait (blocked, awaiting-word: a follow-up it waits on), or its session is
+// suspended. The tidy then asks more of it than of a done one (tidyFinishedWorktrees): no window of
+// its ticket's, quiet for hours (UNCLOSED_QUIET_MS), and no ignored file setup didn't make. The
+// reason, or null.
 export const TIDY_UNCLOSED = 'its worker never logged phase done';
+export const unclosedQuietMs = () => { const v = Number(process.env.DEVTEAM_WORKTREE_UNCLOSED_MS); return Number.isFinite(v) && v >= 0 ? v : 6 * 3600000; };
+export const TIDY_KEPT_SHOWN = 5;
 export function landedUnclosed(id) {
   const t = tickets().get(id);
   const sha = t && landedSha(id);
   // a suspended session still holds it: the merge line wakes it to log phase done in it
   if (!sha || !isActive(t) || isHeld(t) || ticketMode(t) !== 'run' || sessionSuspended(id)) return null;
   const last = lastPhaseOf(id)?.to;
-  if (last === 'done' || last === 'parked') return null;
+  if (['done', 'parked', 'blocked', 'awaiting-word'].includes(last)) return null;
   return `ticket ${id} is landed (${String(sha).slice(0, 12)}) and ${TIDY_UNCLOSED}`;
 }
 // Why this worktree's work is finished, or null while it isn't (or isn't a kind the tidy knows).
@@ -360,6 +367,34 @@ export function tidyFinished(name, rec, R, gitdir) {
     return made && Date.now() - made > REVIEW_TIDY_MS ? 'a final review\'s checkout over an hour old' : null;
   }
   return null;
+}
+// Is this ignored path (relative to the worktree, as git status names it) one the worktree's own
+// setup makes again: an installed node_modules anywhere, a worktree_copy folder, a worktree_files
+// copy still byte-identical to the main checkout's, or a harness's runtime file? Anything else ignored
+// (a .env edited, a local database, evidence a check wrote) could be lost with the worktree.
+export function setupMade(rel, wt, R) {
+  const p = rel.replace(/^"|"$/g, '').replace(/\/$/, '');
+  if (p.split('/').includes('node_modules') || isHarnessRuntime(p) || isHarnessRuntime(`${p}/`)) return true;
+  const s = R.settings ?? {};
+  const norm = (x) => (typeof x === 'string' ? path.normalize(x).split(path.sep).join('/').replace(/\/$/, '') : null);
+  if ((Array.isArray(s.worktree_copy) ? s.worktree_copy : []).some((e) => { const c = norm(e?.path); return !!c && (p === c || p.startsWith(`${c}/`)); })) return true;
+  if ((s.worktree_files ?? []).map(norm).includes(p)) {
+    try { return fs.readFileSync(path.join(wt, p)).equals(fs.readFileSync(path.join(R.root, p))); } catch { return false; }
+  }
+  return false;
+}
+// The kept line, said when what it names (or why) changed since the tick last said it.
+export function sayTidyKept(kept) {
+  const key = kept.map((k) => `${k.id}\t${k.reason}`).sort();
+  let was = null;
+  try { was = readJson(TIDY_KEPT_FILE).kept; } catch {}
+  if (Array.isArray(was) && was.length === key.length && was.every((k, i) => k === key[i])) return;
+  try { writeJson(TIDY_KEPT_FILE, { at: nowIso(), kept: key }); } catch {}
+  if (!kept.length) return;
+  const shown = kept.slice(0, TIDY_KEPT_SHOWN).map((k) => `${k.id} (${k.reason})`);
+  const more = kept.length - shown.length;
+  const advice = kept.every((k) => k.retry) ? 'the next tidy tries again' : `commit and push (or deliberately discard) what is in each, then the next tidy removes it${kept.some((k) => k.retry) ? ' (one git refused, it tries again)' : ''}`;
+  out(`kept ${kept.length} landed worktree(s) whose worker never logged phase done: ${shown.join(', ')}${more ? `, +${more}` : ''}; ${advice}`);
 }
 export function tidyFinishedWorktrees() {
   if (!commonDir || !fs.existsSync(path.join(mainRoot, '.worktrees'))) return [];
@@ -401,11 +436,29 @@ export function tidyFinishedWorktrees() {
     if (!gitdir || realPath(gitdir) === realPath(R.commonDir)) continue;
     const why = tidyFinished(name, rec, R, gitdir);
     if (!why) continue;
-    const keep = (reason) => { if (why.endsWith(TIDY_UNCLOSED)) kept.push(`${name} (${reason})`); };
+    const unclosed = why.endsWith(TIDY_UNCLOSED);
+    // the session it belongs to: a records- worktree's is its ticket's (its launch, prompt and window)
+    const sid = name.startsWith('records-') && tickets().has(name.slice('records-'.length)) ? name.slice('records-'.length) : name;
+    // named by its ticket, never its worktree's name
+    const keep = (reason, retry = false) => { if (unclosed) kept.push({ id: sid, reason: sid === name ? reason : `${reason}, in its records worktree`, retry }); };
     if (inUse(wt)) continue;
+    // A worker that never closed may still be live: its ticket's window open (or a window list not
+    // read), or its ticket's own worktree in use (a records- worktree's worker). In use: kept, unnamed.
+    if (unclosed) {
+      const wins = windowNames();
+      if (!wins || wins.has(sid) || wins.has(name) || inUse(path.join(root, sid))) continue;
+    }
     // a session being launched or just at work: its prompt written, its launch logged, a commit or a checkout
-    const stamps = [wt, path.join(gitdir, 'HEAD'), path.join(gitdir, 'logs', 'HEAD'), path.join(runDir, 'prompts', `${name}.txt`)].map((f) => fs.statSync(f, { throwIfNoEntry: false })?.mtimeMs ?? 0);
-    if (Math.max(...stamps, launches.get(name)?.at ?? 0) > Date.now() - tidyQuietMs()) continue;
+    const stamps = [wt, path.join(gitdir, 'HEAD'), path.join(gitdir, 'logs', 'HEAD'), ...new Set([name, sid].map((n) => path.join(runDir, 'prompts', `${n}.txt`)))].map((f) => fs.statSync(f, { throwIfNoEntry: false })?.mtimeMs ?? 0);
+    const lastStamp = Math.max(...stamps, launches.get(name)?.at ?? 0, launches.get(sid)?.at ?? 0);
+    if (lastStamp > Date.now() - tidyQuietMs()) continue;
+    // and one that never closed, for hours: a restart's relaunch (sessionsToRelaunch) of a gone
+    // window gets to log done and its spend first; its worker's last line and its end count too
+    if (unclosed) {
+      const seen = Date.parse(workerState(sid)?.last_seen ?? '');
+      const ended = sessionEndedAt(sid);
+      if (Math.max(lastStamp, Number.isFinite(seen) ? seen : 0, Number.isFinite(ended) ? ended : 0) > Date.now() - unclosedQuietMs()) continue;
+    }
     // a harness's own worktrees inside it (gitignored) would go with it
     try { if (fs.readdirSync(path.join(wt, '.claude', 'worktrees')).length) { keep('a harness worktree inside it'); continue; } } catch {}
     // every untracked file whatever the config says, and no file git was told to stop looking at
@@ -413,6 +466,13 @@ export function tidyFinishedWorktrees() {
     if (status === null || status !== '') { if (status) keep('uncommitted changes'); continue; }
     const flagged = R.git(['ls-files', '-v'], wt);
     if (flagged === null || flagged.split('\n').some((l) => /^([a-z]|S) /.test(l))) { if (flagged) keep('a file git was told to stop looking at'); continue; }
+    // one that never closed: no ignored file its setup didn't make (a .env, a local database, evidence)
+    if (unclosed) {
+      const ignored = R.git(['--no-optional-locks', 'status', '--porcelain', '--ignored=matching', '--untracked-files=all', '--ignore-submodules=none'], wt);
+      if (ignored === null) continue;
+      const lost = ignored.split('\n').filter((l) => l.startsWith('!! ')).map((l) => l.slice(3)).filter((rel) => !setupMade(rel, wt, R));
+      if (lost.length) { keep(`ignored files: ${lost.slice(0, 3).join(', ')}${lost.length > 3 ? `, +${lost.length - 3}` : ''}`); continue; }
+    }
     const branch = rec.branch?.replace(/^refs\/heads\//, '');
     const pushed = R.git(['for-each-ref', '--contains', rec.head, '--count=1', '--format=%(refname)', 'refs/remotes/origin/', `refs/heads/${R.settings.main_branch}`], R.root);
     if (!pushed && !(branch && mergedAtSha(branch, rec.head))) { keep('commits on neither origin nor main'); continue; }
@@ -420,18 +480,20 @@ export function tidyFinishedWorktrees() {
     // removal: a rename out of its name there (quick, well inside the lock's 10 s), the slow delete
     // after. A tidy that dies in between leaves a tmp-…-<pid>, which the temp sweep takes.
     const away = path.join(root, `tmp-tidy-${name}-${process.pid}`);
-    const moved = withLock(path.join(runDir, `launch-${name}`), () => {
+    // A records- worktree's session is its ticket's: that launch lock (the one a relaunch, a resume
+    // or accounts-tick takes) outside, its own inside.
+    const move = () => withLock(path.join(runDir, `launch-${name}`), () => {
       // tmux again, as it is now (a process scan is the slow part, so that one is the tick's)
-      // (a records- worktree's unclosed worker has its ticket's window)
       const wins = windowNames();
-      if ([name, ...(why.endsWith(TIDY_UNCLOSED) && name.startsWith('records-') ? [name.slice('records-'.length)] : [])].some((n) => wins?.has(n) !== false) || within(busyDirs({ processes: false }), wt)) return false;
+      if ([...new Set([name, unclosed ? sid : name])].some((n) => wins?.has(n) !== false) || within(busyDirs({ processes: false }), wt)) return false;
       return R.git(['worktree', 'move', wt, away], R.root) !== null;
     });
+    const moved = sid === name ? move() : withLock(path.join(runDir, `launch-${sid}`), move);
     if (!moved) continue;
     // without --force: git refuses a worktree with anything uncommitted or untracked in it; it goes back then
     if (R.git(['worktree', 'remove', away], R.root) === null) {
       if (!fs.existsSync(wt)) R.git(['worktree', 'move', away, wt], R.root);
-      keep('git refused to remove it');
+      keep('git refused to remove it', true);
       continue;
     }
     if (tickets().has(name) || name.startsWith('plan-')) stopPreviewsOf(name, { keepRecords: false });
@@ -441,7 +503,7 @@ export function tidyFinishedWorktrees() {
     removed.push(name);
   }
   if (removed.length) out(`tidied ${removed.length} finished worktree(s): ${removed.join(', ')}`);
-  if (kept.length) out(`kept ${kept.length} landed worktree(s) whose worker never logged phase done: ${kept.join(', ')}; look in each, then worker <id> --remove --force`);
+  sayTidyKept(kept);
   return removed;
 }
 export function makeSession(role) {

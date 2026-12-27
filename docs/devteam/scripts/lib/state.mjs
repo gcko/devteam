@@ -255,6 +255,7 @@ export let STARTING_DIR;
 export let AUTO_START_LOGS;
 export let recentReader;
 export let TIDY_FILE;
+export let TIDY_KEPT_FILE;
 export let HOST_FILE;
 export let recurringRegistry;
 export let FOLD_KEYS;
@@ -1227,6 +1228,9 @@ recentReader = (() => {
 // touched. The branch stays, so a session started again makes the worktree anew. Reads only what
 // is here (the tick fetched already), and each removal is a worker-slots act naming why.
 TIDY_FILE = runPath('worktree-tidy.json');
+// The tidy's last kept line (landed worktrees whose worker never closed, and why each is kept), so
+// the tick says it again only when that changes.
+TIDY_KEPT_FILE = runPath('worktree-tidy-kept.json');
 // This checkout's own record: the claim it last wrote, when it last read origin's, and whether it
 // has said it couldn't reach origin. Machine-local, like the rest of run/.
 HOST_FILE = runPath('host-claim.json');
