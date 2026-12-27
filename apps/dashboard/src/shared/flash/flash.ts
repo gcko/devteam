@@ -54,6 +54,8 @@ export const FLASH_CLEARS = { error: 'sticky', warning: 'fix', info: 'sticky', s
 export const FLASH_WORDS = { error: ['error', 'errors'], warning: ['warning', 'warnings'], info: ['note', 'notes'] };
 export const FLASH_AUTO_MS = 8000;
 export const FLASH_RESUME_MS = 800;
+// how long a press on a bar's button can hold its zone's draws: as long as the dashboard's holds its own (PRESS_HOLD)
+export const FLASH_PRESS_MS = 3000;
 export const TOAST_MS = 4000;
 export const TOAST_WAIT = 3;
 // what a toast is never drawn over (toastBottom), and the room left between them
@@ -278,7 +280,15 @@ export function bindFlash(el: HTMLElement | null, { align = null, at = 'page', l
     // the page zone's height is --flash-h; another zone's is --flash-h-<at>, so a peek's never moves the page
     if (h !== z.h) { z.h = h; (el.closest('.shell') || el.ownerDocument.documentElement).style.setProperty(z.at === 'page' ? '--flash-h' : `--flash-h-${String(z.at).replace(/[^\w-]/g, '')}`, `${h}px`); }
   };
+  // kit-1705: a draw replaces every button in the zone, and a button replaced between its press and its click gets no
+  // click. So while one is pressed a draw waits: for that click; for a mouse let go elsewhere, or a press the browser
+  // takes back; or, when none of these comes, for FLASH_PRESS_MS. A finger's click comes after its pointerup, on its
+  // own, so its pointerup ends nothing. press is an object per press: a timer run late ends only its own.
+  let press = null, late = false;
+  const over = (p) => { if (!p || press !== p) return; press = null; if (late) draw(); };
   const draw = () => {
+    if (press) { late = true; return; }
+    late = false;
     const l = mine();
     if (l.length < 2) z.open = false;
     const doc = el.ownerDocument, a = doc.activeElement;
@@ -301,17 +311,30 @@ export function bindFlash(el: HTMLElement | null, { align = null, at = 'page', l
       win.requestAnimationFrame(() => { const d2 = field.getBoundingClientRect().top - y0; if (Math.abs(d2) >= 1) win.scrollBy(0, d2); });
     }
   };
+  el.addEventListener('pointerdown', (ev) => {
+    if (ev.button || !ev.target.closest('[data-fl]')) return;
+    const p = press = {};
+    win.setTimeout(() => over(p), FLASH_PRESS_MS);
+  }, true);
+  // a turn later: a mouse's click is made with its pointerup
+  win.addEventListener('pointerup', (ev) => { const p = press; if (p && ev.pointerType === 'mouse') win.setTimeout(() => over(p), 0); }, true);
+  win.addEventListener('pointercancel', () => over(press), true);
   el.addEventListener('click', (ev) => {
+    press = null; // before what the click does, whose own draw is drawn at once
+    clicked(ev);
+    if (late) draw();
+  });
+  const clicked = (ev) => {
     const b = ev.target.closest('[data-fl]');
     if (!b || !el.contains(b)) return;
     const k = b.dataset.key;
     const act = b.dataset.fl;
     if (act === 'x') st.dismiss(k);
-    else if (act === 'all') st.dismissAll(mine().map((e) => e.key));
+    else if (act === 'all') st.dismissAll([...z.seen]); // the ones drawn: one that came under the press was never seen
     else if (act === 'run') st.run(k);
     else if (act === 'more') { if (z.more.has(k)) z.more.delete(k); else z.more.add(k); draw(); }
     else if (act === 'list') { z.open = !z.open; draw(); }
-  });
+  };
   el.addEventListener('keydown', (ev) => {
     if ((ev.key === 'Enter' || ev.key === ' ') && ev.target.dataset && ev.target.dataset.fl === 'list') { ev.preventDefault(); z.open = !z.open; draw(); }
   });
