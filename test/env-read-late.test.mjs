@@ -88,11 +88,17 @@ test('L3: a malformed one set after the module loaded is refused each time it is
     envPerson(); envGrant();
     set('DEVTEAM_PERSON', '{"id":"p-alex"}'); set('DEVTEAM_GRANT', 'g-x');
     out.first = [ask(envPerson), ask(envGrant)]; out.left = left(); out.again = [ask(envPerson), ask(envGrant)];
-    set('DEVTEAM_PERSON', ''); set('DEVTEAM_GRANT', '');
-    out.empty = [ask(envPerson), ask(envGrant)];
   `);
   const refused = ['DEVTEAM_PERSON is not a person', "DEVTEAM_GRANT is not a computer's mark"];
-  assert.deepEqual(o, { first: refused, left: [], again: refused, empty: refused }, 'an empty one is malformed too, not unset');
+  assert.deepEqual(o, { first: refused, left: [], again: refused });
+  // an empty one is malformed too, never unset: asked for where nothing was set before, so no earlier one answers for it
+  const none = late(`
+    setDieThrows(true);
+    const ask = (f) => { try { return f(); } catch (e) { return e.message; } };
+    set('DEVTEAM_PERSON', ''); set('DEVTEAM_GRANT', '');
+    out.asks = [ask(envPerson), ask(envGrant)];
+  `);
+  assert.deepEqual(none.asks, refused, 'an empty one is refused');
   // a good mark on a command that takes none is refused on every ask too
   const other = late(`
     setDieThrows(true);
