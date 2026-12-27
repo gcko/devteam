@@ -25,6 +25,7 @@ import { STAKE_WORDS } from './questions.mjs';
 import { STUCK_CLASS } from './move-findings.mjs';
 import { URGENCY_WORDS } from './questions.mjs';
 import { ackChoices } from './acks.mjs';
+import { ackFacts } from './acks.mjs';
 import { acksList } from './acks.mjs';
 import { allArtifacts } from './artifact-notes.mjs';
 import { allowedCommand } from './secrets.mjs';
@@ -55,6 +56,7 @@ import { doorSaid } from './log-sync.mjs';
 import { doorState } from './log-sync.mjs';
 import { doorUnfilled } from './log-sync.mjs';
 import { escRe } from './graph.mjs';
+import { factsPrint } from './acks.mjs';
 import { flagNum } from './state.mjs';
 import { flagStr } from './state.mjs';
 import { flags } from './state.mjs';
@@ -1088,17 +1090,39 @@ export function askLine({ thread, about, reask } = {}) {
   // the findings a Yes sets aside, live now; the owner reads each, and for how long, in the kit's words
   const acksAsked = askAcks();
   const ackDays = acksAsked ? plural(acksAsked[0].days, 'day') : '';
-  const ackWhat = (a) => `"${a.kind}: ${a.subject}" (${a.severity}${a.spent ? ', shown high now only because it has been set aside often' : a.now ? ` when you set it aside, ${a.now} now` : ''})`;
+  const ackHow = (a) => `(${a.severity}${a.spent ? ', shown high now only because it has been set aside often' : a.now ? ` when you set it aside, ${a.now} now` : ''})`;
+  const ackWhat = (a) => `"${a.kind}: ${a.subject}" ${ackHow(a)}`;
+  // the words an --acks question carries for these findings: its context (what the owner gave beside the
+  // kit's own words), its choices and its acks. Compact, when the full words would not fit one log line:
+  // each finding by its kind, subject and severity alone, and each stored with its facts' fingerprint in
+  // place of its detail (factsPrint), so the owner's Yes still sets every one aside while it reads the same.
+  const contextGiven = context;
+  // compact, the findings of one kind and severity on one line: "- <kind> (<severity>): <subject>, <subject>"
+  const ackGroups = (list) => {
+    const groups = new Map();
+    for (const a of list) { const k = `${a.kind} ${ackHow(a)}`; groups.set(k, [...(groups.get(k) ?? []), a.subject]); }
+    return [...groups].map(([k, subjects]) => `- ${k}: ${subjects.join(', ')}`);
+  };
+  const ackWords = (list, compact = false) => {
+    // the other lengths on offer, named before the last sentence (which says what No and silence do)
+    const choices = ackChoices(list, { compact });
+    const lengths = choices.slice(1, -1).map((c) => (c.label === 'Yes until it changes' ? `${c.label} (no end date)` : c.label));
+    const pickHow = `Or pick how long: ${lengths.length > 2 ? `${lengths.slice(0, -1).join(', ')}, or ${lengths.at(-1)}` : lengths.join(' or ')}.`;
+    const set = list.filter((a) => a.aside).length;
+    const again = set ? ` ${list.length === 1 ? 'Your earlier answer set this aside' : `Your earlier answers set ${set} of these aside`}; this question ends that, and no answer leaves it ended.` : '';
+    const words = list.length === 1
+      ? `If you answer Yes, the reminder ${ackWhat(list[0])} is set aside for ${ackDays}, or until what it says changes or it grows more severe (it says now: ${list[0].detail}). ${pickHow}${again} No, or no answer, keeps it up.`
+      : compact
+        ? `If you answer Yes, each of these ${list.length} reminders is set aside for ${ackDays}, or until what it says changes or it grows more severe (each one's current text is in metrics):\n${ackGroups(list).join('\n')}\n${pickHow}${again}\nNo, or no answer, keeps them all up.`
+        : `If you answer Yes, each of these ${list.length} reminders is set aside for ${ackDays}, or until what it says changes or it grows more severe:\n${list.map((a) => `- ${ackWhat(a)}, which says now: ${a.detail}`).join('\n')}\n${pickHow}${again}\nNo, or no answer, keeps them all up.`;
+    // recurring-failing keeps its detail: chores compares only its start (what the last run printed aside)
+    const stored = list.map(({ spent, aside, now, ...a }) => (compact && a.kind !== 'recurring-failing' ? { ...a, detail: factsPrint(ackFacts(a.detail, a.kind, a.severity)) } : a));
+    return { context: [contextGiven, words].filter(Boolean).join('\n\n'), choices, acks: stored.length === 1 ? stored[0] : stored };
+  };
+  const ackFull = acksAsked && ackWords(acksAsked);
   if (acksAsked) {
     recommendation = /^yes$/i.test(recommendation.trim()) ? 'Yes' : 'No';
-    // the other lengths on offer, named before the last sentence (which says what No and silence do)
-    const lengths = ackChoices(acksAsked).slice(1, -1).map((c) => (c.label === 'Yes until it changes' ? `${c.label} (no end date)` : c.label));
-    const pickHow = `Or pick how long: ${lengths.length > 2 ? `${lengths.slice(0, -1).join(', ')}, or ${lengths.at(-1)}` : lengths.join(' or ')}.`;
-    const set = acksAsked.filter((a) => a.aside).length;
-    const again = set ? ` ${acksAsked.length === 1 ? 'Your earlier answer set this aside' : `Your earlier answers set ${set} of these aside`}; this question ends that, and no answer leaves it ended.` : '';
-    context = [context, acksAsked.length === 1
-      ? `If you answer Yes, the reminder ${ackWhat(acksAsked[0])} is set aside for ${ackDays}, or until what it says changes or it grows more severe (it says now: ${acksAsked[0].detail}). ${pickHow}${again} No, or no answer, keeps it up.`
-      : `If you answer Yes, each of these ${acksAsked.length} reminders is set aside for ${ackDays}, or until what it says changes or it grows more severe:\n${acksAsked.map((a) => `- ${ackWhat(a)}, which says now: ${a.detail}`).join('\n')}\n${pickHow}${again}\nNo, or no answer, keeps them all up.`].filter(Boolean).join('\n\n');
+    context = ackFull.context;
   }
   // what the owner may already have said about it: never in the way of asking
   // and a decision they already made is refused, unless something material changed (--new-because)
@@ -1140,18 +1164,31 @@ export function askLine({ thread, about, reask } = {}) {
   }
   const asked = {
     type: 'question', kind, class: cls ?? undefined, scope: scope ?? undefined, ticket: flagStr('ticket'), re: flagStr('re'), sensor: flagStr('sensor'), remediation: remediationPin ?? undefined, remediation_entries: remediationEntries, owner_said: ownerSaid ?? undefined, new_because: newBecause?.trim() || undefined, follows: follows ?? undefined, question: q, context: kind === 'goal-approval' ? [ownerText(flagStr('context')), forecastText(logGet(flagStr('goal')), goalForecast(logGet(flagStr('goal')))), registryAttestText(logGet(flagStr('goal')))].filter(Boolean).join('\n\n') : orderAsked ? [context, goalOrderText(orderAsked)].filter(Boolean).join('\n\n') : context,
-    rule_scope: flagStr('rule-scope'), goal: flagStr('goal'), change: qChange, options: flags.options === undefined ? [] : listFlag('options'), choices: goalMet ? goalMet.choices ?? GOAL_MET_CHOICES : cls === 'recurring-edit' ? [{ label: 'Yes' }, { label: 'No' }] : acksAsked ? ackChoices(acksAsked) : jsonFlag('choices')?.map((c) => (isObj(c) && c.approves === false ? (({ approves: _, ...x }) => x)(c) : c)), met: goalMet ? { basis: goalMet.basis, reading: goalMet.reading } : undefined, links, recommendation: recommendation || undefined, confidence: flagNum('confidence'), default: def ?? undefined, no_default: noDefault,
+    rule_scope: flagStr('rule-scope'), goal: flagStr('goal'), change: qChange, options: flags.options === undefined ? [] : listFlag('options'), choices: goalMet ? goalMet.choices ?? GOAL_MET_CHOICES : cls === 'recurring-edit' ? [{ label: 'Yes' }, { label: 'No' }] : acksAsked ? ackFull.choices : jsonFlag('choices')?.map((c) => (isObj(c) && c.approves === false ? (({ approves: _, ...x }) => x)(c) : c)), met: goalMet ? { basis: goalMet.basis, reading: goalMet.reading } : undefined, links, recommendation: recommendation || undefined, confidence: flagNum('confidence'), default: def ?? undefined, no_default: noDefault,
     // a planner's default waits at least the 15 minutes integrity holds its line to, however short the
     // setting, counted from the line's own time (appendLog, after any wait for the file's lock: review
     // 15 E), so a short window is never cut below that floor by the wait
     deadline: def ? deadlineAt ?? (writerClass(by) === 'planner' ? ((at) => new Date(Date.parse(at) + plannerDefaultWait()).toISOString()) : new Date(Date.now() + Math.max(loadSettings().question_default_after_hours * 3600000, by === 'supervisor' ? 0 : 15 * 60000)).toISOString()) : undefined,
     blocks, ...rating, settles: settles.length ? settles : undefined, settles_if: settles.length ? flagStr('settles-if') : undefined,
-    approves: approves.length ? approves : undefined, evidence, note: flagStr('note'), secrets, review, thread, acks: acksAsked && (acksAsked.length === 1 ? (({ spent, aside, now, ...a }) => a)(acksAsked[0]) : acksAsked.map(({ spent, aside, now, ...a }) => a)), detail: detail || undefined,
+    approves: approves.length ? approves : undefined, evidence, note: flagStr('note'), secrets, review, thread, acks: ackFull?.acks, detail: detail || undefined,
     about_turn: about?.about_turn, paths: about?.paths, seen: about?.seen, owner_said_turn: about?.owner_said_turn, owner_said_at: about?.owner_said_at, from, signals,
     why_asked: { rung: onLadder ? rungFor(cls, scope) : undefined, ceiling: onLadder ? L.classes[cls].ceiling : undefined, reasons },
   };
   // the owed hand checks are listed whole, so a goal-met question too long for the log is refused here, naming what to cut
   if ((goalMet?.listing || goalMet?.left) && !lineFits(asked, by)) die(`the goal-met question with ${[goalMet.listing ? `its ${goalMet.checks} hand check${goalMet.checks === 1 ? '' : 's'}` : null, goalMet.left ? 'the list of what is still open' : null].filter(Boolean).join(' and ')} is over ${LINE_MAX} bytes: ${flagStr('context') !== undefined ? 'shorten --context' : [goalMet.listing ? `drop or combine hand checks (goal hand-check ${flagStr('goal')} --drop <o-id> --reason r)` : null, goalMet.left ? 'finish or drop some of what is still open' : null].filter(Boolean).join(', or ')}`);
+  // an --acks question is one log line: findings whose full words won't fit it are listed compactly, and
+  // where even that won't fit, refused, naming how many of them one question holds (never cut short)
+  if (acksAsked && acksAsked.length > 1 && !lineFits(asked, by)) {
+    const withWords = (list, compact) => { const w = ackWords(list, compact); return { ...asked, ...w, context: orderAsked ? [w.context, goalOrderText(orderAsked)].filter(Boolean).join('\n\n') : w.context }; };
+    const compact = withWords(acksAsked, true);
+    if (!lineFits(compact, by)) {
+      // the most of them one question takes, in either words
+      let n = acksAsked.length - 1;
+      while (n > 1 && !lineFits(withWords(acksAsked.slice(0, n), true), by) && !lineFits(withWords(acksAsked.slice(0, n), false), by)) n--;
+      die(`--acks: ${acksAsked.length} findings don't fit one question: a question is one log line of at most ${LINE_MAX} bytes, and listed compactly ${n > 1 ? `at most ${n} of these fit` : 'not even 2 of these fit'}${contextGiven ? ' beside this --context' : ''}. Ask about ${n > 1 ? `the first ${n}, then the rest in a second question` : 'fewer'}${contextGiven ? ', or shorten --context' : ''}; nothing was asked`);
+    }
+    Object.assign(asked, compact);
+  }
   return appendLog(asked, by);
 }
 
