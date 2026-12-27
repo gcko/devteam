@@ -1115,7 +1115,10 @@ export function createHubGrant(opts, deps) {
   };
   const withGrant = (s, g) => (s.grants ?? []).map((x) => (x.id === g.id ? g : x));
 
-  const words = (res, status, title, text) => send(res, status, 'text/html; charset=utf-8', doc(grantEsc(title), `<h1>${grantEsc(title)}</h1><p>${grantEsc(text)}</p>`), { 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'", 'x-frame-options': 'DENY', 'referrer-policy': 'no-referrer' });
+  // a page of words alone: doc()'s without its script, which this policy would block. Nothing before that
+  // script can hold a tag of the caller's, as both texts are escaped.
+  const wordsPage = (title, text) => `${doc(grantEsc(title), `<h1>${grantEsc(title)}</h1><p>${grantEsc(text)}</p>`).split('<script>')[0]}</body></html>`;
+  const words = (res, status, title, text) => send(res, status, 'text/html; charset=utf-8', wordsPage(title, text), { 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'", 'x-frame-options': 'DENY', 'referrer-policy': 'no-referrer' });
   const errorPage = (res, text) => words(res, 400, 'Can\'t sign in', text);
   const oauthError = (res, error, description, status = 400) => json(res, status, { error, error_description: description });
   // a body, or null once over max bytes (read to its end, so 413 can be answered)

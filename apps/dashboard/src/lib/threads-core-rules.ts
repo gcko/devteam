@@ -75,6 +75,8 @@ export function wireThreadsCore(w: Partial<ThreadsCoreWire>): void {
 // T_ENCODED_MAX: a turn as the log line holds it, JSON-escaped (a quotation mark is two bytes there,
 // a control character six), so a line of 4,096 bytes always has room for it.
 export const T_SUBJECT_MAX = 2500, T_WAIT_MS = 10 * 60000;
+// a turn the responder still owes after this is the supervisor's (the kit's RESPONDER_OVERDUE_MS), so the card says so
+const T_RESPONDER_MS = 3 * 60000;
 export const T_ENC = new TextEncoder();
 // Sizes are the log's, in bytes of UTF-8: a CJK character is three, an emoji four.
 export const tBytes = (s: Loose) => T_ENC.encode(String(s ?? '')).length;
@@ -280,7 +282,7 @@ export function tCardState(t: Loose, now: Loose, typed: Loose, pane: Loose, sup 
   const r = landed ? (last.routed_to === 'responder' ? (typed === 'responder-late' ? 'responder-late' : last.delivered === 'queued' ? 'queued' : 'responder') : null)
     : typed === 'responder' || typed === 'queued' || typed === 'responder-late' ? typed : null;
   if (r) {
-    if (now - Date.parse(last.at) > T_WAIT_MS) return "The responder hasn't replied yet.";
+    if (now - Date.parse(last.at) > T_RESPONDER_MS) return "The responder hasn't replied yet; it is the supervisor's turn now.";
     if (r === 'responder-late') return "The responder hasn't taken it yet; the supervisor takes it if it waits 3 minutes.";
     return r === 'queued' ? 'The responder is busy; it takes this next.' : 'Sent to the responder.';
   }
