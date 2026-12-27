@@ -1,8 +1,10 @@
 // A new thread's first Send refused while a second Send waits behind it (kit-1614): the first's own
 // "Not saved" reason stays until the owner dismisses it, and the second's message shows beside it (E1);
-// a Send still on its way says how long it has been sending (E2).
+// a Send still on its way says how long it has been sending (E2). In a thread that is there already, a Send's
+// refusal stays beside the next Send's too, whether that one waited behind it or was pressed after it (kit-1648, E3-E9).
 // One scratch dashboard in headless Chrome. The page's POSTs go through a hook (RF below) that holds them
-// until the test lets them go, or refuses an action with a 400 and a reason, as the server does.
+// until the test lets them go, or refuses an action with a 400 and a reason, as the server does (a list of
+// reasons: one for each POST in turn, null for one let through).
 // Ported to the apps (kit-1804): only the page hook (RF) changes. The poll is stopped by its function (f === window.load)
 // and the Send's ticker is known by its words, since the build renames functions. Every assert is main's, word for word.
 // Ports: +27/+28 (pinned)
@@ -38,7 +40,9 @@ const RF = `(() => {
     if (method === 'POST' && m) {
       S.posts.push(m[1]);
       if (S.hold) await S.hold;
-      if (Object.hasOwn(S.refuse, m[1])) return json(400, { error: S.refuse[m[1]] });
+      const r = Object.hasOwn(S.refuse, m[1]) ? S.refuse[m[1]] : null;
+      const why = Array.isArray(r) ? r.shift() : r;
+      if (why) return json(400, { error: why });
     }
     return f0(u, o);
   };
@@ -149,5 +153,103 @@ test('send error: a refused first Send in a new thread, and a Send on its way', 
     assert.equal(await p.ev('window.__ticks.size'), base, 'no ticker left after the refusal');
     assert.equal(/Still sending/.test(await p.ev("document.getElementById('e-tl')?.textContent ?? ''")), false, 'no "Still sending" note after the refusal');
     await p.ev("(() => { window.__rf.refuse = {}; unflash('press:*'); return true; })()");
+  });
+
+  // kit-1648: Sends to a thread the server has named already
+  const SAID = "flashState().list().filter((e) => e.key.startsWith('press:tl:')).sort((a, b) => a.seq - b.seq).map((e) => e.text)";
+  const OTHER = 'the log is busy';
+  const no = (why) => `Not saved: ${why}`;
+  const refuse = (...whys) => p.ev(`(() => { window.__rf.refuse['thread-say'] = ${J(whys)}; return true; })()`);
+  // a thread of its own, open, with nothing on its way
+  const inThread = async (words) => {
+    await clean();
+    await fresh();
+    await send(words);
+    await soon("!!TL.open && !String(TL.open).startsWith('pending-') && TL.threads.some((x) => x.id === TL.open) && !TL.pend.some((x) => !x.confirmed) && TH.adopt === null", 'the thread named, and shown by a read');
+    await settled();
+  };
+  // each of these Sends pressed while the one before it is still on its way, then all answered
+  const together = async (...all) => {
+    await p.ev(HOLD);
+    for (const w of all) await send(w);
+    await soon(`TL.pend.filter((x) => !x.confirmed).length === ${all.length}`, 'each Send on its way');
+    await p.ev(LET_GO);
+    await settled();
+    await p.ev('load({ force: true }).then(() => true)');
+  };
+
+  await t.test("send error E3: in a named thread, a refused Send's reason stays until dismissed; the message of the Send behind it shows beside it", async () => {
+    await inThread('thread for E3');
+    await refuse(REASON, OTHER);
+    await together('first words', 'second words');
+    assert.deepEqual(await p.ev(SAID), [no(REASON), no(OTHER)], 'both messages, the first first');
+    const first = (await p.ev(SHOWN)).find((e) => e.text === no(REASON));
+    await p.ev(`flashState().dismiss(${J(first.key)}); true`);
+    assert.deepEqual(await p.ev(SAID), [no(OTHER)], 'the first gone once dismissed, the second still shown');
+  });
+
+  await t.test("send error E4: in a named thread, a Send pressed after a refusal is shown, refused too, shows its message beside it; one taken clears both", async () => {
+    await inThread('thread for E4');
+    await refuse(REASON, OTHER);
+    await together('first words');
+    assert.deepEqual(await p.ev(SAID), [no(REASON)], 'the first');
+    await together('other words');
+    assert.deepEqual(await p.ev(SAID), [no(REASON), no(OTHER)], 'the second beside the first');
+    await together('words that are taken');
+    assert.deepEqual(await p.ev(SAID), [], 'a Send pressed after both, and taken, clears them');
+  });
+
+  await t.test('send error E5: in a named thread, a Send that is taken leaves the reasons of the refused Sends it waited behind', async () => {
+    await inThread('thread for E5');
+    await refuse(REASON, OTHER, null);
+    await together('first words', 'second words', 'third words');
+    assert.deepEqual(await p.ev(SAID), [no(REASON), no(OTHER)], 'both reasons kept');
+  });
+
+  await t.test('send error E6: in a named thread, the same words sent again and refused again are one message, the newest reason', async () => {
+    await inThread('thread for E6');
+    await refuse(REASON, OTHER);
+    await together('same words');
+    await together('same words');
+    assert.deepEqual(await p.ev(SAID), [no(OTHER)], 'one message');
+  });
+
+  // what a taken Send clears: what was shown at its press, though another Send was still on its way then
+  await t.test('send error E7: in a named thread, words corrected and taken clear the refusal shown when they were sent, though another Send was still on its way', async () => {
+    await inThread('thread for E7');
+    await refuse(REASON, null, null);
+    // each POST held by itself: the first let go and refused while the second waits
+    await p.ev("(() => { const S = window.__rf; S.gos = []; const next = () => { S.hold = new Promise((r) => { S.gos.push(r); }); }; next(); S.step = () => { const g = S.gos.at(-1); next(); g(); return true; }; return true; })()");
+    await send('first words');
+    await send('second words');
+    await soon('TL.pend.filter((x) => !x.confirmed).length === 2', 'both on their way');
+    await p.ev('window.__rf.step()');
+    await soon(`(${SAID}).length === 1`, 'the first refused, the second still on its way');
+    assert.deepEqual(await p.ev(SAID), [no(REASON)]);
+    await send('first words, corrected');
+    await p.ev("(() => { const g = window.__rf.gos.at(-1); window.__rf.hold = null; g(); return true; })()");
+    await settled();
+    assert.deepEqual(await p.ev(SAID), [], 'everything taken, nothing says "Not saved"');
+  });
+
+  await t.test("send error E9: in a named thread, words sent again and refused while other words wait behind them keep their newest reason when those are taken", async () => {
+    await inThread('thread for E9');
+    await refuse(REASON, OTHER, null);
+    await together('same words');
+    assert.deepEqual(await p.ev(SAID), [no(REASON)], 'the first reason');
+    await together('same words', 'new words');
+    assert.deepEqual(await p.ev(SAID), [no(OTHER)], 'the newest reason stays');
+  });
+
+  await t.test("send error E8: in a named thread, a Send behind a card's Not yet that is refused shows its message beside it", async () => {
+    await inThread('thread for E8');
+    await refuse(REASON, OTHER);
+    await p.ev(HOLD);
+    await p.ev("void tlAct('thread-say', { id: TL.open, text: 'not yet' })");
+    await send('words behind it');
+    await soon('TL.pend.filter((x) => !x.confirmed).length === 2', 'both on their way');
+    await p.ev(LET_GO);
+    await settled();
+    assert.deepEqual(await p.ev(SAID), [no(REASON), no(OTHER)], 'both messages');
   });
 });
