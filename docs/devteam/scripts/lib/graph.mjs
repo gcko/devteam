@@ -644,6 +644,25 @@ export function touchesOverlap(a, b, repoName) {
   for (const k of partLeaves(P, xb.name)) if (la.has(k)) return true;
   return false;
 }
+/* claim-fit start */
+// Whether each entry of a ticket's touches still fits its repo's main (claim-fit@1,
+// test/contracts/claim-fit.md): the entry at its judged commit against main now. It decides nothing and
+// writes nothing but its cache.
+//
+// What a judgement is kept under in the ticket's judged field: a touches entry and a name in the
+// ticket's documents never share one (doc: true).
+export const judgeKey = (name, { doc = false } = {}) => `${doc ? 'doc' : 'entry'}:${name}`;
+// each ticket's first line: what it was made with is not on updates
+const ticketMade = () => memo('ticket-made', () => { const m = new Map(); for (const l of readLog().lines) if (l.type === 'ticket' && l.op === 'new' && !m.has(l.id)) m.set(l.id, l); return m; });
+// Every judgement of a ticket, the last of each key: Map key -> { commit, why, when, by }. Each ticket line
+// carries one, so they are gathered from every line that counted: the folded field is only the last.
+export function judgements(t) {
+  const made = ticketMade().get(t.id);
+  const all = new Map();
+  for (const u of [{ at: t.created_at, by: t.created_by, judged: made?.judged }, ...(t.updates ?? [])]) if (isObj(u.judged)) for (const [k, v] of Object.entries(u.judged)) all.set(k, { commit: v?.at, why: v?.why, when: u.at, by: u.by });
+  return all;
+}
+/* claim-fit end */
 // generated_regions (kit-889, cli-modules@1): regions a tool writes, such as a module's imports, named
 // with the files they are in: [{ glob, region, check }], at most 20. Top level for home's paths, a repo
 // link's own entry for that repo's, never inherited. Its shape, as validate words it; unset has no
