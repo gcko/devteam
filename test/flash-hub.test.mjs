@@ -208,7 +208,7 @@ test("flash hub (kit-1856): opened while its list can't be read, at the Overview
   }
 });
 
-test("flash hub (kit-1856): a one-line flash on the Overview covers no control and moves none, at three sizes", { skip: canDrive ? false : 'needs Chrome and a Node with WebSocket', timeout: 120000 }, async (t) => {
+test("flash hub (kit-1856): a one-line flash on the Overview covers no control and moves none, and is on top of the page and its pins, under the threads' dock, at three sizes", { skip: canDrive ? false : 'needs Chrome and a Node with WebSocket', timeout: 120000 }, async (t) => {
   const [A, B] = await freePorts(2);
   const F = await fixtureHub(t, { ports: [A, B] });
   F.setList([hello('alpha', A), hello('beta', B)]);
@@ -219,6 +219,27 @@ test("flash hub (kit-1856): a one-line flash on the Overview covers no control a
     const b = document.querySelector('#flashes .flash')?.getBoundingClientRect() ?? null;
     const all = [...document.querySelectorAll('button, a[href], input, [role="tab"]')].filter((e) => !e.closest('#flashes') && e.checkVisibility({ visibilityProperty: true })).map((e) => [e.id || e.textContent.trim().slice(0, 24), e.getBoundingClientRect()]).filter(([, r]) => r.width > 0);
     return { bar: b && [Math.round(b.top), Math.round(b.bottom)], tops: all.map(([n, r]) => n + ' ' + Math.round(r.top)), hit: b ? all.filter(([, r]) => r.top < b.bottom && r.bottom > b.top).map(([n, r]) => n + ' at ' + Math.round(r.top) + '-' + Math.round(r.bottom) + ', the bar ' + Math.round(b.top) + '-' + Math.round(b.bottom)) : [] };
+  })()`;
+  // what a press lands on at the bar's middle and at its two buttons, with a box of the thread layer's (its pins' or its
+  // dock's class) laid over the whole bar, or none
+  const onTop = (cls) => `(() => {
+    const bar = document.querySelector('#flashes .flash'), b = bar.getBoundingClientRect();
+    const layer = ${J(cls)} && document.createElement('div');
+    if (layer) {
+      layer.className = ${J(cls)};
+      const box = document.createElement('div');
+      box.style.cssText = 'pointer-events: auto; position: fixed; left: 0; top: 0; width: 100vw; height: ' + b.bottom + 'px';
+      layer.append(box);
+      document.getElementById('tl').hidden = false;
+      // where the page keeps them: the pins in the Overview's own box, the dock in the thread layer
+      document.getElementById(${J(cls)} === 'tl-pins' ? 'overview' : 'tl').append(layer);
+    }
+    const at = [bar, ...bar.querySelectorAll('.fl-acts > button')].map((e) => {
+      const r = e.getBoundingClientRect(), x = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      return bar.contains(x) ? 'bar' : layer && layer.contains(x) ? layer.className : x.id || x.className || x.tagName;
+    });
+    if (layer) layer.remove();
+    return at;
   })()`;
   for (const [w, h] of [[1440, 900], [720, 800], [390, 844]]) {
     await p.send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile: false });
@@ -231,6 +252,9 @@ test("flash hub (kit-1856): a one-line flash on the Overview covers no control a
     assert.ok(s.bar, `${w}: the bar shows`);
     assert.deepEqual(s.hit, [], `${w}: no control is under the bar`);
     assert.deepEqual(s.tops, none.tops, `${w}: no control moved`);
+    assert.deepEqual(await p.ev(onTop('')), ['bar', 'bar', 'bar'], `${w}: the bar, its Retry and its × are on top of the page`);
+    assert.deepEqual(await p.ev(onTop('tl-pins')), ['bar', 'bar', 'bar'], `${w}: and of a thread's pin`);
+    assert.deepEqual(await p.ev(onTop('tl-dock')), ['tl-dock', 'tl-dock', 'tl-dock'], `${w}: the threads' dock is over it`);
   }
 });
 

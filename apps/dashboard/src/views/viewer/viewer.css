@@ -9,7 +9,7 @@
   /* while the viewer is open the page's flash zone, between the page bar and the viewer's top, is above the scrim (20) and
      under a peek (21, later in the page) and the viewer (22), so a page flash over the viewer can be read and pressed (kit-738) */
   .shell.av-open .main > .flashes { z-index: 21; }
-  /* the page zone's list or Details open (flash@2: they drop down over the page): over the viewer (22), which is over
+  /* the page zone's list or Details open (flash@3: they drop down over the page): over the viewer (22), which is over
      a peek it was opened from, and under Threads (23, later in the page); in a review, over the viewer there (26) */
   .shell.av-open .main > .flashes.fl-drop { z-index: 23; }
   .shell .main:has(> main.reviewing) > .flashes.fl-live.fl-drop { z-index: 27; }

@@ -1,4 +1,4 @@
-/* kit-1450, kit-1651: index.html's devteam-flash-css (flash@2, kit-1479 and kit-1589), moved as is but for one rule:
+/* kit-1450, kit-1651: index.html's devteam-flash-css (then flash@2, kit-1479 and kit-1589), moved as is but for the page zone (flash@3, kit-1856) and one rule:
    .flashes.fl-live writes backdrop-filter unprefixed only. When a rule writes both, the build's CSS step keeps the -webkit-
    one alone and Chrome computes backdrop-filter as none (layout.css says so for the scrim), so the strip would lose its
    header's blur. Both apps import this file. */
@@ -14,8 +14,9 @@
   .flashes { flex: none; min-width: 0; }
   .flashes.fl-live:not(.fl-over) { box-sizing: border-box; height: var(--flash-bar-h, var(--bar-h)); background: var(--fl-bg, var(--bg)); backdrop-filter: var(--fl-blur, none); }
   :where(.flashes.fl-live) { position: relative; }
-  /* the page zone holds no height: its bar lies over the page's own top padding, --fl-y under the zone's place */
-  :where(.flashes.fl-over) { height: 0; z-index: 5; }
+  /* the page zone holds no height: its bar lies over the page's own top padding, --fl-y under the zone's place. Its
+     z-index is each page's own (the dashboard's shell.css, viewer.css and review.css; the hub's hub-shell.css) */
+  :where(.flashes.fl-over) { height: 0; }
   .flashes.fl-over > :first-child { position: absolute; left: 0; right: 0; top: var(--fl-y, 0px); }
   /* the dashboard at 900px and below has its nav strip (--side-h, shell/page.ts) under the page bar: the bar lies under
      that; with the viewer or a review over the page it lies at the zone's place, over the room these keep at their top */
