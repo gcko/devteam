@@ -1233,6 +1233,152 @@ export function claimFits(list) {
   return res;
 }
 export const claimFit = (t) => claimFits([t]).get(t.id);
+// The open tickets' claims against main (claim-fit@1), for waitsOf, once per read of the log: Map ticket id ->
+// its rows, each { ...row, unsure, since }. unsure: some of what the entry held may be where the row doesn't say.
+// since, on a row that doesn't fit (stale-path's five states), is when it stopped fitting: the landing that did
+// it, found by halving main since its judged commit; or the line that wrote (or judged) it, when it didn't fit
+// then either. A part that a dependency was to add stopped fitting no earlier than when that came to an end.
+// null when git can't say. What is found is kept in run/cache/claim-fit/ while the entry stays unfit.
+export function openFits() {
+  // When a part a ticket claims was last no longer to come, ms; 0 for never. It is to come, as judgeNames has it,
+  // while a dependency still to land, direct or not, adds it or is to make its file. Asked again as the log and
+  // main stood after each change that can matter, from the last back. H: main's makings and losses of paths.
+  const offAt = ({ t, row, judged, start }, name, H, timeOf) => {
+    const part = touchPart(row.entry), p = trimSlash(touchPath(row.entry)), ts = tickets();
+    if (!part || part.added) return 0;
+    const sets = new Map(), lines = (id, key) => { // the lines that set a field of a ticket, oldest first
+      if (!sets.has(id)) { const x = ts.get(id), by = { depends_on: [], touches: [], superseded_by: [] }; sets.set(id, by); if (x) for (const u of [{ ...ticketMade(x), at: x.created_at }, ...(x.updates ?? [])]) for (const k of Object.keys(by)) if (u[k] !== undefined) by[k].push([Date.parse(u.at), u[k]]); }
+      return sets.get(id)[key];
+    };
+    const then = (id, key, when) => lines(id, key).findLast(([at]) => at <= when)?.[1];
+    const names = (touches, whole) => (touches ?? []).some((e) => { const y = touchPart(e); return trimSlash(touchPath(e)) === p && (y ? y.added && y.name === part.name : whole); });
+    const ever = new Set([t.id]);
+    for (const id of ever) for (const [, ds] of lines(id, 'depends_on')) for (const d of ds ?? []) ever.add(d);
+    const givers = [...ever].filter((id) => id !== t.id && ts.has(id) && repoOfTicketLink(ts.get(id)) === name && lines(id, 'touches').some(([, v]) => names(v, true)));
+    if (!givers.length) return 0;
+    const over = new Map(givers.map((id) => [id, (mergedAt(id) === null && closedElsewhereAt(id) !== null ? null : timeOf(landedSha(id))) ?? freedAt(id) ?? Infinity]));
+    // the file at main: was it there, and had main lost it, by claim-fit@1's own words (goneFile)
+    const events = (H.events.get(p) ?? []).map(([i, made]) => ({ i, made, at: timeOf(i) })), there = (es) => !!es.at(-1)?.made;
+    const again = judged && !there(events.filter((e) => e.i <= start));
+    const toMake = (when) => { const es = events.filter((e) => e.at <= when); return !there(es) && (again || es.every((e) => e.made)); };
+    const coming = (when) => {
+      const under = new Set([t.id]), whole = toMake(when);
+      for (const id of under) for (const d of then(id, 'depends_on', when) ?? []) under.add(d);
+      return givers.some((id) => under.has(id) && over.get(id) > when && !then(id, 'superseded_by', when) && names(then(id, 'touches', when), whole));
+    };
+    const times = [...new Set([
+      ...[...ever].flatMap((id) => lines(id, 'depends_on').map(([at]) => at)), ...events.map((e) => e.at),
+      ...givers.flatMap((id) => [...lines(id, 'touches'), ...lines(id, 'superseded_by')].map(([at]) => at)), ...over.values(),
+    ].filter(Number.isFinite))].sort((a, b) => b - a);
+    let after = null; // the change after this one, when nothing was to come by then
+    for (const when of times) { if (!coming(when)) after = when; else return after ?? 0; }
+    return 0;
+  };
+  return memo('open-fits', () => {
+    const open = [...tickets().values()].filter((t) => isActive(t) && !landedSha(t.id));
+    const fits = claimFits(open), byRepo = new Map();
+    for (const t of open) for (const row of fits.get(t.id)) {
+      row.unsure = !!row.warning || row.short || (row.lost > 0 && !row.to.length);
+      if (row.warning) continue;
+      const wrote = entryWrittenAt(t, row.entry), j = judgements(t).get(judgeKey(row.entry)), judged = !!j && j.when >= wrote;
+      const x = { t, row, judged, wrote: judged ? j.when : wrote, key: JSON.stringify([t.id, row.entry, row.at, judged]) };
+      const name = repoOfTicketLink(t);
+      (byRepo.get(name) ?? byRepo.set(name, []).get(name)).push(x);
+    }
+    for (const [name, all] of byRepo) {
+      const xs = all.filter((x) => STALE_STATES.includes(x.row.state));
+      const R = repo(name), log = R.mainLog(), place = new Map(log.map((c, i) => [c.sha, log.length - 1 - i])), at = (i) => log[log.length - 1 - i];
+      const file = path.join(runDir, 'cache', 'claim-fit', `${slug(R.name)}-since.json`), head = [1, R.commonDir];
+      let was = {}, seen = null, fitted = [];
+      try { const o = readJson(file); if (JSON.stringify(o.head) === JSON.stringify(head) && isObj(o.found) && Array.isArray(o.fitted)) { was = o.found; seen = o.main; fitted = o.fitted; } } catch {}
+      const main = log[0]?.sha, last = log.length - 1, fit = new Set(fitted);
+      let H = null;
+      // found: { landing }, 'line', or how far the search got: { fit, unfit }, the commits either side
+      // (null: not known yet). One that a read of an earlier main found fitting is searched from there
+      for (const x of xs) {
+        const v = was[x.key];
+        x.found = v === 'line' || (isObj(v) && place.has(v.landing)) ? v : null;
+        x.start = x.row.at === 'start' ? -1 : place.get(x.row.at);
+        x.lo = Math.max(x.start, (isObj(v) ? place.get(v.fit) : fit.has(x.key) ? place.get(seen) : null) ?? -1);
+        // it fitted at lo, asked with the log as it is now: not just taken to have, when judged or when last read
+        x.known = isObj(v) && place.has(v.fit) || x.lo < 0;
+        x.base = x.lo;
+        x.hi = (isObj(v) ? place.get(v.unfit) : null) ?? last;
+        if (x.hi < x.lo) x.hi = last;
+      }
+      const todo = xs.filter((x) => !x.found && x.start !== undefined);
+      if (todo.length) {
+        const from = Math.min(...todo.map((x) => x.lo));
+        // each landing's paths, one read for them all: where a break most likely is, so what to ask about first
+        const said = R.git(['-c', 'log.showRoot=true', '-c', 'log.showSignature=false', 'log', '--first-parent', '-m', '--no-renames', '--name-only', '-z', '--format=%x01%H', from < 0 ? main : `${at(from).sha}..${main}`]);
+        const landings = (said ?? '').split('\x01').slice(1).map((c) => { const [sha, ...fs] = c.split('\0'); return [place.get(sha.trim()), fs.map((f) => f.replace(/^\n/, '')).filter(Boolean)]; }).reverse();
+        for (const x of todo) {
+          const p = trimSlash(touchPath(x.row.entry));
+          const on = (f) => f === p || (!touchPart(x.row.entry) && (p === '' || p === '.' || f.startsWith(`${p}/`) || (hasWild(p) && pathMatches(p, f))));
+          x.path = landings.filter(([, fs]) => fs.some(on)).map(([i]) => i);
+          if (said === null) x.hi = null;
+        }
+        // of the commits a..b, the one whose place in main has most factors of two: entries one landing broke
+        // then ask about the same commits, and a comparison with a commit is what costs
+        const round = (a, b) => { let step = 1; while (Math.ceil(a / (step * 2)) * step * 2 <= b) step *= 2; return Math.ceil(a / step) * step; };
+        // fit at lo, unfit at hi: the commit to ask about next, null when it is known which landing did it
+        const next = (x) => {
+          if (x.hi === null || x.line) return null;
+          const on = x.path.filter((i) => i > x.lo && i < x.hi);
+          if (on.length) return on.length === 1 ? on[0] : round(on[0], x.hi - 1);
+          // a landing on its path is likely the one, so the commit before it settles that; one off its path can
+          // have done it too, such as another file taking lines this one had lost
+          if (x.hi - x.lo > 1) return x.path.includes(x.hi) ? x.hi - 1 : round(x.lo + 1, x.hi - 1);
+          return x.known ? null : x.base; // was it unfit there already?
+        };
+        // the commit most of them ask about first, and no more than FIT_PROBES a read: the next goes on from here
+        for (let n = 0; n < FIT_PROBES; n++) {
+          const by = new Map();
+          for (const x of todo) { const i = next(x); if (i !== null) (by.get(i) ?? by.set(i, []).get(i)).push(x); }
+          const most = [...by].sort((a, b) => b[1].length - a[1].length || a[0] - b[0])[0];
+          if (!most) break;
+          const [i, ys] = most;
+          const rows = fitNames(name, ys.map((x) => ({ name: x.row.entry, at: x.row.at, judged: x.judged, ticket: x.t })), { main: at(i).sha });
+          ys.forEach((x, k) => {
+            const unfit = STALE_STATES.includes(rows[k].state);
+            if (rows[k].warning) x.hi = null;
+            else if (i === x.base && !x.known) { x.known = true; x.line = unfit; }
+            else if (unfit) x.hi = i;
+            else { x.lo = i; x.known = true; }
+          });
+        }
+        for (const x of todo) {
+          if (x.hi === null) continue;
+          x.found = next(x) !== null ? { fit: x.known && x.lo >= 0 ? at(x.lo).sha : null, unfit: at(x.hi).sha } : !x.line ? { landing: at(x.hi).sha } : x.base > x.start ? { landing: at(x.base).sha } : 'line';
+        }
+      }
+      const found = Object.fromEntries(xs.filter((x) => x.found).map((x) => [x.key, x.found])), now = all.filter((x) => !xs.includes(x)).map((x) => x.key).sort();
+      if (main && (seen !== main || JSON.stringify([found, now]) !== JSON.stringify([was, fitted])) && process.env.DEVTEAM_ROLE !== 'operator') try { writeJsonAtomic(file, { head, main, found, fitted: now }); } catch {}
+      for (const x of xs) {
+        const v = x.found, landing = isObj(v) ? v.landing ?? v.unfit : null; // not found yet: the earliest landing known to have it unfit
+        if (!v) continue;
+        try {
+          const off = offAt(x, name, H ??= fitHistory(fitLog(name), log), (c) => at(typeof c === 'number' ? c : place.get(c))?.at);
+          x.row.since = Math.max(landing ? at(place.get(landing)).at : Date.parse(x.wrote), off);
+        } catch (e) { if (e !== FAILED) throw e; }
+      }
+    }
+    return fits;
+  });
+}
+// The states of claim-fit@1 that make a stale-path wait; wide makes a wide-claim, and fits and new none.
+const FIT_PROBES = 16; // the commits one read compares with to find when entries stopped fitting
+export const STALE_STATES = ['added', 'moved', 'split', 'unclear', 'gone'];
+// A ticket's touches line by line, oldest first: [{ at, touches }], from the lines that counted.
+export function touchLines(t) {
+  return [{ at: t.created_at, touches: ticketMade(t)?.touches ?? t.touches ?? [] }, ...(t.updates ?? []).filter((u) => Array.isArray(u.touches))].map((u) => ({ at: new Date(u.at).toISOString(), touches: u.touches }));
+}
+// The line at which an entry's present unbroken run in touches began.
+export function entryWrittenAt(t, entry) {
+  let at = null;
+  for (const l of touchLines(t)) at = l.touches.includes(entry) ? at ?? l.at : null;
+  return at ?? new Date(t.created_at).toISOString();
+}
 /* claim-fit end */
 // generated_regions (kit-889, cli-modules@1): regions a tool writes, such as a module's imports, named
 // with the files they are in: [{ glob, region, check }], at most 20. Top level for home's paths, a repo

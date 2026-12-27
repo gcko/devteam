@@ -13,6 +13,7 @@ import { RECENT_DAYS } from './reviews.mjs';
 import { RECORDS_ONLY_FIX } from './panes.mjs';
 import { RESERVED_LINKS } from './links.mjs';
 import { SCHEMA } from './state.mjs';
+import { STALE_STATES } from './graph.mjs';
 import { STARTING_DIR } from './state.mjs';
 import { UNSAFE_TEXT } from './links.mjs';
 import { UPKEEP_MOVE_SKEW_MS } from './log.mjs';
@@ -47,6 +48,7 @@ import { drainActs } from './fleet.mjs';
 import { draining } from './fleet.mjs';
 import { dropLogCache } from './log-sync.mjs';
 import { durableText } from './log-sync.mjs';
+import { entryWrittenAt } from './graph.mjs';
 import { factsRepo } from './repos.mjs';
 import { features } from './graph.mjs';
 import { finalsHold } from './reviews.mjs';
@@ -60,6 +62,7 @@ import { followTicket } from './probes.mjs';
 import { freedAt } from './graph.mjs';
 import { gb } from './hub/operator.mjs';
 import { git } from './base.mjs';
+import { globsOverlap } from './graph.mjs';
 import { graphShape } from './graph-shape.mjs';
 import { handoffCommit } from './fleet.mjs';
 import { handoffFor } from './fleet.mjs';
@@ -113,6 +116,7 @@ import { moveLine } from './next-moves.mjs';
 import { moveStartsOf } from './log.mjs';
 import { nextMoves } from './next-moves.mjs';
 import { nowIso } from './base.mjs';
+import { openFits } from './graph.mjs';
 import { out } from './base.mjs';
 import { ownerLineOpen } from './recover.mjs';
 import { parseMainLog } from './repos.mjs';
@@ -165,6 +169,7 @@ import { ticketReviews } from './reviews.mjs';
 import { tickets } from './graph.mjs';
 import { tmuxSession } from './base.mjs';
 import { tmuxTarget } from './base.mjs';
+import { touchLines } from './graph.mjs';
 import { touchPart } from './graph.mjs';
 import { touchPath } from './graph.mjs';
 import { touchesOverlap } from './graph.mjs';
@@ -835,11 +840,40 @@ export function restoredHoldBy(t, u) {
   const was = ups.slice(0, closed).filter((x) => typeof x.held === 'string' && x.held.trim()).at(-1);
   return was ? restoredHoldBy(t, was) ?? was.by : t.created_by;
 }
+// When the work a ticket serves last began to run again after a hold: of its running goals (all of them when
+// none runs), the first to; null when one of those was never held.
+function resumedAt(t) {
+  const gs = ticketGoals(t), running = gs.filter((g) => goalMode(g) === 'run' && g.status !== 'met');
+  const starts = (running.length ? running : gs).map((g) => {
+    let on = true, status = null, hold = null, at = null;
+    for (const u of g.updates ?? []) {
+      if (u.status !== undefined) status = u.status;
+      if (u.hold !== undefined) hold = u.hold;
+      const now = status !== 'abandoned' && (hold?.mode ?? 'run') === 'run';
+      if (now && !on) at = u.at;
+      on = now;
+    }
+    return at;
+  });
+  return starts.length && starts.every(Boolean) ? isoOf(Math.min(...starts.map((x) => Date.parse(x)))) : null;
+}
 export function waitsOf(t, ctx) {
   const { ts, why, qs } = ctx;
   const BUILT = ['contract', 'build', 'verify', 'final-review', 'merging'];
   const iso = (x) => (x == null || x === '' ? null : isoOf(typeof x === 'number' ? x : Date.parse(x)));
   const later = (...xs) => xs.filter(Boolean).map(iso).sort().at(-1) ?? null;
+  // when two tickets that shared a file as their edge was added (by path) came to share none: the last line after
+  // which their entries, read by main's parts now, no longer met; the edge's own when they never did. null when
+  // they shared no file then
+  const apartSince = (x, edge) => {
+    const mine = touchLines(t), theirs = touchLines(x), rn = repoOfTicketLink(t);
+    const then = (ls, at) => (ls.filter((l) => l.at <= at).at(-1) ?? ls[0]).touches;
+    if (!then(mine, edge).some((a) => then(theirs, edge).some((b) => globsOverlap(touchPath(a), touchPath(b))))) return null;
+    const met = (at) => then(mine, at).some((a) => then(theirs, at).some((b) => touchesOverlap(a, b, rn)));
+    let on = met(edge), last = edge;
+    for (const at of [...new Set([...mine, ...theirs].map((l) => l.at))].filter((x) => x > edge).sort()) { const m = met(at); if (on && !m) last = at; on = m; }
+    return last;
+  };
   // each ticket's lines in time order, indexed once per read (ctx), not filtered per edge
   ctx.ticketLines ??= (() => { const m = new Map(); for (const l of readLog().lines) if (l.type === 'ticket') (m.get(l.id) ?? m.set(l.id, []).get(l.id)).push(l); for (const v of m.values()) v.sort((a, b) => String(a.at).localeCompare(String(b.at))); return m; })();
   const ticketLines = (id) => ctx.ticketLines.get(id) ?? [];
@@ -862,6 +896,21 @@ export function waitsOf(t, ctx) {
   if (!isActive(t) || landedSha(t.id) || building(t)) return null;
   const waits = [];
   const addWait = (cls, kind, ref, clear, since, words, flags = {}) => waits.push({ class: cls, kind, ref, clear, since: since ?? null, words, ...flags });
+  // the artificial kinds that claim-fit@1 brought: never null, and never before its goal last began to run
+  const made = iso(t.created_at), resumed = resumedAt(t), since3 = (x) => later(x ?? made, resumed);
+  const rowsOf = (x) => openFits().get(x.id) ?? [];
+  const wideIn = (x) => new Set(rowsOf(x).filter((r) => r.state === 'wide').map((r) => r.entry));
+  // the overlapping entries of t and another ticket: [[mine, theirs]…]
+  const pairsWith = (x, mine = t.touches ?? [], theirs = x.touches ?? []) => { const rn = repoOfTicketLink(t); return repoOfTicketLink(x) !== rn ? [] : mine.flatMap((a) => theirs.filter((b) => touchesOverlap(a, b, rn)).map((b) => [a, b])); };
+  // a ticket's entries, and where they went: every place for one that is built (all), else where the kit will rewrite it to
+  const places = (x, all) => [...(x.touches ?? []), ...rowsOf(x).flatMap((r) => (all || (r.certain && r.state === 'moved') ? r.to : []))];
+  // when a wait made only by whole-folder claims began: once the first of them was written; null when it isn't one
+  const wideOnly = (x, pairs) => {
+    const a = wideIn(t), b = wideIn(x);
+    if (!pairs.length || !pairs.every(([m, y]) => a.has(m) || b.has(y))) return null;
+    const names = [...new Set(pairs.flatMap(([m, y]) => [...(a.has(m) ? [m] : []), ...(b.has(y) ? [y] : [])]))].sort();
+    return { names, at: pairs.map(([m, y]) => [a.has(m) ? entryWrittenAt(t, m) : null, b.has(y) ? entryWrittenAt(x, y) : null].filter(Boolean).sort()[0]).sort()[0] };
+  };
   const landedAt = (ids) => later(...ids.filter((d) => landedSha(d)).map((d) => freedAt(d)));
   // 1. the goal's hold
   const mode = ticketMode(t);
@@ -883,7 +932,15 @@ export function waitsOf(t, ctx) {
     if (end?.move === 'release' && end.done) addWait('artificial', 'resolved-hold', t.id, 'kit', iso(end.since), `its hold's causes are all done (${causes.join(', ')}): the kit releases it`);
     else addWait('real', 'hold', t.id, null, iso(line?.at), `held by the ${line ? writerClass(line.by) : 'log'}${causes.length ? ` for ${causes.join(', ')}` : ''}`);
   }
-  // 3. its dependencies
+  // 3. its repo: no new ticket starts while main has a gap in its component lines (the start gate, fleet.mjs)
+  const home = repoOfTicketLink(t);
+  if (!phasesOf(t.id).length && repoReadable(home) && coverageGap(home, repo(home))) addWait('real', 'repo', `repo:${home}`, null, null, `${home}'s main has a gap in its component lines (components check names it): no new ticket starts there until a chore fixes it`);
+  // 4. its own claims that don't fit main
+  for (const r of rowsOf(t)) {
+    if (r.state === 'wide') addWait('artificial', 'wide-claim', t.id, 'supervisor', since3(entryWrittenAt(t, r.entry)), `claims the whole of ${r.entry}: the supervisor narrows it or judges it right`, { entry: r.entry });
+    else if (STALE_STATES.includes(r.state)) addWait('artificial', 'stale-path', t.id, r.certain ? 'kit' : 'supervisor', since3(iso(r.since)), `its claim ${r.entry} no longer fits main (${r.state}${r.certain ? `, now ${r.to[0]}` : ''}): ${r.certain ? 'the kit rewrites it' : 'the supervisor rules on it'}`, { entry: r.entry, state: r.state });
+  }
+  // 5. its dependencies
   const deps = t.depends_on ?? [];
   const realDeps = [];
   const myPrio = (x) => { const own = ownPriority(x); if (own) return own.priority; const ps = ticketGoals(x).map((g) => g.priority).filter((p) => typeof p === 'number'); return ps.length ? Math.min(...ps) : null; };
@@ -900,16 +957,30 @@ export function waitsOf(t, ctx) {
     }
     const w = why(t.id, d);
     const hasWhy = typeof t.depends_why?.[d] === 'string' && t.depends_why[d].trim() !== '';
-    if (w.class === 'collision' && dt.feature !== t.feature && !hasWhy) {
-      const a = myPrio(t), b = myPrio(dt);
-      const flags = { ...(a !== null && b !== null && b - a >= 3 ? { inverted: true } : {}), ...(ticketMode(dt) !== 'run' ? { paused: true } : {}) };
-      addWait('artificial', 'order-edge', d, 'supervisor', since, `waits on ${d} only to keep their files apart (${w.files.join(', ')}): the supervisor rules on it`, flags);
-      continue;
+    if (w.class !== 'real' && !hasWhy && repoOfTicketLink(dt) === repoOfTicketLink(t)) {
+      const held = building(dt) || (ctx.claimed ??= new Set(claimsNow().map((c) => c.ticket))).has(d);
+      const pairs = pairsWith(dt, places(t, false), places(dt, held));
+      if (pairs.length && dt.feature !== t.feature) {
+        const a = myPrio(t), b = myPrio(dt);
+        const flags = { ...(a !== null && b !== null && b - a >= 3 ? { inverted: true } : {}), ...(ticketMode(dt) !== 'run' ? { paused: true } : {}) };
+        const wide = wideOnly(dt, pairs);
+        const files = w.files.length ? w.files : [...new Set(pairs.map(([m, y]) => trimSlash(touchPath(hasWild(touchPath(m)) ? y : m))))].sort();
+        if (wide) addWait('artificial', 'wide-claim', d, 'supervisor', since3(later(wide.at, since)), `waits on ${d} only because of a whole-folder claim (${wide.names.join(', ')}): the supervisor narrows it`, flags);
+        else addWait('artificial', 'order-edge', d, 'supervisor', since, `waits on ${d} only to keep their files apart (${files.join(', ')}): the supervisor rules on it`, flags);
+        continue;
+      }
+      // git couldn't say for one of them, or some of what is being built is where no row says: nothing says they share none
+      const apart = pairs.length || [...rowsOf(t), ...rowsOf(dt)].some((r) => r.warning) || (held && rowsOf(dt).some((r) => r.unsure)) ? null : apartSince(dt, edge);
+      if (apart) {
+        const by = ticketLines(t.id).find((l) => iso(l.at) === edge && (l.depends_on ?? []).includes(d))?.by ?? t.created_by;
+        addWait('artificial', 'stale-edge', d, 'supervisor', since3(later(apart, since)), `waits on ${d} for files they no longer share: the supervisor drops it or says why it is real`, dt.feature === t.feature && writerClass(by) === 'planner' ? { planned: true } : {});
+        continue;
+      }
     }
     realDeps.push(d);
     addWait('real', 'dependency', d, null, since, `waits for ${d} to merge`);
   }
-  // 4. the owner
+  // 6. the owner
   const seen = new Set();
   for (const id of [t.id, ...realDeps]) {
     for (const q of qs) {
@@ -918,16 +989,16 @@ export function waitsOf(t, ctx) {
       addWait('real', 'owner', q.id, null, iso(q.created_at), id === t.id ? `waits on your answer to ${q.id}` : `${id}, which it waits on, waits on your answer to ${q.id}`);
     }
   }
-  // 5. parts, before claims: only once every dependency has landed
+  // 7. parts, before claims: only once every dependency has landed
   if (depsLanded(t)) {
-    const repo = repoOfTicketLink(t);
-    const mine = t.touches ?? [];
     const ready = later(t.created_at, landedAt(deps));
     for (const a of ts.values()) {
-      if (a.id === t.id || !activeWorker(a.id) || landedSha(a.id) || repoOfTicketLink(a) !== repo) continue;
-      if (!(a.touches ?? []).some((ga) => mine.some((gb) => touchesOverlap(ga, gb, repo)))) continue;
+      if (a.id === t.id || !activeWorker(a.id) || landedSha(a.id)) continue;
+      if (!pairsWith(a).length) continue;
       const since = later(lastStart(a.id)?.at, ready);
-      if (building(a)) addWait('real', 'claim', a.id, null, since, `waits for ${a.id}, building on the same files, to merge`);
+      const wide = building(a) && !rowsOf(a).some((r) => r.unsure) ? wideOnly(a, pairsWith(a, places(t, false), places(a, true))) : null;
+      if (wide) addWait('artificial', 'wide-claim', a.id, 'supervisor', since3(later(wide.at, since)), `waits for ${a.id} only because of a whole-folder claim (${wide.names.join(', ')}): the supervisor narrows it`);
+      else if (building(a)) addWait('real', 'claim', a.id, null, since, `waits for ${a.id}, building on the same files, to merge`);
       else addWait('artificial', 'footprint-guess', a.id, 'kit', since, `waits on ${a.id}, which only plans on the same files: claims (kit-1688) end this wait`);
     }
   }
@@ -1133,7 +1204,7 @@ export function cmdWaits() {
   if (!rows.length) return out('no open ticket waits');
   for (const r of rows) {
     out(`${r.id}  ${!r.waits.length ? 'none' : r.artificial ? 'artificial' : 'real'}`);
-    for (const w of r.waits) out(`  ${w.class} ${w.kind} ${w.ref} since ${w.since ?? '-'}${w.clear ? ` (clears: ${w.clear})` : ''}${w.inverted ? ' (inverted)' : ''}${w.paused ? ' (paused)' : ''}: ${w.words}`);
+    for (const w of r.waits) out(`  ${w.class} ${w.kind} ${w.ref} since ${w.since ?? '-'}${w.clear ? ` (clears: ${w.clear})` : ''}${w.inverted ? ' (inverted)' : ''}${w.paused ? ' (paused)' : ''}${w.planned ? ' (planned)' : ''}: ${w.words}`);
   }
 }
 // The open graph's shape now, for graph --shape, metrics and the dashboard.

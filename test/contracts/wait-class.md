@@ -87,6 +87,6 @@ The 6 h grace before an artificial wait counts (`ARTIFICIAL_GRACE_HOURS`), the `
     { "class": "artificial", "kind": "wide-claim", "ref": "web-23-folder", "clear": "supervisor", "since": "2026-12-14T10:00:00.000Z", "words": "claims the whole of src/pages: the supervisor narrows it or judges it right", "entry": "src/pages" },
     { "class": "artificial", "kind": "wide-claim", "ref": "web-20-other", "clear": "supervisor", "since": "2026-12-14T11:00:00.000Z", "words": "waits on web-20-other only because of a whole-folder claim (src/pages): the supervisor narrows it" } ] },
   { "id": "api-01-new", "artificial": false, "waits": [
-    { "class": "real", "kind": "repo", "ref": "repo:api", "clear": null, "since": null, "words": "api's main has files no component line owns: no new ticket starts there until a chore fixes the lines" } ] }
+    { "class": "real", "kind": "repo", "ref": "repo:api", "clear": null, "since": null, "words": "api's main has a gap in its component lines (components check names it): no new ticket starts there until a chore fixes it" } ] }
 ] }
 ```
