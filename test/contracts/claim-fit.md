@@ -46,7 +46,7 @@ The states. A `#part` is judged by itself: if it is still in its file it fits, h
 | state | when | a consumer may |
 |---|---|---|
 | `fits` | the entry names what main has, and none below holds | go on |
-| `new` | main never had the path, or lost it before someone judged the entry; or the `#+part` isn't in its file, and nothing in the `split` or `unclear` row holds; or a `#part` that an unmerged dependency (direct or not) adds, or whose file, not yet at main, one creates | go on |
+| `new` | the entry is a file, folder or glob, and main never had it, or lost it before someone judged the entry; or the `#+part` isn't in its file, and nothing in the `split` or `unclear` row holds; or a `#part` that an unmerged dependency (direct or not) adds, or whose file, not yet at main, one creates | go on |
 | `added` | a `#+part` main has now, put there by the landing of a ticket this one depends on (in the file at that commit, not at its first parent): a direct dependency that claimed the part, its file or a folder of it, or a deeper one that named the part. It is said even when the rest of the file has left | rewrite to `to` when `certain` |
 | `moved` | the certain rules below | rewrite to `to` when `certain` |
 | `split` | the file is still there, but over half its parts have left it; or, by its lines, over half have left it and either most of those are in other files or it has under half the lines it had. The same for a folder or a glob taken together (a part that moved inside it hasn't left), and for the file of a `#+part` main doesn't have | ask for a ruling; never rewrite |
@@ -54,9 +54,9 @@ The states. A `#part` is judged by itself: if it is still in its file it fits, h
 | `gone` | it isn't at main, was there or was deleted before the entry was written with no judgement since, and no place for it was found; or a `#part` neither the file nor a dependency has | plan again |
 | `wide` | a folder of more than one file, or a glob matching every file under its fixed folder (or every one directly in it), with no judgement since it was written. | ask for a ruling, or narrow it |
 
-**Which is said first.** For a `#+part`: `added`; main has it otherwise (`unclear`); a dependency landed it and it has left (`unclear`); its file is `split`; its file has left main (`unclear`); `new`. For a folder or glob, `split` comes before `wide`. An entry inside the ticket's own record folder is only ever `fits` (it is at main) or `new` (it isn't).
+**Which is said first.** For a `#+part`: `added`; main has it otherwise (`unclear`); a dependency landed it and it has left (`unclear`); its file is `split`; its file has left main (`unclear`); `new`. For a folder or glob, `split` comes before `wide`. An entry inside the ticket's own record folder is `fits` when it is at main and `new` when it isn't, never `wide`, `gone` or `unclear`; a folder or glob there can still be `split`.
 
-**An unreadable judged commit:** what is at main is `fits` (or `wide`), and what is missing is `unclear`. A `#+part` that isn't in a file main has isn't missing, only not built yet: it is `new`.
+**An unreadable judged commit:** a file, folder or `#part` main has is `fits` (or `wide`); one it hasn't is `unclear`, or `new` when an unmerged dependency brings it. A `#+part` goes by the order above, all but the `split` of its file, which can't be told. So one that isn't in a file main has, and that no dependency landed, isn't missing, only not built yet: it is `new`.
 
 **`moved` is certain** only for:
 
