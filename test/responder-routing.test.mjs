@@ -117,12 +117,19 @@ test('responder routing (kit-104): R1–R3, C1–C4, S1', { skip: NO_TMUX, timeo
     const pend = { turns: [turnAt(0, { id: undefined })] };
     assert.equal(tCardState(pend, Date.now(), 'responder-late', true, null), "The responder hasn't taken it yet; the supervisor takes it if it waits 3 minutes.");
   });
-  await it('C2 the card, once landed: a turn routed to the responder says so (typed, queued, and after 10 minutes)', () => {
+  await it('C2 the card, once landed: a turn routed to the responder says so (typed, queued, and once it is the supervisor\'s)', () => {
     const tCardState = card();
     const sup = { checked: null, undelivered: [] };
     assert.equal(tCardState({ turns: [turnAt(1, { routed_to: 'responder', delivered: 'typed' })] }, Date.now(), undefined, true, sup), 'Sent to the responder.');
     assert.equal(tCardState({ turns: [turnAt(1, { routed_to: 'responder', delivered: 'queued' })] }, Date.now(), undefined, true, sup), 'The responder is busy; it takes this next.');
-    assert.equal(tCardState({ turns: [turnAt(11, { routed_to: 'responder', delivered: 'typed' })] }, Date.now(), undefined, true, sup), "The responder hasn't replied yet.");
+    // past the kit's RESPONDER_OVERDUE_MS the turn is the supervisor's, and the card says so then, typed or queued (kit-1528)
+    const due = Number(/RESPONDER_OVERDUE_MS = (\d+) \* 60000/.exec(fs.readFileSync(new URL('../docs/devteam/scripts/lib/responder.mjs', import.meta.url), 'utf8'))?.[1]);
+    const late = "The responder hasn't replied yet; it is the supervisor's turn now.";
+    for (const [delivered, soon] of [['typed', 'Sent to the responder.'], ['queued', 'The responder is busy; it takes this next.']]) {
+      assert.equal(tCardState({ turns: [turnAt(due - 0.5, { routed_to: 'responder', delivered })] }, Date.now(), undefined, true, sup), soon, `${delivered}, before the supervisor's turn`);
+      assert.equal(tCardState({ turns: [turnAt(due + 0.5, { routed_to: 'responder', delivered })] }, Date.now(), undefined, true, sup), late, `${delivered}, once it is the supervisor's`);
+    }
+    assert.equal(tCardState({ turns: [turnAt(11, { routed_to: 'responder', delivered: 'typed' })] }, Date.now(), undefined, true, sup), late, 'and after 10 minutes');
     // end to end (plan T8): a queued turn from thread say, read back through thread show --json
     const { T } = F.thread('Card, busy');
     const q = F.say(T, 'card, queued words');
