@@ -1059,7 +1059,7 @@ choreIdle = Object.freeze({
 // A line back says what it did or why not; one that failed, wait says to the supervisor.
 RETRO_DRAFT_DIR = runPath('retro-draft');
 realOrSelf = realPath;
-delete process.env.DEVTEAM_PERSON;
+// each is read here and taken out of the environment, before this process starts anything for a command
 envPerson();
 envGrant();
 // ===== account rotation: cswap (claude-swap), when it's installed =====
