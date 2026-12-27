@@ -97,4 +97,86 @@ test('frameClick aims only at the page now on the stage', { skip: canDrive ? fal
     await opened;
     assert.ok(await V.p.ev(AIM('to-b')), 'the aim, read at once after V.open, finds #to-b');
   });
+
+  // What V's next clicks meet: the stage's frame replaced, by the dashboard's own showArtifact, under each of the
+  // first times of them. held: the page in the frame stops on the press (a debugger statement, over a second
+  // session) and the frame goes only then, so the press is with the page, unanswered: Chrome then never answers it.
+  // The page says it has the press on a port of its own, which sends at once: a window's postMessage would wait for
+  // the stopped script to end. (Chrome can drop the first press in a fresh document: one answered that the page never
+  // got replaces nothing, and frameClick's next press is met instead.) Not held: the frame goes and the click with it,
+  // unsent, as one that lands before the new frame has a page does nothing. Returns what each click met.
+  const swapUnder = (V, times, { held = false } = {}) => {
+    const real = V.p.clickAt, met = [];
+    let armed = false;
+    const arm = async () => {
+      const { targetInfos } = await V.p.send('Target.getTargets');
+      const pages = targetInfos.filter((x) => x.type === 'iframe' && /\/artifact\/main\/viewer-a\/#?$/.test(x.url));
+      assert.equal(pages.length, 1, `setup: the stage's page is the one frame of viewer-a in a process of its own: ${J(targetInfos.map((x) => [x.type, x.url]))}`);
+      const { sessionId } = await V.p.send('Target.attachToTarget', { targetId: pages[0].targetId, flatten: false });
+      const tell = (method, params = {}) => V.p.send('Target.sendMessageToTarget', { sessionId, message: J({ id: 1, method, params }) });
+      await tell('Debugger.enable');
+      await V.p.ev("addEventListener('message', (e) => { if (e.data?.own === 'port') e.ports[0].onmessage = () => { window.__pressed = true; }; }), true");
+      await tell('Runtime.evaluate', { expression: "(() => { const c = new MessageChannel(); addEventListener('mousedown', () => { c.port1.postMessage(1); debugger; }, true); parent.postMessage({ own: 'port' }, '*', [c.port2]); })()" });
+      await V.soon("window.__own.some((m) => m.own === 'port')", 'setup: the page in the frame will stop on a press');
+    };
+    V.p.clickAt = async (...a) => {
+      if (met.length === times) return real(...a);
+      const swap = `(() => { const f = tsFrame(); showArtifact('viewer-a', 'main', { anchor: '#'.repeat(${met.length % 2 ? 0 : 1}) }); return tsFrame() !== f; })()`;
+      if (!held) { met.push({ replaced: await V.p.ev(swap) }); return; }
+      if (!armed) await arm();
+      armed = true;
+      const one = { replaced: false, answered: false };
+      const click = real(...a);
+      let over = false;
+      click.then(() => { over = one.answered = true; }, () => { over = true; });
+      while (!over && !(await V.p.ev('window.__pressed === true'))) await new Promise((r) => setTimeout(r, 50));
+      if (over) return click;
+      met.push(one);
+      one.replaced = await V.p.ev(swap);
+      return click;
+    };
+    return met;
+  };
+
+  // A7: the frame replaced with the click's mouse event on its way (a draft reloading itself, kit-2013's CI run
+  // 52113885710): Chrome never answers that event, and the click is aimed again at the new frame, not waited for
+  // until Input.dispatchMouseEvent's 30 s are up (kit-2077).
+  await sub('A7: a frame replaced with the click on its way is let go of, and the new one aimed at', async () => {
+    const V = await visit('#board');
+    await V.open(AV_A);
+    const met = swapUnder(V, 1, { held: true });
+    await V.frameClick('to-b', 'viewer-a/b.html');
+    assert.deepEqual(met, [{ replaced: true, answered: false }], 'setup: the frame was replaced under the press, which Chrome never answered');
+    assert.equal(await V.p.ev('AV_LOADS.get(tsFrame())'), 2, "back once b.html has loaded in the new frame, not on that frame's own first load");
+  });
+
+  // A8: the frame replaced between the aim and the mouse event, under two clicks running, each lost: aimed again each
+  // time once the new page says where #to-b is, never pressed again blind. The second new frame's own load is heard
+  // 3 s after its page's first word (they come from two processes, in either order): it is waited for, not taken for b.html's.
+  await sub('A8: a frame replaced between the aim and the click is aimed at again, each time', async () => {
+    const V = await visit('#board');
+    await V.open(AV_A);
+    await V.p.ev(`window.__fresh = 0; document.addEventListener('load', (e) => {
+      const f = e.target;
+      if (f !== tsFrame() || !f.hasAttribute('src') || f.__seen) return; // (no src: the empty page a new frame starts with)
+      f.__seen = true;
+      if (++window.__fresh !== 2) return;
+      e.stopImmediatePropagation();
+      window.__loads.pop(); // (the harness's own listener comes first: as if not heard yet)
+      setTimeout(() => f.dispatchEvent(new Event('load')), 3000);
+    }, true)`);
+    const met = swapUnder(V, 2);
+    await V.frameClick('to-b', 'viewer-a/b.html');
+    assert.deepEqual(met, [{ replaced: true }, { replaced: true }], 'setup: the frame was replaced under two clicks');
+    assert.equal(await V.p.ev('AV_LOADS.get(tsFrame())'), 2, "back once b.html has loaded in the new frame, not on that frame's own first load");
+  });
+
+  // A9: a frame replaced under every click ends the aiming, in frameClick's own words.
+  await sub('A9: a frame replaced under each of three clicks fails, saying so', async () => {
+    const V = await visit('#board');
+    await V.open(AV_A);
+    const met = swapUnder(V, 3);
+    await assert.rejects(V.frameClick('to-b', 'viewer-a/b.html'), /the stage's frame was replaced under each of 3 clicks on #to-b/);
+    assert.equal(met.length, 3);
+  });
 });
