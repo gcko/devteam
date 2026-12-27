@@ -59,17 +59,24 @@ export function holding() {
   return COMPOSING || SENDING > 0 || (typingIn(ae) && !layerField(ae)) || Date.now() - PRESSED < PRESS_HOLD
     || (!!ae?.matches?.('select, input[type=file]') && Date.now() - PICKING < PICK_HOLD);
 }
-// kit-1664: index.html's afterPress (kit-1650), line for line, with types.
+// kit-1664: the old page's afterPress (kit-1650), ported with types; kit-1681 added keeping what the click wrote.
 // A draw that isn't a data read's (the fleet check's, a peek's): run now, or once the press that is down is over,
 // so its click lands on what was pressed. Over is after the click: a mouse's is made with its pointerup, a touch's
 // comes later, on its own; one asked for from a click handler is over once the page's release timer has run; a
 // release that never comes, or a touch that makes no click, is over at PRESS_HOLD.
 // The draws waiting run in the order they came, each once; each reads the state itself, as it is by then.
+// What the page writes into a field check (an .err with an id) while they wait, as the click's 'Pick a choice or
+// write an answer.', is put back after them into the check of that id a draw rebuilt empty: drawn before the click,
+// it would show (kit-1681). Each text is read as it is written, since a draw may take its element away first.
 export function afterPress(draw: () => void) {
   const waiting: Array<() => void> = ((afterPress as Loose).waiting ??= []);
   const left = () => PRESS_HOLD - (Date.now() - PRESSED);
   if (!waiting.length && left() <= 0) return void draw();
   if (waiting.push(draw) > 1) return;
+  const said = new Map<string, string | null>();
+  const note = (list: MutationRecord[]) => { for (const m of list) { const el = m.target.nodeType === 1 ? m.target as Element : m.target.parentElement; if (el?.id && el.matches('.err')) said.set(el.id, el.textContent); } };
+  const wrote = new MutationObserver(note);
+  wrote.observe(document.documentElement, { childList: true, characterData: true, subtree: true });
   const arm = () => {
     const off = new AbortController();
     const on = (type: string, f: (e: Loose) => void) => window.addEventListener(type, f, { capture: true, signal: off.signal });
@@ -78,7 +85,15 @@ export function afterPress(draw: () => void) {
       off.abort();
       clearTimeout(timer);
       if (left() > 0) return arm(); // the next press is down already
+      try { note(wrote.takeRecords()); } catch (e) { console.error(e); }
+      wrote.disconnect();
       for (const f of waiting.splice(0)) try { f(); } catch (e) { console.error(e); }
+      try {
+        for (const [id, text] of said) {
+          const el = text ? document.getElementById(id) : null;
+          if (el?.matches('.err') && !el.textContent) el.textContent = text;
+        }
+      } catch (e) { console.error(e); }
     };
     const soon = () => setTimeout(over, 0); // after the click's own handlers, and the release timer below
     const timer = setTimeout(over, left());

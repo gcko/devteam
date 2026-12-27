@@ -1,4 +1,5 @@
 /* imports start */
+import fs from 'node:fs';
 import { COMMANDS } from './state.mjs';
 import { GIT_READ_ONLY } from './help.mjs';
 import { HELP } from './state.mjs';
@@ -11,6 +12,7 @@ import { deliverNudges } from './sessions.mjs';
 import { die } from './base.mjs';
 import { flagStr } from './state.mjs';
 import { flags } from './state.mjs';
+import { hookCommandEvents } from './observe.mjs';
 import { out } from './base.mjs';
 import { positional } from './state.mjs';
 import { replyNow } from './base.mjs';
@@ -37,12 +39,33 @@ else {
       if (!(d.refs ?? []).some((r) => targets.includes(r))) die(`${d.id} is about ${(d.refs ?? []).join(', ') || 'nothing in particular (it named no --refs)'}; this ${command} is about ${targets.slice(0, 4).join(', ')}${targets.length > 4 ? ', …' : ''}. Decide with --refs naming it, or act without --decision`);
     }
   }
+  // lifecycle-events@1: what this command fires before it runs; before-merge may refuse it
+  const hookRefusal = hookCommandEvents('before', command);
+  if (hookRefusal) die(hookRefusal);
+  // tests only (kit-1621): DEVTEAM_TEST_HOOK_PAUSE=<file> holds the command once its before-events are done,
+  // tracing { stub: "paused" }, until that file exists (60 s at most), so a test can write as another process meanwhile
+  const pauseFile = process.env.DEVTEAM_TEST ? process.env.DEVTEAM_TEST_HOOK_PAUSE : '';
+  if (pauseFile) {
+    if (process.env.DEVTEAM_TEST_HOOK_TRACE) fs.appendFileSync(process.env.DEVTEAM_TEST_HOOK_TRACE, `${JSON.stringify({ stub: 'paused', command })}\n`);
+    const held = new Int32Array(new SharedArrayBuffer(4));
+    for (let i = 0; i < 1200 && !fs.existsSync(pauseFile); i++) Atomics.wait(held, 0, 0, 50);
+  }
   if (GIT_READ_ONLY.has(command)) { setGitReadCache((new Map())); setReviewMemo((new Map())); }
   const r = COMMANDS[command]();
+  // tests only (kit-1621): DEVTEAM_TEST_HOOK_DEFER=<ms>[:exit=<n>|:reject|:die] settles the command's
+  // promise <ms> later, tracing { stub: "resolved" } then, and sets that exit code, rejects or dies
+  const defer = process.env.DEVTEAM_TEST ? /^(\d+)(?::exit=(\d+)|:(reject)|:(die))?$/.exec(process.env.DEVTEAM_TEST_HOOK_DEFER ?? '') : null;
+  const settled = !defer ? r : new Promise((resolve, reject) => setTimeout(() => {
+    if (process.env.DEVTEAM_TEST_HOOK_TRACE) fs.appendFileSync(process.env.DEVTEAM_TEST_HOOK_TRACE, `${JSON.stringify({ stub: 'resolved', command })}\n`);
+    if (defer[4]) die('a test death (DEVTEAM_TEST_HOOK_DEFER)');
+    if (defer[2]) process.exitCode = Number(defer[2]);
+    if (defer[3]) reject(new Error('a test rejection (DEVTEAM_TEST_HOOK_DEFER)')); else resolve(r);
+  }, Number(defer[1])));
   if (GIT_READ_ONLY.has(command)) setReviewMemo((null));
   // done: the dashboard has its answer, then the supervisor is told
   // a command that set a failing exit code (preview start when the app died) answers from its exit
-  Promise.resolve(r).then(() => { if (!process.exitCode) replyNow(); deliverNudges(); }, (e) => die(e?.message ?? String(e)));
+  // after a command that neither died nor set a failing exit code: the dashboard's reply, then its events
+  Promise.resolve(settled).then(() => { if (!process.exitCode) { replyNow(); hookCommandEvents('after', command); } deliverNudges(); }, (e) => die(e?.message ?? String(e)));
 }
 }
 /* dispatch end */
