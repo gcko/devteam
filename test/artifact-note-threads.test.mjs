@@ -245,6 +245,20 @@ test('V4: a hand-edited handed line naming no pin the thread has hides no hand-o
   });
 }));
 
+test("V5: a picked-up notes thread whose session's worktree is gone waits on the owner while a pin is open", fresh(() => {
+  // n26 (all three pins picked up by plan-gone, whose worktree is gone), then the owner's reply on pin 1
+  // opens it: the owner's move, though handed still names the gone session for pins 2 and 3
+  withCases(['n26-gone-session-picked-up'], () => {
+    const e = expected('n26-gone-session-picked-up');
+    fs.appendFileSync(path.join(F.logDir, 'owner-2026-12.jsonl'), `${JSON.stringify({ v: 1, id: 'u-20261211-101226000-owner', type: 'turn', op: 'new', thread: e.thread, text: 'Not yet: spot 1.', on: 1, at: '2026-12-11T10:12:26.000Z', by: 'owner', channel: 'cli' })}\n`);
+    const v = views().find((x) => x.id === e.thread);
+    assert.deepEqual(v.pins.map((p) => p.state), ['open', 'with', 'with'], 'the reply opens pin 1 alone');
+    assert.deepEqual([v.handed, v.pickup], [e.view.handed, e.view.pickup], 'still handed to the gone session, and picked up');
+    assert.equal(v.waiting, 'owner', "an open pin is the owner's move, whoever is gone");
+    assert.ok(!('with' in v), 'nobody else holds the move: no with key');
+  });
+}));
+
 test("C1: hello's thread counts count a notes thread once", fresh(() => {
   for (const f of CASES) withCases([f], () => assert.deepEqual(JSON.parse(F.owner(['hello', '--json'])).threads, expected(f).counts, `${f}: ${expected(f).about}`));
 }));
@@ -290,7 +304,7 @@ test('A1: /api/threads carries notes, pins and pickup', fresh(async () => {
 test("D1: supervisor.md states the notes thread, the gathering thread, the pins' states, the pickup, the counts, the release rule and the actions", () => {
   const doc = cliRead(fs.readFileSync, fs, path.join(KIT, 'process', 'supervisor.md'), 'utf8');
   const sec = doc.split('### Artifact notes')[1].split(/^## /m)[0];
-  for (const s of ['log.schema.json@artifact-notes-3', '**Notes threads.**', '`notes: true`', 'gathering thread', '`gatheringThread(slug, version)`', 'The pin number is the spot number', '`on: n`', 'never together with `spot`', '`handed: {to, at, pins}`', 'the newest `handed` line that lists it', "A pin's live mark", '`accepted: {pin, at}`', 'resolves nothing', 'resolved; to check; with <session>; open', 'A reopen counts as a last word', '`pickup`', '`pickupLate(view, now)`', '2 or more minutes', 'count a notes thread once', 'kit-1507 is in a kit release before kit-1508 or kit-1509 merges', 'canvas', '`thread-new`', '`thread-say`', '`thread-accept-addressed`', '`artifact-handoff`', "typing: 'started'"])
+  for (const s of ['log.schema.json@artifact-notes-3', '**Notes threads.**', '`notes: true`', 'gathering thread', '`gatheringThread(slug, version)`', 'The pin number is the spot number', '`on: n`', 'never together with `spot`', '`handed: {to, at, pins}`', 'the newest `handed` line that lists it', "A pin's live mark", '`accepted: {pin, at}`', 'resolves nothing', 'resolved; to check; with <session>; open', 'A reopen counts as a last word', '`pickup`', '`pickupLate(view, now)`', '2 or more minutes', 'count a notes thread once', 'kit-1507 is in a kit release before kit-1508 or kit-1509 merges', 'canvas', '`thread-new`', '`thread-say`', '`thread-accept-addressed`', '`artifact-handoff`', "typing: 'started'", 'the view has no `with` key'])
     assert.ok(sec.includes(s), `the section names ${s}`);
   const labelled = (label) => { const m = new RegExp(`^\`\`\`json ${label}\\n([\\s\\S]*?)^\`\`\`$`, 'm').exec(sec); assert.ok(m, `a block labelled ${label}`); return JSON.parse(m[1]); };
   const view = labelled('notes-view');
@@ -298,6 +312,18 @@ test("D1: supervisor.md states the notes thread, the gathering thread, the pins'
   for (const p of view.pins) assert.deepEqual(Object.keys(p), PIN_KEYS, "the doc's pin has the view's keys");
   assert.deepEqual(labelled('notes-actions'), ACTIONS, "the doc's actions block is the fixture's actions.json");
 });
+
+test("D2: supervisor.md's notes-view block gives n04's view as the kit does, with no with key on the owner's move", fresh(() => {
+  const sec = cliRead(fs.readFileSync, fs, path.join(KIT, 'process', 'supervisor.md'), 'utf8').split('### Artifact notes')[1].split(/^## /m)[0];
+  const block = JSON.parse(/^```json notes-view\n([\s\S]*?)^```$/m.exec(sec)[1]);
+  const v = withCases(['n04-pin-two-marked'], () => views().find((x) => x.id === block.id));
+  assert.equal(v.waiting, 'owner');
+  assert.equal('with' in block, 'with' in v, 'the block has a with key only if the view does');
+  // the block leaves out n04's third pin, and nothing else this section adds
+  assert.deepEqual([block.pins.length, 'pickup' in block, 'handed' in block], [2, true, true], 'the block shows the pickup, the hand-over and two pins');
+  const shown = { ...v, pins: v.pins.slice(0, block.pins.length) };
+  assert.deepEqual(block, Object.fromEntries(Object.keys(block).map((k) => [k, shown[k]])), "each key's value is the view's");
+}));
 
 test("X1: log-sync and check-pr never refuse a pin for a thread line another file holds back", () => {
   // the owner's file stays behind (an invalid line in it) with the turn that brought spot 3, while the

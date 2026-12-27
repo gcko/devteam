@@ -192,7 +192,10 @@ test('a file main lacks is read from the checkout with no git call', (t) => {
   const packaged = path.basename(kitEntry(path.join(F.root, 'docs/devteam'))) === 'cli.mjs';
   const pins = asked.filter((names) => packaged && names.length && names.every((n) => PIN.test(n)));
   assert.ok(pins.length <= 2, `the launcher reads main's pin in two calls at most: ${JSON.stringify(pins)}`);
-  const reads = asked.filter((names) => !pins.includes(names));
+  // loadSettings' choice of main's ref: one call that asks for settings.md on each ref and nothing else (kit-1898)
+  const settings = asked.filter((names) => !pins.includes(names) && names.length && names.every((n) => /^[^:]+:docs\/devteam\/project\/settings\.md$/.test(n)));
+  assert.ok(settings.length <= 1, `main's settings are read in one call at most: ${JSON.stringify(settings)}`);
+  const reads = asked.filter((names) => !pins.includes(names) && !settings.includes(names));
   assert.equal(reads.length, 1, `the differing blobs in one call, and no other: ${JSON.stringify(reads)}`);
 });
 
