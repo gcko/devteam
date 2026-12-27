@@ -150,7 +150,7 @@ test('next-moves A13: ticket rows: waits, start, the owner, merge, resume, block
     addTicket(P, 'ch-08-review', 'rows');
     const { g, old } = P.F;
     g(['checkout', '-q', '-b', 'ticket/ch-08-review'], old);
-    write(path.join(old, 'docs/devteam/project/tickets/ch-08-review/reviews/final-1.md'), '# final\n\n- Reviewer: r\n- Date: 2026-11-23\n\nVerdict: APPROVE 0000000000000000000000000000000000000000\n');
+    write(path.join(old, 'docs/devteam/project/tickets/ch-08-review/reviews/final-1.md'), `# final\n\n- Reviewer: r\n- Date: 2026-11-23\n\nVerdict: APPROVE ${g(['rev-parse', 'HEAD'], old)}\n`);
     g(['add', '-A', 'docs/devteam/project/tickets'], old);
     g(['commit', '-qm', 'ch-08-review: final'], old);
     g(['checkout', '-q', 'main'], old);

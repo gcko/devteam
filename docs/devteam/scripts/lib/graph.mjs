@@ -16,6 +16,7 @@ import { fullShaOf } from './base.mjs';
 import { gitBatch } from './base.mjs';
 import { gitCommonDirOf } from './base.mjs';
 import { gitStatus } from './base.mjs';
+import { heldSessionEnded } from './panes.mjs';
 import { isObj } from './canvas-command.mjs';
 import { lastPhaseOf } from './fleet.mjs';
 import { linesDeclared } from './links.mjs';
@@ -251,10 +252,32 @@ export function globMatcher(entry) {
   return m;
 }
 export const pathMatches = (entry, file) => globMatcher(entry)(file);
-// Conservative: may report an overlap that isn't real, never misses one.
+// Conservative: may report an overlap that isn't real, never misses one. A plain path covers what is
+// beneath it, so a glob may meet it there (src/a and src/*/x.js, both src/a/x.js). A name only files go by
+// (x.js, Gemfile, .gitignore) has nothing beneath it; a folder named so (next.js) is written with its slash.
 export function globsOverlap(a, b) {
   if (!hasWild(a) && !hasWild(b)) { const x = trimSlash(a), y = trimSlash(b); return x === y || x.startsWith(`${y}/`) || y.startsWith(`${x}/`); }
-  if (!hasWild(a)) return pathMatches(b, trimSlash(a)) || staticPrefix(b).startsWith(`${trimSlash(a)}/`);
+  if (!hasWild(a)) {
+    const at = trimSlash(a), under = `${at}/`, pre = staticPrefix(b);
+    if (pathMatches(b, at) || pre.startsWith(under)) return true;
+    if (!under.startsWith(pre) || /(?<!\*\*)\/$/.test(b)) return false;
+    const ext = /[^/]\.(?:[cm]?[jt]sx?|vue|svelte|json[5cl]?|mdx?|txt|rst|html?|s?css|sass|less|ya?ml|toml|xml|ini|conf|cfg|env|enc|lock|sql|graphql|proto|tf|sh|bash|zsh|py|rb|erb|haml|slim|rake|gemspec|ru|gradle|prisma|go|mod|sum|rs|java|kts?|swift|php|cs|c|h|cc|cpp|hpp|exs?|patch|diff|snap|log|csv|tsv|pdf|svg|png|jpe?g|gif|webp|avif|ico|mp[34]|webm|woff2?|ttf|otf)$/i;
+    const name = /(?:^|\/)(?:(?:Gem|Rake|Docker|Make|Proc|Brew|Pod|Cap|Guard|Just|Vagrant|Jenkins|Caddy)file|LICENSE|README|CHANGELOG|CODEOWNERS|\.rspec|\.(?:git)?keep|\.env(?:\.[a-z.]+)?|\.[a-z-]{2,}(?:ignore|modules|rc|versions?|attributes|config))$/;
+    if (at === a && (ext.test(at) || name.test(at))) return false;
+    // b goes beneath when a head of it, cut after a slash or a **, matches the folder
+    const head = (h) => globToRegex(h).test(under);
+    for (let i = pre.length; i < b.length; i++) {
+      const end = b[i] === '{' ? b.indexOf('}', i) : -1;
+      if (end !== -1) {
+        for (const alt of b.slice(i + 1, end).split(',')) {
+          for (let k = alt.indexOf('/'); k !== -1; k = alt.indexOf('/', k + 1)) if (head(`${b.slice(0, i)}{${alt.slice(0, k + 1)}}`)) return true;
+        }
+        i = end;
+      } else if (b[i] === '/') { if (head(b.slice(0, i + 1))) return true; }
+      else if (b.startsWith('**', i)) { i++; if (head(b.slice(0, i + 1))) return true; }
+    }
+    return false;
+  }
   if (!hasWild(b)) return globsOverlap(b, a);
   const pa = staticPrefix(a), pb = staticPrefix(b);
   return pa.startsWith(pb) || pb.startsWith(pa);
@@ -1264,7 +1287,19 @@ export function workerState(id) {
   for (const k of ['usd', 'input_tokens', 'output_tokens']) Object.defineProperty(w, k, { enumerable: true, configurable: true, get: () => spend()[k], set: (v) => Object.defineProperty(w, k, { value: v, enumerable: true, configurable: true, writable: true }) });
   return w;
 }
-export const activeWorker = (id) => { const w = workerState(id); return !!w && w.phase && !['done', 'parked'].includes(w.phase) && !landedSha(id); };
+// Active: a phase that isn't done or parked, not landed, and not ended (worker --end, --remove) since its
+// last launch (heldSessionEnded): ended, it holds no slot and no files until a later launch. That is asked
+// last, only of a worker some act ended, and once per read of the log: it reads every act, and each waiting
+// ticket's overlap asks about each worker.
+export const activeWorker = (id) => {
+  const w = workerState(id);
+  if (!w?.phase || ['done', 'parked'].includes(w.phase) || landedSha(id)) return false;
+  const ever = memo('ever-ended-workers', () => new Set(logObjects('act').filter((a) => a.class === 'worker-slots').map((a) => /^ended worker ([^\s:]+)/.exec(String(a.what))?.[1])));
+  if (!ever.has(id)) return true;
+  const ended = memo('ended-workers', () => new Map());
+  if (!ended.has(id)) ended.set(id, heldSessionEnded(`worker:${id}`));
+  return !ended.get(id);
+};
 // A launch stopped before its agent ran: its last phase is 'starting', and neither its worktree
 // (home's .worktrees/<id>, for a linked repo's ticket too) nor its tmux window is here. Stopped on
 // purpose, removed with worker --remove --force, or a fleet moved here: nothing of it runs on this

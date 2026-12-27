@@ -3,7 +3,7 @@
 // docs/devteam/apps/<app>/ under each page's own policy with hashed scripts, and every other route is
 // as main serves it. The tree is split once, with the manifests and the areas load-time (so it runs),
 // pages-docs (so the old pages are gone), apps-serve and apps-tests (A1 splits again, with the tests
-// area too); test/fixtures/alpha-build/ is copied in as the root build. The source's own dashboard and
+// area too); test/fixtures/app-build/ is copied in as the root build. The source's own dashboard and
 // hub answer first, on the same ports, and their answers are the expected values for every route this
 // ticket keeps; then the tree's start.
 // Skips, each naming its cause, never fail a regular PR: manifest drift that stops HEAD's split, and an
@@ -328,11 +328,11 @@ const APPS = path.join(TREE, 'docs/devteam/apps');
 const BROWSER_HTML = '<!doctype html><html><head><script src="/_next/static/chunks/app.js"></script></head><body><script>self.__b=1</script></body></html>';
 const BROWSER_HASH = `sha256-${crypto.createHash('sha256').update('self.__b=1').digest('base64')}`;
 const REVIEW = { 'devteam-ui.css': 'body{--t:1}\n', 'devteam-ui.js': 'window.__ui=1;\n' };
-// test/fixtures/alpha-build/{dashboard,hub}/out as the tree's root build, with a browser route and the
+// test/fixtures/app-build/{dashboard,hub}/out as the tree's root build, with a browser route and the
 // review helpers added to the dashboard's copy
 function copyBuild() {
   fs.rmSync(APPS, { recursive: true, force: true });
-  for (const app of ['dashboard', 'hub']) fs.cpSync(path.join(root, 'test/fixtures/alpha-build', app, 'out'), path.join(APPS, app), { recursive: true });
+  for (const app of ['dashboard', 'hub']) fs.cpSync(path.join(root, 'test/fixtures/app-build', app, 'out'), path.join(APPS, app), { recursive: true });
   const d = path.join(APPS, 'dashboard');
   fs.mkdirSync(path.join(d, 'browser'));
   fs.writeFileSync(path.join(d, 'browser/index.html'), BROWSER_HTML);
@@ -345,7 +345,7 @@ function copyBuild() {
   fs.writeFileSync(path.resolve(d, T.outside.at), T.outside.text);
   for (const c of T.cases) if (c.symlink) fs.symlinkSync(c.symlink.to, path.join(d, c.symlink.at));
 }
-const SERVING = path.join(root, 'test/fixtures/alpha-serving.json');
+const SERVING = path.join(root, 'test/fixtures/app-serving.json');
 const hashesOf = (app, route) => JSON.parse(fs.readFileSync(path.join(APPS, app, 'csp-hashes.json'), 'utf8')).pages[route];
 
 // The spec's §Policies rule, the test's own copy (never the tree's): script-src becomes 'self' plus the
@@ -743,17 +743,16 @@ test("H3: the hub's route pages carry the hub's / policy with that route's hashe
   } finally { fs.writeFileSync(f, was); }
 });
 
-test('S1: the dashboard serves its build by alpha-serving.json at the root', { skip: skipFor('S1') }, async () => {
+test('S1: the dashboard serves its build by app-serving.json at the root', { skip: skipFor('S1') }, async () => {
   started();
   const T = JSON.parse(fs.readFileSync(SERVING, 'utf8'));
   for (const c of T.cases) {
-    if (c.path === '/next') continue;
-    const p = c.path.slice('/next'.length);
+    const p = c.path;
     const r = await req(DASH_PORT, p);
     const what = `${c.name} (${p.slice(0, 80)})`;
     assert.equal(r.status, c.status, `${what}: status`);
     assert.equal(r.headers['content-type'] ?? null, c.type, `${what}: type`);
-    if (c.status === 301) assert.equal(r.headers.location, c.location.slice('/next'.length), `${what}: location`);
+    if (c.status === 301) assert.equal(r.headers.location, c.location, `${what}: location`);
     if (c.file) assert.deepEqual(r.body, readApp(`dashboard/${c.file}`), `${what}: bytes`);
   }
 });

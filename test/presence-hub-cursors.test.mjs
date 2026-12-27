@@ -98,7 +98,6 @@ async function fixture(t, { box = false } = {}) {
       if (u.pathname === '/') { s.writeHead(200, { 'content-type': 'text/html' }); return s.end(hubHtml()); }
       if (q.method === 'GET' && serveBuild(s, HUB_APP, u.pathname)) return;
       if (u.pathname === '/instances.json') return json({ hub: 1, kit: 'v0.70.0', instances: F.list });
-      if (u.pathname === '/alpha.json') return json({ on: false, verified: false });
       if (u.pathname === '/operator/threads') return json({ threads: [], operator: { state: 'running', can_start: false, box: false } });
       // a box's hub (box: 2 on *.localhost, the person a member): each person's own sign-in methods, two each
       if (box && u.pathname === '/box.json') return json({ box: 2, project: 'http://{project}.localhost:9/', terminal: 'http://term.localhost:9/', role: 'member', level: 'full' });
