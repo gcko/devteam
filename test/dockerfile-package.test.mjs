@@ -1,6 +1,6 @@
-// The box image's alpha step (kit-963; alpha@1 step 5, design decision 9 of kit-package-dist): one RUN
+// The box image's package step (kit-963, kit-2034; design decision 9 of kit-package-dist): one RUN
 // in cloud/Dockerfile, after ARG DEVTEAM_RELEASE, installs the stamped release's package into
-// /opt/devteam/alpha with the kit's own install step (kit-install@2's `package install --version v
+// /opt/devteam/package with the kit's own install step (kit-install@2's `package install --version v
 // --into <dir>`) and never fails the build. Checks are numbered as in the tickets' specs (D1 to D6).
 // kit-1054 (kit-install@2): the step passes --source github, the box's opt-in until npm is set up (kit-1059
 // takes it out). D2 to D5 run the step with that flag made --source npm, against the fake registry, as
@@ -27,11 +27,11 @@ import { startFakeRegistry, NAME } from './lib/fake-registry.mjs';
 import { cliRead } from './lib/cli-source.mjs';
 
 const DOCKERFILE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'cloud', 'Dockerfile');
-const CMD = 'node /opt/devteam/kit/scripts/devteam.mjs package install --version "$DEVTEAM_RELEASE" --into /opt/devteam/alpha --source github';
+const CMD = 'node /opt/devteam/kit/scripts/devteam.mjs package install --version "$DEVTEAM_RELEASE" --into /opt/devteam/package --source github';
 const REPO = 'sanctuarycomputer/devteam';
 const L1 = '0.101.0';
 
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'dt-dockerfile-alpha-'));
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'dt-dockerfile-package-'));
 const regs = [];
 after(async () => {
   for (const r of regs) await r.close();
@@ -66,11 +66,11 @@ function instructions(src) {
 }
 const SRC = cliRead(fs.readFileSync, fs, DOCKERFILE, 'utf8');
 const INS = instructions(SRC);
-// the one RUN that installs the alpha
-const alphaRuns = INS.filter((x) => x.keyword === 'RUN' && /\bpackage install\b/.test(x.text));
+// the one RUN that installs the package
+const packageRuns = INS.filter((x) => x.keyword === 'RUN' && /\bpackage install\b/.test(x.text));
 const step = () => {
-  assert.equal(alphaRuns.length, 1, `exactly one RUN in cloud/Dockerfile runs package install (${alphaRuns.length})`);
-  return alphaRuns[0];
+  assert.equal(packageRuns.length, 1, `exactly one RUN in cloud/Dockerfile runs package install (${packageRuns.length})`);
+  return packageRuns[0];
 };
 
 // upstream: v0.101.0 tagged on its main; the registry's statements name its commit
@@ -90,7 +90,7 @@ const UP = upstream();
 // and DEVTEAM_BOX_TOOLS follow the stamp, DEVTEAM_KIT_RELEASE set per run)
 const IMAGE_ENV = { DEVTEAM_PREVIEWS: '1', DEVTEAM_PROJECT_HOSTS: '1', DEVTEAM_IMAGE_HUB: '4320', DEVTEAM_MEMORY_COUNTS_CACHE: '1', DEVTEAM_BOX_TOOLS: 'claude-code=0 claude-swap=0 gh=0 ttyd=0 mise=0 uv=0' };
 // The step's own text run as docker runs it, with /opt/devteam under a scratch folder: { status,
-// output, alpha (the moved /opt/devteam/alpha), chown (each call's argv) }.
+// output, dir (the moved /opt/devteam/package), chown (each call's argv) }.
 async function runStep(name, { release = `v${L1}`, fail = null, chownExit = 0, chmodExit = 0, umask = '077', source = 'npm', githubFail = null } = {}) {
   const base = scratch(name);
   const opt = path.join(base, 'opt', 'devteam');
@@ -119,13 +119,13 @@ async function runStep(name, { release = `v${L1}`, fail = null, chownExit = 0, c
   }
   const r = spawnSync('/bin/sh', ['-c', `umask ${umask}\n${text}`], { cwd, env: e, encoding: 'utf8', timeout: 120000 });
   const chown = fs.existsSync(chownLog) ? cliRead(fs.readFileSync, fs, chownLog, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : [];
-  return { status: r.status, signal: r.signal, output: `${r.stdout ?? ''}${r.stderr ?? ''}`, alpha: path.join(opt, 'alpha'), chown };
+  return { status: r.status, signal: r.signal, output: `${r.stdout ?? ''}${r.stderr ?? ''}`, dir: path.join(opt, 'package'), chown };
 }
 // the step's output on one line, for a message
 const brief = (r) => r.output.trim().split('\n').join(' | ').slice(0, 400);
 const verified = (dir) => { try { return JSON.parse(cliRead(fs.readFileSync, fs, path.join(dir, 'verified.json'), 'utf8')); } catch { return null; } };
 
-test('D1 one RUN, after ARG DEVTEAM_RELEASE, runs the install step for the stamp into /opt/devteam/alpha', () => {
+test('D1 one RUN, after ARG DEVTEAM_RELEASE, runs the install step for the stamp into /opt/devteam/package', () => {
   const s = step();
   const arg = INS.findIndex((x) => x.keyword === 'ARG' && /^DEVTEAM_RELEASE=/.test(x.text));
   assert.ok(arg >= 0, 'the Dockerfile has ARG DEVTEAM_RELEASE');
@@ -158,25 +158,25 @@ test('D2 the step never fails the build: exit 0 for each registry case, and when
   }
 });
 
-test('D3 verified.json only for the good release; every other case leaves no /opt/devteam/alpha', async () => {
+test('D3 verified.json only for the good release; every other case leaves no /opt/devteam/package', async () => {
   const good = await once('good', {});
-  const rec = verified(good.alpha);
+  const rec = verified(good.dir);
   assert.deepEqual([rec?.name, rec?.version, rec?.integrity_ok, rec?.provenance_ok, rec?.provenance?.repo], [NAME, L1, true, true, REPO], `D3 a good release: verified.json (${brief(good)})`);
   for (const [what, key, opts] of CASES.slice(1)) {
     const r = await once(key, opts);
-    assert.equal(fs.existsSync(r.alpha), false, `D3 ${what}: no /opt/devteam/alpha (${brief(r)})`);
+    assert.equal(fs.existsSync(r.dir), false, `D3 ${what}: no /opt/devteam/package (${brief(r)})`);
   }
   for (const [what, key, opts] of FAILS) {
     const c = await once(key, opts);
     // the install itself passed, so the folder was there and the step removed it
     assert.match(c.output, /^package install: installed .* verified$/m, `D3 ${what}: the install passed first (${brief(c)})`);
-    assert.equal(fs.existsSync(c.alpha), false, `D3 ${what}: no /opt/devteam/alpha (${brief(c)})`);
+    assert.equal(fs.existsSync(c.dir), false, `D3 ${what}: no /opt/devteam/package (${brief(c)})`);
   }
 });
 
-test('D4 the step leaves /opt/devteam/alpha owned by root (chown -R root:root) and readable by all (a+rX), none of it writable but by its owner', async () => {
+test('D4 the step leaves /opt/devteam/package owned by root (chown -R root:root) and readable by all (a+rX), none of it writable but by its owner', async () => {
   const r = await once('good', {});
-  assert.deepEqual(r.chown, [['-R', 'root:root', r.alpha]], 'D4 chown -R root:root on the folder, once');
+  assert.deepEqual(r.chown, [['-R', 'root:root', r.dir]], 'D4 chown -R root:root on the folder, once');
   const modes = (dir, wrong) => {
     const bad = [];
     const walk = (p) => {
@@ -189,12 +189,12 @@ test('D4 the step leaves /opt/devteam/alpha owned by root (chown -R root:root) a
     return bad;
   };
   // under umask 077 npm's files come out unreadable to gw: the step makes them readable
-  const unreadable = modes(r.alpha, (m, dir) => (m & 0o044) !== 0o044 || (dir && (m & 0o011) !== 0o011));
+  const unreadable = modes(r.dir, (m, dir) => (m & 0o044) !== 0o044 || (dir && (m & 0o011) !== 0o011));
   assert.deepEqual(unreadable.slice(0, 5), [], `D4 every file readable by all and every folder searchable (umask 077; ${unreadable.length} not)`);
   // under umask 000 they come out writable by all: the step leaves them writable by root alone
   const w = await once('good-wide', { umask: '000' });
-  assert.equal(verified(w.alpha)?.version, L1, `D4 umask 000: installed (${brief(w)})`);
-  const writable = modes(w.alpha, (m) => (m & 0o022) !== 0);
+  assert.equal(verified(w.dir)?.version, L1, `D4 umask 000: installed (${brief(w)})`);
+  const writable = modes(w.dir, (m) => (m & 0o022) !== 0);
   assert.deepEqual(writable.slice(0, 5), [], `D4 nothing group- or world-writable (umask 000; ${writable.length} are)`);
 });
 
@@ -222,11 +222,11 @@ test('D6 with --source github the step installs the release\'s GitHub asset, ver
     t.diagnostic(`${what}: ${r.output.trim().split('\n').join(' | ')}`);
     assert.equal(r.status, 0, `D6 ${what}: the step exits 0 (${brief(r)})`);
     assert.match(r.output, want[key], `D6 ${what}: the install's line`);
-    if (key !== 'gh-good') assert.equal(fs.existsSync(r.alpha), false, `D6 ${what}: no /opt/devteam/alpha`);
+    if (key !== 'gh-good') assert.equal(fs.existsSync(r.dir), false, `D6 ${what}: no /opt/devteam/package`);
   }
   const good = await once('gh-good', GH_CASES[0][2]);
-  const rec = verified(good.alpha);
+  const rec = verified(good.dir);
   assert.deepEqual([rec?.name, rec?.version, rec?.integrity_ok, rec?.provenance_ok, rec?.provenance?.repo], [NAME, L1, true, true, REPO], 'D6 a good release: verified.json');
-  const lock = JSON.parse(cliRead(fs.readFileSync, fs, path.join(good.alpha, 'package-lock.json'), 'utf8'));
+  const lock = JSON.parse(cliRead(fs.readFileSync, fs, path.join(good.dir, 'package-lock.json'), 'utf8'));
   assert.equal(lock.packages[`node_modules/${NAME}`].resolved, `https://github.com/${REPO}/releases/download/v${L1}/sanctuarycomputer-devteam-${L1}.tgz`, 'D6 its pair is the GitHub form');
 });
