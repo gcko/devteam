@@ -72,7 +72,7 @@ A **flash** is state that lasts: something is wrong, out of date, or needs the o
 3. **Busy labels and two-step confirms** on a button ("Marking met…", "Confirm let go").
 4. **Loading placeholders and empty states**, and drag hints while dragging. A failed load leaves its empty state ("None", or the area blank) and says what failed in a flash.
 
-A failure inside an overlay is a flash too, in the zone of the surface it is about: a peek's under the peek's head (`at: 'peek'`), an open thread's and a Threads tab pane's under the Threads head (`at: 'threads'`), the viewer's under the page bar. The rule is one rule: a flash shows under the header of the surface the owner is looking at. Text moves as it is; where an instruction becomes a button the instruction goes ("New data. Click to refresh" becomes "New data." with Refresh).
+A failure inside an overlay is a flash too, in the zone of the surface it is about: a peek's under the peek's head (`at: 'peek'`), an open thread's and a Threads tab pane's under the Threads head (`at: 'threads'`), the viewer's under the page bar. The rule is one rule: a flash shows under the header of the surface the owner is looking at, but for the hub's own, which wait for its Overview (§1). Text moves as it is; where an instruction becomes a button the instruction goes ("New data. Click to refresh" becomes "New data." with Refresh).
 
 ## Lined up with the header
 
