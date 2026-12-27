@@ -1,8 +1,8 @@
-// apps-src@1 (apps/dashboard/APPS.md) and alpha-build@1: the two Next.js apps' layout, build and compiled
+// apps-src@1 (apps/dashboard/APPS.md) and apps-build@1: the two Next.js apps' layout, build and compiled
 // logic. Always: each app's files, its pinned dev-only dependencies (the same in both apps), its config, the
 // hub's @shared import, the hash step (apps/dashboard/scripts/csp-hashes.mjs) on HTML it must read as a
 // browser does, APPS.md and the root view stubs. On a built app only (the parity run's tree, or after
-// `npm ci --ignore-scripts && npm run build` in apps/<app>): the export against alpha-build@1, and again as
+// `npm ci --ignore-scripts && npm run build` in apps/<app>): the export against apps-build@1, and again as
 // built here in a scratch copy with DEVTEAM_BASE_PATH=/next set, which changes nothing; lib-dist/ importing on this
 // Node, and every locked package's publish date at least 7 days back where the registry answers. With nothing
 // built it skips, saying so.
@@ -250,7 +250,7 @@ const walk = (d, rel = '') => fs.readdirSync(path.join(d, rel), { withFileTypes:
 // the test's own reading of a page's inline scripts, apart from the hash step's
 const inlineScripts = (h) => [...h.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi)].filter((m) => !/\ssrc\s*=/i.test(m[1])).map((m) => m[2]);
 
-// One export against alpha-build@1, at the root.
+// One export against apps-build@1, at the root.
 function checkExport(out, a) {
   const files = walk(out);
   for (const f of files) {
@@ -299,7 +299,7 @@ test('B30 the apps and the CLI hold nothing of the live alpha: no link to or fro
   for (const f of ['process/supervisor.md', 'governance/quality.md']) assert.doesNotMatch(cliRead(fs.readFileSync, fs, path.join(ROOT, 'docs', 'devteam', f), 'utf8'), /`alpha`/, `${f} names no alpha setting`);
 });
 
-test('B7 each built app\'s export is alpha-build@1\'s', { skip: skipUnbuilt }, () => {
+test('B7 each built app\'s export is apps-build@1\'s', { skip: skipUnbuilt }, () => {
   for (const a of APP_NAMES) checkExport(builtAt(a), a);
 });
 
@@ -312,7 +312,7 @@ const skipNext = !built ? NOT_BUILT
   : before24 ? `B8's build runs on Node 24 or later (apps/dashboard/APPS.md); this is Node ${process.versions.node}`
   : installed || process.env.CI ? false : 'B8 builds with apps/<app>/node_modules (not installed)';
 
-test('B8 both apps build at the root with DEVTEAM_BASE_PATH=/next set, in a scratch copy, into alpha-build@1\'s export', { skip: skipNext, timeout: 200000 }, () => {
+test('B8 both apps build at the root with DEVTEAM_BASE_PATH=/next set, in a scratch copy, into apps-build@1\'s export', { skip: skipNext, timeout: 200000 }, () => {
   assert.ok(installed, `on Node 24 or later in CI this build runs: it needs each app installed (Node ${process.versions.node}, installed: ${installed})`);
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'apps-build-next-'));
   try {

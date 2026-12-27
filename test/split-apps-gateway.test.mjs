@@ -1,10 +1,10 @@
 // The overlay's apps-gateway area (kit-1021, apps@1 Serving in the gateway, page-seam@1): in a tree
 // generated at this checkout's HEAD, the gateway's hub route serves the built hub app's index.html
 // under hubCsp with script-src 'self' and the / route's hashes, and the asset hook serves the rest of
-// the export by the gateway's copy of the static rules (alphaServe) at the root; with no build, the
+// the export by the gateway's copy of the static rules (staticServe) at the root; with no build, the
 // notice. The tree is split once with the areas gateway (its modules), tests (the rewrite the test
 // patches sit on), pages-docs (hub.html gone), apps-gateway and apps-tests, and
-// test/fixtures/alpha-build/hub/out is copied in as the tree's docs/devteam/apps/hub/. The source's
+// test/fixtures/app-build/hub/out is copied in as the tree's docs/devteam/apps/hub/. The source's
 // gateway (given a fixture hub.html) and the tree's run side by side in this process; the source's
 // answers are the expected values for every route this ticket keeps.
 // Skips, each naming its cause, never fail a regular PR: manifest drift that stops HEAD's split, and
@@ -50,8 +50,8 @@ const OVERRIDES = ['gatewayHubPage', 'serveGatewayAsset', 'serveGatewayHub'];
 const PATCHES = ['canvas-gateway', 'presence-gateway', 'org-access.admins', 'org-access.admins.chrome', 'org-access.invites', 'org-access.methods', 'org-access.people-page', 'org-access.people-state', 'org-access.view', 'hub-tab-bar', 'hub-permalinks', 'hub-project-hosts', 'pull-refresh', 'gateway'].map((f) => `${f}.test.mjs.patch`);
 const HUB = PORTS + 2;
 const BASE_PORT = PORTS + 50;
-const FIXTURE = path.join(root, 'test', 'fixtures', 'alpha-build', 'hub', 'out');
-const TABLE = JSON.parse(fs.readFileSync(path.join(root, 'test', 'fixtures', 'alpha-serving.json'), 'utf8'));
+const FIXTURE = path.join(root, 'test', 'fixtures', 'app-build', 'hub', 'out');
+const TABLE = JSON.parse(fs.readFileSync(path.join(root, 'test', 'fixtures', 'app-serving.json'), 'utf8'));
 const H_ROOT = 'sha256-POcc20wgMPi2QrFCxB4F258AeTGTqxx20tII9Qv4K9k=';
 const H_THREAD = 'sha256-AoeTQUzYkpdy48r+RVwOu8h8iPO3VcAAw53A39rjPfI=';
 // apps@1's notice (kit-984's bytes)
@@ -71,7 +71,7 @@ fs.mkdirSync(process.env.HOME);
 process.env.DEVTEAM_HUB_PORT = String(HUB);
 process.env.DEVTEAM_PORT_BASE = String(BASE_PORT);
 process.env.DEVTEAM_GATEWAY_DIR = path.join(scratch, 'gateway');
-for (const k of ['DEVTEAM_HUB_PAGE', 'DEVTEAM_HUB_APP', 'DEVTEAM_ALPHA', 'DEVTEAM_ALPHA_DIR', 'DEVTEAM_KIT_RELEASE', 'DEVTEAM_BOX_TOOLS', 'DEVTEAM_PUBLIC_URL']) delete process.env[k];
+for (const k of ['DEVTEAM_HUB_PAGE', 'DEVTEAM_HUB_APP', 'DEVTEAM_KIT_RELEASE', 'DEVTEAM_BOX_TOOLS', 'DEVTEAM_PUBLIC_URL']) delete process.env[k];
 // PATH and a scratch HOME only: no GIT_*, DEVTEAM_*, TMUX* or real HOME reaches git or the split
 const clean = { PATH: process.env.PATH, HOME: process.env.HOME };
 const run = (cmd, args, o = {}) => spawnSync(cmd, args, { encoding: 'utf8', env: clean, maxBuffer: 1 << 28, timeout: 240000, ...o });
@@ -512,17 +512,16 @@ test("H5: an index.html linked out of the folder is a 500 at / and the gateway's
   await dangling.close();
 });
 
-test('S1: every alpha-serving.json case but "bare /next", at the root, against the tree\'s gateway', { skip: skip() }, async () => {
+test('S1: every app-serving.json case, at the root, against the tree\'s gateway', { skip: skip() }, async () => {
   const p = await pair.http();
   const dir = build((d) => {
     fs.writeFileSync(path.resolve(d, TABLE.outside.at), TABLE.outside.text);
     for (const c of TABLE.cases) if (c.symlink) fs.symlinkSync(c.symlink.to, path.join(d, c.symlink.at));
   });
   const g = await gw({ side: 'tree', hubApp: dir });
-  const strip = (s) => s.replace(/^\/next(?=\/|$)/, '');
   try {
-    for (const c of TABLE.cases.filter((x) => x.name !== 'bare /next')) {
-      const route = strip(c.path);
+    for (const c of TABLE.cases) {
+      const route = c.path;
       const what = `${c.name} (GET ${route.slice(0, 60)})`;
       const r = await g.req('GET', route, { headers: FETCH });
       const bare = route.split('?')[0];
@@ -539,7 +538,7 @@ test('S1: every alpha-serving.json case but "bare /next", at the root, against t
       }
       assert.equal(r.status, c.status, `${what}: status`);
       assert.equal(r.headers['content-type'], c.type ?? undefined, `${what}: type`);
-      if (c.location) assert.equal(r.headers.location, strip(c.location), `${what}: location`);
+      if (c.location) assert.equal(r.headers.location, c.location, `${what}: location`);
       if (c.file) assert.ok(r.raw.equals(fs.readFileSync(path.join(dir, c.file))), `${what}: the file's bytes`);
     }
   } finally { await g.close(); }
@@ -580,7 +579,7 @@ test("S3: a path with no file, any method but GET, and anything signed out answe
 });
 
 // every reserved name and each family with a subpath, with files planted in the build
-const PLANTED = ['box.json', 'instances.json', 'alpha.json', 'memory.json', 'box-health.json/x.txt', 'manifest.webmanifest', 'sw.js', 'token', 'build', 'public/x.txt', 'public/index.html', 'Public/x.txt', 'PUBLIC/x.txt', 'operator/x.txt', 'push/x.txt', 'auth/x.txt', 'api/x', 'upload/x.txt', 'w/x.txt', 'dev/index.html', 'next/x.txt', 'next/index.html', 'c/x', '.devteam/lens'];
+const PLANTED = ['box.json', 'instances.json', 'memory.json', 'box-health.json/x.txt', 'manifest.webmanifest', 'sw.js', 'token', 'build', 'public/x.txt', 'public/index.html', 'Public/x.txt', 'PUBLIC/x.txt', 'operator/x.txt', 'push/x.txt', 'auth/x.txt', 'api/x', 'upload/x.txt', 'w/x.txt', 'dev/index.html', 'next/x.txt', 'next/index.html', 'c/x', '.devteam/lens'];
 const shadowBuild = once(() => build((d) => {
   for (const f of PLANTED) { fs.mkdirSync(path.dirname(path.join(d, f)), { recursive: true }); fs.writeFileSync(path.join(d, f), `SHADOW ${f}\n`); }
 }));
@@ -601,14 +600,13 @@ test('S4: a file planted at a gateway route never answers for it, in any case or
 });
 
 // S5's answers on main: status, header names in order (Date dropped), the policy (null for none)
-const S5_ROUTES = ['/public', '/next/', '/box.json', '/instances.json', '/alpha.json', '/manifest.webmanifest', '/sw.js', '/dev/'];
+const S5_ROUTES = ['/public', '/next/', '/box.json', '/instances.json', '/manifest.webmanifest', '/sw.js', '/dev/'];
 // recorded from main d8b54cf6 at the source (kit-1776); the source check below holds it to main's live answers
 const M_S5 = {
   "GET /public": {"status":200,"names":["content-type","cache-control","x-content-type-options","content-security-policy","x-frame-options","referrer-policy","Connection","Transfer-Encoding"],"csp":"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"},
-  "GET /next/": {"status":200,"names":["content-type","cache-control","x-content-type-options","content-security-policy","x-frame-options","referrer-policy","Connection","Transfer-Encoding"],"csp":"default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"},
+  "GET /next/": {"status":308,"names":["location","cache-control","x-content-type-options","x-frame-options","referrer-policy","Connection","Transfer-Encoding"],"csp":null},
   "GET /box.json": {"status":200,"names":["content-type","cache-control","x-content-type-options","Connection","Transfer-Encoding"],"csp":null},
   "GET /instances.json": {"status":200,"names":["content-type","cache-control","x-content-type-options","Connection","Transfer-Encoding"],"csp":null},
-  "GET /alpha.json": {"status":200,"names":["content-type","cache-control","x-content-type-options","Connection","Transfer-Encoding"],"csp":null},
   "GET /manifest.webmanifest": {"status":200,"names":["content-type","cache-control","x-content-type-options","Connection","Transfer-Encoding"],"csp":null},
   "GET /sw.js": {"status":200,"names":["content-type","cache-control","x-content-type-options","Connection","Transfer-Encoding"],"csp":null},
   "GET /dev/": {"status":200,"names":["content-type","cache-control","x-content-type-options","content-security-policy","x-frame-options","referrer-policy","Connection","Transfer-Encoding"],"csp":"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"},
