@@ -130,7 +130,7 @@ test(`O3 ${APART.length} pairs in the shapes real tickets use share no path and 
 test('O4 a name only files go by has nothing beneath; written with a slash, or not known, it is a folder', () => {
   for (const f of ['x.js', 'x.test.mjs', 'README.MD', 'intro.mp4', 'Gemfile', '.gitignore', '.node-version', '.env.example', 'go.mod']) both(`web/${f}`, 'web/**/*.rb', false);
   both('Gemfile', '**/*.rb', false);
-  for (const d of ['next.js/', 'conf.d', 'site.nyc', '.config', '.github', 'Profile', 'bin']) both(`web/${d}`, 'web/*/x.rb', true);
+  for (const d of ['next.js/', 'conf.d', 'site.nyc', '.config', '.github', 'Profile', 'OLDREADME', 'bin']) both(`web/${d}`, 'web/*/x.rb', true);
   both('web/next.js', 'web/next.js/*.rb', true, ': the glob itself names it as a folder');
   both('web/x.js', 'web/**/*.js', true, ': the glob matches the file');
   for (const g of ['src/*/', 'src/*/b/', '**/b/']) both('src/a', g, false, ': a glob that ends in a slash matches no path');
