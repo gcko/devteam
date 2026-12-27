@@ -15,6 +15,7 @@ import { fullShaOf } from './base.mjs';
 import { gitBatch } from './base.mjs';
 import { gitCommonDirOf } from './base.mjs';
 import { gitStatus } from './base.mjs';
+import { heldSessionEnded } from './panes.mjs';
 import { isObj } from './canvas-command.mjs';
 import { lastPhaseOf } from './fleet.mjs';
 import { loadSettings } from './settings.mjs';
@@ -697,7 +698,19 @@ export function workerState(id) {
   for (const k of ['usd', 'input_tokens', 'output_tokens']) Object.defineProperty(w, k, { enumerable: true, configurable: true, get: () => spend()[k], set: (v) => Object.defineProperty(w, k, { value: v, enumerable: true, configurable: true, writable: true }) });
   return w;
 }
-export const activeWorker = (id) => { const w = workerState(id); return !!w && w.phase && !['done', 'parked'].includes(w.phase) && !landedSha(id); };
+// Active: a phase that isn't done or parked, not landed, and not ended (worker --end, --remove) since its
+// last launch (heldSessionEnded): ended, it holds no slot and no files until a later launch. That is asked
+// last, only of a worker some act ended, and once per read of the log: it reads every act, and each waiting
+// ticket's overlap asks about each worker.
+export const activeWorker = (id) => {
+  const w = workerState(id);
+  if (!w?.phase || ['done', 'parked'].includes(w.phase) || landedSha(id)) return false;
+  const ever = memo('ever-ended-workers', () => new Set(logObjects('act').filter((a) => a.class === 'worker-slots').map((a) => /^ended worker ([^\s:]+)/.exec(String(a.what))?.[1])));
+  if (!ever.has(id)) return true;
+  const ended = memo('ended-workers', () => new Map());
+  if (!ended.has(id)) ended.set(id, heldSessionEnded(`worker:${id}`));
+  return !ended.get(id);
+};
 // A launch stopped before its agent ran: its last phase is 'starting', and neither its worktree
 // (home's .worktrees/<id>, for a linked repo's ticket too) nor its tmux window is here. Stopped on
 // purpose, removed with worker --remove --force, or a fleet moved here: nothing of it runs on this

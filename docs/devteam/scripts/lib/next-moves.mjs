@@ -1368,9 +1368,16 @@ export function ticketMoves() {
     // a worker start in flight counts as running, as ready counts it
     const { active: activeIds, starting: startingIds } = workersActive(ts);
     let memFull;
-    // when a slot last freed: the latest merge of any ticket, or the latest park
+    // when a slot last freed: the latest merge of any ticket, the latest park, or a worker's latest end
     let freed;
-    const slotFreed = () => (freed ??= Math.max(0, ...[...ts.keys()].map((id) => mergedAt(id) ?? 0), ...logObjects('phase').filter((p) => p.to === 'parked' && writerClass(p.created_by) !== 'planner').map((p) => Date.parse(p.created_at) || 0)));
+    // (an end of one already merged or parked, as worker --remove writes, frees none)
+    const endFreed = (a) => {
+      const [, w] = /^ended worker ([^\s:]+)/.exec(String(a.what)) ?? [];
+      const was = logObjects('phase').filter((p) => p.created_by === w && p.created_at < a.created_at).at(-1)?.to;
+      const merged = w && mergedAt(w);
+      return !!was && !['parked', 'done'].includes(was) && !(merged && merged <= Date.parse(a.created_at));
+    };
+    const slotFreed = () => (freed ??= Math.max(0, ...[...ts.keys()].map((id) => mergedAt(id) ?? 0), ...logObjects('phase').filter((p) => p.to === 'parked' && writerClass(p.created_by) !== 'planner').map((p) => Date.parse(p.created_at) || 0), ...logObjects('act').filter((a) => a.class === 'worker-slots' && endFreed(a)).map((a) => Date.parse(a.created_at) || 0)));
     // when it became ready: the later of its line and its dependencies' latest merge (or close as
     // done elsewhere: its evidence may be days older than the close that freed it)
     const done = new Map();

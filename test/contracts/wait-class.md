@@ -4,7 +4,7 @@ What every wait of an open ticket is, and who clears it (design "No ticket waits
 
 ## Which tickets
 
-Every ticket that is active (not superseded), not landed (merged or done elsewhere), and not building. A ticket is **building** when its worker is live by its phase lines (`activeWorker`: a last phase other than `done` or `parked`) and either every dependency has landed or its phase lines since its last `starting` include `contract`, `build`, `verify`, `final-review` or `merging`. So a parked ticket is listed, and so is a plan-ahead ticket: a live worker, an unlanded dependency, never past plan.
+Every ticket that is active (not superseded), not landed (merged or done elsewhere), and not building. A ticket is **building** when its worker is live (`activeWorker`: a last phase other than `done` or `parked`, and not ended since its last launch) and either every dependency has landed or its phase lines since its last `starting` include `contract`, `build`, `verify`, `final-review` or `merging`. So a parked ticket is listed, and so is a plan-ahead ticket: a live worker, an unlanded dependency, never past plan.
 
 ## The record
 
@@ -52,7 +52,7 @@ A ticket **waits artificially** when it has at least one wait and every one is a
 
 Read: `depends_on`, `depends_why`, `superseded_by`, `touches` and `feature`; landings (merge facts, done elsewhere); goal priority, mode and hold updates; `held`, `held_for`, `held_until` and the hold line's writer; `holdEnd`/`causeNow` (a `pr:` or `run:` cause from the forge cache the tick writes); the open questions' `ticket`, `blocks`, `detail` and status; phase lines.
 
-Never read: a reason, a question's words, an act's or decision's text, a tmux pane or window. Liveness is the phase lines alone. A `chore:` cause, which `causeNow` ends by an act's text, never makes a hold resolved.
+Never read: a reason, a question's words, an act's or decision's text (but for the kit's own launch and end acts, below), a tmux pane or window. Liveness is the phase lines, and whether the session was ended since its last launch: the kit's `worker-slots` acts `made|resumed worker <id> in …` and `ended worker <id>`, never the reason an end carries. A `chore:` cause, which `causeNow` ends by an act's text, never makes a hold resolved.
 
 ## Not in wait-class@1
 

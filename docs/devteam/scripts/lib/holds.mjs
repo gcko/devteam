@@ -48,6 +48,7 @@ import { dropLogCache } from './log-sync.mjs';
 import { durableText } from './log-sync.mjs';
 import { factsRepo } from './repos.mjs';
 import { features } from './graph.mjs';
+import { finalsHold } from './reviews.mjs';
 import { findCycle } from './graph.mjs';
 import { fixTicketOf } from './probes.mjs';
 import { flagNum } from './state.mjs';
@@ -592,7 +593,11 @@ export function holdFindings(add, settings) {
 export function notSchedulable(t) {
   if (workerState(t.id)?.phase === 'parked') return 'parked';
   const b = ticketBranchRef(t.id);
-  if (b && ticketReviews(t.id, { ref: b }).some((r) => r.stage === 'final')) return 'in review';
+  // only finals that still hold: a CHANGES, or finals a later change voided, leave it to its own move
+  if (b && ticketReviews(t.id, { ref: b }).some((r) => r.stage === 'final') && finalsHold(t)) return 'in review';
+  // ended since its last launch: down on purpose, so listed and never offered or auto-started. One whose
+  // launch never ran (stoppedLaunch) is started as a new one. A hold or its goal's is said first (readyData)
+  if (!isHeld(t) && ticketMode(t) === 'run' && workerState(t.id)?.phase && !stoppedLaunch(t.id) && heldSessionEnded(`worker:${t.id}`)) return 'ended';
   // a ticket in a repo this machine can't read waits; link-unreachable says how to fix it
   const name = repoOfTicketLink(t);
   if (!repoReadable(name)) return 'repo unreachable';
@@ -706,12 +711,51 @@ export function readyData({ planAhead = false } = {}) {
 // The tickets a merge of id just made ready to build: ready's build rows (readyData, so held, parked,
 // goal-held and running tickets are left out as ready leaves them) that depend on id. merge names them
 // with their start command, so the supervisor starts them at once instead of at its next ready read.
+// First the workers that planned ahead and may build by now: running (data.active, not still starting), every
+// dependency landed, their goal not parked or let go, not building (their last working phase since they last
+// parked is spec or plan, if any). Of those: the ones it was the last dependency of; the ones begun before their
+// own last dependency landed whose files it touches, as one may have been told to wait for it; and any such one
+// that a line here tells another to wait for. Nothing else tells such a worker its wait is over.
+// overlaps_active, as a ready row has it, but only the workers building on its files, or free to and before it
+// in line. The line is the first freed first, then by id; one still planning ahead isn't in it yet, and waits
+// for this one instead. So no two wait on each other in one merge's lines. One waited for whose goal is parked,
+// or whose resume is still setting up, gets no line.
 export function freedBy(id, data = readyData()) {
-  return data.rows.filter((r) => r.mode === 'build' && (data.ts.get(r.id)?.depends_on ?? []).includes(id));
+  const { ts } = data;
+  const active = data.active ?? [];
+  const on = (x) => (ts.get(x)?.depends_on ?? []).includes(id);
+  const landed = (x) => (ts.get(x)?.depends_on ?? []).every((d) => landedSha(d));
+  const BUILT = ['contract', 'build', 'verify', 'final-review', 'merging'];
+  const phases = (x) => linesOfWriter(x).filter((l) => l.type === 'phase').sort((a, b) => a.at.localeCompare(b.at));
+  const built = (x) => { const all = phases(x); return BUILT.includes(all.slice(all.findLastIndex((p) => p.to === 'parked' || p.to === 'done') + 1).findLast((p) => ['spec', 'plan', ...BUILT].includes(p.to))?.to); };
+  // when its last dependency landed; 0 with none
+  const freeAt = (x) => Math.max(0, ...(ts.get(x)?.depends_on ?? []).map((d) => freedAt(d) ?? 0));
+  const before = (y, x) => (freeAt(y) - freeAt(x) || y.localeCompare(x)) < 0;
+  const touching = (x, ids) => overlapsActive(ts.get(x), ids, ts);
+  const free = active.filter((x) => !data.starting.includes(x) && landed(x) && ['run', 'drain'].includes(ticketMode(ts.get(x))) && !built(x));
+  const ahead = free.filter((x) => Date.parse(phases(x)[0]?.at) < freeAt(x));
+  const planned = [
+    ...free.filter(on).map((x) => ({ id: x, by: 'dependency' })),
+    ...ahead.filter((x) => !on(x) && touching(x, [id]).length).map((x) => ({ id: x, by: 'files' })),
+  ];
+  // planned grows as it is walked: the one waited for may wait too
+  for (const r of planned) {
+    const hits = touching(r.id, active).filter((y) => built(y) || (landed(y) && before(y, r.id)));
+    Object.assign(r, { mode: 'planned-ahead', on: id }, hits.length ? { overlaps_active: hits } : {});
+    for (const y of hits) if (ahead.includes(y) && !planned.some((p) => p.id === y)) planned.push({ id: y, by: 'line', first: r.id });
+  }
+  return [...planned, ...data.rows.filter((r) => r.mode === 'build' && on(r.id))];
 }
 // merge's lines for them: one per ticket, its start command, and the running ticket it waits for when
 // its touches overlap one (overlaps_active, as ready says it)
-export const freedLines = (rows) => rows.map((r) => `now ready: ${r.id} (start it: worker ${r.id}${r.overlaps_active ? `, once ${r.overlaps_active.join(', ')} merges: their touches overlap` : ''})`);
+export const freedLines = (rows) => rows.map((r) => {
+  const wait = r.overlaps_active?.join(', ');
+  if (r.mode === 'planned-ahead') {
+    const why = { dependency: `${r.on} has merged, your last dependency`, files: `${r.on} has merged, which touched files you touch`, line: `${r.first} waits for you on the files you share` }[r.by];
+    return `${wait ? `free to build once ${wait} merges or lets go of its files (their touches overlap)` : 'now free to build'}: ${r.id}, which planned ahead (tell it: send ${r.id} "${why}: build once your plan is approved${wait ? ` and ${wait} has merged or let go of its files` : ''}" --kind ruling)`;
+  }
+  return `now ready: ${r.id} (start it: worker ${r.id}${wait ? `, once ${wait} merges: their touches overlap` : ''})`;
+});
 export function cmdReady() {
   const ts = tickets();
   const { rows, held, waiting, active, starting, perComponent, sessions, settings: s } = readyData({ planAhead: !!flags['plan-ahead'] });
@@ -722,7 +766,7 @@ export function cmdReady() {
   for (const id of starting) out(`starting   ${id}  (its worker is setting up${startsInFlight().some((f) => f.id === id && f.by === AUTO_START_FOR) ? `, started by the kit's auto-start` : ''}: it counts as running)`);
   for (const r of rows.filter((x) => x.incident)) out(`fix first  ${r.id}  (incident ${r.incident}, severity ${r.severity})`);
   for (const h of held) { const hf = ts.get(h.id).held_for; const hu = ts.get(h.id).held_until; out(`held       ${h.id}  (${h.held}${Array.isArray(hf) && hf.length ? `; for ${hf.join(', ')}` : ''}${hu ? `, until ${hu}` : ''})`); }
-  for (const w of waiting) out(`${w.why.padEnd(10)} ${w.id}  (no new worker: ${w.why === 'parked' ? 'resume it with `worker <id> --resume` when its ruling and its goal allow' : w.why.startsWith('goal ') ? 'its goal is on hold (goal hold)' : w.why === 'unowned files' ? 'main has files no component line owns; a chore PR that extends a line clears it (components check)' : w.why === 'repo unreachable' ? 'its repo has no checkout here, or the wrong one (links; link-unreachable)' : 'merge or answer its review'})`);
+  for (const w of waiting) out(`${w.why.padEnd(10)} ${w.id}  (no new worker: ${w.why === 'parked' ? 'resume it with `worker <id> --resume` when its ruling and its goal allow' : w.why.startsWith('goal ') ? 'its goal is on hold (goal hold)' : w.why === 'unowned files' ? 'main has files no component line owns; a chore PR that extends a line clears it (components check)' : w.why === 'repo unreachable' ? 'its repo has no checkout here, or the wrong one (links; link-unreachable)' : w.why === 'ended' ? 'its worker was ended; `worker <id>` starts it again when it is wanted' : 'merge or answer its review'})`);
   if (!rows.length) return out('nothing ready');
   for (const r of rows) out(`${r.mode.padEnd(10)} ${r.id}  (${r.kind}, ${r.size}, ${r.risk})${r.blocks ? `  (blocks p${r.blocks.priority})` : ''}${r.overlaps_active ? `  (touches overlap ${r.overlaps_active.join(', ')}: start it once that merges)` : ''}${capped(r) ? '  (component at cap)' : ''}`);
 }
@@ -766,7 +810,7 @@ export function edgeWhy(ts) {
 // structured fields only: depends_on, depends_why, superseded_by, touches and feature; landings; goal
 // priority, mode and hold updates; the hold, its causes (holdEnd) and its line's writer; the open
 // questions' ticket and blocks; phase lines (activeWorker). Never a reason, a question's words, an
-// act's text or tmux: it calls none of heldByMap, planners, questions, holdView, countsAsWorker,
+// act's text (but that a session was launched or ended, activeWorker) or tmux: it calls none of heldByMap, planners, questions, holdView, countsAsWorker,
 // stoppedLaunch or readyData. ctx is made once per read: { ts, why: edgeWhy(ts), qs: open questions }.
 // Returns null for a ticket it doesn't list (superseded, landed, building).
 // Who placed a hold a reopen put back (kit-1691): ticket set {"done_elsewhere": null} writes the hold
@@ -885,7 +929,7 @@ export function waitsOf(t, ctx) {
 }
 // Who holds which parts while they are built (claims@1, test/contracts/claims.md), from structured lines
 // only: claim and stack lines, phase lines, landings, an act's refs, a launch's start marker. Never an
-// act's words, never tmux. Every live claim, oldest first: { id, ticket, repo, parts, at, explicit },
+// act's words (but that a session was launched or ended, activeWorker), never tmux. Every live claim, oldest first: { id, ticket, repo, parts, at, explicit },
 // parts being the ticket's touches as they are now. One with explicit false has no line (id null): a
 // worker building since before claims. With against, a ticket (its touches as asked for), only the claims
 // in its way: other tickets' in its repo that overlap it, each with overlap, the asker's parts it holds;
