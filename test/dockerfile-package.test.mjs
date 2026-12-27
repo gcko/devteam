@@ -204,6 +204,7 @@ test('D5 the step prints the install\'s own line, so the build log shows what ha
     const r = await once(key, opts);
     t.diagnostic(`${what}: ${r.output.trim().split('\n').join(' | ')}`);
     assert.match(r.output, want[key], `D5 ${what}: the install's line`);
+    assert.equal(/^package: not installed; the box runs the image's kit$/m.test(r.output), key !== 'good', `D5 ${what}: the step says the box runs the image's kit, only when nothing installed`);
   }
 });
 
