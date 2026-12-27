@@ -877,9 +877,9 @@ export function collectMetrics(since, reviewsSince = 0) {
   }
   lap('sessions', f);
   // A merged or superseded ticket's worktree with no window, untouched for a day. The tick's tidy
-  // removes a merged one once its worker logged phase done and nothing in it is unpushed or
-  // uncommitted, so one still here is what the tidy won't take: a superseded ticket's, a worker that
-  // never logged done, or work left in it. It holds disk for nothing, and its ticket's name.
+  // removes a landed one (its worker logged phase done or not) once no session holds it and nothing in
+  // it is unpushed or uncommitted, so one still here is what the tidy won't take: a superseded,
+  // held or parked ticket's, or work left in it. It holds disk for nothing, and its ticket's name.
   // Untouched: no commit, checkout or staging in its git admin folder (index, HEAD, logs/HEAD) and no
   // launch for a day; and no pane or process is in it (busyDirs, asked once, and only when one is
   // otherwise a candidate; not knowing raises nothing).

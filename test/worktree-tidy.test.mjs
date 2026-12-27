@@ -1,6 +1,6 @@
 // The tick tidies finished worktrees (supervisor.md, after a merge): observe-metrics, at most every
 // 30 minutes, removes each worktree under .worktrees/ whose work is finished (a merged ticket whose
-// worker logged phase done, a chore in main, a planner's merged plan, a final review's an hour old or
+// worker logged phase done or, no session holding it, never did; a chore in main, a planner's merged plan, a final review's an hour old or
 // of a merged ticket) when nothing in it is uncommitted or unpushed and no pane or process is in it.
 // The branch stays, each removal is a worker-slots act, and nothing outside .worktrees/ is touched.
 import { test } from 'node:test';
@@ -95,9 +95,10 @@ test('the tick removes finished ticket, chore, plan and review worktrees, and ke
     // a process (not a pane) working in it
     kept['chore process'] = make.chore(30);
     sleeper = spawn('sleep', ['300'], { cwd: kept['chore process'], stdio: 'ignore' });
-    // not finished: a ticket whose worker hasn't logged phase done; a chore or plan pushed and unmerged;
+    // a merged ticket whose worker never logged phase done, nothing holding it: finished too
+    gone['ticket never done'] = make.ticket(40, { done: false });
+    // not finished: a chore or plan pushed and unmerged;
     // a fresh planner's (main's tip); a young review of an unmerged ticket
-    kept['ticket not done'] = make.ticket(40, { done: false });
     kept['chore unmerged'] = ok(old, ['chore', 'start', 'c40'], SUP).split('\n').pop();
     commit(kept['chore unmerged'], 'notes/c40.md', 'chore-c40: open');
     g(['push', '-q', 'origin', 'chore-c40'], kept['chore unmerged']);
@@ -126,7 +127,7 @@ test('the tick removes finished ticket, chore, plan and review worktrees, and ke
     const said = tick();
     const lines = said.split('\n').filter((l) => l.startsWith('tidied '));
     assert.equal(lines.length, 1, `one summary line: ${said}`);
-    assert.match(lines[0], /^tidied 5 finished worktree\(s\): /);
+    assert.match(lines[0], /^tidied 6 finished worktree\(s\): /);
     for (const [k, wt] of Object.entries({ ...gone, 'merged review': mergedReview })) assert.ok(!fs.existsSync(wt), `${k} removed`);
     for (const [k, wt] of Object.entries(kept)) assert.ok(fs.existsSync(wt), `${k} kept`);
     for (const p of [outside, linked, at('chore-linked'), at('stray/keep.txt'), path.join(old, 'docs/devteam/scripts/devteam.mjs')]) assert.ok(fs.existsSync(p), `${p} untouched`);
@@ -141,6 +142,7 @@ test('the tick removes finished ticket, chore, plan and review worktrees, and ke
       `removed worktree .worktrees/${path.basename(gone.review)}: a final review's checkout over an hour old`,
       `removed worktree .worktrees/${path.basename(mergedReview)}: its ticket ch-10-t is merged`,
       'removed worktree .worktrees/ch-10-t: ticket ch-10-t is merged and its worker logged phase done',
+      `removed worktree .worktrees/ch-40-t: ticket ch-40-t is landed (${g(['log', '-1', '--format=%H', '--grep', '^Merge ticket/ch-40-t$', 'main'], old).slice(0, 12)}) and its worker never logged phase done`,
       'removed worktree .worktrees/plan-f10: plan/f10 is merged into main',
     ].sort());
     assert.deepEqual(acts.find((a) => a.what.includes('ch-10-t: ticket')).refs, ['ch-10-t']);
@@ -233,4 +235,76 @@ test('a window list that fails keeps a finished worktree; the next tick that rea
     assert.match(tick(), /^tidied 1 finished worktree\(s\): /m, 'read, nothing is in it, and it goes');
     assert.ok(!fs.existsSync(wt));
   } finally { F.done(); }
+});
+
+// A landed ticket whose worker never logged phase done (its session ended without the closing line)
+// is finished for the tidy too, under the same checks: clean, pushed and with no session in it, it
+// goes; something in it that could be lost keeps it and the tick names it; an unlanded, held, or live
+// one is kept.
+test('a landed ticket whose worker never logged phase done: tidied when clean and unheld, else kept', () => {
+  const F = fleetFixture('worktree-tidy-unclosed');
+  const { old, ok, g } = F;
+  const DT = path.join(old, 'docs/devteam/scripts/devteam.mjs');
+  const okIn = (cwd, args, role = {}) => { const r = runNode(DT, args, { cwd, env: F.env(role) }); assert.equal(r.status, 0, `${args.join(' ')}: ${r.stderr || r.stdout}`); return r.stdout.trim(); };
+  const stateFile = path.join(old, 'docs/devteam/run/worktree-tidy.json');
+  const tick = () => { fs.rmSync(stateFile, { force: true }); return ok(old, ['observe-metrics'], { ...SUP, ...QUIET }); };
+  const tmux = (args) => spawnSync('tmux', args, { env: F.env({}), encoding: 'utf8' });
+  // a ticket built and pushed, its worker at phase build (never done); merged into main unless asked not to
+  const make = (id, { merge = true } = {}) => {
+    ok(old, ['ticket', 'add', id, '--json', JSON.stringify({ title: id, feature: 'chores', component: 'ch', kind: 'chore', size: 'S', risk: 'normal', serves: [], depends_on: [], touches: ['ch/**'], done_when: ['the tidy check passes in CI'] })], SUP);
+    const wt = path.join(old, '.worktrees', id);
+    g(['worktree', 'add', '-q', '-b', `ticket/${id}`, wt, 'origin/main'], old);
+    okIn(wt, ['phase', 'build'], { DEVTEAM_ROLE: 'worker', DEVTEAM_TICKET: id });
+    write(path.join(wt, `ch/${id}.txt`), `${id}\n`);
+    g(['add', '-A'], wt);
+    g(['commit', '-qm', `${id}: work`], wt);
+    g(['push', '-q', 'origin', `ticket/${id}`], wt);
+    if (merge) { g(['merge', '-q', '--no-ff', '-m', `Merge ticket/${id}`, `ticket/${id}`], old); g(['push', '-q', 'origin', 'main'], old); }
+    return wt;
+  };
+  let sleeper = null;
+  try {
+    const clean = make('ch-10-c');
+    const dirty = make('ch-11-d');
+    write(path.join(dirty, 'scratch.txt'), 'left behind\n');
+    const unpushed = make('ch-12-u');
+    write(path.join(unpushed, 'later.txt'), 'later\n');
+    g(['add', '-A'], unpushed);
+    g(['commit', '-qm', 'a commit on no remote'], unpushed);
+    const unlanded = make('ch-13-n', { merge: false });
+    // held before its merge (a merged ticket can't be held), merged while held
+    const held = make('ch-14-h', { merge: false });
+    ok(old, ['ticket', 'hold', 'ch-14-h', '--reason', 'waits on the vendor', '--for', 'external:the-vendor', '--until', new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10)], SUP);
+    g(['merge', '-q', '--no-ff', '-m', 'Merge ticket/ch-14-h', 'ticket/ch-14-h'], old);
+    g(['push', '-q', 'origin', 'main'], old);
+    // a live session: a process working in it, and (with tmux) a window by its name
+    const busy = make('ch-15-p');
+    sleeper = spawn('sleep', ['300'], { cwd: busy, stdio: 'ignore' });
+    const windowed = hasTmux ? make('ch-16-w') : null;
+    if (windowed) assert.equal(tmux(['new-session', '-d', '-s', sessionOf(old, 'worktree-tidy-unclosed'), '-n', 'ch-16-w', '-c', F.base, 'sleep 600']).status, 0);
+
+    const said = tick();
+    assert.match(said, /^tidied 1 finished worktree\(s\): ch-10-c$/m, said);
+    assert.ok(!fs.existsSync(clean), 'landed, no session, clean: removed');
+    assert.equal(g(['rev-parse', '--verify', '-q', 'refs/heads/ticket/ch-10-c'], old).length, 40, 'its branch stays');
+    const sha = g(['log', '-1', '--format=%H', '--grep', '^Merge ticket/ch-10-c$', 'main'], old);
+    const acts = json(ok(old, ['log', '--type', 'act', '--json'])).filter((a) => a.class === 'worker-slots' && a.what.startsWith('removed worktree '));
+    assert.deepEqual(acts.map((a) => [a.what, a.refs]), [[`removed worktree .worktrees/ch-10-c: ticket ch-10-c is landed (${sha.slice(0, 12)}) and its worker never logged phase done`, ['ch-10-c']]]);
+    // what could be lost keeps it, and the tick names it; the in-use, unlanded and held ones are not named
+    const keptLine = said.split('\n').filter((l) => l.startsWith('kept '));
+    assert.deepEqual(keptLine, ['kept 2 landed worktree(s) whose worker never logged phase done: ch-11-d (uncommitted changes), ch-12-u (commits on neither origin nor main); look in each, then worker <id> --remove --force'], said);
+    for (const [k, wt] of Object.entries({ dirty, unpushed, unlanded, held, busy, ...(windowed ? { windowed } : {}) })) assert.ok(fs.existsSync(wt), `${k} kept`);
+    assert.equal(fs.readFileSync(path.join(dirty, 'scratch.txt'), 'utf8'), 'left behind\n', 'the dirty one untouched');
+
+    // the session gone, its worktree goes on the next tick; the rest stay
+    sleeper.kill();
+    for (let i = 0; i < 100 && sleeper.exitCode === null && sleeper.signalCode === null; i++) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+    if (windowed) tmux(['kill-server']);
+    assert.match(tick(), new RegExp(`^tidied ${windowed ? 2 : 1} finished worktree\\(s\\): ch-15-p${windowed ? ', ch-16-w' : ''}$`, 'm'));
+    for (const wt of [dirty, unpushed, unlanded, held]) assert.ok(fs.existsSync(wt), `${wt} still kept`);
+  } finally {
+    if (sleeper && sleeper.exitCode === null) sleeper.kill();
+    if (hasTmux) tmux(['kill-server']);
+    F.done();
+  }
 });
