@@ -60,7 +60,7 @@ export const copyRelease = (up, from, tag, w) => {
 };
 
 // An upstream whose releases are this kit: v0.2.0 as the instance has it, v0.2.1 moving a default
-// the supervisor owns (stale_after_minutes), v0.3.0 also moving the owner's alpha. main is on
+// the supervisor owns (stale_after_minutes), v0.3.0 also moving the owner's merge_admin. main is on
 // v0.2.0, under upstream_sync "adopt", the setting init writes.
 export function upstream(F) {
   const up = path.join(F.base, 'upstream');
@@ -78,10 +78,10 @@ export function upstream(F) {
   editKit(kitOf(up), '\n  stale_after_minutes: 30,\n', '\n  stale_after_minutes: 31,\n');
   g(['commit', '-qam', 'a supervisor default moves']);
   g(['tag', 'v0.2.1']);
-  editKit(kitOf(up), '\n  alpha: true,\n', '\n  alpha: false,\n');
+  editKit(kitOf(up), '\n  merge_admin: false,\n', '\n  merge_admin: true,\n');
   g(['commit', '-qam', 'an owner default moves']);
   g(['tag', 'v0.3.0']);
-  onMain(F, (j) => { j.upstream_repo = up; j.upstream_base = 'v0.2.0'; j.upstream_sync = 'adopt'; delete j.alpha; });
+  onMain(F, (j) => { j.upstream_repo = up; j.upstream_base = 'v0.2.0'; j.upstream_sync = 'adopt'; delete j.merge_admin; });
   // a sync PR: the kit files of this tag, verbatim, and upstream_base set to it
   return (tag) => chore(F, `devteam-sync-${tag}`, (w) => {
     copyRelease(up, 'v0.2.0', tag, w);

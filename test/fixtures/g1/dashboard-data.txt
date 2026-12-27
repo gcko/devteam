@@ -3392,17 +3392,6 @@ exit 0
       "owner_only": "governance-edit"
     },
     {
-      "key": "alpha",
-      "group": "Upstream and releases",
-      "name": "Live alpha",
-      "description": "whether the new apps are served at /next/ beside the stable pages",
-      "shown": "value",
-      "value": true,
-      "set": false,
-      "default": true,
-      "owner_only": "governance-edit"
-    },
-    {
       "key": "release",
       "group": "Upstream and releases",
       "name": "How a release reaches production",

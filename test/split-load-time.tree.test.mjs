@@ -361,12 +361,12 @@ if (made.status === 0) try {
   const made1 = idt(['init', '--name', 'instance'], {});
   assert.equal(made1.status, 0, `the source's init makes the instance: ${made1.text}`);
   const sf = path.join(INST, 'docs/devteam/project/settings.md');
-  // forge "git", and alpha left unset, so its default is what the instance runs (T11 moves it)
+  // forge "git", and merge_admin left unset, so its default is what the instance runs (T11 moves it)
   const st = fs.readFileSync(sf, 'utf8');
   const m = st.match(/```json devteam\s*\n([\s\S]*?)\n```/);
   const j = JSON.parse(m[1]);
   j.forge = 'git';
-  delete j.alpha;
+  delete j.merge_admin;
   fs.writeFileSync(sf, st.replace(m[1], () => JSON.stringify(j, null, 2)));
   assert.ok(run('git', ['init', '-q', '--bare', '-b', 'main', path.join(tmp, 'instance-origin.git')], { env: ienv }).status === 0, 'its origin');
   ig(['remote', 'add', 'origin', path.join(tmp, 'instance-origin.git')]);
@@ -393,14 +393,14 @@ if (made.status === 0) try {
   chore('tree-bump', () => fs.appendFileSync(path.join(INST, 'docs/devteam/scripts/lib/settings.mjs'), '\n// a later release\n'));
   syncs.treeToTree = idt(['merge', '--chore', 'tree-bump', '--dry-run', '--approved', gateChange()]);
   // the positive control: a tree whose kept const moves an owner default the instance leaves unset
-  chore('tree-alpha', () => {
+  chore('tree-moved', () => {
     // the one script holding the default, however the tree declares it (so T11 is red on its own assert at a let)
-    const fs1 = scriptFiles.filter((x) => read(x).includes('\n  alpha: true,\n'));
-    if (fs1.length !== 1) throw new Error(`one script holds alpha: true, not ${fs1.length}`);
+    const fs1 = scriptFiles.filter((x) => read(x).includes('\n  merge_admin: false,\n'));
+    if (fs1.length !== 1) throw new Error(`one script holds merge_admin: false, not ${fs1.length}`);
     const text = fs.readFileSync(path.join(INST, fs1[0]), 'utf8');
-    fs.writeFileSync(path.join(INST, fs1[0]), text.replace('\n  alpha: true,\n', '\n  alpha: false,\n'));
+    fs.writeFileSync(path.join(INST, fs1[0]), text.replace('\n  merge_admin: false,\n', '\n  merge_admin: true,\n'));
   });
-  syncs.movesAlpha = idt(['merge', '--chore', 'tree-alpha', '--dry-run', '--approved', gateChange()]);
+  syncs.movesDefault = idt(['merge', '--chore', 'tree-moved', '--dry-run', '--approved', gateChange()]);
 } catch (e) { syncs.error = String(e?.message ?? e); }
 
 // a sync merged: exit 0, and nothing in what merge said is about owner settings or a side it can't read
@@ -416,9 +416,9 @@ test("T9: kit-978's reader in the single file (R-1) reads it and the tree as lit
 test("T10: once main is the tree, a tree-to-tree sync is read the same way and not refused for governance-edit", () => notGovernance('treeToTree'));
 
 test("T11: the reader compares the tree's defaults: a tree-to-tree sync that moves an owner default settings.md leaves unset is refused, naming it", () => {
-  const r = syncs.movesAlpha;
-  assert.ok(r, `movesAlpha ran${syncs.error ? ` (the setup failed: ${syncs.error})` : ''}`);
-  assert.match(r.text, /alpha's default changes from true to false, and settings\.md leaves it unset/);
+  const r = syncs.movesDefault;
+  assert.ok(r, `movesDefault ran${syncs.error ? ` (the setup failed: ${syncs.error})` : ''}`);
+  assert.match(r.text, /merge_admin's default changes from false to true, and settings\.md leaves it unset/);
   assert.doesNotMatch(r.text, /does not read at the (base|head) as literal data/);
   assert.notEqual(r.status, 0, r.text);
 });
