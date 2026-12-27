@@ -4,6 +4,7 @@
 // the finding says changes or it grows more severe (rulingHolds).
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
@@ -22,14 +23,14 @@ const ack = (ago) => ({ kind: 'finding-ack', source: 'question', subject: `${ACK
 function load(view, observations = []) {
   const asked = { type: 'question', id: view.id, acks: view.acks, created_at: new Date(Date.parse(view.answered_at) - H).toISOString() };
   const ctx = vm.createContext({
-    DAY: 864e5, isObj: (x) => !!x && typeof x === 'object' && !Array.isArray(x), writerClass: (by) => by,
+    DAY: 864e5, crypto, isObj: (x) => !!x && typeof x === 'object' && !Array.isArray(x), writerClass: (by) => by,
     logGet: (id) => (id === view.id ? asked : null), questionView: (q) => (q.id === view.id ? view : q.view),
     logObjects: (type) => (type === 'question' ? [asked] : observations),
     plural: (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`,
   });
   const has = (n) => SRC.includes(`\nconst ${n} = `);
   const lengths = `${has('ACK_LENGTHS') ? constText('ACK_LENGTHS', '];\n') : ''}${has('ownerAckDays') ? constText('ownerAckDays', '\n};\n') : ''}`;
-  return vm.runInContext(`${constText('OWNER_ACK_DAYS', ';\n')}${constText('OWNER_ACK_DAYS_MAX', ';\n')}${constText('sameAnswer', '};\n')}${constText('MEASURED_DURATION', ';\n')}${constText('COUNTDOWN', ';\n')}${constText('ackFacts', ';\n')}${constText('SEV_RANK', ';\n')}${constText('rulingHolds', '\n};\n')}${constText('ownerSaysYes', '\n};\n')}${constText('acksList', ';\n')}${constText('ackCanChange', ';\n')}${lengths}${fnText('ownerRuling')}\n${fnText('ackChoices')}\n;({ ackFacts, rulingHolds, ownerSaysYes, ownerRuling, ackChoices })`, ctx);
+  return vm.runInContext(`${constText('OWNER_ACK_DAYS', ';\n')}${constText('OWNER_ACK_DAYS_MAX', ';\n')}${constText('sameAnswer', '};\n')}${constText('MEASURED_DURATION', ';\n')}${constText('COUNTDOWN', ';\n')}${constText('ackFacts', ';\n')}${constText('FACTS_PRINT', ';\n')}${constText('factsPrint', ';\n')}${constText('askedFacts', ';\n')}${constText('sameFacts', ';\n')}${constText('SEV_RANK', ';\n')}${constText('rulingHolds', '\n};\n')}${constText('ownerSaysYes', '\n};\n')}${constText('acksList', ';\n')}${constText('ackCanChange', ';\n')}${lengths}${fnText('ownerRuling')}\n${constText('ACK_CHOICE_DETAIL_MAX', ';\n')}${fnText('ackChoices')}\n;({ ackFacts, rulingHolds, ownerSaysYes, ownerRuling, ackChoices })`, ctx);
 }
 // The ruling for a pick, the owner's ack written `ago` before now, read at now
 const ruling = (view, ago) => load({ ...view, answered_at: at(ago) }).ownerRuling(ack(ago), now);
@@ -68,12 +69,12 @@ test('C10: a run that read only part ends nothing; a rise ends it at once; a bad
     const w = { misses: {}, lines: [], bad: '', refuse: false };
     const o = { id: 'o-1', kind: 'finding-ack', source: 'question', subject: 'tracked-runtime-file a' };
     const ctx = vm.createContext({
-      DAY: 864e5, SEV: { high: 3, medium: 2, low: 1 }, setDieThrows: () => {}, path, mainRoot: '/x', runPath: (p) => p, mainRef: () => 'origin/main', nowIso: () => now, warn: () => {},
+      DAY: 864e5, crypto, SEV: { high: 3, medium: 2, low: 1 }, setDieThrows: () => {}, path, mainRoot: '/x', runPath: (p) => p, mainRef: () => 'origin/main', nowIso: () => now, warn: () => {},
       logObjects: () => [o], fitObservation: (x) => x, jsonOr: (_f, d) => w.misses ?? d, writeJsonAtomic: (_f, v) => { w.misses = JSON.parse(JSON.stringify(v)); },
       gitStatus: (args) => ({ status: args[0] === w.bad ? 128 : 0 }),
       appendLog: (l) => { if (l.kind !== 'set-aside-ended') return; if (w.refuse) throw new Error('refused'); w.lines.push(l); },
     });
-    const observe = vm.runInContext(`${constText('MEASURED_DURATION', ';\n')}${constText('COUNTDOWN', ';\n')}${constText('ackFacts', ';\n')}${constText('SEV_RANK', ';\n')}${constText('rulingHolds', '\n};\n')}${fnText('observeFindings')}\n;globalThis.ackFacts = ackFacts;({ observeFindings })`, ctx).observeFindings;
+    const observe = vm.runInContext(`${constText('MEASURED_DURATION', ';\n')}${constText('COUNTDOWN', ';\n')}${constText('ackFacts', ';\n')}${constText('FACTS_PRINT', ';\n')}${constText('factsPrint', ';\n')}${constText('askedFacts', ';\n')}${constText('sameFacts', ';\n')}${constText('SEV_RANK', ';\n')}${constText('rulingHolds', '\n};\n')}${fnText('observeFindings')}\n;globalThis.ackFacts = ackFacts;({ observeFindings })`, ctx).observeFindings;
     const r = { facts: ctx.ackFacts(D, 'tracked-runtime-file', 'medium'), severity: 'medium', sev: 2, question: 'q-1', until: null };
     ctx.ownerRuling = () => (w.lines.length ? null : r);
     w.run = (findings = [], acknowledged = []) => { observe({ findings, acknowledged }); return w.lines.length; };
@@ -114,10 +115,10 @@ test('C6: the reply says a wait stays up, when an older question still offered i
   const reply = (a) => {
     const wrote = [];
     const ctx = vm.createContext({
-      DAY: 864e5, isObj: (x) => !!x && typeof x === 'object' && !Array.isArray(x), dropLogCache: () => {}, logGet: () => ({}), questionView: () => pick('Yes until it changes', { acks: a }),
+      DAY: 864e5, crypto, isObj: (x) => !!x && typeof x === 'object' && !Array.isArray(x), dropLogCache: () => {}, logGet: () => ({}), questionView: () => pick('Yes until it changes', { acks: a }),
       collectMetrics: () => ({ findings: [a], acknowledged: [] }), appendLog: (l) => { wrote.push(l); return { id: 'o-1', at: now }; }, fitRefs: () => [], findingObsRefs: () => [], dropUnattended: () => {},
     });
-    const said = vm.runInContext(`${constText('OWNER_ACK_DAYS', ';\n')}${constText('OWNER_ACK_DAYS_MAX', ';\n')}${constText('sameAnswer', '};\n')}${constText('MEASURED_DURATION', ';\n')}${constText('COUNTDOWN', ';\n')}${constText('ackFacts', ';\n')}${constText('SEV_RANK', ';\n')}${constText('rulingHolds', '\n};\n')}${constText('ACK_LENGTHS', '];\n')}${constText('ownerSaysYes', '\n};\n')}${constText('ownerAckDays', '\n};\n')}${constText('acksList', ';\n')}${constText('ackCanChange', ';\n')}${fnText('ackFromAnswer')}\n;ackFromAnswer('q-1', 'owner')`, ctx);
+    const said = vm.runInContext(`${constText('OWNER_ACK_DAYS', ';\n')}${constText('OWNER_ACK_DAYS_MAX', ';\n')}${constText('sameAnswer', '};\n')}${constText('MEASURED_DURATION', ';\n')}${constText('COUNTDOWN', ';\n')}${constText('ackFacts', ';\n')}${constText('FACTS_PRINT', ';\n')}${constText('factsPrint', ';\n')}${constText('askedFacts', ';\n')}${constText('sameFacts', ';\n')}${constText('SEV_RANK', ';\n')}${constText('rulingHolds', '\n};\n')}${constText('ACK_LENGTHS', '];\n')}${constText('ownerSaysYes', '\n};\n')}${constText('ownerAckDays', '\n};\n')}${constText('acksList', ';\n')}${constText('ackCanChange', ';\n')}${fnText('ackFromAnswer')}\n;ackFromAnswer('q-1', 'owner')`, ctx);
     return { said, wrote: wrote.length };
   };
   const no = reply(wait);

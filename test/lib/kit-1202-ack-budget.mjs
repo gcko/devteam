@@ -1,6 +1,7 @@
 // kit-1202: what ack-budget's test files share; each importer is its own process and gets its own copy.
 import { after } from 'node:test';
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -32,11 +33,11 @@ const at = (ago) => new Date(now - ago).toISOString();
 function loadRuling(view, others = []) {
   const asked = { type: 'question', id: view?.id, acks: view?.acks, created_at: at(3 * H) };
   const ctx = vm.createContext({
-    DAY: 864e5, isObj: (x) => !!x && typeof x === 'object' && !Array.isArray(x), writerClass: (by) => by,
+    DAY: 864e5, crypto, isObj: (x) => !!x && typeof x === 'object' && !Array.isArray(x), writerClass: (by) => by,
     logGet: (id) => (id === view?.id ? asked : null), questionView: (q) => (q.id === view?.id ? view : q.view),
     logObjects: (type) => (type === 'question' ? [asked, ...others] : []),
   });
-  return vm.runInContext(`${constText('OWNER_ACK_DAYS', ';\n')}${constText('OWNER_ACK_DAYS_MAX', ';\n')}${constText('sameAnswer', '};\n')}${constText('MEASURED_DURATION', ';\n')}${constText('COUNTDOWN', ';\n')}${constText('ackFacts', ';\n')}${constText('SEV_RANK', ';\n')}${constText('rulingHolds', '\n};\n')}${constText('ACK_LENGTHS', ';\n')}${constText('ownerSaysYes', '\n};\n')}${constText('ownerAckDays', '\n};\n')}${constText('acksList', ';\n')}${constText('ackCanChange', ';\n')}${fnText('ownerRuling')}\n;({ ackFacts, rulingHolds, ownerSaysYes, ownerRuling })`, ctx);
+  return vm.runInContext(`${constText('OWNER_ACK_DAYS', ';\n')}${constText('OWNER_ACK_DAYS_MAX', ';\n')}${constText('sameAnswer', '};\n')}${constText('MEASURED_DURATION', ';\n')}${constText('COUNTDOWN', ';\n')}${constText('ackFacts', ';\n')}${constText('FACTS_PRINT', ';\n')}${constText('factsPrint', ';\n')}${constText('askedFacts', ';\n')}${constText('sameFacts', ';\n')}${constText('SEV_RANK', ';\n')}${constText('rulingHolds', '\n};\n')}${constText('ACK_LENGTHS', ';\n')}${constText('ownerSaysYes', '\n};\n')}${constText('ownerAckDays', '\n};\n')}${constText('acksList', ';\n')}${constText('ackCanChange', ';\n')}${fnText('ownerRuling')}\n;({ ackFacts, factsPrint, rulingHolds, ownerSaysYes, ownerRuling })`, ctx);
 }
 
 // kit-1202: the fixture each part of ack-budget's fourth-ack test builds: the original's lines, its waits as

@@ -1,4 +1,5 @@
 /* imports start */
+import crypto from 'node:crypto';
 import { DAY } from './base.mjs';
 import { SET_ASIDE_REFS } from './questions.mjs';
 import { UNATTENDED } from './move-findings.mjs';
@@ -107,6 +108,7 @@ export const acksList = (a) => (isObj(a) ? [a] : Array.isArray(a) ? a.filter(isO
 export const OWNER_ACK_DAYS_MAX = 90;
 // The lengths an --acks question offers beside Yes (the days asked) and No (ackChoices): fixed words, so a pick is read by its label alone
 export const ACK_LENGTHS = [{ label: 'Yes for 2 weeks', days: 14 }, { label: 'Yes for 30 days', days: 30 }, { label: 'Yes for 90 days', days: 90 }, { label: 'Yes until it changes', days: null }];
+// (A change to these rules ends an --acks set-aside stored as a fingerprint early: FACTS_PRINT.)
 // The facts: the detail as it reads, but for its clock: every number with a time unit ("5 min", "3 h",
 // "5.3h", "2 d", "4 days", "1 day(s)", "12 minutes") is an age or a wait that ticks, and is masked. On
 // the findings whose duration is a measurement (MEASURED_DURATION: a gate's or a test's median, a reply's
@@ -124,10 +126,34 @@ export const COUNTDOWN = new Set(['cert-expiring']);
 // ("defects found after merge") holds too.
 export const ackFacts = (d, kind, severity) => { if (kind === 'escaped-defects') return 'defects found after merge'; const t = String(d ?? '').replace(/\s+/g, ' ').trim(); return MEASURED_DURATION.has(kind) || (COUNTDOWN.has(kind) && severity === 'high') ? t : t.replace(/\b\d+(?:\.\d+)?\s?(?:ms|s|m|h|d|w|[Ss]ecs?|[Ss]econds?|[Mm]ins?|[Mm]inutes?|[Hh]rs?|[Hh]ours?|[Dd]ays?|[Ww]eeks?|[Mm]onths?)(?:\(s\))?(?![\w%])/g, '#t'); };
 export const SEV_RANK = { low: 0, medium: 1, high: 2 };
+// An --acks question naming more findings than one log line holds with each detail whole keeps, in each
+// finding's detail, the fingerprint of its facts instead (ask, compact): what it says is still compared,
+// by the fingerprint of what it says now. An older kit reads the fingerprint as a detail that never
+// matches, so there the finding stays up: the safe side. Such a question offers set lengths only, never
+// Yes until it changes (ackCanChange, ackChoices): an older kit's tick would end a no-end set-aside it
+// can't compare at once, for good. The fingerprint freezes ackFacts' masking as it was when asked: a later
+// change to those rules ends a fingerprinted set-aside early (it comes back up, never stays down); fp1
+// names this hash of these facts, so a new form takes a new prefix.
+export const FACTS_PRINT = /^fp1:[0-9a-f]{16}$/;
+export const factsPrint = (facts) => `fp1:${crypto.createHash('sha256').update(String(facts)).digest('hex').slice(0, 16)}`;
+// The facts the owner ruled on, from a finding as the question stores it: its detail's facts, or their fingerprint
+export const askedFacts = (a) => (FACTS_PRINT.test(String(a.detail ?? '')) ? a.detail : ackFacts(a.detail, a.kind, a.severity));
+// Whether facts ruled on (r: the facts, or their fingerprint) are the facts a finding reads now
+export const sameFacts = (r, now) => r === now || (FACTS_PRINT.test(String(r ?? '')) && r === factsPrint(now));
+// A finding as an --acks question stores it: compact, its facts' fingerprint in place of its detail,
+// but for recurring-failing, whose ruling compares only its detail's start (chores), so it keeps it whole
+export const askedAck = ({ spent, aside, now, ...a }, compact = false) => (compact && a.kind !== 'recurring-failing' ? { ...a, detail: factsPrint(ackFacts(a.detail, a.kind, a.severity)) } : a);
+// A finding in brief, for an --acks question's compact words: its detail up to the first ": " or "; "
+// (where the kit's details put their consequence), cut at a word to at most width characters
+export const ACK_LABEL_WIDTHS = [80, 60, 40];
+export const ackLabel = (a, width) => {
+  const head = String(a.detail ?? '').replace(/\s+/g, ' ').trim().split(/: |; /)[0];
+  return head.length <= width ? head : `${head.slice(0, width - 1).replace(/\s+\S*$/, '')}…`;
+};
 // A finding as the owner's ruling still covers it: what it says reads the same (ackFacts), and its
 // severity (as raised, before the ack budget's raise: x.base) is no higher than when asked.
 export const rulingHolds = (r, x) => {
-  if (!r || r.facts !== ackFacts(x.detail, x.kind, r.severity)) return false;
+  if (!r || !sameFacts(r.facts, ackFacts(x.detail, x.kind, r.severity))) return false;
   const now = x.base ?? x;
   if ((SEV_RANK[now.severity] ?? 2) > (SEV_RANK[r.severity] ?? 0)) return false;
   return !(typeof now.sev === 'number' && typeof r.sev === 'number' && now.sev > r.sev);
@@ -146,7 +172,8 @@ export const ownerSaysYes = (v, label = 'Yes') => {
 // that moves or a settled fact, and its words carry no clock ("silent for #t", as ackFacts masks it) and
 // no date ("down since 2026-12-01T…"). Any other kind, one added later too, may word a wait on someone,
 // which reads the same for as long as it lasts: it takes the dated lengths.
-export const ackCanChange = (a) => !/#t|\b\d{4}-\d{2}-\d{2}(?!\d)/.test(ackFacts(a.detail, a.kind, a.severity)) && [
+// a finding stored as its facts' fingerprint (FACTS_PRINT) never takes the no-end length
+export const ackCanChange = (a) => !FACTS_PRINT.test(String(a.detail ?? '')) && !/#t|\b\d{4}-\d{2}-\d{2}(?!\d)/.test(ackFacts(a.detail, a.kind, a.severity)) && [
   'approval-unchecked', 'cert-expiring', 'chat-quote-not-found', 'chore-outgrown', 'cost-hotspot', 'cost-per-point-rising', 'costly-ticket', 'done-elsewhere-gone',
   'escaped-defects', 'exterior-drift', 'exterior-stale', 'fast-tasks-unrouted', 'flaky-test', 'kit-memory', 'line-empty', 'link-behind-auth', 'load-failures',
   'low-cache-hit', 'merged-out-of-order', 'merged-without-merge', 'mis-rated', 'package-pin-skipped', 'package-source-differs', 'parallelism-low', 'phase-hotspot',
@@ -183,7 +210,7 @@ export function ownerRuling(o, now = Date.now()) {
   // left to its default No (a No to a worse reading included), undoes this one; a later Yes writes its own
   // ack; a withdrawn one says nothing new, so this one stands again
   if (logObjects('question').some((x) => x.id !== q.id && acksList(x.acks).some((y) => y.kind === a.kind && y.subject === a.subject) && String(x.created_at) > String(q.created_at) && ['open', 'answered', 'defaulted'].includes(questionView(x).status))) return null;
-  return { until: until === null ? null : new Date(until).toISOString(), facts: ackFacts(a.detail, a.kind, a.severity), severity: a.severity, ...(typeof a.sev === 'number' ? { sev: a.sev } : {}), question: q.id };
+  return { until: until === null ? null : new Date(until).toISOString(), facts: askedFacts(a), severity: a.severity, ...(typeof a.sev === 'number' ? { sev: a.sev } : {}), question: q.id };
 }
 // Each time flag k is given, its values (parseArgs keeps only the last): ['--acks', 'a', 'b', '--acks', 'c']
 // reads [['a', 'b'], ['c']]. A bare --k is one empty list.
@@ -203,6 +230,8 @@ export const flagEach = (k) => {
 // findings the question names, checked: each is live now, named once, and no other open question asks
 // about it. --acks once per finding, or one JSON array of them ('["kind subject","kind subject"]').
 // A list of one entry each, in the order named (the question stores one alone as before: acksList).
+// The most findings one --acks question names; fewer may fit its one log line (ask says how many)
+export const ACKS_MAX = 40;
 export function askAcks() {
   if (flags['for-days'] !== undefined && flags.acks === undefined) die('--for-days goes with --acks: how long the owner\'s Yes sets the finding aside');
   if (flags.acks === undefined) return undefined;
@@ -218,6 +247,7 @@ export function askAcks() {
   const days = flags['for-days'] === undefined ? OWNER_ACK_DAYS : flagNum('for-days');
   if (!Number.isInteger(days) || days < 1 || days > OWNER_ACK_DAYS_MAX) die(`--for-days is a whole number of days, 1 to ${OWNER_ACK_DAYS_MAX}`);
   const findings = named.map((n) => { const [kind, ...subj] = String(n).trim().split(/\s+/); return { kind, subject: subj.join(' ').trim() }; });
+  if (findings.length > ACKS_MAX) die(`--acks: ${findings.length} findings; one question sets at most ${ACKS_MAX} aside: ask about ${ACKS_MAX}, then the rest in another`);
   if (findings.some((f) => !f.kind || !f.subject)) die('--acks "<finding-kind> <subject>": the finding as metrics prints it (one --acks per finding)');
   const twice = findings.find((f, i) => findings.findIndex((g) => g.kind === f.kind && g.subject === f.subject) !== i);
   if (twice) die(`--acks: ${twice.kind} ${twice.subject} is named twice; name each finding once`);
@@ -240,12 +270,16 @@ export function askAcks() {
 }
 // The choices of an --acks question (askAcks' findings): Yes for the days asked, each other length
 // (ACK_LENGTHS), Yes until it changes only where what each finding says can change (ackCanChange), and No.
-export function ackChoices(acks) {
+// compact (an --acks question too long for the log with every finding named twice): Yes names them by
+// count alone, as it does wherever the names would pass a choice's ACK_CHOICE_DETAIL_MAX characters.
+export const ACK_CHOICE_DETAIL_MAX = 600;
+export function ackChoices(acks, { compact = false } = {}) {
   const days = acks[0].days ?? OWNER_ACK_DAYS;
   const one = acks.length === 1;
-  const lengths = ACK_LENGTHS.filter((l) => (l.days === null ? acks.every(ackCanChange) : l.days !== days));
+  const lengths = ACK_LENGTHS.filter((l) => (l.days === null ? !compact && acks.every(ackCanChange) : l.days !== days));
+  const named = `Set all ${acks.length} reminders aside for ${plural(days, 'day')} (${acks.map((a) => `${a.kind}: ${a.subject}`).join('; ')}), each until what it says changes.`;
   return [
-    one ? { label: 'Yes', detail: `Set the reminder aside for ${plural(days, 'day')}, or until what it says changes.` } : { label: 'Yes', detail: `Set all ${acks.length} reminders aside for ${plural(days, 'day')} (${acks.map((a) => `${a.kind}: ${a.subject}`).join('; ')}), each until what it says changes.` },
+    one ? { label: 'Yes', detail: `Set the reminder aside for ${plural(days, 'day')}, or until what it says changes.` } : { label: 'Yes', detail: !compact && named.length <= ACK_CHOICE_DETAIL_MAX ? named : `Set all ${acks.length} reminders aside for ${plural(days, 'day')} (each is named in the question), each until what it says changes.` },
     ...lengths.map((l) => ({ label: l.label, detail: l.days === null
       ? (one ? 'Set it aside with no end date: it comes back only when what it says changes or it grows more severe. If it goes away and returns later, you hear of it again, unless it is back within two checks (usually about half an hour).' : 'Set them all aside with no end date, each until what it says changes or grows more severe. If one goes away and returns later, you hear of it again, unless it is back within two checks (usually about half an hour).')
       : `${one ? 'Set it aside' : 'Set them all aside'} for ${l.label.slice('Yes for '.length)}, ${one ? 'or' : 'each'} until what it says changes.` })),
@@ -273,7 +307,7 @@ export function ackFromAnswer(id, by) {
     const what = `${a.kind} ${a.subject}`;
     const live = [...m.findings, ...m.acknowledged].find((x) => x.kind === a.kind && String(x.subject) === a.subject);
     if (!live) return `${what} is no longer a finding, so nothing was set aside`;
-    if (!rulingHolds({ facts: ackFacts(a.detail, a.kind, a.severity), severity: a.severity, ...(typeof a.sev === 'number' ? { sev: a.sev } : {}) }, live)) return `${what} changed since it was asked (now ${live.base?.severity ?? live.severity}: ${live.detail}), so nothing was set aside: it is asked about again as it is now`;
+    if (!rulingHolds({ facts: askedFacts(a), severity: a.severity, ...(typeof a.sev === 'number' ? { sev: a.sev } : {}) }, live)) return `${what} changed since it was asked (now ${live.base?.severity ?? live.severity}: ${live.detail}), so nothing was set aside: it is asked about again as it is now`;
     // ownerRuling refuses it too: a question asked before its kind left ackCanChange's list still offers the pick
     if (ownerAckDays(v, a) === Infinity && !ackCanChange(a)) return `${what} stays up: what it says never changes while it waits, so it isn't set aside with no end date; ask again (ask --acks) and the owner picks a length in days`;
     const key = `metrics:${a.kind}:${a.subject}`;
