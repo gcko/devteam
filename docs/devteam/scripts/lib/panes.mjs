@@ -995,7 +995,9 @@ export function flushAllHeld(skip = []) {
 //   branch sits on main's first-parent line with no plan file there yet: not landed;
 // - a merge act names its tip (merge's own record, whatever the merge method);
 // - its plan file is on main and holds every line the branch's copy does: squash- and
-//   rebase-merged plans, whose branch tip main never contains.
+//   rebase-merged plans, whose branch tip main never contains. This assumes plan logs are
+//   append-only: a re-plan that only deletes lines, or only changes other files, reads as landed
+//   here once its window is gone and its tree clean (its branch stays, so nothing committed is lost).
 // inMain: whether tip is in main, when the caller knows already.
 export function planLanded(feature, tip, { main = mainRef(), inMain } = {}) {
   if (!main || !tip) return false;
@@ -1013,8 +1015,8 @@ export function planLanded(feature, tip, { main = mainRef(), inMain } = {}) {
 // was left behind: not a planner.
 export const REPLAN_ABANDONED_MS = 3 * 86400000;
 // Planners in flight: a plan/<feature> branch whose plan hasn't landed on main (planLanded), or any
-// plan branch whose planner is live: its worktree there with uncommitted edits, or its window up (a
-// re-planner starting from a plan that landed). They write no phase lines, so their
+// plan branch whose planner is live: its window up, or its worktree with uncommitted edits (submodule
+// pointers aside) touched within REPLAN_ABANDONED_MS (a re-planner starting from a plan that landed). They write no phase lines, so their
 // last sign of life is the newest of: a live log line (messages, observations), a commit on the
 // branch, their plan file, an uncommitted edit in their worktree. Their pane says if they're stuck.
 export function planners() { return memo('planners', plannersNow); }
@@ -1031,11 +1033,16 @@ export function plannersNow() {
     const by = `plan-${feature}`;
     const wt = path.join(mainRoot, '.worktrees', by);
     const hasWt = fs.existsSync(wt);
-    const status = hasWt ? (git(['status', '--porcelain'], wt) ?? '') : '';
+    // a submodule's moved pointer is no edit of the planner's
+    const status = hasWt ? (git(['status', '--porcelain', '--ignore-submodules=all'], wt) ?? '') : '';
+    const changed = status.split('\n').filter(Boolean).map((l) => path.join(wt, l.slice(3).replace(/^"|"$/g, '')));
     // tmux is asked only for a branch with its worktree: a planner runs in it
     let pane;
     const paneNow = () => (pane ??= resolvePane(tmuxTarget(by)));
-    const live = hasWt && (!!status.trim() || !!paneNow().target);
+    // live: its window up, or uncommitted edits touched within REPLAN_ABANDONED_MS (edits left in a
+    // worktree with no window for longer are no planner at work)
+    const editedAt = () => Math.max(...changed.map((p) => { try { return fs.statSync(p).mtimeMs; } catch { return NaN; } }).filter(Number.isFinite));
+    const live = hasWt && (!!paneNow().target || (changed.length > 0 && Date.now() - editedAt() < REPLAN_ABANDONED_MS));
     const planFile = path.join(wt, projectRel, 'log', `${by}.jsonl`);
     const graph = readText(planFile) ?? git(['show', `${b}:${projectRel}/log/${by}.jsonl`]) ?? '';
     if (!live) {
@@ -1053,7 +1060,7 @@ export function plannersNow() {
     const fl = graph.split('\n').filter(Boolean).map((t) => { try { return JSON.parse(t); } catch { return null; } }).filter((o) => o?.type === 'feature');
     const feat = fl.reduce((a, o) => ({ ...a, ...o }), {});
     const stamps = [...lines.filter((l) => l.by === by).map((l) => l.at), committed];
-    for (const p of [planFile, ...status.split('\n').filter(Boolean).map((l) => path.join(wt, l.slice(3).replace(/^"|"$/g, '')))]) {
+    for (const p of [planFile, ...changed]) {
       try { stamps.push(fs.statSync(p).mtime.toISOString()); } catch {}
     }
     const last = stamps.filter(Boolean).map((x) => new Date(x).toISOString()).sort().pop() ?? null;
