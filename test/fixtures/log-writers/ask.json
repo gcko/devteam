@@ -1,0 +1,10 @@
+{
+  "module": "ask.mjs",
+  "functions": {
+    "askLine": {
+      "kind": "decides",
+      "reads": "whether a question on the same thing is open, and the records the question names",
+      "reason": "Two askings at once leave two open questions, and the supervisor withdraws one. Nothing is approved by it."
+    }
+  }
+}

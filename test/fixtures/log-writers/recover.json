@@ -1,0 +1,10 @@
+{
+  "module": "recover.mjs",
+  "functions": {
+    "cmdRecover": {
+      "kind": "holds",
+      "why": "It looks for live sessions while it holds the recovery lock, and that look can press a lost Enter again, which is recorded.",
+      "own_lock": "The lock keeps two recoveries apart. The line records a key just pressed, which a claim on its file gives to one process."
+    }
+  }
+}

@@ -1,0 +1,34 @@
+{
+  "module": "responder.mjs",
+  "functions": {
+    "cmdResponder": {
+      "kind": "holds",
+      "why": "It opens the window and types the start line while it holds the launch lock.",
+      "no_line_under_lock": "What runs in it looks at the window, types and writes a state file. Its worktree is made before the lock."
+    },
+    "relaunchResponder": {
+      "kind": "plain",
+      "why": "It records something this command has just done or seen, and that stays true. One restart at a time is claimed in a file, not in the log."
+    },
+    "threadSessionNotice": {
+      "kind": "passes",
+      "why": "It writes the notice its caller gives, in the thread its caller names."
+    },
+    "sleepThreadSession": {
+      "kind": "plain",
+      "why": "It records something this command has just done or seen, and that stays true.",
+      "own_lock": "The pane's typing lock, which keeps keys and the closing of one pane apart. Passed on early, one sleep could be recorded twice, moments apart, and the later one is read as when the session was last used."
+    },
+    "startThreadSession": {
+      "kind": "decides",
+      "reads": "whether the thread is open and its session is up",
+      "lock": "launch",
+      "reason": "Every start of a session takes its launch lock. A thread resolved meanwhile puts the session to sleep at the next tick."
+    },
+    "threadSessionsTick": {
+      "kind": "decides",
+      "reads": "whether each session's thread is closed, and when it was last used",
+      "reason": "It removes a worktree only when its work is on origin, so a thread opened again in that moment starts a new one from its branch."
+    }
+  }
+}

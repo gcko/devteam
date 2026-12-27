@@ -1,0 +1,22 @@
+{
+  "module": "artifact-notes.mjs",
+  "functions": {
+    "artifactHandoffCmd": {
+      "kind": "decides",
+      "reads": "which notes on the artifact are open and not handed over",
+      "lock": "artifact-handoff",
+      "reason": "Two hand-overs of one artifact wait for each other in the outer lock. A note closed meanwhile is handed over closed, and is shown so."
+    },
+    "artifactAddressedCmd": {
+      "kind": "decides",
+      "reads": "the note's state, and that it did not change while its picture was taken",
+      "reason": "It reads again right before it writes. An owner turn in between stays unread and newer than the mark, so it is still owed a reply."
+    },
+    "cmdArtifact": {
+      "kind": "decides",
+      "reads": "whether the artifact is published, or archived and by whom",
+      "lock": "artifact-archive",
+      "reason": "Archiving and restoring wait in the outer lock. Publishing and unpublishing are the owner's own presses, and the later one stands."
+    }
+  }
+}

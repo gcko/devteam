@@ -1,0 +1,50 @@
+{
+  "module": "questions.mjs",
+  "functions": {
+    "cmdDecide": {
+      "kind": "decides",
+      "reads": "the answer it cites and what that approved before, and the records it names",
+      "reason": "On an owner answer it runs under that answer's lock (§5), which every other use of the answer takes. Without one, two decisions are two calls, and the later one stands."
+    },
+    "cmdAct": {
+      "kind": "decides",
+      "reads": "the answer or decision it cites and what that approved before, and the holds and throttle on its class",
+      "tickets": [
+        "kit-2087"
+      ]
+    },
+    "cmdSelfcheck": {
+      "kind": "decides",
+      "reads": "the session's last phase, which it repeats",
+      "reason": "It records a check just made of a draft it names, and only the session itself writes its phases, one command at a time."
+    },
+    "cmdCorrect": {
+      "kind": "decides",
+      "reads": "the call it corrects, and which words of the owner's settled or corrected something before",
+      "reason": "The later correction stands. Two at once from one turn record the owner's one objection twice."
+    },
+    "cmdRepair": {
+      "kind": "decides",
+      "reads": "whether the call was corrected",
+      "reason": "A correction is never taken back, so the check stays true."
+    },
+    "cmdObserve": {
+      "kind": "plain",
+      "why": "It records something this command has just done or seen, and that stays true."
+    },
+    "cmdObserveLink": {
+      "kind": "plain",
+      "why": "It proposes a link. The supervisor checks it before it is used."
+    },
+    "observeFindings": {
+      "kind": "decides",
+      "reads": "which findings were logged in the last day, and which set-asides stand",
+      "reason": "Two passes at once log one finding twice under one key."
+    },
+    "releaseResolvedHolds": {
+      "kind": "decides",
+      "reads": "the ticket's hold line, and whether its causes are done",
+      "reason": "It looks again under the file's lock and writes nothing if the supervisor's file has a later line on the ticket. An owner's hold set in that moment outranks the release. A planner's does not, and is lost: planners hold tickets only while a plan is drafted."
+    }
+  }
+}

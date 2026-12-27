@@ -1,5 +1,6 @@
 // log-engine@1 (test/contracts/log-engine.md): the document says what the design settled (L1 to L6, its own
-// words); every shape takes a good value and refuses each broken one (S1 to S4); and the fake keeps the guard's rules, whoever runs
+// words); every shape takes a good value and refuses each broken one (S1 to S4); every function of the kit's
+// that saves a line is in its module's list (W1 to W4); and the fake keeps the guard's rules, whoever runs
 // when, on lines the kit itself takes (G1 to G16).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -136,6 +137,259 @@ test('S3: a timing line holds its own fields and no words', () => {
 test('S4: a kind it has not is refused by name', () => {
   assert.deepEqual([...KINDS], ['hold', 'note', 'receipt', 'timing', 'list']);
   assert.throws(() => shapeErrors('lunch', {}), /no kind lunch/);
+});
+
+// ---- the lists of what saves ----
+const LISTS = path.join(here, 'fixtures', 'log-writers');
+
+// A script's code alone, line for line: what is in a comment, a string, a regex or a template's text is blanked,
+// and the code in a template's ${} kept. It throws on what it can't follow, so a function is never missed quietly.
+function codeOnly(src) {
+  const blank = (s) => s.replace(/[^\n]/g, ' ');
+  const BEFORE_REGEX = /^(return|typeof|case|in|of|do|else|void|delete|throw|new|await|yield|instanceof)$/;
+  const lost = (what) => { throw new Error(`${what} at line ${src.slice(0, i).split('\n').length}`); };
+  const braces = [], parens = [];
+  let out = '', i = 0, last = '', word = '', afterHead = false;
+  const template = () => {
+    for (;;) {
+      if (i >= src.length) lost('a template that never ends');
+      if (src[i] === '\\') { out += blank(src.slice(i, i + 2)); i += 2; } else if (src[i] === '`') { out += '`'; i++; last = '`'; word = ''; return; } else if (src.startsWith('${', i)) { out += '${'; i += 2; braces.push('${'); last = '{'; word = ''; return; } else out += blank(src[i++]);
+    }
+  };
+  while (i < src.length) {
+    const c = src[i];
+    if (src.startsWith('//', i)) { const end = src.indexOf('\n', i); const j = end < 0 ? src.length : end; out += blank(src.slice(i, j)); i = j; continue; }
+    if (src.startsWith('/*', i)) { const end = src.indexOf('*/', i + 2); if (end < 0) lost('a comment that never ends'); out += blank(src.slice(i, end + 2)); i = end + 2; continue; }
+    if (c === "'" || c === '"') {
+      let j = i + 1;
+      for (; src[j] !== c; j++) { if (src[j] === '\\') j++; if (j >= src.length || (src[j] === '\n' && src[j - 1] !== '\\')) lost('a string that never ends'); }
+      out += c + blank(src.slice(i + 1, j)) + c; i = j + 1; last = c; word = '';
+      continue;
+    }
+    if (c === '`') { out += c; i++; template(); continue; }
+    if (c === '/' && (word ? BEFORE_REGEX.test(word) : last === ')' ? afterHead : !(last && ']}\'"`/'.includes(last)))) {
+      let j = i + 1;
+      for (let set = false; set || src[j] !== '/'; j++) { if (j >= src.length || src[j] === '\n') lost('a regex that never ends'); if (src[j] === '\\') j++; else if (src[j] === '[') set = true; else if (src[j] === ']') set = false; }
+      out += `/${blank(src.slice(i + 1, j))}/`; i = j + 1; last = '/'; word = '';
+      while (/[a-z]/.test(src[i] ?? '')) { out += ' '; i++; }
+      continue;
+    }
+    if (/[\w$]/.test(c)) { const w = /^[\w$]+/.exec(src.slice(i, i + 200))[0]; word = last === '.' ? 'x' : w; out += w; i += w.length; last = 'w'; continue; }
+    if (/\s/.test(c)) { out += c; i++; continue; }
+    if (c === '(') parens.push(/^(if|while|for|with)$/.test(word));
+    if (c === ')') { if (!parens.length) lost('a ) too many'); afterHead = parens.pop(); }
+    if (c === '{') braces.push('{');
+    if (c === '}') { const open = braces.pop(); if (!open) lost('a } too many'); if (open === '${') { out += c; i++; template(); continue; } }
+    out += c; last = c; word = ''; i++;
+  }
+  if (braces.length || parens.length) lost('an open bracket left');
+  return out;
+}
+const DECL = /^(?:export\s+(?:default\s+)?)?(?:(?:async\s+)?function(?:\s*\*\s*|\s+)([\w$]+)|(?:class|const|let|var)\s+([\w$]+)|([\w$]+)\s*=(?![=>]))/;
+// A module's top-level declarations, and names given their value there: name -> its code, without the module's imports.
+function declarations(src) {
+  const out = new Map([['(top)', '']]);
+  let name = '(top)';
+  for (const l of codeOnly(src).replace(/^import\b[^;]*;/gm, (s) => s.replace(/[^\n]/g, ' ')).split('\n')) {
+    const m = DECL.exec(l);
+    // code at the margin that starts no declaration read here (`const { a } = …`, a bare statement) is no part of the one above
+    if (!m && /^[\w$([{+!-]/.test(l)) name = '(top)';
+    if (m) { name = m[1] ?? m[2] ?? m[3]; if (!out.has(name)) out.set(name, ''); }
+    out.set(name, `${out.get(name)}${l}\n`);
+  }
+  return out;
+}
+const names = (code, id) => new RegExp(`(?<![\\w$])${id.replaceAll('$', '\\$')}(?![\\w$])`).test(code);
+const walk = (dir, under = '') => fs.readdirSync(path.join(dir, under), { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(dir, path.posix.join(under, e.name)) : e.name.endsWith('.mjs') ? [path.posix.join(under, e.name)] : []));
+const fileFor = (module) => `${module.replace(/\.mjs$/, '').replaceAll('/', '-')}.json`;
+
+// The names a text uses that aren't a property's, and those it declares itself.
+const used = (text) => new Set(text.match(/(?<![\w$.])[A-Za-z_$][\w$]*/g) ?? []);
+const local = (text) => { const t = text.replace(DECL, '').replace(/\b(?:const|let|var)\s+\{[^}]*\}\s*=\s*await\s+import\b/g, ''); return new Set([...[...t.matchAll(/\b(?:const|let|var|function)\s+([\w$]+)/g)].map((m) => m[1]), ...[...t.matchAll(/\b(?:const|let|var)\s+([{[][^=]*)=/g)].flatMap((m) => m[1].match(/[A-Za-z_$][\w$]*/g) ?? [])]); };
+// ... and the parameters of the functions written in it.
+const handedIn = (text) => [...text.matchAll(/(?:\(([^()]*)\)|([\w$]+))\s*=>/g)].flatMap((m) => (m[1] ?? m[2]).match(/[A-Za-z_$][\w$]*/g) ?? []);
+// What a function run by die on its way out saves (a message held for a closed pane) is no part of what called it.
+const WAY_OUT = new Set(['die', 'deliverNudges', 'flushHeld']);
+// The kit's locks that run a function (§3), and which of their arguments that is.
+const LOCKS = new Map([['withLock', 1], ['tryLock', 1], ['typeLock.run', 1], ['typeLockAsync', 1], ['outsideLock', 0], ['sopsQuestionLock', 1], ['hubLock', 1], ['browserStartLock', 1]]);
+// Every function that takes a lock and reaches a save in it, by any number of calls: '<module> <function>' ->
+// { via, unsure }. unsure: what runs in the lock is handed over by a local name, so all of the function counts.
+function locksThatSave(code) {
+  const all = new Map(); // name -> the top-level names it uses, over every module that declares it
+  for (const decls of code.values()) for (const [fn, text] of decls) { const own = local(text); const to = all.get(fn) ?? all.set(fn, new Set()).get(fn); for (const n of used(text)) if (n !== fn && !own.has(n)) to.add(n); }
+  const from = new Map();
+  for (const [fn, to] of all) for (const n of to) (from.get(n) ?? from.set(n, []).get(n)).push(fn);
+  const next = new Map([['appendLog', null], ['decideAndAppend', 'appendLog']]);
+  for (const queue = [...next.keys()]; queue.length;) { const n = queue.shift(); for (const fn of from.get(n) ?? []) if (!next.has(fn) && !WAY_OUT.has(fn)) { next.set(fn, n); queue.push(fn); } }
+  const chain = (n) => { const out = []; for (let x = n; x; x = next.get(x)) out.push(x); return out.join(' > '); };
+  // each call of a lock in a text: its arguments, and the one that runs in the lock. locks: name -> which that is
+  const taken = (text) => [...text.matchAll(/(?<![\w$.])([A-Za-z_$][\w$]*(?:\.run)?)\(/g)].filter((m) => locks.has(m[1])).map((m) => {
+    const args = [''];
+    for (let i = m.index + m[0].length, depth = 1; ; i++) {
+      if ('([{'.includes(text[i])) depth++;
+      if (')]}'.includes(text[i]) && --depth === 0) break;
+      if (text[i] === ',' && depth === 1) args.push(''); else args[args.length - 1] += text[i];
+    }
+    return (args[locks.get(m[1])] ?? '').trim();
+  });
+  const paramText = (text) => /^[^(]*\(([^)]*)\)/.exec(text)?.[1] ?? '';
+  // by place, one that is taken apart (`{ a, b }`) a blank: it isn't handed on whole
+  const params = (text) => { let t = paramText(text); for (let was; was !== t;) { was = t; t = t.replace(/\{[^{}]*\}|\[[^[\]]*\]/g, ''); } return t.split(',').map((p) => /[A-Za-z_$][\w$]*/.exec(p)?.[0] ?? ''); };
+  // a function that runs one of its own parameters in a lock is a lock itself
+  const locks = new Map(LOCKS);
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const decls of code.values()) for (const [fn, text] of decls) if (!locks.has(fn)) {
+      const ps = params(text);
+      const at = taken(text).map((run) => ps.findIndex((p) => p && (run === p || new RegExp(`(?<![\\w$.])${p.replaceAll('$', '\\$')}\\s*\\(`).test(run)))).find((i) => i >= 0);
+      if (at !== undefined) { locks.set(fn, at); grew = true; }
+    }
+  }
+  const out = new Map();
+  for (const [module, decls] of code) for (const [fn, text] of decls) {
+    if (locks.has(fn)) continue;
+    const own = new Set([...local(text), ...used(paramText(text)), ...handedIn(text)]);
+    for (const args of taken(text)) {
+      const calls = [...args.matchAll(/(?<![\w$.])([A-Za-z_$][\w$]*)\s*\(/g)].map((m) => m[1]).filter((n) => own.has(n));
+      const handed = /=>|\bfunction\b/.test(args) ? [] : [...used(args)].filter((n) => own.has(n));
+      const unsure = calls.length + handed.length > 0;
+      const via = [...used(unsure ? text : args)].find((n) => n !== fn && !own.has(n) && next.has(n));
+      if (via && !(out.has(`${module} ${fn}`) && unsure)) out.set(`${module} ${fn}`, { via: chain(via), unsure });
+    }
+  }
+  return out;
+}
+
+// Everything wrong between the kit's modules (path -> source) and the lists (file -> list), each named.
+function problems(modules, lists) {
+  const bad = [];
+  const listOf = new Map(), passes = [];
+  for (const [file, list] of Object.entries(lists)) {
+    for (const e of shapeErrors('list', list)) bad.push(`${file}: ${e}`);
+    if (file !== fileFor(String(list?.module))) bad.push(`${file}: it lists ${list?.module}, whose list is ${fileFor(String(list?.module))}`);
+    if (!Object.hasOwn(modules, list?.module)) bad.push(`${file}: the kit has no module ${list?.module}`);
+    listOf.set(list?.module, list?.functions ?? {});
+    for (const [fn, f] of Object.entries(list?.functions ?? {})) if (f?.kind === 'passes') passes.push({ fn, id: f.method ?? fn });
+  }
+  const code = new Map(Object.entries(modules).map(([m, src]) => [m, declarations(src)]));
+  const under = locksThatSave(code);
+  for (const [module, src] of Object.entries(modules)) {
+    if (new RegExp(`\\b(appendLog|decideAndAppend|${[...LOCKS.keys()].filter((n) => !n.includes('.')).join('|')}|typeLock)\\s+as\\b`).test(src)) bad.push(`${module}: it gives appendLog, decideAndAppend or a lock another name, so what saves can't be read here`);
+    const listed = listOf.get(module) ?? {};
+    const decls = code.get(module);
+    for (const [fn, text] of decls) {
+      if (fn === 'appendLog') continue;
+      const by = ['appendLog', 'decideAndAppend', ...passes.filter((p) => p.fn !== fn).map((p) => p.id)].filter((id) => id !== fn && names(text, id));
+      const lock = under.get(`${module} ${fn}`) ?? null;
+      const f = Object.hasOwn(listed, fn) ? listed[fn] : null;
+      if (!f) {
+        if (by.length) bad.push(`${module}: ${fn} saves (${by.join(', ')}) and is not in ${fileFor(module)}`);
+        else if (lock) bad.push(`${module}: ${fn} holds a lock around a save (${lock.via}) and is not in ${fileFor(module)}`);
+        continue;
+      }
+      if (f.kind === 'holds' ? !lock || by.length : !by.length) { bad.push(`${module}: ${fn} is listed ${f.kind}, and ${by.length ? 'saves by its own hand' : f.kind === 'holds' ? 'holds no lock around a save' : 'saves nothing'}`); continue; }
+      const again = names(text, 'decideAndAppend');
+      if (f.kind === 'decides' && !again && !f.tickets && !f.reason) bad.push(`${module}: ${fn} decides, with no decideAndAppend in it, no ticket that converts it and no reason`);
+      if (f.kind !== 'decides' && again && fn !== 'decideAndAppend') bad.push(`${module}: ${fn} calls decideAndAppend, and is listed ${f.kind}`);
+      if (lock && !f.lock && !f.own_lock && !(lock.unsure && f.no_line_under_lock)) bad.push(`${module}: ${fn} holds a lock around a save (${lock.via}), and its list names no lock of §3 and does not say why`);
+      if (!lock?.unsure && f.no_line_under_lock) bad.push(`${module}: ${fn} says why no line is saved under its lock, and the code shows it`);
+      if (!lock && f.own_lock) bad.push(`${module}: ${fn} holds no lock around a save, and its list says why it needs none of §3's`);
+    }
+    for (const fn of Object.keys(listed)) if (!decls.has(fn)) bad.push(`${module}: it has no ${fn}, which its list names`);
+  }
+  return bad;
+}
+const kit = () => Object.fromEntries(walk(LIB).map((m) => [m, fs.readFileSync(path.join(LIB, m), 'utf8')]));
+const lists = () => Object.fromEntries(fs.readdirSync(LISTS).sort().map((f) => [f, JSON.parse(fs.readFileSync(path.join(LISTS, f), 'utf8'))]));
+
+test('W1: every function of the kit that saves is in its module\'s list, and every list is true', () => {
+  assert.deepEqual(problems(kit(), lists()), []);
+});
+
+test('W2: a name that saves, taken out of any list, is missed by module and name', () => {
+  const modules = kit(), whole = lists();
+  // one module at a time, so only a name that saves by its own hand: one that holds a lock is W1's and W3's
+  let tried = 0;
+  for (const [file, list] of Object.entries(whole)) {
+    const [fn] = Object.entries(list.functions).find(([, f]) => ['decides', 'plain'].includes(f.kind)) ?? [];
+    if (!fn) continue;
+    const { [fn]: out, ...functions } = list.functions;
+    const said = problems({ [list.module]: modules[list.module] }, Object.fromEntries([...Object.entries(whole).filter(([f]) => f === file || Object.values(whole[f].functions).some((x) => x.kind === 'passes'))].map(([f, l]) => [f, f === file ? { ...l, functions } : l])))
+      .filter((p) => p.startsWith(`${list.module}: ${fn} `));
+    assert.equal(said.length, 1, `${file} without ${fn}`);
+    assert.match(said[0], /saves \(.+\) and is not in /);
+    tried++;
+  }
+  assert.ok(tried > 30, `${tried} lists tried`);
+});
+
+test('W3: each way a list can be wrong is said', () => {
+  const mod = (body, head = '') => ({ 'a/b.mjs': `${head}import { appendLog } from '../log-sync.mjs';\nexport function f() {\n  ${body}\n}\n` });
+  const list = (f, more = {}) => ({ 'a-b.json': { module: 'a/b.mjs', functions: { f, ...more } } });
+  const D = { kind: 'decides', reads: 'whether it is open' }, P = { kind: 'plain', why: 'it happened' };
+  const said = (m, l) => problems(m, l).join('\n');
+  const save = 'appendLog({});';
+  assert.equal(said(mod(save), list(P)), '');
+  assert.equal(said(mod(save), list({ ...D, reason: 'one at a time' })), '');
+  for (const t of CONVERTING) assert.equal(said(mod(save), list({ ...D, tickets: [t] })), '');
+  assert.equal(said(mod('decideAndAppend({});'), list(D)), '');
+  assert.match(said(mod(save), list(D)), /f decides, with no decideAndAppend in it, no ticket that converts it and no reason/);
+  assert.match(said(mod(save), list({ ...D, tickets: ['kit-1'] })), /tickets is not a list of kit-1557/);
+  assert.match(said(mod(save), list({ ...D, reason: ' ' })), /reason is empty/);
+  assert.match(said(mod('decideAndAppend({});'), list(P)), /calls decideAndAppend, and is listed plain/);
+  assert.match(said(mod(save), {}), /f saves \(appendLog\) and is not in a-b\.json/);
+  assert.match(said(mod('return 1;'), list(P)), /f is listed plain, and saves nothing/);
+  assert.match(said(mod(save), list(P, { g: P })), /it has no g, which its list names/);
+  assert.match(said({}, list(P)), /the kit has no module a\/b\.mjs/);
+  assert.match(said(mod(save), { 'b.json': list(P)['a-b.json'] }), /whose list is a-b\.json/);
+  const locked = `withLock(x, () => { ${save} });`;
+  assert.match(said(mod(locked), list(P)), /f holds a lock around a save \(appendLog\), and its list names no lock/);
+  assert.equal(said(mod(locked), list({ ...P, lock: 'claims' })), '');
+  assert.equal(said(mod(locked), list({ ...P, own_lock: 'it does no harm' })), '');
+  assert.match(said(mod(locked), list({ ...P, no_line_under_lock: 'none' })), /names no lock[^]*the code shows it/);
+  assert.equal(said(mod(`withLock(x, () => { read(); });\n  ${save}`), list(P)), '');
+  assert.match(said(mod(save), list({ ...P, own_lock: 'x' })), /holds no lock around a save/);
+  // a lock around a function that saves, two calls away, or by a lock of its own making, or handed over by name
+  const far = (body, more = '') => ({ 'a/b.mjs': `function f() {\n  appendLog({});\n}\nfunction mid() {\n  f();\n}\n${more}function g() {\n  ${body}\n}\n` });
+  assert.match(said(far('withLock(x, () => mid());'), list(P)), /g holds a lock around a save \(mid > f > appendLog\) and is not in a-b\.json/);
+  assert.match(said(far('withLock(x, mid);'), list(P)), /g holds a lock around a save/);
+  assert.match(said(far('mine(() => mid());', 'function mine(fn) {\n  return withLock(x, fn);\n}\n'), list(P)), /g holds a lock around a save/);
+  assert.equal(said(far('withLock(x, () => mid());'), list(P, { g: { kind: 'holds', why: 'it calls mid', own_lock: 'no harm' } })), '');
+  assert.match(said(far('mid();'), list(P, { g: { kind: 'holds', why: 'it calls mid', own_lock: 'no harm' } })), /g is listed holds, and holds no lock/);
+  // a wrapper that calls what it is given, another of the kit's locks, a saver imported where it is used
+  assert.match(said(far('mine(() => mid());', 'function mine(fn) {\n  return withLock(x, () => fn());\n}\n'), list(P)), /g holds a lock around a save/);
+  for (const [lock, at] of LOCKS) assert.match(said(far(`${lock}(${'x, '.repeat(at)}() => mid());`), list(P)), /g holds a lock around a save/, lock);
+  const told = /other locks that run a function are (.+?), and a new one joins/.exec(contract())?.[1] ?? '';
+  assert.deepEqual([...told.matchAll(/`([^`]+)`/g)].map((m) => m[1]).sort(), [...LOCKS.keys()].sort(), 'the locks §3 names are those known here');
+  assert.match(said(far("const { mid } = await import('./c.mjs');\n  withLock(x, () => mid());"), list(P)), /g holds a lock around a save/);
+  // a name taken out of an object handed in is not a function run in the lock
+  assert.equal(said(far('mine({ log: () => mid() });', 'function mine({ port, log }) {\n  return withLock(x, () => { log(); });\n}\n'), list(P)), '');
+  const handed = far('const go = () => mid();\n  withLock(x, go);');
+  assert.match(said(handed, list(P)), /g holds a lock around a save/);
+  assert.equal(said(handed, list(P, { g: { kind: 'holds', why: 'it calls mid', no_line_under_lock: 'go saves nothing' } })), '');
+  // code at the margin after a listed function is not that function's
+  assert.match(said({ 'a/b.mjs': `${mod(save)['a/b.mjs']}export const { h } = { h: () => appendLog({}) };\n` }, list(P)), /\(top\) saves \(appendLog\) and is not in/);
+  assert.match(said(mod(save), list({ ...P, lock: 'lunch' })), /lock "lunch" is not one of §3's/);
+  assert.match(said(mod(save, "import { appendLog as put } from '../log-sync.mjs';\n"), list(P)), /another name/);
+  // what passes a line on is a save of its caller's
+  const two = { 'a/b.mjs': `function f(l) {\n  appendLog(l);\n}\nconst g = () => f({});\n` };
+  assert.match(said(two, list({ kind: 'passes', why: "its caller's line" })), /g saves \(f\) and is not in/);
+  const method = { 'a/b.mjs': `const f = {
+  put(l) { appendLog(l); },
+  read() {},
+};
+const g = () => f.read();
+const h = () => f.put({});
+` };
+  assert.equal(said(method, list({ kind: 'passes', why: "its caller's line", method: 'put' })), 'a/b.mjs: h saves (put) and is not in a-b.json');
+  assert.deepEqual([...LIST_KINDS], ['decides', 'plain', 'passes', 'holds']);
+});
+
+test('W4: only code counts as a save, and what can\'t be followed is refused', () => {
+  const saves = (body) => names(declarations(`function f() {\n  ${body}\n}\n`).get('f'), 'appendLog');
+  for (const body of ['// appendLog()', '/* appendLog() */', "'appendLog()'", '`appendLog()`', '/appendLog()/.test(x)', 'if (x) /appendLog()/.test(y)', 'myappendLog()']) assert.equal(saves(body), false, body);
+  for (const body of ['appendLog()', '`${appendLog()}`', '`${`${appendLog()}`}`', 'a / 2; appendLog(); b / 2', "x['/'] / 2; appendLog() / 1", 'log.appendLog()', 'list.map(appendLog)', "'//'; appendLog()"]) assert.equal(saves(body), true, body);
+  for (const src of ["'open", '`open', '/* open', 'f(', '{', ')']) assert.throws(() => codeOnly(src), /at line 1/, src);
 });
 
 // ---- the guard, by the fake ----

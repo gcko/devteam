@@ -1,0 +1,11 @@
+{
+  "module": "scores.mjs",
+  "functions": {
+    "writeLearning": {
+      "kind": "decides",
+      "reads": "which weeks have a learning record",
+      "lock": "learning",
+      "reason": "Only this function writes them, in the outer lock, so no other save changes what it found."
+    }
+  }
+}

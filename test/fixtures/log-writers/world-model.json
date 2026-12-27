@@ -1,0 +1,10 @@
+{
+  "module": "world-model.mjs",
+  "functions": {
+    "cmdMergeHold": {
+      "kind": "decides",
+      "reads": "the repo's hold now",
+      "reason": "The later hold or release stands. A merge reads the hold itself before it lands."
+    }
+  }
+}

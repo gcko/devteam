@@ -1,0 +1,19 @@
+{
+  "module": "chore-idle.mjs",
+  "functions": {
+    "cmdChore": {
+      "kind": "decides",
+      "reads": "whether the chore was recorded or dropped already, and the answer a drop cites",
+      "reason": "A drop on an owner answer runs under that answer's lock (§5). One the supervisor decides is about its own branch, which stays, and two records of it say the same."
+    },
+    "cmdRetro": {
+      "kind": "plain",
+      "why": "It records something this command has just done or seen, and that stays true."
+    },
+    "retroAutoDraft": {
+      "kind": "decides",
+      "reads": "whether a retro was started or merged since the last one",
+      "reason": "One draft at a time is claimed in a file, not in the log. A retro started by hand in that moment leaves two drafts, and one is dropped."
+    }
+  }
+}
