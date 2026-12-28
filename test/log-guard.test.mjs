@@ -301,8 +301,7 @@ const reads = (s) => /\breaddirSync\(/.test(s) ? !/path\.(?:join|resolve)\(|`/.t
 // tree: { makers: the functions that return a path in the log, writers: name -> which arguments one writes to }.
 // given: a function's own parameter taken for such a path. Then only it counts, and what is plainly a path made of it.
 const plainly = (n) => new RegExp(`^\\s*(?:path\\.(?:join|resolve)\\(\\s*)?(?:${n.replaceAll('$', '\\$')})(?![\\w$])\\s*(?:,|$)`);
-function logWrites(code, text, tree = { makers: new Set(), writers: {} }, given = null) {
-  if (!given && !FOLDER.test(text) && !named(tree.makers, code)) return [];
+function pathsIn(code, text, tree, given = null) {
   const said = code; // no comments, no words of a string
   const quoted = text.replace(/\/\/[^\n]*/g, (c) => (/['"`]/.test(c) ? c : ' '.repeat(c.length)));
   const known = new Set(given);
@@ -313,7 +312,13 @@ function logWrites(code, text, tree = { makers: new Set(), writers: {} }, given 
     was = known.size;
     for (const m of said.matchAll(/(?<![\w$.])([A-Za-z_$][\w$]*)\s*=(?![=>])/g)) { const at = m.index + m[0].length; if (from(at, endOf(said, at, ';,'))) known.add(m[1]); }
     for (const m of said.matchAll(/\bfor\s*\(\s*(?:const|let)\s+([^;=]*?)\s+of\b/g)) { const at = m.index + m[0].length; if (from(at, endOf(said, at, ''))) for (const n of m[1].match(/[A-Za-z_$][\w$]*/g)) known.add(n); }
+    for (const m of said.matchAll(/\[([^[\]]*)\]\.(?:forEach|map|flatMap|filter|some|every|find)\(\s*(?:async\s*)?\(?\s*([A-Za-z_$][\w$]*)/g)) if (from(m.index + 1, m.index + 1 + m[1].length)) known.add(m[2]);
   }
+  return { said, quoted, isLog, from };
+}
+function logWrites(code, text, tree, given = null) {
+  if (!given && !FOLDER.test(text) && !named(tree.makers, code)) return [];
+  const { said, quoted, isLog } = pathsIn(code, text, tree, given);
   const found = [], calls = { ...tree.writers, ...CALLS };
   for (const m of said.matchAll(/(?<![\w$])(\.?)([A-Za-z_$][\w$]*)\(/g)) {
     if (!Object.hasOwn(calls, m[2]) || (m[1] && !Object.hasOwn(CALLS, m[2])) || /\bfunction\*?\s*$/.test(said.slice(0, m.index))) continue;
@@ -324,9 +329,32 @@ function logWrites(code, text, tree = { makers: new Set(), writers: {} }, given 
   }
   return found;
 }
-// What the modules' own functions hand on, however many calls away: declarations -> tree.
+// Whether a function returns what is plainly a path in the log: the folder, a path that starts with it, or a name
+// given one, by an arrow's one expression, a return, or either side of ? :.
+function returnsPath({ code, text, body }, makers) {
+  if (!FOLDER.test(text) && !named(makers, code)) return false;
+  const own = new Set();
+  const isPath = (at, end) => {
+    const lead = /^\s*(?:path\.(?:join|resolve)\(\s*)?/.exec(code.slice(at, end))[0].length, s = code.slice(at + lead, end), q = text.slice(at + lead, end);
+    const f = FOLDER.exec(q), n = /^[A-Za-z_$][\w$]*/.exec(s)?.[0];
+    return (f && /^[`${]*$/.test(q.slice(0, f.index))) || (n && (makers.has(n) || (own.has(n) && /^\s*(?:,|$)/.test(s.slice(n.length))))) || [...own].some((o) => q.startsWith('`${' + o + '}'));
+  };
+  for (let was = -1; was !== own.size;) {
+    was = own.size;
+    for (const m of code.matchAll(/(?<![\w$.])([A-Za-z_$][\w$]*)\s*=(?![=>])/g)) { const at = m.index + m[0].length; if (isPath(at, endOf(code, at, ';,\n'))) own.add(m[1]); }
+  }
+  for (const m of code.slice(body).matchAll(/(?:^\)?\s*=>|\breturn\b)/g)) {
+    let at = body + m.index + m[0].length;
+    for (const end = endOf(code, at, ';,\n'); at < end;) { const to = Math.min(endOf(code, at, '?:;,\n'), end); if (isPath(at, to)) return true; at = to + 1; }
+  }
+  return false;
+}
+// What the modules' own functions hand on, however many calls away: declarations -> tree. It reads text, so it can't
+// see a path kept in an object or a class, handed to a function by another name, or put together from pieces of words.
 function treeOf(all) {
   const tree = { makers: new Set(), writers: {} };
+  // a path kept at a module's margin
+  for (const [name, code, text] of all) { const m = /^(?:export )?(?:const|let) [\w$]+ = (?=path\.(?:join|resolve)\()/.exec(code); if (m && FOLDER.test(text.slice(m[0].length))) tree.makers.add(name); }
   const functions = all.flatMap(([name, code, text]) => {
     const m = /^(?:export )?(?:async )?(?:function\*? [\w$]+\s*\(|const [\w$]+ = (?:async )?(?:\(|(?=[\w$]+ =>)))/.exec(code);
     if (!m || LOCKS.has(name) || Object.hasOwn(CALLS, name)) return [];
@@ -339,11 +367,7 @@ function treeOf(all) {
   for (let was = -1, size = 0; was !== size;) {
     was = size;
     for (const f of functions) {
-      // it returns a path made from the folder: by an arrow's one expression, or a return
-      if (!tree.makers.has(f.name)) for (const m of f.code.slice(f.body).matchAll(/(?:^\)?\s*=>|\breturn\b)\s*(?=path\.(?:join|resolve)\(|`|[A-Za-z_$][\w$]*\()/g)) {
-        const at = f.body + m.index + m[0].length, end = endOf(f.code, at, ';,\n'), said = f.code.slice(at, end);
-        if (/^(?:path\.|`)/.test(said) ? FOLDER.test(f.text.slice(at, end)) || named(tree.makers, said) : tree.makers.has(/^[\w$]+/.exec(said)[0])) tree.makers.add(f.name);
-      }
+      if (!tree.makers.has(f.name) && returnsPath(f, tree.makers)) tree.makers.add(f.name);
       const calls = new Set([...Object.keys(CALLS), ...Object.keys(tree.writers)]);
       if (![...f.code.matchAll(/[A-Za-z_$][\w$]*(?=\()/g)].some(([n]) => calls.has(n) && n !== f.name)) continue;
       const at = f.params.flatMap((p, i) => (p && logWrites(f.code, f.text, tree, [p]).length ? [i] : []));
@@ -374,7 +398,11 @@ test('nothing writes under run/log but appendLog and fleetUndo, and every write 
     "const at = (f) => path.join(liveLogDir(), f);\nexport function g(f) {\n  fs.appendFileSync(at(f), 'x');\n}\n",
     "function at(f) {\n  return path.join(liveLogDir(), f);\n}\nconst there = (f) => at(f);\nexport function g(f) {\n  fs.appendFileSync(there(f), 'x');\n}\n",
     "function put(file, t) {\n  fs.appendFileSync(file, t);\n}\nconst putOn = (t, file) => put(file, t);\nexport function h(f) {\n  putOn('x', path.join(liveLogDir(), f));\n}\n",
-    "export function i(f) {\n  fs.appendFileSync(`${runDir}/log/${f}`, 'x');\n}\n"]) assert.equal(count(bad), 1, bad);
+    "export function i(f) {\n  fs.appendFileSync(`${runDir}/log/${f}`, 'x');\n}\n",
+    "function at(f) {\n  const dir = liveLogDir();\n  const to = path.join(dir, f);\n  return to;\n}\nexport function j(f) {\n  fs.appendFileSync(at(f), 'x');\n}\n",
+    "const at = (f, own) => own ? path.join(durableLogDir(), f) : path.join(liveLogDir(), f);\nexport function k(f) {\n  fs.appendFileSync(at(f), 'x');\n}\n",
+    "export function l(f) {\n  [liveLogDir(), durableLogDir()].forEach((d) => fs.appendFileSync(path.join(d, f), 'x'));\n}\n",
+    "const LOG = path.join(runDir, 'log');\nexport function m(f) {\n  fs.appendFileSync(path.join(LOG, f), 'x');\n}\n"]) assert.equal(count(bad), 1, bad);
   for (const good of ["function a() {\n  const t = readText(path.join(liveLogDir(), 'x'));\n  fs.writeFileSync(path.join(runDir, 'cache', 'x'), t);\n}\n", "function b() {\n  return fs.openSync(path.join(liveLogDir(), 'x'), 'r');\n}\n"]) assert.equal(count(good), 0, good);
 });
 
