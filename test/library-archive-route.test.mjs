@@ -38,7 +38,9 @@ before(async () => {
   gate = path.join(F.base, 'gate');
   fs.mkdirSync(shim);
   fs.writeFileSync(path.join(shim, 'git'), `#!/bin/sh\ncase " $* " in *" ls-tree "*":${ART} "*) if [ -e "${gate}" ]; then : > "${gate}.$$"; i=0; while [ -e "${gate}" ] && [ $i -lt 600 ]; do sleep 0.1; i=$((i + 1)); done; fi ;; esac\nexec "${REAL_GIT}" "$@"\n`, { mode: 0o755 });
-  d = await dashboardOnFreePort(F.old, { ...F.env({}), PATH: `${shim}${path.delimiter}${process.env.PATH}` });
+  // every project counts as slow here, so a read is answered from the kept data unless the press marked it
+  // stale; on a quick one the log's watch would refresh it too, and hide a press that didn't
+  d = await dashboardOnFreePort(F.old, { ...F.env({ DEVTEAM_DATA_QUICK_MS: '0', DEVTEAM_DATA_WAIT_MS: '60000' }), PATH: `${shim}${path.delimiter}${process.env.PATH}` });
   base = `http://127.0.0.1:${d.port}`;
 });
 after(async () => { await d?.dash.stop(); F?.done(); });
