@@ -200,13 +200,14 @@ export function tlCardBody(t: Loose) {
   const TLF = threadsPanelState.TL as Loose;
   const sized = () => `${turns!.clientWidth}x${turns!.clientHeight}`;
   const toEnd = () => { turns!.scrollTop = turns!.scrollHeight; TLF.followAt = turns!.scrollTop; };
+  const look = () => {
+    if (TLF.followEl !== turns || !turns!.clientHeight || sized() !== TLF.followBox || (TLF.follow && turns!.scrollTop === TLF.followAt)) return;
+    TLF.follow = turns!.scrollHeight - turns!.scrollTop - turns!.clientHeight <= 24;
+  };
   if (TLF.followEl !== turns) {
     TLF.followEl = turns;
     TLF.follow = true;
-    turns!.addEventListener('scroll', () => {
-      if (TLF.followEl !== turns || !turns!.clientHeight || sized() !== TLF.followBox || (TLF.follow && turns!.scrollTop === TLF.followAt)) return;
-      TLF.follow = turns!.scrollHeight - turns!.scrollTop - turns!.clientHeight <= 24;
-    }, { passive: true });
+    turns!.addEventListener('scroll', look, { passive: true });
     TLF.followSize?.disconnect();
     TLF.followSize = typeof ResizeObserver === 'function' ? new ResizeObserver(() => { TLF.followBox = sized(); if (TLF.follow && MARK.id === null) toEnd(); }) : null;
     TLF.followSize?.observe(turns);
@@ -226,6 +227,7 @@ export function tlCardBody(t: Loose) {
     // (a live proposal on a question's thread: its last turn, the supervisor's)
     // a marked turn keeps its place in the box through a redraw (kit-270): no jump to the newest
     const mk = MARK.el && turns!.contains(MARK.el) && headU() === MARK.id ? MARK.el.getBoundingClientRect().top - turns!.getBoundingClientRect().top : null;
+    look(); // a scroll's event comes with the next frame: this redraw may be before it
     // this page's own Send shows itself, once
     const own = threadsPanelState.TL.pend.at(-1);
     if (t && own?.client && own.client !== TLF.sentShown && [own.thread, own.real].includes(t.id)) { TLF.sentShown = own.client; TLF.follow = true; }
