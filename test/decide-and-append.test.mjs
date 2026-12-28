@@ -43,12 +43,13 @@ const CASES = `
     return { rounds: r.rounds, path: r.path, reason: r.reason, written: r.written.map((l) => l.detail), missing: (r.missing ?? []).map((l) => (Array.isArray(l) ? l[0] : l).detail), ...seen, added: lineCount() - before, inside: hold() !== null };
   }
   // the guard held by a live process until 300 s have gone by for the waiter
+  // (a wait is 5.001 s: the machine's uptime is a decimal, and one near 128 s plus 20 less itself can come to under 20)
   function heldBy(over) {
     const d = path.join(runDir, 'log-guard'), n = Math.max(...fs.readdirSync(d).filter((f) => /^[0-9]+$/.test(f)).map(Number)) + 1;
     fs.writeFileSync(path.join(d, String(n)), JSON.stringify({ v: 1, ...guardMachine.me(), up: guardMachine.up(), token: 't', at: nowIso(), command: 'kit', long: false }));
     const free = () => fs.writeFileSync(path.join(d, n + '.free'), '');
     let waited = 0;
-    try { return { ...decide(null, (t) => ({ ...over, io: { wait: () => { t.up += 5; waited += 5; if (waited >= 300) free(); } } })), waited }; } finally { free(); }
+    try { return { ...decide(null, (t) => ({ ...over, io: { wait: () => { t.up += 5.001; waited += 5; if (waited >= 300) free(); } } })), waited }; } finally { free(); }
   }
   // what fn left in the timings: the outcome of each hold
   const timed = (fn) => { const f = path.join(runDir, 'cache', 'saves.jsonl'), n = text(f).length; const r = fn(); return { ...r, outcomes: text(f).slice(n).trim().split('\\n').map((l) => JSON.parse(l)).filter((l) => l.part === 'guard').map((l) => l.outcome) }; };
@@ -97,7 +98,7 @@ const CASES = `
     busy3: () => decide((n) => { if (n <= 3) landed('watched'); }),
     busy4: () => decide(() => landed('watched')),
     long89: () => decide((n, t) => { if (n <= 3) landed('watched'); else t.up += 88; }),
-    long90: () => decide((n, t) => { if (n <= 3) landed('watched'); else t.up += 90; }),
+    long90: () => decide((n, t) => { if (n <= 3) landed('watched'); else t.up += 90.001; }),
     moving: () => decide((n) => { landed('watched'); fs.writeFileSync(artifact, String(n)); }),
     acted: () => decide((n) => { landed('watched'); fs.writeFileSync(artifact, 'a' + n); }, { keepWaiting: true }),
     refused: () => decide(null, { check: () => die('not now') }),
