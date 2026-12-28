@@ -469,9 +469,10 @@ export async function pickDashboardPort({ skip = [] } = {}) {
 // and the child's owner lines carry it as person (logLineFor, operatorAppend). Attribution, never
 // authority (design P6): nothing reads it to decide who may do what, and with no header nothing
 // changes (a laptop, or a gateway from before people).
-// Read once, as the script loads, and taken out of this process's environment: nothing it starts (a
-// tmux server, an agent, a gate's command, gh) ever inherits a person.
-export const ENV_PERSON = process.env.DEVTEAM_PERSON;
+// Read when envPerson is asked, never as this module loads (a process may load the kit first and be handed
+// its command later), and taken out of this process's environment as it is read: nothing it starts (a
+// tmux server, an agent, a gate's command, gh) ever inherits a person. init (lib/state.mjs) asks first.
+export let ENV_PERSON;
 export const PERSON_ID = /^[A-Za-z0-9._:@/-]{1,64}$/;
 export const PERSON_NAME_ENCODED = /^(?:[A-Za-z0-9\-_.!~*'()]|%[0-9A-Fa-f]{2})+$/;
 export const PERSON_NAME_BYTES = 80;
@@ -512,6 +513,8 @@ export function requestPerson(req) {
 // not recorded).
 export let envPersonRead;
 export function envPerson() {
+  if (process.env.DEVTEAM_PERSON !== undefined) { ENV_PERSON = process.env.DEVTEAM_PERSON; envPersonRead = undefined; }
+  delete process.env.DEVTEAM_PERSON;
   if (ENV_PERSON === undefined) return null;
   if (envPersonRead === undefined) {
     let p = null;
@@ -532,9 +535,9 @@ export const personEnv = (env, person) => (person ? { ...env, DEVTEAM_PERSON: JS
 // talk with, never their decision: every path that records an answer, a decision, a correction or the
 // owner's words from a turn or from chat refuses it (grantTurn, grantWordsTurn), and every place that
 // shows the turn names the computer (ownerTurnLine, threadView, thread show, the dashboard's thread).
-// Read once, as the script loads, and taken out of this process's environment by envGrant's check
-// there, as the person is (one load-time line, in lib/state.mjs).
-export const ENV_GRANT = process.env.DEVTEAM_GRANT;
+// Read when envGrant is asked and taken out of this process's environment then, as the person is; init
+// (lib/state.mjs) asks for it right after the person.
+export let ENV_GRANT;
 export const GRANT_ID = /^g-[A-Za-z0-9_-]{1,64}$/;
 export const GRANT_MARK = /^(g-[A-Za-z0-9_-]{1,64});owner-act=([01]);label=((?:[A-Za-z0-9\-_.!~*'()]|%[0-9A-Fa-f]{2})+)$/;
 export const GRANT_LABEL_BYTES = 40;
@@ -569,6 +572,7 @@ export function requestGrant(req) {
 // dashboard's to check (§11's reader); wherever it is shown it is flattened (flatLabel).
 export let envGrantRead;
 export function envGrant() {
+  if (process.env.DEVTEAM_GRANT !== undefined) { ENV_GRANT = process.env.DEVTEAM_GRANT; envGrantRead = undefined; }
   delete process.env.DEVTEAM_GRANT;
   if (ENV_GRANT === undefined) return null;
   if (envGrantRead === undefined) {

@@ -1,0 +1,45 @@
+{
+  "module": "sessions.mjs",
+  "functions": {
+    "cmdOwnerSetting": {
+      "kind": "decides",
+      "reads": "whether the signed save was taken before",
+      "reason": "One signed save sent twice at once is written twice with the same value."
+    },
+    "cmdPane": {
+      "kind": "decides",
+      "reads": "whether the signed press was taken before",
+      "reason": "It records keys already sent. One press sent twice at once is recorded twice."
+    },
+    "sendLine": {
+      "kind": "plain",
+      "why": "A message is true once it is sent."
+    },
+    "cmdPhase": {
+      "kind": "decides",
+      "reads": "the session's last phase",
+      "reason": "Only the session itself writes its phases, one command at a time. Two at once would record one phase twice."
+    },
+    "cmdGate": {
+      "kind": "decides",
+      "reads": "for a gate that runs validate, the graph of tickets, goals and questions it judged, before and after",
+      "reason": "The line names the graph the gate ran on, and leaves it out when that graph moved during the run. A line that lands after the last look changes nothing of what was tested."
+    },
+    "cmdTestProof": {
+      "kind": "decides",
+      "reads": "for a gate that runs validate, the graph of tickets, goals and questions it judged, before and after",
+      "reason": "The line names the graph the gate ran on, and leaves it out when that graph moved during the run. A line that lands after the last look changes nothing of what was tested."
+    },
+    "gateAll": {
+      "kind": "decides",
+      "reads": "for a gate that runs validate, the graph of tickets, goals and questions it judged, before and after",
+      "reason": "The line names the graph the gate ran on, and leaves it out when that graph moved during the run. A line that lands after the last look changes nothing of what was tested."
+    },
+    "endSession": {
+      "kind": "decides",
+      "reads": "whether the session was launched, and is ended already",
+      "lock": "launch",
+      "reason": "Every start, end and suspension of a session takes its launch lock, so none lands between the check and the line."
+    }
+  }
+}

@@ -22,7 +22,7 @@
      any .no-shell region in it (:where(.shell) … :not(:where(.no-shell, .no-shell *))), at the specificity
      of its bare selector: nothing changes on a page until it adopts the shell, region by region. */
   :root {
-    --page-max: 1200px; --page-top: 42px; --page-pad: 32px; --header-pad: 16px; --panel-pad: 16px; --head-h: 41px; --bar-h: 49px;
+    --page-max: 1200px; --page-top: 64px; --page-pad: 32px; --header-pad: 16px; --panel-pad: 16px; --head-h: 41px; --bar-h: 49px;
     --gap: 16px; --ease: cubic-bezier(.32, .72, 0, 1); --dur: 280ms; --threads-w: 380px; --backdrop: rgba(0, 0, 0, .7);
     --measure: calc((var(--page-max) - 2 * var(--page-pad) - 11 * var(--gap)) / 2 + 5 * var(--gap));
   }
@@ -33,6 +33,9 @@
   :where(.shell) .pagebar .extra:not(:where(.no-shell, .no-shell *)) { display: inline-flex; align-items: center; gap: 8px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
   :where(.shell) .pagebar .tt:not(:where(.no-shell, .no-shell *)) { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; flex: none; }
   :where(.shell) .tt .n:not(:where(.no-shell, .no-shell *)) { color: var(--blue-fg); font-variant-numeric: tabular-nums; } :where(.shell) .tt .n.hot:not(:where(.no-shell, .no-shell *)) { color: var(--red-fg); }
+  /* most pages' address is their section's id, so Chrome scrolls to the section a frame after the page has gone to its top:
+     with a window's height of margin, that scroll ends at the top too */
+  :where(.shell) main.page > section[data-page]:not(:where(.no-shell, .no-shell *)) { scroll-margin-top: 100vh; }
   /* the page: at most --page-max, its first content --page-top below the bar, measured to what the eye sees first */
   :where(.shell) .page:not(:where(.no-shell, .no-shell *)) { max-width: var(--page-max); margin: 0 auto; box-sizing: border-box; padding: var(--page-top) var(--page-pad) 96px; position: relative; }
   :where(.shell) .page > :first-child:not(:where(.no-shell, .no-shell *)) { margin-top: 0; }

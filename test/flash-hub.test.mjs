@@ -10,7 +10,10 @@
 // Run: /usr/local/bin/node --test --test-concurrency=2 test/flash-hub.test.mjs (Node 22: on 18 the Chrome tests skip)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { until } from './lib/kit.mjs';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { PORTS, bareProject, dashboardOnFreePort, until } from './lib/kit.mjs';
 import { canDrive, openChrome } from './lib/chrome.mjs';
 import { defer, hello } from './lib/hub-overview-fixture.mjs';
 import { fixtureHub, freePorts, cardOf, kBtn, textK } from './lib/hub-overview-chrome-fixture.mjs';
@@ -18,6 +21,7 @@ import { fixtureHub, freePorts, cardOf, kBtn, textK } from './lib/hub-overview-c
 const J = JSON.stringify;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const REFUSED = 'refused for the test';
+const OVERVIEW = '\u0000overview'; // state.ts's key for the Overview
 
 // In the page, before its own script: the fetch wrapper and the fake operator.
 const INIT = `(() => {
@@ -60,7 +64,7 @@ const INIT = `(() => {
 })();`;
 
 // Chrome on the fixture's hub, with INIT in the page before its own script
-async function open(t, F, at = '/') {
+async function open(t, F, at = '/', init = '') {
   const chrome = await openChrome();
   defer(t, () => chrome.close());
   const p = await chrome.newPage();
@@ -68,7 +72,7 @@ async function open(t, F, at = '/') {
   await p.send('Page.enable');
   await p.send('Runtime.enable');
   await p.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
-  await p.send('Page.addScriptToEvaluateOnNewDocument', { source: INIT });
+  await p.send('Page.addScriptToEvaluateOnNewDocument', { source: INIT + init });
   await p.send('Page.navigate', { url: F.url(at) });
   return p;
 }
@@ -131,6 +135,8 @@ test("flash hub A1.1: instances.json failing (500, or a fetch that rejects) is a
   await next(p, 'instances.json', { status: 500, body: { error: 'down' } });
   await p.ev('draw().then(() => true)');
   assert.notEqual(await bar(p, 'hub-list'), null, 'with #settings showing, the list failing still makes the flash');
+  // the hub's bars show on its Overview alone (flash@3): Retry is pressed there
+  await p.ev(`select(${J(OVERVIEW)})`);
   await next(p, 'instances.json', { status: 500, body: { error: 'down' }, hold: true });
   await press(p, 'hub-list', 'run');
   assert.ok(await settle(p, `flashState().list().some((x) => x.key === 'hub-list' && x.busy)`), "Retry's own read is the one waiting: the flash is busy");
@@ -162,6 +168,128 @@ test("flash hub A1.2: a hello's box_alert is a warning flash, not the Overview's
   await p.ev('draw().then(() => true)');
   const c = await bar(p, 'box-alert');
   assert.deepEqual(c && { tone: c.tone, text: c.text }, { tone: 'warning', text: 'memory high' }, 'a changed text shows after a dismiss');
+});
+
+test("flash hub (kit-1856): the hub's own flashes show only on its Overview: raised on Settings or a project's tab they wait, and show when the Overview opens", { skip: canDrive ? false : 'needs Chrome and a Node with WebSocket', timeout: 120000 }, async (t) => {
+  const [A] = await freePorts(1);
+  const F = await fixtureHub(t, { ports: [A] });
+  F.setList([hello('alpha', A)]);
+  const p = await open(t, F);
+  await ready(p, 'the Overview', cards(1));
+  const drawn = `[...document.querySelectorAll('#flashes .flash')].map((b) => b.dataset.key ?? 'summary')`;
+  for (const [what, key] of [['Settings', '\u0000settings'], ["alpha's tab", '/srv/alpha']]) {
+    await p.ev(`(unflash('*'), select(${J(OVERVIEW)}), flash({ key: 'before', tone: 'warning', text: 'On the Overview.' }), true)`);
+    assert.ok(await settle(p, `${J(['before'])}.join() === ${drawn}.join()`), `${what}: raised on the Overview, it shows there`);
+    await p.ev(`(select(${J(key)}), true)`);
+    assert.ok(await settle(p, `document.getElementById('overview').hidden && ${drawn}.length === 0`), `${what}: it goes from sight with the Overview`);
+    await p.ev(`(unflash('before'), flash({ key: 'later', tone: 'error', text: 'Raised elsewhere.' }), true)`);
+    assert.deepEqual(await p.ev(drawn), [], `${what}: one raised there draws nothing`);
+    assert.deepEqual(await keys(p), ['later'], `${what}: it waits`);
+    await p.ev(`(select(${J(OVERVIEW)}), true)`);
+    assert.ok(await settle(p, `${J(['later'])}.join() === ${drawn}.join()`), `${what}: the Overview opened, it shows`);
+  }
+});
+
+test("flash hub (kit-1856): opened while its list can't be read, at the Overview's address or Settings', the hub says so with Retry; the list back, Settings shows and what is left waits", { skip: canDrive ? false : 'needs Chrome and a Node with WebSocket', timeout: 120000 }, async (t) => {
+  const [A] = await freePorts(1);
+  const F = await fixtureHub(t, { ports: [A] });
+  F.setList([hello('alpha', A)]);
+  // every read of the list fails until __down is false
+  const DOWN = "window.__down = true; Object.defineProperty(window.__next, 'instances.json', { get: () => (window.__down ? { status: 500, body: { error: 'down' } } : undefined) });";
+  const drawn = `[...document.querySelectorAll('#flashes .flash[data-key]')].map((b) => b.dataset.key).join()`;
+  for (const at of ['/', '/#settings']) {
+    const p = await open(t, F, at, DOWN);
+    await ready(p, `${at}: the failed read`, `${hubUp} && ${barExpr('hub-list')}`);
+    assert.equal(await p.ev(drawn), 'hub-list', `${at}: the failure shows with no view chosen yet`);
+    await p.ev(`(flash({ key: 'left', tone: 'error', text: 'Another.' }), window.__down = false, true)`);
+    await press(p, 'hub-list', 'run');
+    await ready(p, `${at}: the list back`, `!${barExpr('hub-list')} && !document.getElementById(${J(at === '/' ? 'overview' : 'settings-view')}).hidden`);
+    assert.equal(await p.ev(drawn), at === '/' ? 'left' : '', `${at}: ${at === '/' ? 'the Overview shows what is left' : 'under Settings what is left waits'}`);
+  }
+});
+
+test("flash hub (kit-1856): a one-line flash on the Overview covers no control and moves none, and is on top of the page and its pins, under the threads' dock, the people popover and the file-drop hint, at three sizes", { skip: canDrive ? false : 'needs Chrome and a Node with WebSocket', timeout: 120000 }, async (t) => {
+  const [A, B] = await freePorts(2);
+  const F = await fixtureHub(t, { ports: [A, B] });
+  F.setList([hello('alpha', A), hello('beta', B)]);
+  const p = await open(t, F);
+  await ready(p, 'the Overview', `${cards(2)} && !!${kBtn('machine:park')}`);
+  // every shown control outside the zone: its name and top; and those whose box crosses the bar's
+  const at = `(() => {
+    const b = document.querySelector('#flashes .flash')?.getBoundingClientRect() ?? null;
+    const all = [...document.querySelectorAll('button, a[href], input, [role="tab"]')].filter((e) => !e.closest('#flashes') && e.checkVisibility({ visibilityProperty: true })).map((e) => [e.id || e.textContent.trim().slice(0, 24), e.getBoundingClientRect()]).filter(([, r]) => r.width > 0);
+    return { bar: b && [Math.round(b.top), Math.round(b.bottom)], tops: all.map(([n, r]) => n + ' ' + Math.round(r.top)), hit: b ? all.filter(([, r]) => r.top < b.bottom && r.bottom > b.top).map(([n, r]) => n + ' at ' + Math.round(r.top) + '-' + Math.round(r.bottom) + ', the bar ' + Math.round(b.top) + '-' + Math.round(b.bottom)) : [] };
+  })()`;
+  // what a press lands on at the bar's middle and at its two buttons, with a box of the thread layer's (its pins' or its
+  // dock's class) or the people popover's laid over the whole bar, or none
+  const onTop = (cls) => `(() => {
+    const bar = document.querySelector('#flashes .flash'), b = bar.getBoundingClientRect();
+    const layer = ${J(cls)} && document.createElement('div');
+    if (layer) {
+      layer.className = ${J(cls)};
+      const box = document.createElement('div');
+      box.style.cssText = 'pointer-events: auto; position: fixed; left: 0; top: 0; width: 100vw; height: ' + b.bottom + 'px';
+      layer.append(box);
+      document.getElementById('tl').hidden = false;
+      // where the page keeps them: the pins in the Overview's own box, the dock in the thread layer, the popover on <body>
+      ({ 'tl-pins': document.getElementById('overview'), 'tl-dock': document.getElementById('tl') }[${J(cls)}] ?? document.body).append(layer);
+    }
+    const at = [bar, ...bar.querySelectorAll('.fl-acts > button')].map((e) => {
+      const r = e.getBoundingClientRect(), x = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      return bar.contains(x) ? 'bar' : layer && layer.contains(x) ? layer.className : x.id || x.className || x.tagName;
+    });
+    if (layer) layer.remove();
+    return at;
+  })()`;
+  for (const [w, h] of [[1440, 900], [720, 800], [390, 844]]) {
+    await p.send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile: false });
+    await p.ev(`(unflash('*'), true)`);
+    await settle(p, `innerWidth === ${w} && !document.querySelector('#flashes .flash')`);
+    const none = await p.ev(at);
+    assert.ok(none.tops.length > 4, `${w}: there are controls to keep clear`);
+    await p.ev(`(flash({ key: 'o1', tone: 'error', text: 'Not saved.', action: { label: 'Retry', run: () => {} } }), true)`);
+    const s = await p.ev(at);
+    assert.ok(s.bar, `${w}: the bar shows`);
+    assert.deepEqual(s.hit, [], `${w}: no control is under the bar`);
+    assert.deepEqual(s.tops, none.tops, `${w}: no control moved`);
+    assert.deepEqual(await p.ev(onTop('')), ['bar', 'bar', 'bar'], `${w}: the bar, its Retry and its × are on top of the page`);
+    assert.deepEqual(await p.ev(onTop('tl-pins')), ['bar', 'bar', 'bar'], `${w}: and of a thread's pin`);
+    assert.deepEqual(await p.ev(onTop('tl-dock')), ['tl-dock', 'tl-dock', 'tl-dock'], `${w}: the threads' dock is over it`);
+    assert.deepEqual(await p.ev(onTop('pres-pop')), ['pres-pop', 'pres-pop', 'pres-pop'], `${w}: and the people popover`);
+    // the hint, which takes no press itself, crosses the bar's lower edge at its middle
+    assert.equal(await p.ev(`(() => {
+      const hint = document.getElementById('drop-hint'), b = document.querySelector('#flashes .flash').getBoundingClientRect();
+      Object.assign(hint, { hidden: false, textContent: 'Drop the files on a thread' });
+      hint.style.pointerEvents = 'auto';
+      const r = hint.getBoundingClientRect(), x = document.elementFromPoint(b.left + b.width / 2, (r.top + b.bottom) / 2);
+      Object.assign(hint, { hidden: true, textContent: '' });
+      hint.style.pointerEvents = '';
+      return r.top < b.bottom && x === hint;
+    })()`), true, `${w}: and the file-drop hint`);
+  }
+});
+
+test("flash hub (kit-1856): a real dashboard framed in the hub shows its own flashes under its page bar, while the hub's wait for the Overview", { skip: canDrive ? false : 'needs Chrome and a Node with WebSocket', timeout: 120000 }, async (t) => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'devteam-flash-framed-'));
+  defer(t, () => fs.rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+  // the fixture's hub is the dashboard's: a dashboard lets no other page frame it
+  const F = await fixtureHub(t, { ports: [] });
+  const env = { ...process.env, HOME: base, DEVTEAM_HUB_PORT: String(F.port), DEVTEAM_PORT_BASE: String(PORTS + 3), CLAUDE_CONFIG_DIR: path.join(base, 'claude'), CODEX_HOME: path.join(base, 'codex') };
+  for (const k of ['TMUX', 'TMUX_PANE']) delete env[k];
+  const { dash, port } = await dashboardOnFreePort(bareProject(base, 'framed'), env);
+  defer(t, () => dash.stop());
+  F.setList([hello('alpha', port)]);
+  const p = await open(t, F);
+  await ready(p, 'the Overview', cards(1));
+  await p.ev(`(select('/srv/alpha'), true)`);
+  const at = `http://127.0.0.1:${port}`;
+  await until(() => p.evIn(at, `document.readyState === 'complete' && typeof flash === 'function' && typeof DATA !== 'undefined' && !!DATA`).catch(() => false), 'the framed dashboard');
+  const drawn = `[...document.querySelectorAll('#flashes .flash')].map((b) => b.dataset.key).join()`;
+  await p.ev(`(flash({ key: 'hub-1', tone: 'error', text: 'From the hub.' }), true)`);
+  await p.evIn(at, `(flash({ key: 'dash-1', tone: 'error', text: 'From the dashboard.' }), true)`);
+  assert.equal(await p.evIn(at, drawn), 'dash-1', "the frame shows the dashboard's own message, and not the hub's");
+  assert.deepEqual(await p.evIn(at, `(() => { const b = document.querySelector('#flashes .flash').getBoundingClientRect(), h = document.querySelector('.pagebar').getBoundingClientRect(); return [b.top - h.bottom, b.height]; })()`), [0, 49], 'under its page bar');
+  assert.equal(await p.ev(drawn), '', 'the hub draws neither');
 });
 
 // ----- 2: a project the hub doesn't know yet, and the fleet's refusals ------------------------------

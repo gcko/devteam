@@ -1,0 +1,42 @@
+{
+  "module": "holds.mjs",
+  "functions": {
+    "writeHold": {
+      "kind": "decides",
+      "reads": "for a hold on Upkeep, whether Upkeep has its goal yet",
+      "reason": "Only Upkeep's first hold makes its goal. The hold itself is its caller's, and each caller's entry says what that is decided on. Two first holds at one moment can each make a goal: the kit reads one of them as Upkeep, and the other's hold may have to be set again."
+    },
+    "takeClaim": {
+      "kind": "decides",
+      "reads": "which parts are claimed, and whether the ticket is open",
+      "lock": "claims",
+      "reason": "Every claim is taken in the outer lock, and it reads again after its line and gives the claim back if another was first."
+    },
+    "endClaim": {
+      "kind": "decides",
+      "reads": "whether that claim has an end already",
+      "reason": "A second end of one claim, named by its line, ends nothing more."
+    },
+    "cmdTicket": {
+      "kind": "decides",
+      "reads": "the ticket's hold and who set it",
+      "lock": "claims",
+      "reason": "The later hold or release stands, as it would one after the other, and a reader ranks the writers. A judgement waits in the claims lock."
+    },
+    "ticketDoneElsewhere": {
+      "kind": "decides",
+      "reads": "whether the ticket is open, and the commit on main that did its work",
+      "reason": "Closing a ticket twice as done elsewhere closes it once, and only the supervisor may."
+    },
+    "ticketDrop": {
+      "kind": "decides",
+      "reads": "whether the ticket is open, and the answer that settles it",
+      "reason": "Dropping a ticket twice drops it once, and only the supervisor may."
+    },
+    "graphEdit": {
+      "kind": "decides",
+      "reads": "whether the id is taken, and the record it changes",
+      "reason": "Two adds of one id fold to one ticket, and validate refuses a graph that breaks. A later change of a field stands."
+    }
+  }
+}

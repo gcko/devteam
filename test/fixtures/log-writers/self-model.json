@@ -1,0 +1,13 @@
+{
+  "module": "self-model.mjs",
+  "functions": {
+    "logNamesChecked": {
+      "kind": "passes",
+      "why": "It writes the names its caller checked."
+    },
+    "choreSelfHold": {
+      "kind": "plain",
+      "why": "It records the names just checked, with the exact draft they are in."
+    }
+  }
+}

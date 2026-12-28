@@ -1,0 +1,14 @@
+{
+  "module": "panes.mjs",
+  "functions": {
+    "resendLostEnter": {
+      "kind": "plain",
+      "why": "It records something this command has just done or seen, and that stays true.",
+      "no_line_under_lock": "It claims the record and presses the key in the lock, and writes its line after."
+    },
+    "dropHeld": {
+      "kind": "plain",
+      "why": "It records something this command has just done or seen, and that stays true."
+    }
+  }
+}

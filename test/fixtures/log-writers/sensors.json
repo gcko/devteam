@@ -1,0 +1,28 @@
+{
+  "module": "sensors.mjs",
+  "functions": {
+    "sensorObserve": {
+      "kind": "passes",
+      "why": "It writes the observation its caller made."
+    },
+    "sensorRollup": {
+      "kind": "decides",
+      "reads": "how many outages the day's log holds",
+      "reason": "It runs under its sensor's poll.lock, once the day is over, so no outage of that day is still to come."
+    },
+    "probeRollup": {
+      "kind": "plain",
+      "why": "It records something this command has just done or seen, and that stays true."
+    },
+    "detectorPass": {
+      "kind": "decides",
+      "reads": "which episodes the log holds open",
+      "reason": "One poll of a sensor runs at a time, by its lock file (poll.lock). A poll that outlives its lock can log one episode twice under one key, and the next pass takes what the log holds over its own state."
+    },
+    "pollHttp": {
+      "kind": "decides",
+      "reads": "whether another sensor is down too, for how sure it is",
+      "reason": "It records what it saw. An outage of another sensor logged in that moment leaves this one marked less sure, and the next check says it again."
+    }
+  }
+}

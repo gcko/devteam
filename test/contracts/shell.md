@@ -32,7 +32,7 @@ On `:root`, in `devteam-layout`:
 | Token | Value | Meaning |
 |---|---|---|
 | `--page-max` | 1200px | a page's widest |
-| `--page-top` | 42px | from the page bar's bottom to what the eye sees first on every page (a tab's text, a card's top border, or the first line of text) |
+| `--page-top` | 64px | from the page bar's bottom to what the eye sees first on every page (a tab's text, a card's top border, or the first line of text); tall enough that a flash (49 px, flash@3) lies over it and covers no control |
 | `--page-pad` | 32px | the page's side padding at full width, which `--measure` is computed from; below 900px `.page` pads 16px and the token stays 32px |
 | `--header-pad` | 16px | the page bar's padding at both ends: the title's left, the Inbox button's right |
 | `--panel-pad` | 16px | the horizontal padding of both side panels: the peek's header and body, and the Threads sidebar |

@@ -1,4 +1,4 @@
-// A new flash never moves the control the owner is about to press (kit-1479, flash@2, test/contracts/flash.md
+// A new flash never moves the control the owner is about to press (kit-1479; flash@3, test/contracts/flash.md
 // § "The zone keeps its place"): C1-C4, C9 and an open thread's Send (C8), each in headless Chrome with motion on.
 // Each check presses a control whose press is refused, and samples the control's top on every animation frame
 // from the frame the refusal's message is first in the store. It presses again 120 ms after that frame, at the

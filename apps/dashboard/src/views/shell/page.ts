@@ -138,8 +138,11 @@ export function viewOnly(level?: string | null): void {
 export function bootShell(): void {
   if (booted) return;
   booted = true;
-  // the page's flash zone under its page bar, and its toasts (flash@2, test/contracts/flash.md; kit-1651)
+  // the page's flash zone under its page bar, and its toasts (flash@3, test/contracts/flash.md; kit-1651)
   bindFlash(document.getElementById('flashes'), { align: document.querySelector('.pagebar') });
+  // 900px and below, a page flash lies under the nav strip (flash.css): how tall the strip is
+  const side = document.querySelector('.side');
+  if (side) new ResizeObserver(() => document.body.style.setProperty('--side-h', `${side.getBoundingClientRect().height}px`)).observe(side);
   // the zones under an open peek's head, and under the Threads head while the panel is the whole window (900px and
   // below; above it the panel is beside the page and its messages show in the page zone): flash@1, kit-738
   bindFlash($('peek-flashes'), { align: document.querySelector('#drawer .drawer-head'), at: 'peek', live: () => document.body.classList.contains('peek-open') });
