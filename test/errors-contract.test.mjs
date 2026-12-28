@@ -5,6 +5,7 @@
 //   P1 to P5  fingerprints: what a rebuild changes, and what it must not; and the events the sensor will make
 //   L1 to L3  levels, routes and views against the document and the code they describe
 //   F1 to F4  the files: written at once, moved past 5 MB, read past a bad line
+//   N1 to N4  the measure
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -14,6 +15,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import * as E from '../docs/devteam/scripts/lib/failures.mjs';
 import { eventInvalid } from '../docs/devteam/scripts/lib/probes.mjs';
+import { BROWSER_TESTS, KINDS, lacks, made, testNames } from './errors-measure.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (...p) => fs.readFileSync(path.join(root, ...p), 'utf8');
@@ -198,6 +200,8 @@ test('M6 no message a sender makes up holds the server: each is refused or match
   const said = [`a is not a function. (In '${"a is not a function. (In '".repeat(6)}${"', '".repeat(250)}'${"' is ".repeat(200)}x`];
   // the fixed parts of each template, each many times over, and an end that doesn't fit
   for (const [, text] of E.ERROR_TEMPLATES) { const parts = text.split(/\{(?:\*|n)?\}/); if (parts.length > 2) said.push(`${parts.map((p) => (p || 'x').repeat(Math.floor(1900 / parts.length / (p.length || 1)))).join('x')}\n`, `${parts[0]}${parts.slice(1).join('x').repeat(Math.floor(1800 / text.length))}\n`); }
+  // a text with several free parts before a fixed end can be tried in every split
+  for (const [, text] of E.ERROR_TEMPLATES) assert.ok(text.split('{*}').length < 3 || text.endsWith('{*}'), `${text} ends in a free part`);
   for (const message of said) {
     const t = performance.now();
     E.errorReport({ ...good['page-error'], message: message.slice(0, E.ERROR_MESSAGE_MAX) }, ctx());
@@ -423,10 +427,47 @@ test('F4 a write that can\'t be made says false and never throws; the two files 
   fs.closeSync = (...a) => { open--; return real.closeSync(...a); };
   const line = fixture('lines.json')[0].line;
   assert.equal(E.appendError(path.join(d, 'e.jsonl'), line), true);
+  const wide = fixture('lines.json').map((f) => f.line).find((l) => l.message?.includes(E.ERROR_CUT));
+  assert.equal(E.appendError(path.join(d, 'e.jsonl'), wide), true, 'a whole line, longer in bytes than in characters');
   fs.writeSync = (fd, text) => real.writeSync(fd, text.slice(0, 40));
   assert.equal(E.appendError(path.join(d, 'e.jsonl'), line), false, 'a line cut short');
   Object.assign(fs, real);
   assert.equal(open, 0, 'each file is closed');
   assert.match(E.hubErrorsFile(), /[\\/]\.devteam[\\/]hub-\d+-errors\.jsonl$/);
   assert.match(E.errorsFile.toString(), /path\.join\(runDir, 'sensors', '\.errors\.jsonl'\)/);
+});
+
+// ---- the measure ----
+test('N1 the measure\'s ten kinds and its browser tests\' names are the document\'s', () => {
+  assert.deepEqual(rows(section(11), 'Kind').map((r) => [bare(r[0]), Number(r[1]), r[2].startsWith('`') ? bare(r[2]) : undefined]), KINDS.map((k) => [k.kind, k.milestone, k.test]));
+  assert.deepEqual([1, 2, 3].map((m) => KINDS.filter((k) => k.milestone === m).length), [6, 1, 3]);
+});
+
+test('N2 a kind counts only with its test there, not skipped, and its observation made', () => {
+  const first = KINDS.filter((k) => k.by);
+  const text = first.map((k) => `test('${k.test}', { timeout: 9 }, async () => {});`).join('\n');
+  const count = (t, found) => lacks(testNames(t), found).filter(([, why]) => why === null).length;
+  const all = new Set(first.map((k) => k.kind));
+  assert.equal(count(text, all), 6);
+  assert.equal(count(text, null), 0);
+  for (const k of first) {
+    assert.equal(count(text, new Set([...all].filter((x) => x !== k.kind))), 5, `${k.kind} made no observation`);
+    for (const [was, is] of [[`test('${k.test}'`, `test('another name'`], [`test('${k.test}'`, `// test('${k.test}'`], [`test('${k.test}'`, `test.skip('${k.test}'`], [`${k.test}', { `, `${k.test}', { skip: 'later', `], [`${k.test}', { `, `${k.test}', { todo: true, `]]) assert.equal(count(text.replace(was, is), all), 5, is);
+  }
+});
+
+test('N3 the script prints one whole number, 0 until the browser tests exist', () => {
+  const r = spawnSync(process.execPath, [path.join(root, 'test', 'errors-measure.mjs')], { encoding: 'utf8', input: '', timeout: 120000, env: { ...process.env, NODE_TEST_CONTEXT: undefined } });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /^(?:\d|10)\n$/);
+  if (!fs.existsSync(path.join(root, BROWSER_TESTS))) assert.equal(r.stdout, '0\n');
+});
+
+test('N4 its errors are real: a started dashboard fails the send and the request, and keeps the failed send', { timeout: 240000 }, async () => {
+  const said = [];
+  await made(KINDS.filter((k) => k.by === 'server'), { say: (l) => said.push(l), deadline: Date.now() + 40000 });
+  const all = said.join('\n');
+  assert.match(all, /^failed-send: the dashboard answered 5\d\d$/m);
+  assert.match(all, /^server-error: the dashboard answered 500$/m);
+  assert.doesNotMatch(all, /^failed-send: no line was kept$/m);
 });
