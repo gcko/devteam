@@ -1,0 +1,17 @@
+{
+  "module": "decide.mjs",
+  "functions": {
+    "cmdDetail": {
+      "kind": "decides",
+      "reads": "the detail question's newest answer, and whether work already carries it",
+      "tickets": [
+        "kit-1561"
+      ]
+    },
+    "plannerNamesAsked": {
+      "kind": "decides",
+      "reads": "the planner's open thread, and how many of its turns there wait",
+      "reason": "The line only says where a question already asked can be found."
+    }
+  }
+}

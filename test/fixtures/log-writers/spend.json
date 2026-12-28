@@ -1,0 +1,10 @@
+{
+  "module": "spend.mjs",
+  "functions": {
+    "observeSpend": {
+      "kind": "decides",
+      "reads": "what spend is logged already",
+      "reason": "One metrics run writes it. Two at once log one stretch twice with the same end, and the figures are estimates."
+    }
+  }
+}

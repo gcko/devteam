@@ -1,0 +1,32 @@
+{
+  "module": "fleet.mjs",
+  "functions": {
+    "tidyFinishedWorktrees": {
+      "kind": "decides",
+      "reads": "whether the worktree's ticket has landed and its session has ended",
+      "reason": "It moves a folder only after looking at its session again under the launch lock, and what it moved is on origin. The line records the move.",
+      "no_line_under_lock": "The locks cover when the last tidy began and moving the folder. The line is written once the folder is gone."
+    },
+    "makeSession": {
+      "kind": "decides",
+      "reads": "whether the session is live or held, and its last phase",
+      "lock": "launch",
+      "reason": "Every start, end and suspension of a session takes its launch lock. A goal parked while it starts is caught by the next tick, which sends the park ruling."
+    },
+    "cmdUndrain": {
+      "kind": "decides",
+      "reads": "the last drain act",
+      "reason": "The drain act is retired and holds nothing, so clearing it twice changes nothing."
+    },
+    "fleetOp": {
+      "kind": "decides",
+      "reads": "each goal's hold and the fleet's",
+      "reason": "It only tightens holds, and each line keeps the hold it replaced. A hold the owner set meanwhile is the later line or the one kept, and fleet status shows it."
+    },
+    "fleetUndo": {
+      "kind": "decides",
+      "reads": "each goal's hold, and which fleet operation set it",
+      "reason": "It undoes only the holds its own operation set, naming that operation on each line, so a hold set meanwhile by anyone else is a later line and stands."
+    }
+  }
+}

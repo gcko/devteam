@@ -1,0 +1,20 @@
+{
+  "module": "chores.mjs",
+  "functions": {
+    "recurringRunDue": {
+      "kind": "decides",
+      "reads": "which jobs are due, by their runs in the log",
+      "reason": "One runner at a time holds a lock file, and it reads the log again before each job."
+    },
+    "recurringFailures": {
+      "kind": "decides",
+      "reads": "the marks already made for each stretch of failing runs",
+      "reason": "Two passes at once can mark one stretch twice under one key, and a reader takes the first."
+    },
+    "recurringChores": {
+      "kind": "passes",
+      "why": "Its caller found the job due and names the slot.",
+      "method": "logStart"
+    }
+  }
+}

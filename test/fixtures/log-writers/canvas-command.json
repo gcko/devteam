@@ -1,0 +1,10 @@
+{
+  "module": "canvas-command.mjs",
+  "functions": {
+    "cmdCanvas": {
+      "kind": "decides",
+      "reads": "whether the canvas's branch has landed, by the merges logged, when git alone can't show it",
+      "reason": "It records what it has just done to a branch and its folder. A merge logged in that moment leaves one refusal, and the command run again goes on, or a landed branch opened again, which the next look shows as merged."
+    }
+  }
+}

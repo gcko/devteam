@@ -1,0 +1,10 @@
+{
+  "module": "dashboard/server.mjs",
+  "functions": {
+    "cmdDashboard": {
+      "kind": "holds",
+      "why": "It answers a question in a terminal by pressing keys while it holds the pane's typing lock, and its server reaches much that saves.",
+      "no_line_under_lock": "What runs in it looks at the pane and presses keys. The answer is recorded after the lock is let go."
+    }
+  }
+}
