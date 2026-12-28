@@ -39,7 +39,10 @@ function together(fn) {
 
 // a project whose waits are quiet, and what a test does with it; each has its own log
 function project(name) {
-  const X = fixture(name);
+  // its kit landed 90 days back, before any line here: what fell due before the rule wakes nothing (kit-1845)
+  process.env.GIT_COMMITTER_DATE = iso(Date.now() - 90 * DAY);
+  let X;
+  try { X = fixture(name); } finally { delete process.env.GIT_COMMITTER_DATE; }
   after(() => X.F.done());
   const run = path.join(X.F.old, 'docs/devteam/run');
   const P = {

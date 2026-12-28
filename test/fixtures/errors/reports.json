@@ -1,0 +1,498 @@
+{
+  "at": "2026-12-28T10:00:00.000Z",
+  "kit": "v0.132.0",
+  "known": {
+    "names": [
+      "title",
+      "threads",
+      "map",
+      "paintRow",
+      "readThreads",
+      "dashRoutesFiles"
+    ],
+    "files": [
+      "apps/dashboard/src/views/board/rows.ts",
+      "apps/hub/src/views/hub-threads/send.ts",
+      "docs/devteam/scripts/lib/dashboard/routes.mjs"
+    ]
+  },
+  "reports": [
+    {
+      "name": "a page error",
+      "app": "dashboard",
+      "frames": [
+        {
+          "file": "apps/dashboard/src/views/board/rows.ts",
+          "line": 41,
+          "fn": "paintRow"
+        },
+        {
+          "file": "node_modules/react-dom/index.js",
+          "line": 9,
+          "fn": "commit"
+        }
+      ],
+      "report": {
+        "kind": "page-error",
+        "view": "board",
+        "class": "TypeError",
+        "message": "Uncaught TypeError: Cannot read properties of undefined (reading 'title')",
+        "frames": [
+          {
+            "file": "/_next/static/chunks/0a1b2c.js",
+            "line": 1,
+            "col": 20411,
+            "fn": "t"
+          },
+          {
+            "file": "/_next/static/chunks/framework.js",
+            "line": 1,
+            "col": 99
+          }
+        ],
+        "count": 3,
+        "age": 1500
+      },
+      "line": {
+        "v": 1,
+        "at": "2026-12-28T10:00:00.000Z",
+        "kind": "page-error",
+        "app": "dashboard",
+        "kit": "v0.132.0",
+        "view": "board",
+        "class": "TypeError",
+        "message": "Cannot read properties of undefined (reading 'title')",
+        "frames": [
+          {
+            "file": "apps/dashboard/src/views/board/rows.ts",
+            "line": 41,
+            "fn": "paintRow"
+          },
+          {
+            "file": "other"
+          }
+        ],
+        "count": 3,
+        "seen_at": "2026-12-28T09:59:58.500Z"
+      }
+    },
+    {
+      "name": "a page error whose words no template has",
+      "app": "dashboard",
+      "report": {
+        "kind": "page-error",
+        "view": "threads",
+        "class": "MyError",
+        "message": "No room at 12 Acacia Avenue"
+      },
+      "line": {
+        "v": 1,
+        "at": "2026-12-28T10:00:00.000Z",
+        "kind": "page-error",
+        "app": "dashboard",
+        "kit": "v0.132.0",
+        "view": "other",
+        "class": "Error",
+        "withheld": true,
+        "count": 1,
+        "seen_at": "2026-12-28T10:00:00.000Z"
+      }
+    },
+    {
+      "name": "an unhandled rejection on the hub",
+      "app": "hub",
+      "report": {
+        "kind": "unhandled-rejection",
+        "view": "overview",
+        "class": "AbortError",
+        "message": "signal is aborted without reason"
+      },
+      "line": {
+        "v": 1,
+        "at": "2026-12-28T10:00:00.000Z",
+        "kind": "unhandled-rejection",
+        "app": "hub",
+        "kit": "v0.132.0",
+        "view": "overview",
+        "class": "AbortError",
+        "message": "signal is aborted without reason",
+        "count": 1,
+        "seen_at": "2026-12-28T10:00:00.000Z"
+      }
+    },
+    {
+      "name": "a read answered 500",
+      "app": "dashboard",
+      "report": {
+        "kind": "failed-read",
+        "view": "overview",
+        "route": "/api/recent",
+        "status": 500
+      },
+      "line": {
+        "v": 1,
+        "at": "2026-12-28T10:00:00.000Z",
+        "kind": "failed-read",
+        "app": "dashboard",
+        "kit": "v0.132.0",
+        "view": "overview",
+        "route": "/api/recent",
+        "status": 500,
+        "count": 1,
+        "seen_at": "2026-12-28T10:00:00.000Z"
+      }
+    },
+    {
+      "name": "a read answered 400",
+      "app": "dashboard",
+      "report": {
+        "kind": "failed-read",
+        "view": "board",
+        "route": "/api/peek",
+        "status": 400
+      },
+      "line": {
+        "v": 1,
+        "at": "2026-12-28T10:00:00.000Z",
+        "kind": "failed-read",
+        "app": "dashboard",
+        "kit": "v0.132.0",
+        "view": "board",
+        "route": "/api/peek",
+        "status": 400,
+        "count": 1,
+        "seen_at": "2026-12-28T10:00:00.000Z"
+      }
+    },
+    {
+      "name": "a read answered 404",
+      "app": "dashboard",
+      "report": {
+        "kind": "failed-read",
+        "view": "board",
+        "route": "/api/peek",
+        "status": 404
+      },
+      "line": {
+        "v": 1,
+        "at": "2026-12-28T10:00:00.000Z",
+        "kind": "failed-read",
+        "app": "dashboard",
+        "kit": "v0.132.0",
+        "view": "board",
+        "route": "/api/peek",
+        "status": 404,
+        "count": 1,
+        "seen_at": "2026-12-28T10:00:00.000Z"
+      }
+    },
+    {
+      "name": "a read that was not JSON",
+      "app": "hub",
+      "report": {
+        "kind": "failed-read",
+        "view": "overview",
+        "route": "/instances.json",
+        "why": "not-json",
+        "status": 200
+      },
+      "line": {
+        "v": 1,
+        "at": "2026-12-28T10:00:00.000Z",
+        "kind": "failed-read",
+        "app": "hub",
+        "kit": "v0.132.0",
+        "view": "overview",
+        "route": "/instances.json",
+        "why": "not-json",
+        "count": 1,
+        "seen_at": "2026-12-28T10:00:00.000Z"
+      }
+    },
+    {
+      "name": "a read with no connection",
+      "app": "hub",
+      "report": {
+        "kind": "failed-read",
+        "view": "overview",
+        "route": "/instances.json",
+        "why": "net"
+      },
+      "line": {
+        "v": 1,
+        "at": "2026-12-28T10:00:00.000Z",
+        "kind": "failed-read",
+        "app": "hub",
+        "kit": "v0.132.0",
+        "view": "overview",
+        "route": "/instances.json",
+        "why": "net",
+        "count": 1,
+        "seen_at": "2026-12-28T10:00:00.000Z"
+      }
+    },
+    {
+      "name": "a timeout the server confirms",
+      "app": "dashboard",
+      "confirmed": true,
+      "report": {
+        "kind": "failed-read",
+        "view": "overview",
+        "route": "/api/data",
+        "why": "timeout"
+      },
+      "line": {
+        "v": 1,
+        "at": "2026-12-28T10:00:00.000Z",
+        "kind": "failed-read",
+        "app": "dashboard",
+        "kit": "v0.132.0",
+        "view": "overview",
+        "route": "/api/data",
+        "why": "timeout",
+        "count": 1,
+        "seen_at": "2026-12-28T10:00:00.000Z"
+      }
+    },
+    {
+      "name": "a timeout nothing confirms",
+      "app": "dashboard",
+      "report": {
+        "kind": "failed-read",
+        "view": "overview",
+        "route": "/api/data",
+        "why": "timeout"
+      },
+      "line": {
+        "v": 1,
+        "at": "2026-12-28T10:00:00.000Z",
+        "kind": "failed-read",
+        "app": "dashboard",
+        "kit": "v0.132.0",
+        "view": "overview",
+        "route": "/api/data",
+        "why": "net",
+        "count": 1,
+        "seen_at": "2026-12-28T10:00:00.000Z"
+      }
+    },
+    {
+      "name": "a later script that did not load, in an old tab",
+      "app": "dashboard",
+      "old_tab": true,
+      "report": {
+        "kind": "failed-read",
+        "view": "goals",
+        "route": "/_next/*",
+        "why": "net"
+      },
+      "line": {
+        "v": 1,
+        "at": "2026-12-28T10:00:00.000Z",
+        "kind": "failed-read",
+        "app": "dashboard",
+        "kit": "v0.132.0",
+        "old_tab": true,
+        "view": "goals",
+        "route": "/_next/*",
+        "why": "net",
+        "count": 1,
+        "seen_at": "2026-12-28T10:00:00.000Z"
+      }
+    },
+    {
+      "name": "a page error in an old tab",
+      "app": "dashboard",
+      "old_tab": true,
+      "report": {
+        "kind": "page-error",
+        "view": "goals",
+        "class": "TypeError",
+        "message": "title.map is not a function"
+      },
+      "line": {
+        "v": 1,
+        "at": "2026-12-28T10:00:00.000Z",
+        "kind": "page-error",
+        "app": "dashboard",
+        "kit": "v0.132.0",
+        "old_tab": true,
+        "view": "goals",
+        "class": "TypeError",
+        "message": "title.map is not a function",
+        "count": 1,
+        "seen_at": "2026-12-28T10:00:00.000Z"
+      }
+    },
+    {
+      "name": "a 500 met by an old tab",
+      "app": "dashboard",
+      "old_tab": true,
+      "report": {
+        "kind": "failed-read",
+        "view": "goals",
+        "route": "/api/data",
+        "status": 500
+      },
+      "line": {
+        "v": 1,
+        "at": "2026-12-28T10:00:00.000Z",
+        "kind": "failed-read",
+        "app": "dashboard",
+        "kit": "v0.132.0",
+        "old_tab": true,
+        "view": "goals",
+        "route": "/api/data",
+        "status": 500,
+        "count": 1,
+        "seen_at": "2026-12-28T10:00:00.000Z"
+      }
+    },
+    {
+      "name": "the gateway cannot read its state",
+      "app": "dashboard",
+      "report": {
+        "kind": "gateway",
+        "view": "overview",
+        "route": "/api/data",
+        "status": 503,
+        "why": "state-unreadable"
+      },
+      "line": {
+        "v": 1,
+        "at": "2026-12-28T10:00:00.000Z",
+        "kind": "gateway",
+        "app": "gateway",
+        "kit": "v0.132.0",
+        "view": "overview",
+        "route": "/api/data",
+        "status": 503,
+        "why": "state-unreadable",
+        "count": 1,
+        "seen_at": "2026-12-28T10:00:00.000Z"
+      }
+    },
+    {
+      "name": "nothing answers, a moment",
+      "app": "dashboard",
+      "report": {
+        "kind": "gateway",
+        "view": "overview",
+        "route": "/api/data",
+        "status": 502,
+        "why": "instance-down",
+        "for_s": 30
+      },
+      "line": {
+        "v": 1,
+        "at": "2026-12-28T10:00:00.000Z",
+        "kind": "gateway",
+        "app": "gateway",
+        "kit": "v0.132.0",
+        "view": "overview",
+        "route": "/api/data",
+        "status": 502,
+        "why": "instance-down",
+        "for_s": 30,
+        "count": 1,
+        "seen_at": "2026-12-28T10:00:00.000Z"
+      }
+    },
+    {
+      "name": "nothing answers, two minutes",
+      "app": "dashboard",
+      "report": {
+        "kind": "gateway",
+        "view": "overview",
+        "route": "/api/data",
+        "status": 502,
+        "why": "instance-down",
+        "for_s": 120,
+        "count": 12
+      },
+      "line": {
+        "v": 1,
+        "at": "2026-12-28T10:00:00.000Z",
+        "kind": "gateway",
+        "app": "gateway",
+        "kit": "v0.132.0",
+        "view": "overview",
+        "route": "/api/data",
+        "status": 502,
+        "why": "instance-down",
+        "for_s": 120,
+        "count": 12,
+        "seen_at": "2026-12-28T10:00:00.000Z"
+      }
+    },
+    {
+      "name": "a preview is down",
+      "app": "dashboard",
+      "report": {
+        "kind": "gateway",
+        "view": "preview",
+        "route": "/api/view",
+        "status": 503,
+        "why": "preview-down"
+      },
+      "line": {
+        "v": 1,
+        "at": "2026-12-28T10:00:00.000Z",
+        "kind": "gateway",
+        "app": "gateway",
+        "kit": "v0.132.0",
+        "view": "preview",
+        "route": "/api/view",
+        "status": 503,
+        "why": "preview-down",
+        "count": 1,
+        "seen_at": "2026-12-28T10:00:00.000Z"
+      }
+    },
+    {
+      "name": "a sign-in that lapsed: no line",
+      "app": "dashboard",
+      "report": {
+        "kind": "failed-read",
+        "view": "overview",
+        "route": "/api/data",
+        "status": 401
+      },
+      "line": null
+    },
+    {
+      "name": "refused: no line",
+      "app": "dashboard",
+      "report": {
+        "kind": "failed-read",
+        "view": "overview",
+        "route": "/api/data",
+        "status": 403
+      },
+      "line": null
+    },
+    {
+      "name": "a status the route gives on purpose: no line",
+      "app": "dashboard",
+      "report": {
+        "kind": "failed-read",
+        "view": "canvas",
+        "route": "/api/canvas/doc",
+        "status": 503
+      },
+      "line": null
+    },
+    {
+      "name": "not JSON from a route that answers none: no line",
+      "app": "dashboard",
+      "report": {
+        "kind": "failed-read",
+        "view": "library",
+        "route": "/api/file",
+        "why": "not-json",
+        "status": 200
+      },
+      "line": null
+    }
+  ]
+}
