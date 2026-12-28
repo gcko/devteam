@@ -183,6 +183,22 @@ test('B3: any method but POST is 404', async () => {
   for (const method of ['GET', 'PUT', 'PATCH']) assert.equal((await press('a-one', true, { method, body: method === 'GET' ? null : '{"archived":true}' })).status, 404, method);
 });
 
+test('B4: a request cut off before its stated length is not a press', async () => {
+  const n = lines().length;
+  const r = http.request({ host: '127.0.0.1', port: d.port, method: 'POST', path: '/api/artifact/archive?slug=a-one', headers: { Origin: base, 'Content-Type': 'application/json', 'Content-Length': 400 } });
+  r.on('error', () => {});
+  await new Promise((resolve) => { r.write(JSON.stringify({ archived: true }), resolve); });
+  // an answer to a later request says the server has read what came before it: the part, then the cut
+  assert.equal((await inData('a-one')).archived, undefined);
+  r.destroy();
+  assert.equal((await inData('a-one')).archived, undefined);
+  // taken as a press, the cut request would hold the slug now (409 busy) or have its line in the log
+  const real = await press('a-one', true);
+  assert.equal(real.status, 200, real.text);
+  assert.equal(lines().length, n + 1, 'one line, the real press\'s');
+  assert.equal((await press('a-one', false)).status, 200);
+});
+
 test('N1: a slug that isn\'t on main is 404 none, a draft\'s and a malformed one too', async () => {
   const n = lines().length;
   for (const slug of ['no-such', 'd-new', 'Bad_slug', '', '..', '--owner', 'a%2Fb']) {
