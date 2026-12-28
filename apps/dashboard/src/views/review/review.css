@@ -4,9 +4,9 @@
   /* the review opens as a wide side panel over the page: a slim header, the agent's page filling
      the height, and a compact answer bar whose row list scrolls inside it */
   /* above the Threads panel (22) and its in-panel pins (24), so a review opened from the Inbox tab is full size (kit-100 spec §2.8) */
-  /* its top is under the page bar and the page's flash zone (kit-735), as the viewer's is: a review's messages are flashes there */
-  #review-view:not([hidden]) { position: fixed; top: calc(var(--bar-h, 49px) + var(--flash-h, 0px)); right: 0; bottom: 0; width: min(1600px, 96vw); z-index: 25; background: var(--surface); border-left: 1px solid var(--line); box-shadow: -16px 0 48px rgba(0,0,0,.28); display: flex; flex-direction: column; gap: 6px; padding: 10px 16px 0; overflow: hidden; }
-  @media (max-width: 900px) { #review-view:not([hidden]) { width: 100vw; padding: 8px 10px 0; } }
+  /* its top is under the page bar, and its own top padding has room for a page flash (kit-735, flash@3), as above the viewer: a review's messages are flashes there */
+  #review-view:not([hidden]) { position: fixed; top: calc(var(--bar-h, 49px) + var(--flash-h, 0px)); right: 0; bottom: 0; width: min(1600px, 96vw); z-index: 25; background: var(--surface); border-left: 1px solid var(--line); box-shadow: -16px 0 48px rgba(0,0,0,.28); display: flex; flex-direction: column; gap: 6px; padding: calc(var(--bar-h, 49px) + 10px) 16px 0; overflow: hidden; }
+  @media (max-width: 900px) { #review-view:not([hidden]) { width: 100vw; padding: calc(var(--bar-h, 49px) + 8px) 10px 0; } }
   .rv-top { display: flex; align-items: center; gap: 8px; min-width: 0; }
   .rv-top h4 { flex: 1; min-width: 0; margin: 0; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .rv-top .icon-btn { flex: none; margin: 0; }
@@ -23,7 +23,7 @@
   .rv-rows > summary { cursor: pointer; list-style: none; }
   .rv-rows > summary::-webkit-details-marker { display: none; }
   #review-view { margin-top: 0; }
-  .main:has(> main.reviewing) > .flashes { z-index: 26; }
+  .shell .main:has(> main.reviewing) > .flashes.fl-over { z-index: 26; }
   .rv-back { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--fg-2); margin: 0 0 10px; }
   .rv-back:hover { color: var(--fg); }
   .rv-head { max-width: none; }
