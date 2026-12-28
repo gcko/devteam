@@ -189,21 +189,32 @@ test('the wait line in the list row and below the last turn: the same words, cur
     await p.ev('window.__cut = false, window.__at(3.1)');
   };
 
+  // a line written in place never outlives the hold, also when the list would be drawn as it was; in one turn, so no draw
+  // comes between
+  const min = (e) => `(${words(e)})?.match(/(\\d+) min/)?.[1]`, draw = (m) => `window.__at(${m}); thDraw();`;
+  const goesWithHold = async (e, holds, what) => assert.deepEqual(await p.ev(`(() => { const got = [], h = () => document.querySelector(${JSON.stringify(holds)}); h().blur(); ${draw(3.1)} got.push(${min(e)}); h().focus(); ${draw(5.1)} got.push(${min(e)}); h().blur(); ${draw(3.1)} got.push(${min(e)}); h().focus(); return got; })()`), ['3', '5', '3'], `${what}: drawn anew once the focus has left`);
+
   // a viewer tab makes no data read, nor a threads read while presence is live: its own beat moves the time on
   await p.send('Page.navigate', { url: `http://127.0.0.1:${port}/view/artifact/none#talk/${T}` });
   await reads(words(LINE), at(3, 'expect a reply'), 'the thread in a viewer tab', 60000);
   await p.ev('void (presence.live = () => true)');
   await moves(LINE, 'the thread in a viewer tab');
+  // its panel's Threads list, in the pane the filter's button holds once pressed
+  const VROW = `document.querySelector('#th-pane #tl-list [data-tl-open="${T}"] .th-last')`;
+  await p.ev(`document.querySelector('#tt-peek').click()`);
+  await reads(`document.querySelector('#th-pane [data-tl-back], #th-pane [data-thf="threads"]') !== null`, true, "the viewer tab's panel");
+  await p.ev(`document.querySelector('#th-pane [data-tl-back]')?.click()`);
+  await reads(`document.querySelector('#th-pane [data-thf="threads"]') !== null`, true, "the panel's filter");
+  await p.ev(`document.querySelector('#th-pane [data-thf="threads"]').click()`);
+  await reads(`document.activeElement?.dataset?.thf === 'threads' && (${words(VROW)})`, at(3, 'expect a reply'), 'the list in a viewer tab, its filter with the focus');
+  await moves(VROW, 'the list in a viewer tab');
+  await goesWithHold(VROW, '#th-pane [data-thf="threads"]', 'the list in a viewer tab');
 
   await p.send('Page.navigate', { url: `http://127.0.0.1:${port}/#overview?th=inbox` });
   await reads(words(ROW), at(3, 'expect a reply'), 'the row', 60000);
   await p.ev('window.__at(3.1)');
   await reads(whole(ROW), true, 'the row shows the line whole');
   await moves(ROW, 'the row');
-  // a press holds the list as the focus does
-  await p.ev(`void ${ROW}.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))`);
-  await moves(ROW, 'the row pressed');
-  await p.ev(`void ${ROW}.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }))`);
 
   await p.ev(`${ROW}.closest('button').click()`);
   await reads(words(LINE), at(3, 'expect a reply'), 'the thread');
@@ -222,6 +233,12 @@ test('the wait line in the list row and below the last turn: the same words, cur
   await reads(held, true, 'the row has the focus after Back');
   await moves(ROW, 'the row with the focus');
   assert.equal(await p.ev(held), true, 'the focus stays on the row');
+  // a press moves nothing until its release, or a row above could grow and the click land elsewhere
+  const press = (e) => `${ROW}.dispatchEvent(new PointerEvent('${e}', { bubbles: true }));`;
+  assert.deepEqual(await p.ev(`(() => { const got = []; window.__cut = true; ${draw(3.1)} got.push(${min(ROW)}); ${press('pointerdown')} ${draw(5.1)} got.push(${min(ROW)}); ${press('pointerup')} return got; })()`), ['3', '3'], 'nothing moves under a press');
+  await reads(min(ROW), '5', 'released, the line moves on');
+  await p.ev('window.__cut = false');
+  await goesWithHold(ROW, `#tl-list [data-feed="thread:${T}"]`, 'the row');
   await p.ev(`${ROW}.closest('button').click()`);
   await reads(words(LINE), at(3, 'expect a reply'), 'the thread again');
   F.sup(['thread', 'working', T]);
