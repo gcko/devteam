@@ -5,13 +5,23 @@ import os from 'node:os';
 import path from 'node:path';
 import { COMMANDS } from '../state.mjs';
 import { HELP } from '../state.mjs';
+import { appendLog } from '../log-sync.mjs';
 import { command } from '../state.mjs';
 import { die } from '../base.mjs';
 import { dieThrows } from '../base.mjs';
+import { dropLogCache } from '../log-sync.mjs';
+import { durableLogDir } from '../log.mjs';
 import { isObj } from '../canvas-command.mjs';
+import { isPlanFile } from '../log.mjs';
+import { liveLogDir } from '../log.mjs';
+import { logCache } from '../log-sync.mjs';
+import { logWriter } from '../log.mjs';
 import { positional } from '../state.mjs';
+import { repo } from '../repos.mjs';
 import { runDir } from '../state.mjs';
 import { setDieThrows } from '../base.mjs';
+import { setLogCache } from '../log-sync.mjs';
+import { setSettingsCache } from '../settings.mjs';
 import { spawnSync } from 'node:child_process';
 import { withLock } from '../log.mjs';
 /* imports end */
@@ -287,6 +297,121 @@ export function takeOuter(file, { staleMs, waitMs = 0, once = false }, io = guar
   try { clearLeftFolder(`${file}.lock`, h); } catch (e) { freeHold(h); throw e; }
   outerHeld.set(dir, h);
   return { mark: () => markLockFolder(`${file}.lock`, h), free: () => { outerHeld.delete(dir); freeHold(h); } };
+}
+
+// ---- deciding, then saving (§4) ----
+// The log files a save can land in, each with where its last whole line ends.
+function logEnds() {
+  const ends = new Map();
+  const live = liveLogDir();
+  for (const [dir, ok] of [[live, () => true], [path.join(live, 'outside'), () => true], [durableLogDir(), isPlanFile]]) {
+    let names = [];
+    try { names = fs.readdirSync(dir); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+    for (const f of names) if (f.endsWith('.jsonl') && ok(f)) { const p = path.join(dir, f); const e = wholeEnd(p); if (e) ends.set(p, e); }
+  }
+  return ends;
+}
+function wholeEnd(p) {
+  let fd;
+  try { fd = fs.openSync(p, 'r'); } catch (e) { if (e.code === 'ENOENT') return null; throw e; }
+  try {
+    const st = fs.fstatSync(fd);
+    for (let end = st.size; end > 0;) {
+      const b = Buffer.alloc(Math.min(end, 65536));
+      fs.readSync(fd, b, 0, b.length, end - b.length);
+      const nl = b.lastIndexOf(10);
+      if (nl >= 0) return { ino: st.ino, end: end - b.length + nl + 1 };
+      end -= b.length;
+    }
+    return { ino: st.ino, end: 0 };
+  } finally { fs.closeSync(fd); }
+}
+// The lines added since was, or null when a file was cut or replaced, so what was added can't be told.
+function addedSince(was) {
+  const now = logEnds(), added = [];
+  for (const [p, w] of was) if (!now.has(p) || now.get(p).ino !== w.ino || now.get(p).end < w.end) return null;
+  for (const [p, { end }] of now) {
+    const from = was.get(p)?.end ?? 0;
+    if (end === from) continue;
+    const b = Buffer.alloc(end - from), fd = fs.openSync(p, 'r');
+    try { for (let at = 0; at < b.length;) { const n = fs.readSync(fd, b, at, b.length - at, from + at); if (!n) return null; at += n; } } finally { fs.closeSync(fd); }
+    for (const l of b.toString('utf8').split('\n')) { let o = null; try { o = JSON.parse(l); } catch {} if (isObj(o)) added.push(o); }
+  }
+  return added;
+}
+// What this process keeps of main and the settings: dropped before each read and each look outside, or a decision
+// made again would rest on the main it first saw. What it keeps of a linked repo's main is read()'s to see to.
+const forgetMain = () => { repo('home').resetCaches(); setSettingsCache(undefined); };
+// Reads, checks, and saves what was decided only if nothing it rests on has moved since; otherwise reads and
+// checks again. The parts are the contract's (§4); lines gives each line as its fields, or as [fields, by]. The
+// first is the deciding one. It returns { written, missing, path, reason, rounds }, or throws with nothing saved.
+export function decideAndAppend({ read, watch, outside, check, lines, keepWaiting = false, by = logWriter() }, io = guardMachine) {
+  const save = saveId(), t = { read: 0, check: 0 };
+  const written = [];
+  let round = 0, decided, state, was, before, path_ = null, reason = null, missing = null, view = null;
+  const clocked = (k, fn) => { const s = performance.now(); try { return fn(); } finally { t[k] += performance.now() - s; } };
+  const look = () => {
+    forgetMain();
+    dropLogCache();
+    was = logEnds();
+    before = outside();
+    const r = clocked('read', read);
+    ({ state, path: path_, reason } = r);
+    decided = clocked('check', () => check(state));
+    view = logCache;
+  };
+  const moved = () => { forgetMain(); return outside() !== before; };
+  // what was decided, one line at a time; a hold lost, or a line that fails once one is on disk, leaves the rest
+  const put = () => {
+    while (missing.length) {
+      const [fields, who] = Array.isArray(missing[0]) ? missing[0] : [missing[0], by];
+      setLogCache(view); // the read it was decided on, so nothing folds the log again under the guard
+      try { written.push(appendLog(fields, who)); } catch (e) {
+        if (!e.lost && !written.length) throw e;
+        guardHeld.failed = true; // what its timing line says of this hold
+        return e.lost ? 'lost' : 'failed';
+      }
+      missing.shift();
+    }
+    return 'done';
+  };
+  const was_ = dieThrows;
+  setDieThrows(true);
+  try {
+    for (;;) {
+      round++;
+      const begun = written.length > 0, long = !begun && round === GUARD_LIMITS.rounds + 1, unchecked = round > GUARD_LIMITS.rounds + 1;
+      if (!long && !unchecked && !begun) look();
+      const end = underGuard(() => {
+        if (long) {
+          const from = io.up();
+          look();
+          const why = io.up() - from >= GUARD_LIMITS.longRead ? 'the log takes too long to read to save this safely' : moved() ? 'main or the settings changed while the log was read' : null;
+          if (why) { if (keepWaiting) return 'again'; throw guardError('busy', `${why}: nothing was saved, try again`); }
+        } else if (!unchecked && !begun) {
+          const added = addedSince(was);
+          if (added === null || moved() || added.some((l) => watch(l, state))) return 'again';
+        }
+        missing ??= [...lines(decided, io.now(), unchecked)];
+        return put();
+      }, { long, keepWaiting, save }, io);
+      if (end === 'done' || end === 'failed') break;
+      if (end === 'lost') {
+        if (keepWaiting) { if (!written.length && !unchecked) missing = null; continue; }
+        if (written.length) break;
+        throw guardError('busy', "this save held the log's guard too long, so another may go ahead: nothing was saved, try again");
+      }
+    }
+    return { written, missing, path: path_, reason, rounds: round };
+  } catch (e) {
+    if (written.length) return { written, missing, path: path_, reason, rounds: round }; // saved, whatever came after
+    // a refusal is thrown as it was said; anything else says it failed, and keeps its cause
+    throw isRefusal(e) ? e : guardError('failed', `nothing was saved: ${e?.message ?? e}`, { cause: e });
+  } finally {
+    setDieThrows(was_);
+    dropLogCache();
+    if (path_) saveTiming({ save, part: 'decision', path: path_, reason, read_ms: guardMs(t.read), check_ms: guardMs(t.check), rounds: round });
+  }
 }
 
 // ---- timings (§9) ----
