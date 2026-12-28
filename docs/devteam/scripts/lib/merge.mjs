@@ -954,7 +954,7 @@ export function cmdUpdate() {
         let open = null;
         for (const x of lines) {
           if (open === null && /^<{7,} /.test(x) && x.includes(l.before)) open = 0;
-          else if (open === 0 && /^={7,}$/.test(x)) open = 1;
+          else if (open === 0 && /^={7,}\r?$/.test(x)) open = 1;
           else if (open === 1 && /^>{7,} /.test(x) && x.includes(l.main)) open = null;
           else if (open === null || open === side) { text.push(x); if (open !== null) hit.push(text.length); }
         }
@@ -991,7 +991,7 @@ export function cmdUpdate() {
     const did = l.tree ? `merged ${mb} at ${l.main.slice(0, 12)} into ${l.name}: ${head}` : `${l.name} holds ${mb} at ${l.main.slice(0, 12)} already: ${head}`;
     if (!l.remote) { out(`${did}; no remote, so nothing pushed`); continue; }
     if (l.there === head || (!l.there && read(['merge-base', '--is-ancestor', head, l.main]) !== null)) { out(did); continue; }
-    const p = ran(['push', '--quiet', '--no-verify', '--recurse-submodules=no', 'origin', `${head}:refs/heads/ticket/${id}`]);
+    const p = ran(['push', '--quiet', '--no-verify', '--no-follow-tags', '--recurse-submodules=no', 'origin', `${head}:refs/heads/ticket/${id}`]);
     if (!p.ok) die(`${did}; the push ${p.timedOut ? 'timed out' : `was refused (${why(p)})`}: it is committed here and not on origin. Run update ${id} again`);
     out(`${did}; pushed`);
   }

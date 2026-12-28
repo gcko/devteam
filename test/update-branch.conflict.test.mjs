@@ -27,6 +27,14 @@ test('merge\'s flags: a folder main renamed is a conflict, whatever git\'s confi
   assert.deepEqual(disk(wt), was);
 });
 
+test('a file with CRLF line ends: only the part in conflict is named', () => {
+  const id = 'api-15-crlf', crlf = (a, b) => CODE(a, b).replaceAll('\n', '\r\n');
+  mainMoves({ 'api/crlf.mjs': crlf(1, 2) });
+  start(id, { 'api/crlf.mjs': crlf('ours', 2) });
+  mainMoves({ 'api/crlf.mjs': crlf('theirs', 2) });
+  assert.match(said(update(id)), /both change api\/crlf\.mjs \(alpha\)\. Nothing/);
+});
+
 test('a conflict: nothing changes, one message with the files and parts, and the supervisor\'s move while no worker is live', () => {
   const id = 'api-06-clash';
   const wt = start(id, { 'api/code.mjs': CODE(1, 'ours'), 'api/shared.txt': file({ 20: 'ours' }) });

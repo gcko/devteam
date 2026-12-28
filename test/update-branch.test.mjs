@@ -25,8 +25,11 @@ test('its worker, in build: main is merged as git merges it, no hook runs, it is
   const hooks = path.join(F.base, 'hooks'), ran = path.join(F.base, 'hook-ran');
   for (const h of ['pre-merge-commit', 'commit-msg', 'prepare-commit-msg', 'post-merge', 'pre-push', 'reference-transaction']) { write(path.join(hooks, h), `#!/bin/sh\necho ${h} >> ${ran}\n`); fs.chmodSync(path.join(hooks, h), 0o755); }
   g(['config', 'core.hooksPath', hooks], old);
+  // a tag of main's that only this machine has, with git set to push such tags along
+  g(['tag', '-a', 'v9.9.9', '-m', 'not published', main], old);
+  g(['config', 'push.followTags', 'true'], old);
   let r;
-  try { r = update(id); } finally { g(['config', '--unset', 'core.hooksPath'], old); }
+  try { r = update(id); } finally { g(['config', '--unset', 'core.hooksPath'], old); g(['config', '--unset', 'push.followTags'], old); }
   assert.equal(r.status, 0, said(r));
   const now = head(wt);
   assert.equal(g(['rev-list', '--parents', '-n', '1', now], wt), `${now} ${before} ${main}`, 'one merge of the branch and main, in that order');
@@ -38,6 +41,7 @@ test('its worker, in build: main is merged as git merges it, no hook runs, it is
   assert.equal(fs.readFileSync(path.join(wt, 'api/shared.txt'), 'utf8'), file({ 5: 'the ticket here', 35: 'main here' }));
   assert.equal(g(['status', '--porcelain'], wt), '');
   assert.equal(originHas(F.org, id), now, 'pushed');
+  assert.equal(g(['ls-remote', '--tags', 'origin'], wt), '', 'no tag went along');
   assert.equal(fs.existsSync(ran), false, 'no hook ran');
   const again = update(id);
   assert.equal(again.status, 0, said(again));

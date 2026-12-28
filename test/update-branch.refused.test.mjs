@@ -55,6 +55,8 @@ test('refused: commits of the worker\'s own that are not on origin, behind main 
   refusal(() => { commit(refWt, { [`api/${REF}.txt`]: 'not pushed\n' }); return () => g(['reset', '-q', '--hard', at], refWt); }, /is not on origin, and update pushes only the merges it makes: push the branch first/);
   // a merge of main with an edit of its own is the worker's too
   refusal(() => { g(['fetch', '-q', 'origin'], refWt); g(['merge', '-q', '--no-ff', '--no-commit', 'origin/main'], refWt); commit(refWt, { [`api/${REF}.txt`]: 'edited in the merge\n' }, 'merge'); return () => g(['reset', '-q', '--hard', at], refWt); }, /is not on origin, and update pushes only the merges it makes/);
+  // and so is a clean merge of a branch that is not main
+  refusal(() => { const side = g(['commit-tree', '-p', at, '-m', 'side', `${at}^{tree}`], refWt); g(['merge', '-q', '--no-ff', '-m', 'side', side], refWt); return () => g(['reset', '-q', '--hard', at], refWt); }, /is not on origin, and update pushes only the merges it makes/);
 });
 test('refused: main has a file where the worktree holds one git ignores, or changes one marked unwatched', () => {
   const mine = path.join(refWt, 'api/local/notes.txt');
