@@ -125,7 +125,7 @@
 #th-body:has(> #th-inbox:not([hidden]) > #questions > .qv-open:not([hidden])) > #th-inbox,
 #th-inbox > #questions:has(> .qv-open:not([hidden])) { flex: 1 0 auto; display: flex; flex-direction: column; }
 #questions > .qv-open { flex: 1 0 auto; display: flex; flex-direction: column; margin-bottom: 0; padding-bottom: 0; }
-#th-inbox > #questions:has(> .qv-open:not([hidden])) ~ #answered { display: none; } /* empty here, and its gap would lift the bar */
+#th-inbox > #questions:has(> .qv-open:not([hidden])) ~ #answered { display: none; } /* it shows nothing here, and its gap would lift the bar */
 .qv-open > .qv-ctx { margin-bottom: 12px; }
 /* on a narrow phone the head's words take a second row, not a sideways scroll */
 .qv-open > .qv-ctx > .card-head { flex-wrap: wrap; height: auto; min-height: var(--head-h); padding-top: 4px; padding-bottom: 4px; }
