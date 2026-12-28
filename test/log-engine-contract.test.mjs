@@ -30,7 +30,7 @@ const all = (head, needles) => { const s = section(head); for (const n of needle
 test('L1: the guard: its holds, who is gone, the wait, and what never runs inside', () => {
   all('2. The guard', [
     'One guard per project covers every write', '`run/log-guard/`', '`{ v, pid, start, boot, up, ns, token, at, command, long }`', 'The link fails if that name exists', 'It is `null` when the holder can\'t read its own', 'written whole and linked into place as a hold is',
-    'If `n+1` is not the highest number, remove it and start over', 'A hold ends when `<n>.free` appears', '**A number is never used again**', 'Files 100 or more behind',
+    'If `n+1` is not the highest number, remove it and start over', 'A hold ends when `<n>.free` appears', '**A number is never used again**', 'Files 100 or more behind', 'the highest is never cleared',
     'another `boot`: gone', 'state `Z`', 'has another start time: gone', '**not gone, however old the hold is**', `**${LIMITS.unseenS} s** old, or **${LIMITS.unseenLongS} s** for a \`long\` hold`,
     'never by the wall clock', 'An age below zero counts as past the limit', '`<n>.seen`', '**an empty or unreadable note, counts as past the limit**',
     'its number is still the highest and that its hold is no older than half its limit (30 s, or 90 s for a `long` hold)', 'One gap is accepted', 'with its deciding line written, it has saved, and names what is missing', 'it starts again at step 1 of §4, reading the log anew', 'takes the guard again and writes the rest as they stand', 'A lost hold counts as one of §4\'s rounds', 'the hold of its step 6 is taken again as it was',
@@ -79,7 +79,7 @@ test('L5: the index and its fallback; the operation ID, its search and what a re
 
 test('L6: the timing record: its fields, who writes each part, and never words', () => {
   const s = section('9. Timings');
-  all('9. Timings', ['`run/cache/saves.jsonl`', 'at most 1 KB', '**It holds a save\'s steps, its path and the reason for that path, and never words**', 'can\'t be written never fails a save', `A \`held_ms\` over ${LIMITS.slowHoldMs}, and a \`read_ms\` over ${LIMITS.slowReadMs}`, `at most ${LIMITS.timingBytes / 1024} KB each`, `over ${LIMITS.timingFileBytes / 1024 / 1024} MB`, 'a reader adds up those with one `save`', 'never from what was typed', '`nothing`, it was held and let go with nothing to write', '`timeout`, it was never held', '| `part` | Fields | Written by |', '`DEVTEAM_SAVE_ID`']);
+  all('9. Timings', ['`run/cache/saves.jsonl`', 'at most 1 KB', '**It holds a save\'s steps, its path and the reason for that path, and never words**', 'can\'t be written never fails a save', `A \`held_ms\` over ${LIMITS.slowHoldMs}, and a \`read_ms\` over ${LIMITS.slowReadMs}`, `at most ${LIMITS.timingBytes / 1024} KB each`, `over ${LIMITS.timingFileBytes / 1024 / 1024} MB`, 'A writer writes no field that isn\'t in the table below; a reader ignores one it doesn\'t know (§1)', 'a reader adds up those with one `save`', 'never from what was typed', '`nothing`, it was held and let go with nothing to write', '`timeout`, it was never held', '| `part` | Fields | Written by |', '`DEVTEAM_SAVE_ID`']);
   for (const [part, by] of [['guard', '`lib/engine/guard.mjs`'], ['decision', '`lib/engine/guard.mjs`, from `decideAndAppend`'], ['action', 'the dashboard server']]) {
     const row = s.split('\n').find((l) => l.startsWith(`| \`${part}\` |`));
     assert.ok(row, `a row for ${part}`);
@@ -498,7 +498,7 @@ test('G6: a number is never used again, and old holds are cleared', () => withFa
   for (let i = 0; i < LIMITS.keepHolds + 5; i++) F.actor().run();
   const top = F.highest();
   assert.equal(top, LIMITS.keepHolds + 5);
-  assert.equal(fs.existsSync(path.join(F.guardDir, '1')), false, 'the first is cleared');
+  for (const [behind, there] of [[LIMITS.keepHolds, false], [LIMITS.keepHolds - 1, true], [0, true]]) assert.equal(fs.existsSync(path.join(F.guardDir, String(top - behind))), there, `the hold ${behind} behind the highest`);
   assert.equal(slow.step(), 'linked', 'its number was free to link again');
   assert.equal(slow.step(), 'looked', 'and not the highest, so it was dropped');
   assert.equal(slow.run(), 'freed');

@@ -2,8 +2,9 @@
   "module": "holds.mjs",
   "functions": {
     "writeHold": {
-      "kind": "passes",
-      "why": "It writes the hold its caller decided. It also makes Upkeep's goal when there is none, from its caller's read."
+      "kind": "decides",
+      "reads": "for a hold on Upkeep, whether Upkeep has its goal yet",
+      "reason": "Only Upkeep's first hold makes its goal. The hold itself is its caller's, and each caller's entry says what that is decided on. Two first holds at one moment can each make a goal: the kit reads one of them as Upkeep, and the other's hold may have to be set again."
     },
     "takeClaim": {
       "kind": "decides",

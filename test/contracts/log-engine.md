@@ -139,7 +139,7 @@ A function is a top-level declaration of the module, and it saves when it names 
 - **`decides`**: something it reads in the log settles whether it writes, or what, so another save landing first could have changed it. `reads` says what. It has `decideAndAppend` in it, or `tickets` naming the tickets that will convert it, or a written `reason` it stays as it is. A function converted in part may have both.
 - **`plain`**: nothing in the log settles its line, but for whether a record it names exists. `why` says so.
 - **`passes`**: it writes what its caller hands it, so the decision is its caller's. `why` says so. Every function that names it must be listed too. When it is an object and only one of its methods saves, `method` names that one, and its callers are those that name the method.
-- **`holds`**: it saves nothing by its own hand, and calls something that does while it holds a lock. `why` says what.
+- **`holds`**: it saves nothing by its own hand, and calls something that does while it holds a lock, or takes a lock and what runs in it can't be read off (`no_line_under_lock`, below). `why` says what.
 
 A line is saved under a lock when the code run in it reaches a save, however many calls away. The function that takes the lock then names it in `lock` (§3), or says in `own_lock` why it needs none of those. Where what runs in it can't be read off (it is handed a function by a local name), and nothing is saved there, `no_line_under_lock` says why. What the kit's `die` does on its way out isn't counted, nor a saver called by a name that the function also gives something of its own.
 
@@ -208,7 +208,7 @@ A derived one is the same each time, and a rewritten question gives a new one.
 
 Each save leaves timing lines in `run/cache/saves.jsonl`: a cache, one JSON object per line, at most 1 KB each, appended with one write. When it is over 2 MB the next writer renames it to `saves.old.jsonl`, over the one there, and starts it again; a reader reads both, and skips a line it can't read. A timing line that can't be written never fails a save.
 
-**It holds a save's steps, its path and the reason for that path, and never words**: no answer, title, choice, path or error text. `command` is the command's own name and subcommand, taken by the writer from the kit's table of commands and never from what was typed: a shape can't tell a command from two other words. A `reason` is one of the words below.
+**It holds a save's steps, its path and the reason for that path, and never words**: no answer, title, choice, path or error text. `command` is the command's own name and subcommand, taken by the writer from the kit's table of commands and never from what was typed: a shape can't tell a command from two other words. A writer writes no field that isn't in the table below; a reader ignores one it doesn't know (§1), and keeps the rest of the line. A `reason` is one of the words below.
 
 A save can leave several `guard` lines, one each time it asks for the guard; a reader adds up those with one `save`. Every line has `{ v, at, save, part, command }`. `save` (`s-` and 16 hex digits) is one save's: the server makes it and passes it to the command as `DEVTEAM_SAVE_ID`, and a command without one makes its own. Times are whole milliseconds.
 
