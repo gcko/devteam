@@ -6,7 +6,7 @@
 //   W1        who writes the dashboard's start line, and when
 //   S1        what a server's process begins: the tick that sees a stall, and the kit's names
 //   F1        a stack as the kit's frames
-//   R1 to R7  a started dashboard: a crash, a rejection, three signals, a hand-over and a kill, by the lines it leaves
+//   R1 to R8  a started dashboard: a crash, a rejection, three signals, a hand-over, a kill and a throw of no text, by the lines it leaves
 //   H1, H2    a started hub by itself: a crash and a rejection
 import { bareProject, dashboardOnFreePort, PORTS } from './lib/kit.mjs';
 import { after, test } from 'node:test';
@@ -436,13 +436,13 @@ for (const [i, sig] of ['SIGTERM', 'SIGINT', 'SIGHUP'].entries()) {
 }
 test('R6 SIGKILL writes none, and the next start says so', { timeout: 120000 }, async (t) => {
   const D = await dashboard(t);
-  const before = E.errorDeaths(DASH, 'dashboard').died.length;
+  const [before, hub] = [E.errorDeaths(DASH, 'dashboard').died.length, lines(HUB).length];
   D.dash.p.kill('SIGKILL');
   assert.deepEqual(await D.gone, [null, 'SIGKILL']);
   assert.deepEqual(D.kinds(), ['start']);
   await dashboard(t);
   assert.equal(E.errorDeaths(DASH, 'dashboard').died.length, before + 1);
-  assert.equal(fs.existsSync(HUB), false, 'the hub in its process has no line of this dashboard\'s');
+  assert.equal(lines(HUB).length, hub, 'the hub in its process has no line of this dashboard\'s');
 });
 test('R7 a hand-over to a new kit, its planned exit, writes one stop', { timeout: 120000 }, async (t) => {
   const f = path.join(root, 'docs/devteam/scripts/lib/base.mjs');
