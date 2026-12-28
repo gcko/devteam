@@ -16,8 +16,8 @@ const FP = 'fake:log:S1';
 
 // A probe sensor on main, "fake", that prints what its mode file says; the sensor heard every hour
 // of the last 40 days, and log:S1 and log:S2 are known error lines: each entry two days old, one
-// event counted.
-function spikeFixture(name) {
+// event counted. also: a second sensor of this name, with the same probe and the same lines.
+function spikeFixture(name, { also = null } = {}) {
   const F = fleetFixture(name);
   const mode = path.join(F.base, 'probe-mode');
   fs.writeFileSync(mode, '');
@@ -27,29 +27,32 @@ const p = JSON.parse(process.env.DEVTEAM_PARAMS);
 for (const l of fs.readFileSync(p.mode, 'utf8').split('\\n').filter(Boolean)) console.log(l);
 `);
   const sf = path.join(F.old, 'docs/devteam/project/settings.md');
-  const entry = { kind: 'probe', probe: 'project/sensors/fake.mjs', every_minutes: 5, params: { mode } };
-  fs.writeFileSync(sf, cliRead(fs.readFileSync, fs, sf, 'utf8').replace('"gates": {}', `"sensors": { "fake": ${JSON.stringify(entry)} }, "gates": {}`));
+  const entry = JSON.stringify({ kind: 'probe', probe: 'project/sensors/fake.mjs', every_minutes: 5, params: { mode } });
+  fs.writeFileSync(sf, cliRead(fs.readFileSync, fs, sf, 'utf8').replace('"gates": {}', `"sensors": { "fake": ${entry}${also ? `, "${also}": ${entry}` : ''} }, "gates": {}`));
   F.g(['add', '-A'], F.old);
   F.g(['commit', '-qm', 'a sensor'], F.old);
   F.g(['push', '-q', 'origin', 'main'], F.old);
-  const dir = path.join(F.old, 'docs/devteam/run/sensors/fake');
-  const read = (f) => json(cliRead(fs.readFileSync, fs, path.join(dir, f), 'utf8'));
-  const put = (f, v) => { fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(path.join(dir, f), JSON.stringify(v)); };
-  put('listened.json', Object.fromEntries([...Array(40 * 24)].map((_, i) => [iso(Date.now() - i * 3600000).slice(0, 13), true])));
+  const dir = (s) => path.join(F.old, 'docs/devteam/run/sensors', s);
+  const read = (f, s = 'fake') => json(cliRead(fs.readFileSync, fs, path.join(dir(s), f), 'utf8'));
+  const put = (f, v, s = 'fake') => { fs.mkdirSync(dir(s), { recursive: true }); fs.writeFileSync(path.join(dir(s), f), JSON.stringify(v)); };
+  const names = ['fake', ...(also ? [also] : [])];
+  for (const s of names) put('listened.json', Object.fromEntries([...Array(40 * 24)].map((_, i) => [iso(Date.now() - i * 3600000).slice(0, 13), true])), s);
   // one poll: n events of S1 and, when m, m of S2; its output as --json gives it: { polled, alerts }
   const line = (fp, n) => `${JSON.stringify({ kind: 'log', fingerprint: fp, level: 'error', template: `boom ${fp}`, count: n })}\n`;
-  const poll = (n, m = 0) => { fs.writeFileSync(mode, `${line('S1', n)}${m ? line('S2', m) : ''}`); return json(F.ok(F.old, ['sensor', 'poll', '--name', 'fake', '--json'], SUP)); };
-  poll(1, 1);
-  const fps = read('fingerprints.json');
+  const poll = (n, m = 0, name = 'fake') => { fs.writeFileSync(mode, `${line('S1', n)}${m ? line('S2', m) : ''}`); return json(F.ok(F.old, ['sensor', 'poll', '--name', name, '--json'], SUP)); };
   const twoDays = iso(Date.now() - 2 * 86400000);
-  put('fingerprints.json', { ...fps, 'log:S1': { ...fps['log:S1'], seen_at: twoDays, first_seen: twoDays }, 'log:S2': { ...fps['log:S2'], seen_at: twoDays, first_seen: twoDays } });
-  const spikes = (fp = 'S1') => json(F.ok(F.old, ['log', '--type', 'observation', '--json'])).filter((o) => o.kind === 'spike' && String(o.source_key).startsWith(`sensor:fake:spike:log:${fp}:`));
+  for (const s of names) {
+    poll(1, 1, s);
+    const fps = read('fingerprints.json', s);
+    put('fingerprints.json', { ...fps, 'log:S1': { ...fps['log:S1'], seen_at: twoDays, first_seen: twoDays }, 'log:S2': { ...fps['log:S2'], seen_at: twoDays, first_seen: twoDays } }, s);
+  }
+  const spikes = (fp = 'S1', s = 'fake') => json(F.ok(F.old, ['log', '--type', 'observation', '--json'])).filter((o) => o.kind === 'spike' && String(o.source_key).startsWith(`sensor:${s}:spike:log:${fp}:`));
   const counted = () => Object.values(read('counts.json')['log:S1'] ?? {}).reduce((s, c) => s + c, 0);
   const ignore = () => F.ok(F.old, ['sensor', 'ignore', FP, '--reason', 'start-up noise we accept'], SUP);
   const unignore = () => F.ok(F.old, ['sensor', 'unignore', FP], SUP);
   return { F, poll, read, spikes, counted, ignore, unignore };
 }
-const spikeAlert = (alerts, fp = 'S1') => alerts.filter((a) => a.startsWith('fake: a log is spiking (') && a.endsWith(`; sensor show log:${fp})`));
+const spikeAlert = (alerts, fp = 'S1', s = 'fake') => alerts.filter((a) => a.startsWith(`${s}: a log is spiking (`) && a.endsWith(`; sensor show log:${fp})`));
 
 test('an ignored fingerprint over the spike line raises no spike and no wake alert; unignored, it does', () => {
   const s = spikeFixture('spike-ignored');
@@ -66,6 +69,17 @@ test('an ignored fingerprint over the spike line raises no spike and no wake ale
     const back = s.poll(25);
     assert.equal(spikeAlert(back.alerts).length, 1, `unignored: the wake alert: ${JSON.stringify(back.alerts)}`);
     assert.equal(s.spikes().length, 1, 'unignored: one spike observation');
+  } finally { s.F.done(); }
+});
+
+test('an ignore on one sensor leaves another sensor\'s same-named fingerprint spiking', () => {
+  const s = spikeFixture('spike-ignored-other', { also: 'twin' });
+  try {
+    s.ignore();
+    const own = s.poll(25), twin = s.poll(25, 0, 'twin');
+    assert.deepEqual(spikeAlert(own.alerts), [], `fake:log:S1 is ignored: ${JSON.stringify(own.alerts)}`);
+    assert.equal(spikeAlert(twin.alerts, 'S1', 'twin').length, 1, `twin:log:S1 is not: the wake alert: ${JSON.stringify(twin.alerts)}`);
+    assert.equal(s.spikes('S1', 'twin').length, 1, 'twin:log:S1 is not: its spike observation');
   } finally { s.F.done(); }
 });
 
