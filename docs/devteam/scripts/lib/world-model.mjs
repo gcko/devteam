@@ -935,7 +935,7 @@ export function pushedFromOwnerFails(R, branch, tip, where = '') {
   // origin's, as before
   if (R.git(['merge-base', '--is-ancestor', tip, local]) !== null) return [];
   const mb = R.settings.main_branch;
-  const refuse = (why) => [`${branch}${where}: origin's tip ${tip.slice(0, 12)} isn't this box's ${branch} (${local.slice(0, 12)}), which only its owner's worktree pushes: ${why}. Push it from that worktree, or bring it up to date with main on the forge (gh pr update-branch), then merge again`];
+  const refuse = (why) => [`${branch}${where}: origin's tip ${tip.slice(0, 12)} isn't this box's ${branch} (${local.slice(0, 12)}), which only its owner's worktree pushes: ${why}. Push it from that worktree${branch.startsWith('ticket/') ? `, bringing it up to date with ${mb} there with update ${branch.slice('ticket/'.length)}` : ''}, then merge again`];
   const main = (R.git(['ls-remote', 'origin', `refs/heads/${mb}`]) ?? '').split(/\s+/)[0];
   if (!/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(main)) return refuse(`origin's ${mb} couldn't be read from the forge to check it`);
   if (!R.resolveCommit(main)) gitRun(['fetch', '--quiet', 'origin', mb], R.root);
