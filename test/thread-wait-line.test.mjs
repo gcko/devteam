@@ -208,12 +208,30 @@ test('the wait line in the list row and below the last turn: the same words, cur
   // the bar's words: still the live region's, no longer drawn above the field
   assert.deepEqual(await p.ev(`(() => { const e = document.getElementById('tl-c-state'), b = e.parentElement.getBoundingClientRect(); return [e.textContent, b.width <= 1 && b.height <= 1]; })()`), ['The supervisor picked it up.', true]);
   await moves(LINE, 'the thread');
+  // the resolve side shows the bar's words as it did: no empty strip above it
+  await p.ev(`document.querySelector('[data-tl-resolve]').click()`);
+  await reads(`(() => { const e = document.querySelector('.tl-bar.res #tl-c-state'), b = e?.parentElement.getBoundingClientRect(); return !!b && b.width > 1 && b.height > 1; })()`, true, "the resolve side shows the bar's words");
+  await p.ev(`document.querySelector('[data-tl-resolve-cancel]').click()`);
+  // Back puts the focus on the thread's row, and a list with the focus in it isn't written anew: its line moves on
+  const back = `document.querySelector('[data-tl-back]').click()`, held = `document.activeElement === ${ROW}?.closest('button')`;
+  await p.ev(back);
+  await reads(held, true, 'the row has the focus after Back');
+  await moves(ROW, 'the row with the focus');
+  assert.equal(await p.ev(held), true, 'the focus stays on the row');
+  await p.ev(`${ROW}.closest('button').click()`);
+  await reads(words(LINE), at(3, 'expect a reply'), 'the thread again');
   F.sup(['thread', 'working', T]);
   await p.ev('window.__at(3.1)');
   await reads(`${LINE}?.nextElementSibling?.classList.contains('tl-typing') && (${words(LINE)})`, 'The supervisor is replying · 3 min so far · expect a reply within 10 min', 'replying, above the dots');
 
   F.sup(['thread', 'reply', T, 'done']);
   await reads(`${LINE} === null && /done/.test([...document.querySelectorAll('#tl-c-turns > .tl-turn')].at(-1).textContent)`, true, 'the reply in, the line gone');
-  await p.ev(`document.querySelector('[data-tl-back]').click()`);
+  await p.ev(back);
   await reads(words(ROW), 'Supervisor: done', "the row's last words again");
+  await reads(held, true, 'the row has the focus again');
+  F.hand('owner', { type: 'turn', thread: T, text: 'And the button?' }, 0);
+  await reads(`/ so far · /.test(${words(ROW)}) && ${ROW}.matches('.th-wait')`, true, 'a new message, the row with the focus: the line comes');
+  F.sup(['thread', 'reply', T, 'the button too']);
+  await reads(`${words(ROW)} + ' ' + ${ROW}.matches('.th-wait')`, 'Supervisor: the button too false', 'the reply in, the row with the focus: the line gone');
+  assert.equal(await p.ev(held), true, 'the focus still on the row');
 });
