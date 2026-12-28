@@ -1,4 +1,4 @@
-import './lib/private-tmp.mjs';
+import { privateTmp } from './lib/private-tmp.mjs';
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -24,7 +24,7 @@ git('init', '-q', '-b', 'main');
 git('add', '-A');
 git('commit', '-q', '-m', 'a project');
 const fake = makeLogEngineFake({ dir: kitDir });
-after(() => fs.rmSync(home, { recursive: true, force: true }));
+after(() => { for (const d of [home, privateTmp]) if (d) fs.rmSync(d, { recursive: true, force: true }); });
 process.chdir(home);
 process.argv = [process.execPath, path.join(lib, '..', 'cli.mjs'), 'answer']; // a command that writes, so git is asked each time
 await (await import(path.join(lib, 'state.mjs'))).init();
@@ -270,6 +270,16 @@ function randomLines(R, n, world) {
   }
   return out;
 }
+
+test('a thread on no subject is on none, and two subjects that differ in half a letter are two', { skip: NO_INDEX }, () => {
+  const thread = (i, rest) => line({ id: `t-20261211-00000000${i}-owner`, type: 'thread', op: 'new', at: '2026-12-11T00:00:00.000Z', by: 'owner', channel: 'cli', title: 'one', ...rest });
+  const on = (half) => ({ subject: { kind: 'artifact', slug: 'a', anchor: { selector: 'p', text: `x${half}` } } });
+  fs.appendFileSync(live('owner-2026-12.jsonl'), thread(1, {}) + thread(2, on('\ud83d')) + thread(3, on('\ud83c')));
+  const read = (k, options) => { const r = engineRead({ subjects: [k] }, options); dropLogCache(); return [r.path, r.reason, r.threads.get(k).map((t) => t.id.slice(11, 20))]; };
+  assert.deepEqual(read(null, { sqlite: null }), ['full', 'no-sqlite', []], 'no subject, by the full replay');
+  assert.deepEqual(read(null), ['index', null, []], 'no subject, by the index');
+  for (const [half, id] of [['\ud83d', '000000002'], ['\ud83c', '000000003'], ['\ud83d', '000000002']]) assert.deepEqual(read(subjectKey(on(half).subject)), ['index', null, [id]], `half a letter: ${id}`);
+});
 
 test('a seeded random log: every record is the full replay\'s after each kind of change', { skip: NO_INDEX, timeout: 280e3 }, () => {
   const seen = { moved: 0, refused: 0, twice: 0, parts: 0 };

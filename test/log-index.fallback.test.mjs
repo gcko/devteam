@@ -1,4 +1,4 @@
-import './lib/private-tmp.mjs';
+import { privateTmp } from './lib/private-tmp.mjs';
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
@@ -24,13 +24,14 @@ git('init', '-q', '-b', 'main');
 git('add', '-A');
 git('commit', '-q', '-m', 'a project');
 const fake = makeLogEngineFake({ dir: kitDir });
-after(() => fs.rmSync(home, { recursive: true, force: true }));
+after(() => { for (const d of [home, privateTmp]) if (d) fs.rmSync(d, { recursive: true, force: true }); });
 process.chdir(home);
 process.argv = [process.execPath, path.join(lib, '..', 'cli.mjs'), 'answer']; // a command that writes, so git is asked each time
 await (await import(path.join(lib, 'state.mjs'))).init();
 const { engineRead, indexDir, loadSqlite, sqliteHasFix } = await import(path.join(lib, 'engine', 'index.mjs'));
 const { dropLogCache, readLog } = await import(path.join(lib, 'log-sync.mjs'));
 const { sha256 } = await import(path.join(lib, 'lens.mjs'));
+const { ladder } = await import(path.join(lib, 'links.mjs'));
 const { durableLogDir, liveLogDir, mainRef, mainSha, setMainRefCache, setMainShaCache } = await import(path.join(lib, 'log.mjs'));
 assert.deepEqual([liveLogDir(), durableLogDir()], [fake.logDir, committed], 'the kit reads this project and no other');
 
@@ -159,6 +160,57 @@ test('a log that moves while it is read: another look, and the index stays', { s
   dropLogCache();
 });
 
+test('a log that moves at every look: locked, and the index stays', { skip: NO_INDEX }, () => {
+  const f = live('supervisor-2026-12.jsonl');
+  say();
+  indexed('to begin with');
+  const kept = indexDir(), before = fs.readFileSync(f, 'utf8');
+  let looks = 0;
+  const moving = { DatabaseSync: class extends sqlite.DatabaseSync { prepare(q) { if (q.startsWith('SELECT f.name, f.kind')) fs.writeFileSync(f, before.replaceAll('"reason ', `"r${100000 + looks++} `)); return super.prepare(q); } } };
+  fallsBack('locked', { sqlite: moving });
+  assert.ok(looks > 1, 'it looked again');
+  assert.equal(indexDir(), kept, 'the index is not the one at fault');
+  fs.writeFileSync(f, before);
+  indexed('the log stands still');
+});
+
+test('a constitution that is no JSON: error, and the full replay answers a question', { skip: NO_INDEX }, () => {
+  // as a file half saved reads, in a process of its own; the file itself is this checkout's and stays as it is
+  const src = `import fs from 'node:fs';
+    const read = fs.readFileSync;
+    fs.readFileSync = (p, ...more) => (String(p).endsWith('constitution.md') ? '\`\`\`json devteam\\n{ "owner_only": [\\n\`\`\`\\n' : read(p, ...more));
+    await (await import(${JSON.stringify(path.join(lib, 'state.mjs'))})).init();
+    const { engineRead } = await import(${JSON.stringify(path.join(lib, 'engine', 'index.mjs'))});
+    const r = engineRead({ ids: [${JSON.stringify(QUESTION)}] });
+    const { dieThrows } = await import(${JSON.stringify(path.join(lib, 'base.mjs'))});
+    process.stdout.write(JSON.stringify([r.path, r.reason, r.records.size, dieThrows]));`;
+  const r = spawnSync(process.execPath, ['--input-type=module', '-e', src, 'cli.mjs', 'answer'], { cwd: home, encoding: 'utf8', timeout: 60000 });
+  assert.equal(r.status, 0, `it ended the command: ${r.stderr.slice(-300)}`);
+  assert.deepEqual(JSON.parse(r.stdout), ['full', 'error', 1, false]);
+});
+
+test('the constitution\'s owner_only list changes, and the kit\'s code does not: a line it let in or kept out is read by the new list', { skip: NO_INDEX }, () => {
+  const id = 'k-20261210-000000001-supervisor', list = ladder().owner_only, was = [...list];
+  fs.appendFileSync(live('supervisor-2026-12.jsonl'), line({ id, type: 'knowledge', op: 'new', at: '2026-12-10T00:00:00.000Z', by: 'supervisor', statement: 'Gates run first.', scope: `class:${was[0]}`, status: 'proposed' }));
+  const has = () => { dropLogCache(); const r = engineRead({ ids: [id] }); return [r.path, r.records.has(id), replay().objects.has(id)]; };
+  try {
+    assert.deepEqual(has(), ['index', false, false], 'the owner\'s class');
+    list.shift();
+    assert.deepEqual(has(), ['index', true, true], 'no longer the owner\'s class');
+    list.unshift(was[0]);
+    assert.deepEqual(has(), ['index', false, false], 'the owner\'s class again');
+  } finally { list.splice(0, list.length, ...was); dropLogCache(); }
+});
+
+test('a damaged index that can\'t be removed: the full replay still answers', { skip: NO_INDEX }, () => {
+  indexed('to begin with');
+  fs.writeFileSync(db(), 'no database, but long enough to have the header of one. '.repeat(40));
+  const rm = fs.rmSync;
+  fs.rmSync = (p, ...more) => { if (path.basename(String(p)).startsWith('.gone-')) throw Object.assign(new Error('EACCES, by this test'), { code: 'EACCES' }); return rm(p, ...more); };
+  try { fallsBack('corrupt'); } finally { fs.rmSync = rm; }
+  indexed('a new index beside what is left');
+});
+
 test('a locked file: locked while there is something to write, and nothing lost', { skip: NO_INDEX }, () => {
   indexed('to begin with');
   const other = new sqlite.DatabaseSync(db());
@@ -194,6 +246,19 @@ test('a row edited by hand: mismatch, and the next read has a new index', { skip
     d.close();
     assert.equal(fallsBack('mismatch').records.get(QUESTION).reason, `reason ${n}`, what);
     assert.ok(indexed(`after: ${what}`).stats.parsed > 0, `${what}: built again`);
+  }
+  // a file's own row, by which the next line's catch-up reads on and cuts
+  for (const set of ['lines = lines - 1', 'lines = 0', "lines = 'all'", 'read = read - 1', "kind = 'mixed'", "blob = 'none'"]) {
+    say();
+    indexed(`before: ${set}`);
+    const d = new sqlite.DatabaseSync(db());
+    assert.equal(d.prepare(`UPDATE files SET ${set} WHERE name = 'supervisor-2026-12.jsonl'`).run().changes, 1);
+    d.close();
+    say();
+    const r = engineRead(ask);
+    assert.deepEqual([r.path, r.reason, r.records.get(QUESTION)?.reason], ['full', 'mismatch', `reason ${n}`], `its file's row: ${set}`);
+    dropLogCache();
+    indexed(`after: ${set}`);
   }
   // an edit that puts its sum right too is still not what the log's bytes say, in a live file or in one only main has
   const forge = (name) => {
@@ -432,6 +497,7 @@ test('the folder is 0700 and its files 0600, git tracks none of it, and an old k
   old('0123456789abcdef-01234567', 25 * 3600000);
   old('fedcba9876543210-01234567', 3600000);
   old('someone-elses', 25 * 3600000);
+  old('.gone-1-0123456789ab', 25 * 3600000); // set aside, and never removed
   const umask = process.umask(0);
   let held;
   try {

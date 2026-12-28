@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { asList } from '../state.mjs';
+import { dieThrows } from '../base.mjs';
 import { durableLogDir } from '../log.mjs';
 import { firstLine } from '../reviews.mjs';
 import { fold } from '../log.mjs';
@@ -10,6 +11,7 @@ import { gitBatch } from '../base.mjs';
 import { gitTreeIds } from '../base.mjs';
 import { isObj } from '../canvas-command.mjs';
 import { isPlanFile } from '../log.mjs';
+import { ladder } from '../links.mjs';
 import { liveLogDir } from '../log.mjs';
 import { mainRef } from '../log.mjs';
 import { mainSha } from '../log.mjs';
@@ -20,6 +22,7 @@ import { projectInRepo } from '../state.mjs';
 import { projectRel } from '../state.mjs';
 import { readLog } from '../log-sync.mjs';
 import { runDir } from '../state.mjs';
+import { setDieThrows } from '../base.mjs';
 import { sha256 } from '../lens.mjs';
 import { subjectKey } from '../threads.mjs';
 import { threadLinesKitKey } from '../log-sync.mjs';
@@ -50,7 +53,7 @@ const noIndex = (reason) => Object.assign(new Error(`the log's index: ${reason}`
 const whyNoIndex = (e) => e?.indexReason ?? (e?.code === 'ERR_OUT_OF_RANGE' ? 'corrupt' : null) ?? ({ 1: 'corrupt', 5: 'locked', 6: 'locked', 11: 'corrupt', 26: 'corrupt' })[(e?.errcode ?? 0) & 255] ?? 'error';
 
 const TABLES = `
-CREATE TABLE IF NOT EXISTS files(id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, stat TEXT NOT NULL, blob TEXT NOT NULL, kind TEXT NOT NULL, read INTEGER NOT NULL, lines INTEGER NOT NULL, hash TEXT NOT NULL, last TEXT NOT NULL, young TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS files(id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, stat TEXT NOT NULL, blob TEXT NOT NULL, kind TEXT NOT NULL, read INTEGER NOT NULL, lines INTEGER NOT NULL, hash TEXT NOT NULL, last TEXT NOT NULL, young TEXT NOT NULL, sum TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS lines(file INTEGER NOT NULL, line INTEGER NOT NULL, off INTEGER NOT NULL, len INTEGER NOT NULL, own INTEGER, text TEXT NOT NULL, PRIMARY KEY(file, line)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS keys(key TEXT NOT NULL, file INTEGER NOT NULL, line INTEGER NOT NULL, PRIMARY KEY(key, file, line)) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS keys_line ON keys(file, line);
@@ -61,24 +64,28 @@ CREATE TABLE IF NOT EXISTS copies(root TEXT NOT NULL, name TEXT NOT NULL, stat T
 const BATCH = 4000; // lines in one write transaction
 const ROUNDS = 5; // looks at a log that keeps moving, before the full replay
 const YOUNG_MS = 2000; // a file changed this recently can change again and keep its size and times
-const KEEP_MS = 24 * 3600000; // another kit version's index, since it was last written
+const KEEP_MS = 24 * 3600000; // another key's index, since it was last written
 
 const engineDir = () => path.join(runDir, 'cache', 'engine');
-// An index's folder: the kit version's key, and a part of its own. A new index never takes an old one's path: a
+// What decides which lines are accepted: the kit's code and schema, and the constitution's owner_only list, which a
+// lesson's scope is held to. Another of either is another index.
+const indexKey = () => sha256(`${threadLinesKitKey()}\0${JSON.stringify(ladder().owner_only)}`).slice(0, 16);
+// An index's folder: its key, and a part of its own. A new index never takes an old one's path: a
 // process still opening the old one would join its database to the new one's -wal.
-const INDEX_DIR = /^[0-9a-f]{16}-[0-9a-f]{8}$/;
-const indexDirs = () => { try { return fs.readdirSync(engineDir()).filter((d) => INDEX_DIR.test(d)).sort(); } catch (e) { if (e.code === 'ENOENT') return []; throw e; } };
-// This kit version's index, or null: the first by name, so two made at once come down to one
+const INDEX_DIR = /^[0-9a-f]{16}-[0-9a-f]{8}$/, GONE_DIR = /^\.gone-\d+-[0-9a-f]{12}$/;
+const indexDirs = (is = INDEX_DIR) => { try { return fs.readdirSync(engineDir()).filter((d) => is.test(d)).sort(); } catch (e) { if (e.code === 'ENOENT') return []; throw e; } };
+// The index of this key, or null: the first by name, so two made at once come down to one
 export function indexDir() {
-  const key = `${threadLinesKitKey().slice(0, 16)}-`, d = indexDirs().find((x) => x.startsWith(key));
+  const key = `${indexKey()}-`, d = indexDirs().find((x) => x.startsWith(key));
   return d ? path.join(engineDir(), d) : null;
 }
 
-// Set aside whole, then removed: a process still in it keeps its own open files.
+// Set aside whole, then removed: a process still in it keeps its own open files. What can't be removed now goes
+// with the old ones, a day later.
 function dropIndex(dir) {
   const to = path.join(engineDir(), `.gone-${process.pid}-${crypto.randomBytes(6).toString('hex')}`);
   try { fs.renameSync(dir, to); } catch { return; }
-  fs.rmSync(to, { recursive: true, force: true });
+  try { fs.rmSync(to, { recursive: true, force: true }); } catch {}
 }
 function openIndex(sqlite, used) {
   if (!sqlite?.DatabaseSync) throw noIndex('no-sqlite');
@@ -94,8 +101,8 @@ function openIndex(sqlite, used) {
   } catch (e) { throw e.indexReason ? e : noIndex('smoke-failed'); } finally { try { smoke?.close(); } catch {} }
   if (!indexDir()) {
     fs.mkdirSync(path.dirname(engineDir()), { recursive: true });
-    fs.mkdirSync(path.join(engineDir(), `${threadLinesKitKey().slice(0, 16)}-${crypto.randomBytes(4).toString('hex')}`), { recursive: true, mode: 0o700 });
-    for (const g of indexDirs()) {
+    fs.mkdirSync(path.join(engineDir(), `${indexKey()}-${crypto.randomBytes(4).toString('hex')}`), { recursive: true, mode: 0o700 });
+    for (const g of [...indexDirs(), ...indexDirs(GONE_DIR)]) {
       const at = Math.max(...['.', 'index.db', 'index.db-wal'].map((f) => fs.statSync(path.join(engineDir(), g, f), { throwIfNoEntry: false })?.mtimeMs ?? 0));
       if (Date.now() - at > KEEP_MS) dropIndex(path.join(engineDir(), g));
     }
@@ -179,14 +186,19 @@ function textOf(live, main) {
 }
 
 // ---- catching up ----
-const keysOf = (o) => [`id:${o.id}`, ...(o.type === 'thread' && isObj(o.subject) ? [`subject:${subjectKey(o.subject)}`] : []), ...(o.type === 'goal' && o.op === 'new' && o.kind === 'upkeep' ? ['upkeep'] : [])];
+// (a subject as JSON writes it: SQLite makes one text of two that differ only in half a letter)
+const subjectIn = (k) => `subject:${JSON.stringify(k)}`;
+const keysOf = (o) => [`id:${o.id}`, ...(o.type === 'thread' && isObj(o.subject) ? [subjectIn(subjectKey(o.subject))] : []), ...(o.type === 'goal' && o.op === 'new' && o.kind === 'upkeep' ? ['upkeep'] : [])];
 const lineSum = (name, line, text) => crypto.createHash('sha256').update(`${name}\0${line}\0${text}`).digest('hex').slice(0, 32);
+// A file's own row is read on from, and rows are cut by it, so it has a sum too. Not of its times, its last line or
+// what it was while young: a wrong one of those only has the file read again.
+const rowSum = (r) => sha256(JSON.stringify([r.name, r.blob, r.kind, r.read, r.lines, r.hash])).slice(0, 32);
 const xor = (a, b) => { if (!/^[0-9a-f]{32}$/.test(a)) throw noIndex('corrupt'); return (BigInt(`0x${a}`) ^ BigInt(`0x${b}`)).toString(16).padStart(32, '0'); };
 
 function indexWriter(db, sha, stats) {
   const q = Object.fromEntries(Object.entries({
     file: 'SELECT * FROM files WHERE name = ?',
-    put: 'INSERT INTO files(name, stat, blob, kind, read, lines, hash, last, young) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(name) DO UPDATE SET stat = excluded.stat, blob = excluded.blob, kind = excluded.kind, read = excluded.read, lines = excluded.lines, hash = excluded.hash, last = excluded.last, young = excluded.young',
+    put: 'INSERT INTO files(name, stat, blob, kind, read, lines, hash, last, young, sum) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(name) DO UPDATE SET stat = excluded.stat, blob = excluded.blob, kind = excluded.kind, read = excluded.read, lines = excluded.lines, hash = excluded.hash, last = excluded.last, young = excluded.young, sum = excluded.sum',
     past: 'SELECT k.key, k.line, l.text FROM keys k JOIN lines l ON l.file = k.file AND l.line = k.line WHERE k.file = ? AND k.line > ?',
     cutLines: 'DELETE FROM lines WHERE file = ? AND line > ?',
     cutKeys: 'DELETE FROM keys WHERE file = ? AND line > ?',
@@ -198,6 +210,7 @@ function indexWriter(db, sha, stats) {
     cutFile: 'DELETE FROM files WHERE id = ?',
     unname: 'DELETE FROM main WHERE sha <> ?',
   }).map(([k, s]) => [k, db.prepare(s)]));
+  const putRow = (name, stat, blob, kind, read, lines, hash, last, young) => q.put.run(name, stat, blob, kind, read, lines, hash, last, young, rowSum({ name, blob, kind, read, lines, hash }));
   let open = false, held = 0;
   const sums = new Map();
   const count = (key, n, sum) => { const s = sums.get(key) ?? { n: 0, sum: '0'.repeat(32) }; sums.set(key, { n: s.n + n, sum: xor(s.sum, sum) }); };
@@ -227,6 +240,7 @@ function indexWriter(db, sha, stats) {
     advance(name, { bytes, kind, live }, stat, blob, young) {
       w.begin();
       let row = q.file.get(name);
+      if (row && row.sum !== rowSum(row)) throw noIndex('mismatch');
       const h = crypto.createHash('sha256');
       let at = 0, n = 0, last = '', lastAt = -1;
       if (row && row.read <= bytes.length) {
@@ -235,7 +249,7 @@ function indexWriter(db, sha, stats) {
       }
       const hash = at || !row ? h : crypto.createHash('sha256');
       if (row) w.cut(row, n);
-      else { q.put.run(name, '', blob, kind, 0, 0, '', '', ''); row = q.file.get(name); }
+      else { putRow(name, '', blob, kind, 0, 0, '', '', ''); row = q.file.get(name); }
       const lastLine = () => (lastAt < 0 ? last : bytes.toString('utf8', lastAt, at));
       let places = null;
       const ownPlace = (from, text) => (kind === 'live' ? from : live ? (places ??= placesIn(live)).get(text) ?? null : null);
@@ -256,12 +270,12 @@ function indexWriter(db, sha, stats) {
         hash.update(bytes.subarray(at, nl + 1));
         at = nl + 1;
         // a long file lands in parts, each with its place and no stat, so no reader takes it for whole
-        if (++held >= BATCH && at < bytes.length) { q.put.run(name, '', blob, kind, at, n, hash.copy().digest('hex'), lastLine(), ''); w.commit(); w.begin(); if (q.file.get(name)?.read !== at) throw noIndex('locked'); }
+        if (++held >= BATCH && at < bytes.length) { putRow(name, '', blob, kind, at, n, hash.copy().digest('hex'), lastLine(), ''); w.commit(); w.begin(); if (q.file.get(name)?.read !== at) throw noIndex('locked'); }
       }
       const read = at, lines = n, end = lastLine();
       // a last line with no newline is read as the full replay reads it, and read again next time
       if (at < bytes.length) { n++; take(at, bytes.length); }
-      q.put.run(name, stat, blob, kind, read, lines, hash.digest('hex'), end, young);
+      putRow(name, stat, blob, kind, read, lines, hash.digest('hex'), end, young);
       if (held >= BATCH) w.commit();
     },
   };
@@ -411,7 +425,7 @@ function foldOf(read, ask, stats) {
   const lines = new Map(), done = new Set();
   const add = (ls) => { for (const l of ls) lines.set(`${l.__file}\0${l.__line}`, l); };
   const asked = new Set(ask.ids);
-  for (const k of ask.subjects) for (const l of read.of(`subject:${k}`, stats)) asked.add(l.id);
+  for (const k of ask.subjects) for (const l of read.of(subjectIn(k), stats)) asked.add(l.id);
   let next = [...asked];
   for (;;) {
     for (const id of next) {
@@ -437,7 +451,7 @@ function foldOf(read, ask, stats) {
 // What was asked for, of a fold's objects: the same from the index's as from the full replay's
 const indexAnswer = (objects, ask) => ({
   records: new Map(ask.ids.filter((id) => objects.has(id)).map((id) => [id, objects.get(id)])),
-  threads: new Map(ask.subjects.map((k) => [k, [...objects.values()].filter((o) => o.type === 'thread' && subjectKey(o.subject) === k)])),
+  threads: new Map(ask.subjects.map((k) => [k, [...objects.values()].filter((o) => o.type === 'thread' && isObj(o.subject) && subjectKey(o.subject) === k)])),
 });
 function fromIndex(ask, sqlite, stats, used) {
   const db = openIndex(sqlite, used);
@@ -460,7 +474,7 @@ function fromIndex(ask, sqlite, stats, used) {
         }
       } catch (e) {
         // the log moved under the read: look again, and only one that stood still is a mismatch
-        if (e.indexReason !== 'mismatch' || round === ROUNDS - 1 || !movedSince(view)) throw e;
+        if (e.indexReason !== 'mismatch' || !movedSince(view)) throw e;
         continue;
       } finally { read?.close(); try { db.exec('COMMIT'); } catch {} if (copies?.inside) keepFound(db, copies, work.grown); }
       indexCatchUp(db, view, work, stats);
@@ -477,7 +491,10 @@ export function engineRead({ ids = [], subjects = [] } = {}, { sqlite = loadSqli
   const ask = { ids: [...new Set(ids)], subjects: [...new Set(subjects)] };
   const stats = { parsed: 0, replayed: 0 }, used = { dir: null };
   let reason;
-  try { return { ...fromIndex(ask, sqlite, stats, used), path: 'index', reason: null, stats }; } catch (e) { reason = whyNoIndex(e); }
+  // what would end the command here (a constitution that is no JSON, say) may be nothing the full replay asks
+  const was = dieThrows;
+  setDieThrows(true);
+  try { return { ...fromIndex(ask, sqlite, stats, used), path: 'index', reason: null, stats }; } catch (e) { reason = whyNoIndex(e); } finally { setDieThrows(was); }
   if (used.dir && (reason === 'corrupt' || reason === 'mismatch')) dropIndex(used.dir);
   return { ...indexAnswer(readLog().objects, ask), path: 'full', reason, stats };
 }
