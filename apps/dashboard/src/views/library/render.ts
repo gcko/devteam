@@ -1,6 +1,6 @@
 // kit-1002: the Library page (index.html's library lines after the peek-artifacts block, up to library-thumbs):
 // renderLibrary, which draws #lib-top and the grid card by card.
-import { LIB_PV_BADGE, canPublish, libArchBadge, libForRefs, libGo, libLinkLoc, libPubBadge, libPubWords, libThumb, libWtLink, libraryItems, libraryKeep, previewHere, previewState, previewUrl, publicHere, publicLinks, publicState } from '../../lib/library-items';
+import { LIB_PV_BADGE, canPublish, libArchBadge, libArchWords, libForRefs, libGo, libLinkLoc, libPubBadge, libPubWords, libThumb, libWtLink, libraryItems, libraryKeep, previewHere, previewState, previewUrl, publicHere, publicLinks, publicState } from '../../lib/library-items';
 import { flash, unflash } from '../../shared/flash/flash';
 import { filtersNow } from '../board';
 import { peekFor } from '../peeks';
@@ -9,7 +9,7 @@ import { $ } from '../shell/page';
 import { shell } from '../shell/state';
 import { artViewer, pvViewer } from '../viewer';
 import { artHref, fileHref, linkify, menuOf, when } from '../words';
-import { artRemotePing } from './boot';
+import { ARCHIVING, artRemotePing } from './boot';
 import { libraryState } from './state';
 import { thumbsWatch } from './thumbs';
 import { avBarPoll } from './versions';
@@ -160,6 +160,18 @@ export function renderLibrary(lib: Loose) {
       const note = items && x.art.at !== 'main' ? '<span class="small muted lib-menu-note">Acts on main\'s version, not the draft shown.</span>' : '';
       return items ? `<div class="lib-menu-pub">${items}${note}</div>` : '';
     })();
+    // ⋯'s Archive or Restore (kit-2186), last: only on a card that shows the landed artifact, disabled while the one
+    // pressed is on its way (archiveTo, boot.ts); a draft's says when it can be archived
+    const archMenu = (() => {
+      if (!x.art) return '';
+      const say = (words: string) => `<span class="small muted">${words}</span>`;
+      const slug = esc(x.art.slug), off = ARCHIVING.has(x.art.slug) ? ' disabled' : '';
+      const live = ps?.state === 'public' || ps?.state === 'published';
+      const items = x.art.at !== 'main' ? say('A draft can be archived once it lands.')
+        : x.archived ? `<button class="ghost" data-lib-restore="${slug}"${off}>Restore</button>`
+        : `<button class="ghost" data-lib-archive="${slug}"${off}>Archive</button>${say(`Moves it to the Archived tab. Nothing is deleted${live ? ', and its public link keeps working' : ''}.`)}`;
+      return `<div class="lib-menu-arch">${items}</div>`;
+    })();
     const said = x.art ? subj('artifact', x.art.slug, x.art.title || x.art.slug) : x.preview ? subj('preview', x.preview.name, x.title) : '';
     // publish details (libPubWords) and the span a refused Forget writes to; Make public (a restore) is in ⋯ (kit-751)
     const pub = !ps?.rec ? '' : `<div class="lib-pub small">${libPubWords(ps).filter(Boolean).join(' · ')}<span class="err" id="e-pub-${esc(x.landed.slug)}"></span></div>`;
@@ -175,9 +187,9 @@ export function renderLibrary(lib: Loose) {
     // a worktree draft here that hides the same slug pushed from another machine (kit-750: local wins)
     const alsoRemote = x.art?.remote_branches?.length ? `<div class="lib-meta small muted">Also pushed from another machine on ${x.art.remote_branches.map((b: Loose) => `<code>${esc(b)}</code>`).join(', ')}; this machine's worktree is shown.</div>` : '';
     return `<div class="card lib-card" data-lib-id="${esc(x.id)}" data-kind="${esc(x.kind)}"${p ? ` data-preview="${esc(p.name)}"` : ''}${said}>`
-      + `<div class="card-head"><i class="icon-${k.icon}" aria-hidden="true"></i>${title}${badges}${copy}${x.canvasEdit ? `<button class="ghost" data-canvas-edit="${esc(x.art.slug)}">Edit</button>` : ''}${open}${menuOf(x.id, [], `lib/${x.id}`, pubMenu)}</div>`
+      + `<div class="card-head"><i class="icon-${k.icon}" aria-hidden="true"></i>${title}${badges}${copy}${x.canvasEdit ? `<button class="ghost" data-canvas-edit="${esc(x.art.slug)}">Edit</button>` : ''}${open}${menuOf(x.id, [], `lib/${x.id}`, pubMenu + archMenu)}</div>`
       + libThumb(x, pvHere)
-      + `<div class="lib-body">${x.summary ? `<div class="lib-sum">${esc(x.summary)}</div>` : ''}${pub}${details}${meta ? `<div class="lib-meta small muted">${meta}</div>` : ''}${alsoRemote}</div></div>`;
+      + `<div class="lib-body">${x.summary ? `<div class="lib-sum">${esc(x.summary)}</div>` : ''}${pub}${details}${meta ? `<div class="lib-meta small muted">${meta}</div>` : ''}${x.archived ? `<div class="lib-meta small muted">${esc(libArchWords(x.archived))}</div>` : ''}${alsoRemote}</div></div>`;
   };
   const f: Loose = filtersNow('library');
   const arch = f.lb === 'archived';
