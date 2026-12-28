@@ -194,7 +194,11 @@ export function paintSettings(): void {
   }
   groups.push(sec('Notifications', notes));
   if (hs.box?.previews) {
-    groups.push(sec('Serving', [row('Previews', 'previews', link(hs.box.previews, 'Previews'), 'the live previews this box runs for drafts')]));
+    const a = document.createElement('a');
+    a.href = hs.box.previews;
+    a.textContent = 'Previews';
+    a.dataset.k = 'settings:Previews';
+    groups.push(sec('Serving', [row('Previews', 'previews', a, 'the live previews this box runs for drafts')]));
   }
   // whatever had the keyboard keeps it: the same element when it is kept (the Notify control, the
   // Test button), else the new one with its data-k
