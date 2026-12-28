@@ -984,11 +984,12 @@ function fitOne(S, H, { entry, base, judged, pending, creates, lands, own }, sam
     if (!took.to.length && now.n * 2 >= was.n) return { lost };
     return { lost, split: say('split', took.to.length ? `${gone.length} of the ${was.n} lines ${p} had are not in it now, and most are in another file` : `most of ${p} has gone`, { lost, ...foundIn(took) }) };
   };
-  // the lines that files of a folder or a glob held at place i and it doesn't now: gone, a list a file
+  // the lines that files of a folder or a glob held at place i and it doesn't now: gone, a list a file. to: its
+  // files that may have taken them, beside the new ones
   const lined = (fs, sha) => S.digests(fs.map((f) => [sha, f]), true);
-  const unlined = (moved, i) => {
+  const unlined = (moved, i, to = moved) => {
     const old = lined(moved, commit(i)), left = new Map();
-    const present = [...lined(moved.filter((f) => S.tree.has(f)), main), ...lined(now.filter((f) => !S.at(i).has(f)), main)];
+    const present = [...lined(to.filter((f) => S.tree.has(f)), main), ...lined(now.filter((f) => !S.at(i).has(f)), main)];
     for (const x of present) for (const l of x?.lines ?? []) left.set(l, (left.get(l) ?? 0) + 1);
     return { old, present, gone: old.map((x) => (x?.lines ?? []).filter((l) => { const k = left.get(l) ?? 0; if (k) left.set(l, k - 1); return !k; })) };
   };
@@ -1039,11 +1040,11 @@ function fitOne(S, H, { entry, base, judged, pending, creates, lands, own }, sam
       const changed = d.reduce((s, x) => s + (x?.parts.size ?? 0), 0);
       let gone = fromLines === null ? [] : left();
       // a part that moved to a file new to the claim is still in it (read only when it could matter)
-      if (gone.length) {
+      if (gone.length * 2 > changed) {
         for (const x of S.digests(now.filter((f) => !S.at(at).has(f)).map((f) => [main, f]))) for (const k of x?.parts.keys() ?? []) still.add(k);
         gone = left();
       }
-      if (gone.length) {
+      if (gone.length * 2 > changed) {
         const kept = were.filter((f, i) => S.tree.get(f) === had[i]?.oid);
         const all = changed + S.digests(kept.map((f) => [main, f])).reduce((s, x) => s + (x?.parts.size ?? 0), 0);
         if (gone.length * 2 > all) {
@@ -1052,10 +1053,18 @@ function fitOne(S, H, { entry, base, judged, pending, creates, lands, own }, sam
           for (const fam of ['md', 'code']) { const g = gone.filter(([, f]) => S.family(f) === fam); if (!g.length) continue; const w = wentTo([...new Set(g.map(([k]) => k))], g[0][1], at); short ||= w.short; for (const [k, v] of w) went.set(k, v.filter((f) => !inIt(f))); }
           return say('split', `${gone.length} of the ${all} parts in ${entry} are not in it now`, { lost: gone.length / all, to: byCount(went), went: Object.fromEntries(went), short });
         }
-        lost = gone.length / all;
       }
-      const bare = lost ? [] : moved.map(([f]) => f).filter((f, i) => !d[i]?.parts.size || fromLines === null);
-      if (bare.length) { const u = unlined(bare, at), n = u.gone.flat().length; if (n) lost = n / u.old.reduce((s, x) => s + (x?.n ?? 0), 0); }
+      // each name as often as its files held it: one that left is gone though another file here has one of that name
+      const held = new Map(), sum = (xs, by) => xs.reduce((s, x) => s + (x ? by(x) : 0), 0);
+      const tally = (xs, by) => { for (const x of xs) for (const k of x?.parts.keys() ?? []) held.set(k, (held.get(k) ?? 0) + by); };
+      const less = () => [...held.values()].reduce((s, k) => s + Math.max(k, 0), 0);
+      if (fromLines === undefined) { tally(d, 1); tally(n, -1); }
+      if (less()) tally(S.digests(now.filter((f) => !S.at(at).has(f)).map((f) => [main, f])), -1);
+      const names = moved.map(([f]) => f), same = were.filter((f) => !names.includes(f));
+      const bare = fromLines === null ? names : names.filter((f, i) => !d[i]?.parts.size);
+      const lines = !less() && bare.length ? unlined(bare, at, names) : null, n2 = lines ? lines.gone.flat().length : 0;
+      if (less()) lost = less() / (changed + sum(S.digests(same.map((f) => [main, f])), (x) => x.parts.size));
+      else if (n2) { const still = S.digests(same.map((f) => [main, f])); lost = n2 / (sum(lines.old, (x) => x.n) + sum(lined(same.filter((f, i) => [...still[i]?.parts.keys() ?? []].every((k) => fromLines === null && still[i].parts.marks.has(k))), main), (x) => x.n)); }
     }
     if (own || judged) return fits({ lost });
     const dir = root ? '' : wild ? staticPrefix(whole).replace(/[^/]*$/, '') : `${whole}/`;
@@ -1380,7 +1389,7 @@ export const STALE_STATES = ['added', 'moved', 'split', 'unclear', 'gone'];
 // A ticket's touches line by line, oldest first, from the lines that counted: [{ at, touches, fits }]. fits():
 // those entries' rows against main now, as the ticket stood at that line.
 export function touchLines(t) {
-  const ups = t.updates ?? [], line = ({ at, touches }, n) => ({ at: new Date(at).toISOString(), touches, fits: () => claimFits([{ ...t, touches, updates: ups.slice(0, n) }]).get(t.id) });
+  const ups = t.updates ?? [], line = ({ at, touches }, n) => ({ at: new Date(at).toISOString(), touches, fits: () => memo(`fits ${t.id} ${n}`, () => claimFits([{ ...t, touches, updates: ups.slice(0, n) }]).get(t.id)) });
   return [line({ at: t.created_at, touches: ticketMade(t)?.touches ?? t.touches ?? [] }, 0), ...ups.flatMap((u, i) => (Array.isArray(u.touches) ? [line(u, i + 1)] : []))];
 }
 // The line at which an entry's present unbroken run in touches began.

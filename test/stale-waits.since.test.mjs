@@ -213,9 +213,12 @@ test('rules: whose goal, whose edge, which line and which judgement count, and a
 
 test('places: a folder that lost some of what it held, a part its dependency added, and code that moved between two lines', async () => {
   const Y = project('stale-waits-places'), M = Y.M;
+  const plain = ['one', 'two', 'three', 'four', 'five'].map((n) => `import './side-effect-${n}.mjs';\n`).join('');
   const css = (n) => `.${n}-first { color: red; }\n.${n}-second { color: blue; }\n`;
   M.commit(0, {
     'web/dir/x.mjs': fn('held') + fn('kept') + fn('more'), 'web/dir/o.mjs': fn('o'), 'web/in/x.mjs': fn('inner') + fn('stay'), 'web/in/o.mjs': fn('io'),
+    'web/tw/x.mjs': fn('render') + fn('x1'), 'web/tw/y.mjs': fn('render') + fn('y1'), 'web/tw/o.mjs': fn('to'), 'web/mk/m.mjs': `/* reg start */\n${plain}/* reg end */\n`, 'web/mk/o.mjs': '// nothing\n',
+    'web/ml/m.mjs': `/* reg start */\n${plain}/* reg end */\n`, 'web/ml/o.mjs': '// nothing\n', 'web/mx/s.css': css('six') + css('seven'), 'web/mx/o.mjs': fn('mo'),
     'web/st/a.css': css('one'), 'web/st/b.css': css('two') + css('three') + css('four'), 'web/st/o.mjs': fn('so'), 'web/a.mjs': fn('a'), 'web/h.mjs': fn('hh') + fn('hrest'), 'web/n.mjs': fn('n'), 'web/t.mjs': fn('tt') + fn('trest'),
   });
   const build = (id, touches) => { Y.ticket(1, id, 'two', touches); Y.phases(2, id, 'starting', 'spec', 'plan', 'build'); };
@@ -223,6 +226,7 @@ test('places: a folder that lost some of what it held, a part its dependency add
   build('w-20-in', ['web/in']);
   build('w-30-st', ['web/st']);
   build('w-40-judged', ['web/dir']);
+  for (const d of ['tw', 'mk', 'ml', 'mx']) { build(`w-60-${d}`, [`web/${d}`]); Y.ticket(2, `w-70-${d}`, 'one', [`web/${d}/o.mjs`]); }
   M.judge(1.5, 'w-40-judged', 'entry:web/dir', M.F.g(['rev-parse', 'HEAD'], M.root));
   build('w-50-h', ['web/h.mjs#hh']);
   build('w-54-two', ['web/t.mjs#tt']);
@@ -240,6 +244,10 @@ test('places: a folder that lost some of what it held, a part its dependency add
   Y.ticket(2, 'w-03-t', 'one', ['web/a.mjs#+extra'], { depends_on: ['w-01-adds', 'w-02-edits'] });
   M.land(4, 'w-01-adds', { 'web/a.mjs': fn('a') + fn('extra') });
   M.commit(4.5, { 'web/dir/x.mjs': fn('kept') + fn('more'), 'web/out.mjs': fn('held'), 'web/in/x.mjs': fn('stay'), 'web/in/new.mjs': fn('inner'), 'web/st/a.css': null, 'web/moved.css': css('one') });
+  M.commit(4.6, {
+    'web/tw/x.mjs': fn('x1'), 'web/tw/y.mjs': `${fn('render')}${fn('y1')}// edited\n`, 'web/twout.mjs': fn('render'), 'web/mk/m.mjs': plain, 'web/ml/m.mjs': plain.split('\n').slice(1).join('\n'),
+    'web/mx/s.css': css('six'), 'web/mx/o.mjs': `${fn('mo')}/*\n${css('seven')}*/\n`,
+  });
   M.commit(5, { 'web/h.mjs': fn('hrest'), 'web/h2.mjs': fn('hh'), 'web/t.mjs': fn('trest'), 'web/t1.mjs': fn('tt'), 'web/t2.mjs': fn('tt') });
   for (const id of ['w-12-follows', 'w-42-follows']) Y.set(6, id, { touches: ['web/out.mjs#held'] });
   Y.set(6, 'w-51-t', { touches: ['web/h2.mjs#hh'] });
@@ -254,7 +262,13 @@ test('places: a folder that lost some of what it held, a part its dependency add
   assert.equal(one(W, 'w-12-follows', 'w-10-dir').kind, 'dependency');
   assert.equal(one(W, 'w-42-follows', 'w-40-judged').kind, 'dependency', 'nor does the row of a folder judged right');
   assert.equal(one(W, 'w-21-o', 'w-20-in').kind, 'wide-claim', 'a part that moved inside the folder has not left it');
+  assert.equal(one(W, 'w-70-tw', 'w-60-tw').kind, 'claim', 'one of two parts of a name left it');
+  assert.equal(one(W, 'w-70-mk', 'w-60-mk').kind, 'wide-claim', 'only the marks of a region went');
+  assert.equal(one(W, 'w-70-ml', 'w-60-ml').kind, 'claim', 'some of its lines went with them');
+  assert.equal(one(W, 'w-70-mx', 'w-60-mx').kind, 'wide-claim', 'lines that moved to a file with parts are still in it');
   assert.equal(one(W, 'w-31-both', 'w-30-st').kind, 'claim', 'a file with no parts left it');
+  const rows = Object.entries(JSON.parse(fs.readFileSync(path.join(M.F.old, 'docs/devteam/run/cache/claim-fit/home-states.json'), 'utf8')).rows), share = (e) => rows.find(([k]) => JSON.parse(k)[0] === e)[1].lost;
+  assert.deepEqual(['web/tw', 'web/st', 'web/mk', 'web/mx', 'web/in'].map(share), [1 / 5, 2 / 8, null, null, null], 'the share of all the folder held');
   assert.equal(one(W, 'w-03-t', 'w-02-edits').kind, 'dependency', 'the kit is to rewrite its entry to the part that one edits');
   assert.deepEqual([one(W, 'w-51-t', 'w-50-h').kind, one(W, 'w-51-t', 'w-50-h').since], ['stale-edge', left], 'they shared the code until it left it');
   assert.deepEqual([one(W, 'w-55-t', 'w-54-two').kind, one(W, 'w-55-t', 'w-54-two').since], ['stale-edge', both], 'a builder is at each place its part went');

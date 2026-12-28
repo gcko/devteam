@@ -35,7 +35,7 @@ A row:
 | `at` | the entry's judged commit: 40 hex, `'start'`, or null when it can't be read. A file first made after it is compared from the landing that made it, which the row doesn't name: at `at` that file isn't there |
 | `to` | a list, never null and never cut: where it went. Entries (`path#name`) when the row is about a part; paths when it is about a file or folder, and so for a `#+part` that is `split`, or `unclear` because its file left main: those rows say where the file's content went. For a split file, the file that took most comes first |
 | `certain` | true only on `added` and `moved`, whose `to` then has exactly one place |
-| `lost` | the share (0 to 1) of the file's parts at the judged commit that aren't in it now, or of its lines when it has no parts. For a folder or a glob, the share of what its files held together that has left it, by their parts, else by the lines of its files without any; a part that moved inside it hasn't left. Null where nothing was compared, and on a folder or a glob that lost nothing |
+| `lost` | the share (0 to 1) of the file's parts at the judged commit that aren't in it now, or of its lines when it has no parts. For a folder or a glob, the share of what its files held together that has left it, by their parts, else by the lines of its files without any; what moved inside it hasn't left. Null where nothing was compared, and on a folder or a glob that lost nothing |
 | `went` | only where parts were lost, on a `split` and on the `unclear` of a file that left main: each lost part's name → the files that have it now and didn't at the judged commit. A part found in none, or in too many to say, isn't in it |
 | `short` | true when something lost may be somewhere `to` doesn't list: a lost part whose name is now in more than 5 files, or lost lines not all found. Always false on `fits`, `new`, `added` and `moved`. A consumer that holds places by `to` can't count on a short list alone |
 | `why` | a plain sentence: shown, never parsed |
@@ -78,7 +78,7 @@ Two new files, changed text, another component's line, or a new path that no ent
 
 **What can't be read blocks nothing new.** A repo with no checkout or no main, an unknown repo, a `main` that isn't one of its commits, or any one git call that fails on the way: every entry of that repo `fits`, with a `warning`, and no row of that read is kept, so the next read asks again. So `fits` with a `warning` is no evidence that the entry fits.
 
-**What it misses.** It compares two commits, so a `#+part` that a ticket outside the dependencies landed and a later landing took away again, between the two, reads `new`. A file that lost under half its parts fits (`lost` says how much), and so does a part that kept its name and lost its body.
+**What it misses.** It compares two commits, so a `#+part` that a ticket outside the dependencies landed and a later landing took away again, between the two, reads `new`. A file that lost under half its parts fits (`lost` says how much), and so does a part that kept its name and lost its body. A folder's `lost` counts names: a part that left while another of its name was added in the folder isn't counted.
 
 **Edges.** No tickets → an empty map; a ticket with no `touches` → `[]`; an entry written twice → two equal rows; a path with a newline is read as not at main. A landed or superseded ticket is answered if asked, but its states mean nothing: ask about open ones. `fitNames` with a name that isn't text throws.
 
