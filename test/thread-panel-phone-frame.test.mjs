@@ -10,10 +10,13 @@ import { FRAMES } from './lib/dashboard-page.mjs';
 import { fixture, open, J, MIN, SIDE } from './lib/kit-1209-thread-bar.mjs';
 
 const TURNS = 40;
-// a thread as the log has it, its turns by the owner and the supervisor in turn, the last by the one named
+// a thread as the log has it, each a second older than the one before (an id is a time and a hand: two written in one
+// millisecond would be one thread), its turns by the owner and the supervisor in turn, the last by the one named
+let made = 0;
 const long = (F, title, last = 'supervisor') => {
-  const id = F.hand('owner', { type: 'thread', title }, (TURNS + 1) * MIN);
-  for (let i = 1; i <= TURNS; i++) F.hand(i === TURNS ? last : i % 2 ? 'owner' : 'supervisor', { type: 'turn', thread: id, text: `Turn ${i}: a line of words long enough to take more than one row of a phone's chat.` }, (TURNS + 1 - i) * MIN);
+  const older = ++made * 1000;
+  const id = F.hand('owner', { type: 'thread', title }, (TURNS + 1) * MIN + older);
+  for (let i = 1; i <= TURNS; i++) F.hand(i === TURNS ? last : i % 2 ? 'owner' : 'supervisor', { type: 'turn', thread: id, text: `Turn ${i}: a line of words long enough to take more than one row of a phone's chat.` }, (TURNS + 1 - i) * MIN + older);
   return id;
 };
 // the panel's scroller for the open thread: the nearest ancestor of a turn that scrolls
