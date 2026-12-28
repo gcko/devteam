@@ -7,6 +7,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
+import { Readable } from 'node:stream';
+import { pathToFileURL } from 'node:url';
 import { kit, threadsFixture, dashboardOnFreePort, until, write, REAL_GIT } from './lib/kit.mjs';
 import { cliRead } from './lib/cli-source.mjs';
 
@@ -146,6 +148,9 @@ for (const [name, status, headers] of [
   ['G4 a bad person header', 403, { 'x-devteam-person': 'not a person' }],
   ['G5 a computer\'s sign-in, which posts to threads only', 403, { 'x-devteam-grant': 'g-1;owner-act=1;label=laptop' }],
   ['G6 a wrong content type', 415, { 'Content-Type': 'text/plain' }],
+  ['G7 a wrong Host, with an origin that matches it', 403, { Host: 'elsewhere.test', Origin: 'http://elsewhere.test' }],
+  ['G8 a cross-site request', 403, { 'Sec-Fetch-Site': 'cross-site' }],
+  ['G9 a repeated person header', 403, { 'x-devteam-person': ['p-ana;name=Ana', 'p-ana;name=Ana'], 'x-devteam-level': 'full' }],
 ]) {
   test(`${name} is ${status} before the body is read, and logs no line`, async () => {
     const n = lines().length;
@@ -156,6 +161,26 @@ for (const [name, status, headers] of [
     assert.equal(lines().length, n, `${name}: no line`);
   });
 }
+
+// the server refuses a wrong Host before any route runs, so G7 holds even if the route skips the guard:
+// this hands the route such a request itself, with a right Host as the control
+test('G10 the route asks the guard about the Host itself, and a wrong one is 403 with nothing run', async () => {
+  const { canvasLibraryRoutes } = await import(pathToFileURL(path.join(kit, 'scripts/lib/dashboard/hub.mjs')).href);
+  const at = async (okHost) => {
+    const got = { status: null, ran: 0 };
+    const D = {
+      canvasPost: (_, q) => (q.okHost ? null : 403),
+      send: (_, status) => { got.status = status; },
+      runAction: async () => { got.ran += 1; return { ok: true, stderr: '' }; },
+      log: () => {},
+    };
+    const req = Object.assign(Readable.from([Buffer.from('{"archived":true}')]), { method: 'POST', headers: {}, rawHeaders: [] });
+    await canvasLibraryRoutes(D, req, {}, { okHost, u: new URL('http://x/api/artifact/archive?slug=a-one') });
+    return got;
+  };
+  assert.deepEqual(await at(true), { status: 200, ran: 1 }, 'control: a right Host goes through');
+  assert.deepEqual(await at(false), { status: 403, ran: 0 });
+});
 
 test('B1: a body over 1,024 bytes is 413, one of 1,024 is read', async () => {
   const n = lines().length;
