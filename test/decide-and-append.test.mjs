@@ -40,7 +40,7 @@ const CASES = `
         by: 'supervisor', ...parts,
       }, io);
     } catch (e) { return { threw: e.message, code: e.code ?? null, cause: e.cause?.code ?? null, ...seen, added: lineCount() - before, inside: hold() !== null }; }
-    return { rounds: r.rounds, path: r.path, reason: r.reason, written: r.written.map((l) => l.detail), missing: r.missing.map((l) => (Array.isArray(l) ? l[0] : l).detail), ...seen, added: lineCount() - before, inside: hold() !== null };
+    return { rounds: r.rounds, path: r.path, reason: r.reason, written: r.written.map((l) => l.detail), missing: (r.missing ?? []).map((l) => (Array.isArray(l) ? l[0] : l).detail), ...seen, added: lineCount() - before, inside: hold() !== null };
   }
   // the guard held by a live process until 300 s have gone by for the waiter
   function heldBy(over) {
@@ -74,6 +74,11 @@ const CASES = `
     freeFails: () => noFree(Infinity, () => { const threw = alone(); return { ...decide(null, (t) => ({ io: { wait: () => { t.up += 5; } } })), aloneThrew: threw }; }),
     unrelated: () => decide(once(() => landed('something else'))),
     main: () => decide(once(() => { git('commit', '-q', '--allow-empty', '-m', 'another'); git('push', '-q', 'origin', 'HEAD:main'); })),
+    // the owner's lower ceiling and a link's new entry reach main meanwhile: the trust ladder is made of the settings,
+    // and kept, and so is when main last changed a link's entry
+    ceiling: () => { const f = path.join(kitDir, 'project', 'settings.md'), was = text(f), first = ladder().classes['new-feature'].ceiling, linked = [];
+      const land = (t) => { fs.writeFileSync(f, t); git('add', '-f', f); git('commit', '-q', '-m', 'settings'); git('push', '-q', 'origin', 'HEAD:main'); git('fetch', '-q', 'origin'); };
+      try { return { ...decide(once(() => { ladder(); linkChangedOnMain('newly-linked'); land(was.replace(/"autonomy_ceilings": *[{][^}]*[}],?/, '').replace(/"links": *[{]/, '"links": { "newly-linked": { "path": "links/newly-linked" },').replace(/json devteam([^{]*)[{]/, (m) => m + ' "autonomy_ceilings": { "new-feature": 1 },' + (/"links": *[{]/.test(was) ? '' : ' "links": { "newly-linked": { "path": "links/newly-linked" } },'))); }), { check: () => { linked.push(linkChangedOnMain('newly-linked') !== null); return { from: ladder().classes['new-feature'].ceiling }; } }), first, linked }; } finally { land(was); } },
     // another machine's line reaches main, and this checkout fetches it; what decides asks the kit for main
     mainLine: () => { const n = logObjects('observation').length, commits = []; const r = decide(once(() => {
       mainLog(); // kept from here on
@@ -103,7 +108,20 @@ const CASES = `
     lostFirst: () => timed(() => decide(null, (t) => ({ lines: () => { t.up += 31; return [note('decided')]; } }))),
     lostSecond: () => timed(() => decide(null, (t) => ({ lines: () => [note('first'), { ...note('second'), get subject() { t.up += 31; return 'project'; } }] }))),
     lostAlone: () => timed(() => { const { up } = guardMachine; let said = null; setDieThrows(true); try { appendLog(note('part two'), 'supervisor', { unless: () => { guardMachine.up = () => up() + 31; return null; } }); } catch (e) { said = e.message; } finally { guardMachine.up = up; setDieThrows(false); } return { said }; }),
-    lostActed: () => { let n = 0; return timed(() => decide(null, (t) => ({ keepWaiting: true, lines: () => { if (!n++) t.up += 31; return [note('decided')]; } }))); },
+    lostActed: () => { let n = 0; const calls = []; const r = timed(() => decide(null, (t) => ({ keepWaiting: true, lines: (d, now, unchecked) => { calls.push([d.from, unchecked]); if (!n++) t.up += 31; return [note('decided')]; } }))); return { ...r, calls }; },
+    // one that has acted loses its hold after the first of three lines
+    lostMiddle: () => { let n = 0; return decide(null, (t) => ({ keepWaiting: true, lines: () => { n++; return [note('A' + n), { ...note('B' + n), get subject() { if (!t.lost) { t.lost = true; t.up += 31; } return 'project'; } }, note('C' + n)]; } })); },
+    // the same, and then the guard can't be taken again
+    lostThenFull: () => { const o = fs.openSync; try { return decide(null, (t) => ({ keepWaiting: true, lines: () => [note('first'), { ...note('second'), get subject() { if (!t.lost) { t.lost = true; t.up += 31; fs.openSync = (f, ...a) => { if (String(f).includes('.tmp-')) throw Object.assign(new Error('no space'), { code: 'ENOSPC' }); return o(f, ...a); }; } return 'project'; } }] })); } finally { fs.openSync = o; } },
+    // how die ends once it is over: the process, as before, and no throw
+    after: () => { dropLogCache(); const had = logObjects('observation').length; const r = decide(once(() => landed('something else')), { lines: () => [] }); const more = logObjects('observation').length - had, exit = process.exit; let ends = null; process.exit = () => { throw new Error('exits'); }; try { die('a refusal'); } catch (e) { ends = e.message; } finally { process.exit = exit; } return { ...r, ends, more }; },
+    who: () => { const f = path.join(runDir, 'log', 'owner-' + month + '.jsonl'), n = text(f).length; const r = decide(null, { lines: () => [[{ ...note('theirs'), source: 'owner' }, 'owner']] }); return { ...r, theirs: text(f).slice(n).split('\\n').filter(Boolean).map((l) => JSON.parse(l)).map((l) => [l.by, l.detail]) }; },
+    cut: () => { const f = path.join(runDir, 'log', 'owner-' + month + '.jsonl'); return decide(once(() => { const t = text(f); fs.truncateSync(f, Buffer.byteLength(t.slice(0, t.lastIndexOf('\\n', t.length - 2) + 1))); })); },
+    nested: () => underGuard(() => decide(null, { keepWaiting: true })),
+    checkLater: () => decide(null, { check: () => ({ then: () => {} }) }),
+    readLater: () => decide(null, { read: () => ({ state: {}, path: 'full', reason: 'no-index-yet', then: () => {} }) }),
+    // a read that keeps no fold: one is made before the guard, and none under it
+    foldsNone: () => { const f = path.join(base, 'folds-none'), count = () => text(f).split('\\n').length - 1, at = []; process.env.DEVTEAM_TEST_FOLD_TRACE = f; try { const r = decide(null, { read: () => ({ state: {}, path: 'full', reason: 'no-index-yet' }), lines: () => { at.push(count()); return [{ ...note('first'), get subject() { logObjects('observation'); at.push(count()); return 'project'; } }]; } }); return { ...r, at }; } finally { delete process.env.DEVTEAM_TEST_FOLD_TRACE; } },
     broken: () => decide(null, { read: () => { throw Object.assign(new Error('no space left'), { code: 'ENOSPC' }); } }),
   };
   const all = {};
@@ -116,10 +134,10 @@ const got = (name) => { assert.ok(results[name], `${name} ran`); return results[
 before(() => {
   F = fleetFixture('decide-and-append', { home: true });
   RUN = path.join(F.old, 'docs/devteam/run'); LOG = path.join(RUN, 'log');
-  PROBE = kitProbe(path.join(F.old, 'docs/devteam'), 'decide-probe.mjs', { names: ['appendLog', 'logObjects', 'decideAndAppend', 'guardMachine', 'nowIso', 'runDir', 'mainRoot', 'kitDir', 'die', 'out', 'setDieThrows', 'mainSha', 'mainLog', 'loadSettings'], body: `const { spawnSync } = await import('node:child_process');\n${CASES}` });
+  PROBE = kitProbe(path.join(F.old, 'docs/devteam'), 'decide-probe.mjs', { names: ['appendLog', 'logObjects', 'decideAndAppend', 'guardMachine', 'nowIso', 'runDir', 'mainRoot', 'kitDir', 'die', 'out', 'setDieThrows', 'mainSha', 'mainLog', 'loadSettings', 'ladder', 'linkChangedOnMain', 'dropLogCache', 'underGuard'], body: `const { spawnSync } = await import('node:child_process');\n${CASES}` });
   F.ok(F.old, ['observe', '--subject', 'project', '--kind', 'note', '--detail', 'the first line'], SUP);
   const names = [...CASES.matchAll(/^ {4}(\w+): (?:async )?\(\) =>/gm)].map((m) => m[1]);
-  assert.equal(names.length, 36);
+  assert.equal(names.length, 46);
   const r = spawnSync(process.execPath, [PROBE], { cwd: F.old, env: { ...F.env(SUP), DEVTEAM_OWN_KIT: '1', BASE: F.base, CASES: names.join(',') }, encoding: 'utf8', timeout: 200000, killSignal: 'SIGKILL' });
   assert.equal(r.status, 0, r.stdout + r.stderr);
   results = JSON.parse(r.stdout);
@@ -130,9 +148,9 @@ test('nothing moved: one read, before the guard, and one line', () => {
   assert.deepEqual(got('still'), { rounds: 1, path: 'full', reason: 'no-index-yet', written: ['decided'], missing: [], reads: 1, holds: [null], calls: [[got('still').calls[0][0], false]], added: 1, inside: false });
 });
 
-test('a watched line, a commit on main, a settings edit, a linked artifact\'s new version and a replaced log file, each landing between the read and the write, make it read and check again', () => {
+test('a watched line, a commit on main, a settings edit, a linked artifact\'s new version and a log file replaced or cut shorter, each landing between the read and the write, make it read and check again', () => {
   // landed: what of it lands in the files the count is taken over, the log's own folder
-  for (const [name, landed] of [['line', 1], ['outsideFile', 0], ['planFile', 0], ['main', 0], ['settings', 0], ['artifact', 0], ['replaced', 0]]) {
+  for (const [name, landed] of [['line', 1], ['outsideFile', 0], ['planFile', 0], ['main', 0], ['settings', 0], ['artifact', 0], ['replaced', 0], ['cut', -1]]) {
     const r = got(name);
     assert.deepEqual([r.reads, r.rounds, r.written, r.added], [2, 2, ['decided'], 1 + landed], name);
     assert.deepEqual(r.holds, [null, null], `${name}: both reads before the guard`);
@@ -147,6 +165,9 @@ test('the second read and check see main and the settings as they are now, not a
   // what the kit keeps of main's history, read by the first check, is read again by the second
   assert.ok(r.commits[2] && r.commits[3] > r.commits[1], JSON.stringify(r.commits));
   assert.deepEqual([got('settingsRead').rounds, got('settingsRead').calls], [2, [[777, false]]], 'the setting that was edited meanwhile');
+  assert.ok(got('ceiling').first > 1, `the ceiling was ${got('ceiling').first}`);
+  assert.deepEqual([got('ceiling').rounds, got('ceiling').calls], [2, [[1, false]]], 'the ceiling the owner lowered meanwhile');
+  assert.deepEqual(got('ceiling').linked, [false, true], 'the first check has what was kept from before, the second the link whose entry main changed meanwhile');
   assert.equal(got('settingsLook').rounds, 2, 'the look under the guard sees the edited setting');
 });
 
@@ -161,6 +182,9 @@ test('the log is folded for each read and never again under the guard', () => {
   assert.deepEqual(written, ['first', 'second']);
   assert.ok(at[0] > 0, 'the read folded it');
   assert.ok(at.length >= 3 && at.every((n) => n === at[0]), JSON.stringify(at));
+  const none = got('foldsNone');
+  assert.deepEqual(none.written, ['first']);
+  assert.ok(none.at.length >= 2 && none.at.every((n) => n === 1), `after a read that kept none: ${JSON.stringify(none.at)}`);
 });
 
 test('one that has acted waits for the guard however long it is held; any other gives up at 20 s', () => {
@@ -226,6 +250,22 @@ test('a hold lost before a line: the first, and nothing is saved; a later one, a
   assert.deepEqual([got('lostFirst').code, got('lostFirst').added], ['busy', 0]);
   assert.deepEqual([got('lostSecond').written, got('lostSecond').missing, got('lostSecond').added], [['first'], ['second'], 1]);
   assert.deepEqual([got('lostActed').written, got('lostActed').missing, got('lostActed').added], [['decided'], [], 1]);
+  // before the first line it reads, checks and asks for its lines again; after it, only the rest are written
+  assert.deepEqual([got('lostActed').reads, got('lostActed').calls.length], [2, 2]);
+  const r = got('lostMiddle');
+  assert.deepEqual([r.written, r.missing, r.added, r.reads, r.rounds], [['A1', 'B1', 'C1'], [], 3, 1, 2]);
+  const f = got('lostThenFull');
+  assert.deepEqual([f.threw ?? f.written, f.missing, f.added], [['first'], ['second'], 1], 'what was saved is said, whatever came after');
+});
+
+test('it leaves nothing behind: no fold of before, no refusal that throws, and each line under its own writer', () => {
+  const r = got('after');
+  assert.deepEqual([r.written, r.ends, r.more], [[], 'exits', 1]);
+  assert.deepEqual(got('who').theirs, [['owner', 'theirs']]);
+});
+
+test('made inside the guard, or with a read or a check that answers later, it saves nothing and says why', () => {
+  for (const [name, why] of [['nested', /never inside it$/], ['checkLater', /check returned a promise$/], ['readLater', /read returned a promise$/]]) assert.deepEqual([got(name).code, got(name).added, got(name).reads, why.test(got(name).threw)], ['failed', 0, name === 'checkLater' ? 1 : 0, true], `${name}: ${got(name).threw}`);
 });
 
 test('a hold that was lost, or whose later line failed, is timed as failed, and a lone save that lost it is not told to try again', () => {

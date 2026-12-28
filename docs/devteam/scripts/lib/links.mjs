@@ -366,6 +366,7 @@ export function registryProblems(s) {
 
 // The trust ladder and its tables live in governance/constitution.md, in a ```json devteam block.
 export let ladderCache;
+export function setLadderCache(v) { return (ladderCache = v); }
 export function ladder() {
   if (ladderCache) return ladderCache;
   const m = readText(path.join(kitDir, 'governance', 'constitution.md'))?.match(/```json devteam\s*\n([\s\S]*?)\n```/);

@@ -13,13 +13,15 @@ import { dropLogCache } from '../log-sync.mjs';
 import { durableLogDir } from '../log.mjs';
 import { isObj } from '../canvas-command.mjs';
 import { isPlanFile } from '../log.mjs';
+import { linkChangedCache } from '../check-ticket.mjs';
 import { liveLogDir } from '../log.mjs';
-import { logCache } from '../log-sync.mjs';
 import { logWriter } from '../log.mjs';
 import { positional } from '../state.mjs';
+import { readLog } from '../log-sync.mjs';
 import { repo } from '../repos.mjs';
 import { runDir } from '../state.mjs';
 import { setDieThrows } from '../base.mjs';
+import { setLadderCache } from '../links.mjs';
 import { setLogCache } from '../log-sync.mjs';
 import { setSettingsCache } from '../settings.mjs';
 import { spawnSync } from 'node:child_process';
@@ -341,11 +343,15 @@ function addedSince(was) {
 }
 // What this process keeps of main and the settings: dropped before each read and each look outside, or a decision
 // made again would rest on the main it first saw. What it keeps of a linked repo's main is read()'s to see to.
-const forgetMain = () => { repo('home').resetCaches(); setSettingsCache(undefined); };
+const forgetMain = () => { repo('home').resetCaches(); linkChangedCache.clear(); setSettingsCache(undefined); setLadderCache(undefined); };
+// What read and check return is used at once: a promise would be taken for an answer, whatever it came to.
+const notLater = (v, who) => { if (typeof v?.then !== 'function') return v; v.then(() => {}, () => {}); throw guardError('failed', `nothing was saved: ${who} returned a promise`); };
 // Reads, checks, and saves what was decided only if nothing it rests on has moved since; otherwise reads and
 // checks again. The parts are the contract's (§4); lines gives each line as its fields, or as [fields, by]. The
 // first is the deciding one. It returns { written, missing, path, reason, rounds }, or throws with nothing saved.
 export function decideAndAppend({ read, watch, outside, check, lines, keepWaiting = false, by = logWriter() }, io = guardMachine) {
+  // inside the guard its reads would be made under it, and a hold that was lost could never be taken again
+  if (guardHeld) throw guardError('failed', 'nothing was saved: a decision is made before the log\'s guard is taken, never inside it');
   const save = saveId(), t = { read: 0, check: 0 };
   const written = [];
   let round = 0, decided, state, was, before, path_ = null, reason = null, missing = null, view = null;
@@ -355,10 +361,10 @@ export function decideAndAppend({ read, watch, outside, check, lines, keepWaitin
     dropLogCache();
     was = logEnds();
     before = outside();
-    const r = clocked('read', read);
+    const r = notLater(clocked('read', read), 'read');
     ({ state, path: path_, reason } = r);
-    decided = clocked('check', () => check(state));
-    view = logCache;
+    decided = notLater(clocked('check', () => check(state)), 'check');
+    view = readLog(); // the read's own fold, or one made now when it kept none, so none is made under the guard
   };
   const moved = () => { forgetMain(); return outside() !== before; };
   // what was decided, one line at a time; a hold lost, or a line that fails once one is on disk, leaves the rest
