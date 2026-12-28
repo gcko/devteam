@@ -205,7 +205,7 @@ test('the wait line in the list row and below the last turn: the same words, cur
   await reads(`document.querySelector('#th-pane [data-tl-back], #th-pane [data-thf="threads"]') !== null`, true, "the viewer tab's panel");
   await p.ev(`document.querySelector('#th-pane [data-tl-back]')?.click()`);
   await reads(`document.querySelector('#th-pane [data-thf="threads"]') !== null`, true, "the panel's filter");
-  await p.ev(`document.querySelector('#th-pane [data-thf="threads"]').click()`);
+  await p.ev(`(() => { const b = document.querySelector('#th-pane [data-thf="threads"]'); b.focus(); b.click(); })()`); // a press gives the button the focus
   await reads(`document.activeElement?.dataset?.thf === 'threads' && (${words(VROW)})`, at(3, 'expect a reply'), 'the list in a viewer tab, its filter with the focus');
   await moves(VROW, 'the list in a viewer tab');
   await goesWithHold(VROW, '#th-pane [data-thf="threads"]', 'the list in a viewer tab');

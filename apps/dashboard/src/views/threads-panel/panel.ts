@@ -566,7 +566,7 @@ function thWaitDraw() {
     if (t?.status === 'open') box.innerHTML = b.dataset.feed ? feedThread(t, new Map()).html : thRow(t, new Map());
     const was = b.querySelector('.th-last'), now = box.content.querySelector('.th-last');
     if (!was?.matches('.th-wait') && !now?.matches('.th-wait')) continue;
-    if (was && was.textContent === now?.textContent && was.className === now.className) continue;
+    if (was && was.textContent === now?.textContent && was.className === now?.className) continue;
     if (b.dataset.feed) FEED.html = null;
     else threadState.TH.pane = null;
     was?.remove();
