@@ -97,7 +97,10 @@ const CASES = `
     deadline: () => { const by = Date.now() + 60000; return decide(once((t) => { t.now = 61000; }), { lines: (d, now) => { if (now >= by) die('its deadline has passed'); return [note('decided')]; } }); },
     busy3: () => decide((n) => { if (n <= 3) landed('watched'); }),
     busy4: () => decide(() => landed('watched')),
-    long80: () => decide((n, t) => { if (n <= 3) landed('watched'); else t.up += 80; }), // the read itself takes time too
+    // 80 s are added to the machine's own clock, which runs on while the log is read: 10 s of room under the limit of 90 s
+    long80: () => decide((n, t) => { if (n <= 3) landed('watched'); else t.up += 80; }),
+    // 88 s on a clock that stands still but for them, so a slow machine adds nothing and a limit 5 s lower fails it
+    long88: () => { const at = guardMachine.up(); return decide((n, t) => { if (n <= 3) landed('watched'); else t.up += 88; }, (t) => ({ io: { up: () => at + t.up } })); },
     long90: () => decide((n, t) => { if (n <= 3) landed('watched'); else t.up += 90.001; }),
     moving: () => decide((n) => { landed('watched'); fs.writeFileSync(artifact, String(n)); }),
     acted: () => decide((n) => { landed('watched'); fs.writeFileSync(artifact, 'a' + n); }, { keepWaiting: true }),
@@ -138,7 +141,7 @@ before(() => {
   PROBE = kitProbe(path.join(F.old, 'docs/devteam'), 'decide-probe.mjs', { names: ['appendLog', 'logObjects', 'decideAndAppend', 'guardMachine', 'nowIso', 'runDir', 'mainRoot', 'kitDir', 'die', 'out', 'setDieThrows', 'mainSha', 'mainLog', 'loadSettings', 'ladder', 'linkChangedOnMain', 'dropLogCache', 'underGuard'], body: `const { spawnSync } = await import('node:child_process');\n${CASES}` });
   F.ok(F.old, ['observe', '--subject', 'project', '--kind', 'note', '--detail', 'the first line'], SUP);
   const names = [...CASES.matchAll(/^ {4}(\w+): (?:async )?\(\) =>/gm)].map((m) => m[1]);
-  assert.equal(names.length, 46);
+  assert.equal(names.length, 47);
   const r = spawnSync(process.execPath, [PROBE], { cwd: F.old, env: { ...F.env(SUP), DEVTEAM_OWN_KIT: '1', BASE: F.base, CASES: names.join(',') }, encoding: 'utf8', timeout: 200000, killSignal: 'SIGKILL' });
   assert.equal(r.status, 0, r.stdout + r.stderr);
   results = JSON.parse(r.stdout);
@@ -222,7 +225,7 @@ test('after three rounds the fourth reads under a long hold and saves', () => {
 });
 
 test('a fourth read past 90 s, or one main or the settings moved under, stops with nothing written', () => {
-  assert.deepEqual([got('long80').written, got('long80').reads], [['decided'], 4]);
+  for (const name of ['long80', 'long88']) assert.deepEqual([got(name).written, got(name).reads], [['decided'], 4], name);
   const r = got('long90');
   assert.deepEqual([r.code, r.added, r.reads, r.calls, r.inside], ['busy', 3, 4, [], false], 'only the three that landed meanwhile');
   assert.match(r.threw, /nothing was saved, try again/);

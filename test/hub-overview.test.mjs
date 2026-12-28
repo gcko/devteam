@@ -268,14 +268,14 @@ async function boxLineFn() {
 const lineText = (p) => p && [...p].map((x) => String(x.text)).join(' · ');
 const amberOf = (p) => [...p].filter((x) => x.amber).map((x) => String(x.text));
 const toolsOf = (p) => [...p].slice(2).map((x) => String(x.text));
-const IMG = { release: 'v0.52.0', tools: { 'claude-code': '2.1.310', 'claude-swap': '0.4.1', gh: '2.83.0', ttyd: '1.7.7', mise: '2025.11.3', uv: '0.9.9' } };
+const IMG = { release: 'v0.52.0', tools: { 'claude-code': '2.1.310', 'claude-swap': '0.4.1', ccswap: '1.14.0', codex: '0.180.0', opencode: '2.6.7', gh: '2.83.0', ttyd: '1.7.7', mise: '2025.11.3', uv: '0.9.9' } };
 
 test('the box line: the image\'s release, the hub\'s, and the tools; amber when the hub isn\'t the image\'s', async () => {
   const boxLine = await boxLineFn();
   const texts = [];
   const run = (image, list) => { const p = boxLine(image, list); if (p) texts.push(...[...p].map((x) => x.text)); return p; };
   let p = run(IMG, { hub: 1, kit: 'v0.52.0', image: true, instances: [] });
-  assert.equal(lineText(p), 'Box v0.52.0 · hub v0.52.0 · Claude Code 2.1.310 · claude-swap 0.4.1 · gh 2.83.0 · ttyd 1.7.7 · mise 2025.11.3 · uv 0.9.9');
+  assert.equal(lineText(p), 'Box v0.52.0 · hub v0.52.0 · Claude Code 2.1.310 · claude-swap 0.4.1 · ccswap 1.14.0 · codex 0.180.0 · opencode 2.6.7 · gh 2.83.0 · ttyd 1.7.7 · mise 2025.11.3 · uv 0.9.9');
   assert.deepEqual(amberOf(p), [], 'the image\'s own hub, at its release: nothing amber');
   // a project's kit holds the port: amber, whatever its release (even the image's)
   assert.deepEqual(amberOf(run(IMG, { hub: 1, kit: 'v0.50.4', instances: [] })), ['hub served by a project\'s kit, v0.50.4']);
@@ -659,6 +659,12 @@ test('machine status prints the box line after the hub line, only with the image
   let s = status({ DEVTEAM_KIT_RELEASE: 'v9.9.9', DEVTEAM_BOX_TOOLS: 'claude-code=2.1.310 gh=2.83.0' });
   assert.equal(s.next, 'machine: box v9.9.9: claude-code 2.1.310, gh 2.83.0', 'right after the hub line, in the ENV\'s order');
   assert.equal(s.box.length, 1);
+  // the tools cloud/Dockerfile names, at its pins
+  const df = fs.readFileSync(path.join(repo, 'cloud', 'Dockerfile'), 'utf8');
+  const tools = /^\s*DEVTEAM_BOX_TOOLS="([^"]*)"$/m.exec(df)[1].replace(/\$(\w+)/g, (_, a) => new RegExp(`^ARG ${a}=(.*)$`, 'm').exec(df)[1]);
+  s = status({ DEVTEAM_KIT_RELEASE: 'v9.9.9', DEVTEAM_BOX_TOOLS: tools });
+  assert.equal(s.next, `machine: box v9.9.9: ${tools.replaceAll('=', ' ').replaceAll(/(?<=\d) /g, ', ')}`);
+  for (const name of ['claude-swap', 'ccswap', 'codex', 'opencode']) assert.match(s.next, new RegExp(`[:,] ${name} \\d+\\.\\d+\\.\\d+(,|$)`), name);
   assert.deepEqual(status({}).box, [], 'no image ENV: no box line');
   assert.deepEqual(status({ DEVTEAM_KIT_RELEASE: ' ', DEVTEAM_BOX_TOOLS: '' }).box, [], 'spaces only are unset');
   assert.equal(status({ DEVTEAM_KIT_RELEASE: '\u001b[31mx', DEVTEAM_BOX_TOOLS: 'gh=2.83.0 uv=\u001b[0m \u001b[1m=1 gh=9' }).next, 'machine: box ?: gh 2.83.0', 'only plain values reach the terminal');
