@@ -39,7 +39,7 @@ const undo = async ({ p, soon }, words) => {
 // server would (the next /api/data has it), anything else is [status, body].
 const ROUTE = `(() => {
   const f = window.fetch;
-  window.__sent = []; window.__waiting = []; window.__reads = []; window.__held = [];
+  window.__sent = []; window.__waiting = []; window.__reads = []; window.__held = []; window.__reports = [];
   window.fetch = async (u, o) => {
     const url = String(u && u.url ? u.url : u);
     // a read of /api/data says what is archived as it begins (dataPatchInit fills it in as it lands).
@@ -59,6 +59,8 @@ const ROUTE = `(() => {
       if (how.hold) await new Promise((go) => window.__held.push(go));
       return new Response(text, { status: 200, headers });
     }
+    // what the page reports to the operator, sent on as it is
+    if (url === '/api/action-failure') { const b = JSON.parse(o.body); window.__reports.push([b.action, b.status ?? b.message, b.id]); }
     if (!url.startsWith('/api/artifact/archive')) return f(u, o);
     const slug = new URL(url, location.href).searchParams.get('slug'), { archived } = JSON.parse(o.body);
     window.__sent.push([slug, archived]);
@@ -157,6 +159,13 @@ test("a refused press puts the card back and shows the route's words; the card m
     await p.ev(`window.__answer(${J(answer)})`);
     await soon(`${idsAre([item(diagram)])} && ${J(J([said]))} === JSON.stringify(${FLASH})`, said);
   }
+  assert.deepEqual(await p.ev('window.__reports'), [409, 'no answer from the server', 403].map((x) => ['artifact-archive', x, diagram]), 'each reported, by status and slug');
+  // the flash's Open is the artifact's side peek; the bar lists it with the broken artifact's flash, once opened
+  const { title } = fx.patch.library.artifacts.find((a) => a.slug === diagram && a.at === 'main');
+  await p.click('#flashes [data-fl="list"]');
+  await soon(`!!document.querySelector('#flashes [data-key="press:archive:${diagram}"] [data-fl="run"]')`, 'the refusal in the list');
+  await p.click(`#flashes [data-key="press:archive:${diagram}"] [data-fl="run"]`);
+  await soon(`!document.getElementById('drawer').hidden && document.getElementById('drawer').textContent.includes(${J(title)})`, 'Open: its side peek');
   assert.deepEqual(await p.ev('window.__errors'), []);
 });
 
