@@ -188,8 +188,9 @@ const harnessCodex = {
       const end = lines.findIndex((x, n) => n > at && x.startsWith('['));
       return [{ market, enabled: lines.slice(at + 1, end === -1 ? undefined : end).map((x) => /^enabled\s*=\s*(true|false)\b/.exec(x)?.[1]).find(Boolean) }];
     });
-    if (!tables.length) return lines.some((l) => !l.startsWith('#') && /superpowers@/.test(l)) ? 'unknown' : 'no';
-    if (tables.every((t) => t.enabled === 'false')) return 'no';
+    // named in a way this doesn't read (an inline table, a dotted key, other quotes), it may be on there
+    const named = lines.filter((l) => !l.startsWith('#') && /superpowers@/.test(l)).length;
+    if (named === tables.length && tables.every((t) => t.enabled === 'false')) return 'no';
     return tables.some((t) => t.enabled === 'true' && harnessNamesIn(path.join(harnessCodexDir(), 'plugins', 'cache', t.market, 'superpowers'))?.length) ? 'yes' : 'unknown';
   },
 };

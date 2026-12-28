@@ -295,6 +295,7 @@ const STATES = [
   ['codex', 'skills', 'no', 'other plugins only', { '.codex/config.toml': '[plugins."x@y"]\nenabled = true\n' }],
   ['codex', 'skills', 'no', 'turned off', { '.codex/config.toml': codexPlugin('enabled = false'), [CACHE]: '' }],
   ['codex', 'skills', 'yes', 'off from one marketplace, on from another', { '.codex/config.toml': codexPlugin('enabled = true', '\n').replace('[plugins."other@x"]\nenabled = false', '').replace('[tui]\nx = 1', '[plugins."superpowers@old"]\nenabled = false'), [CACHE]: '' }],
+  ['codex', 'skills', 'unknown', 'off in one table, on in a form it does not read', { '.codex/config.toml': codexPlugin('enabled = false', `\n[plugins.'superpowers@other']\nenabled = true\n`) }],
   ['codex', 'skills', 'unknown', 'its folder gone', { '.codex/config.toml': codexPlugin('enabled = true') }],
   ['codex', 'skills', 'unknown', 'written another way', { '.codex/config.toml': `plugins = { "${PLUGIN}" = { enabled = true } }\n`, [CACHE]: '' }],
   ['codex', 'skills', 'unknown', 'a folder in its config\'s place', { '.codex/config.toml/x': '' }],
@@ -332,6 +333,10 @@ test('a harness\'s own folder, moved by its variable, is where its sessions, log
   process.env.CODEX_HOME = path.join(moved, '.codex');
   assert.deepEqual(all(claude), [ID, 'yes', 'yes'], 'CLAUDE_CONFIG_DIR');
   assert.deepEqual(all(codex), [ID2, 'yes', 'yes'], 'CODEX_HOME');
+  fs.rmSync(path.join(moved, '.claude/.credentials.json'));
+  assert.equal(claude.signedIn(), UNSURE ? 'unknown' : 'no');
+  put(path.join(moved, '.claude/.claude.json'), { primaryApiKey: TOKEN });
+  assert.equal(claude.signedIn(), 'unknown', 'its state file is moved too');
 });
 test('claude-code: an organisation\'s managed settings make a missing login unknown', (t) => {
   home();
