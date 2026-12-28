@@ -61,11 +61,11 @@ const TAP_MOVE = 16;
 const pressLeft = () => PRESS_HOLD - (Date.now() - (PRESSED || LIFTED));
 function liftOver(at: number) { if (!LIFTED || LIFTED !== at) return; LIFTED = 0; drawHeld(); (afterPress as Loose).taken?.(); }
 
-// A field in the thread layer or the Threads panel holds nothing: both are outside what a redraw rebuilds, so the page refreshes (and the counts move) under a half-written turn.
-// The panel's Inbox tab (#th-inbox) is the exception: render() rebuilds it, so its fields hold as a page's do (layerField, kit-100 spec §2.7).
+// Any field being typed in holds, a thread's too (kit-2183): a redraw rebuilds nothing of the thread, but it keeps the
+// browser busy, and the keys wait. The counts and the open thread's questions still come in (drawOrHold).
 export function holding() {
   const ae = document.activeElement;
-  return COMPOSING || SENDING > 0 || (typingIn(ae) && !layerField(ae)) || pressLeft() > 0
+  return COMPOSING || SENDING > 0 || typingIn(ae) || pressLeft() > 0
     || (!!ae?.matches?.('select, input[type=file]') && Date.now() - PICKING < PICK_HOLD);
 }
 // kit-1664: the old page's afterPress (kit-1650), ported with types; kit-1681 added keeping what the click wrote.
@@ -135,7 +135,18 @@ export function drawOrHold(d: Loose, force: Loose = false) {
     if (!first && !force && holding()) {
       dataState.HELD = d;
       HELD_SINCE ||= Date.now();
-      inboxTitle(overlaid(d));
+      const fresh = overlaid(d);
+      inboxTitle(fresh);
+      // a thread's question is drawn from the page's data: one asked while its field has the focus shows at once. One
+      // the page already has stays as drawn: an answer sends the hash of the words it was given on (seenHash). The
+      // threads are read again too, as after a draw
+      if (layerField(document.activeElement)) {
+        const was = shell.DATA as Loose;
+        const drawn = new Map((was.questions ?? []).map((q: Loose) => [q.id, q]));
+        const questions = (fresh.questions ?? []).map((q: Loose) => drawn.get(q.id) ?? q);
+        shell.DATA = { ...was, questions, ooda: { ...was.ooda, answered: fresh.ooda?.answered } };
+        later(tlRefresh);
+      }
       thDraw();
       // held long enough that it could matter (a field left focused): say so, one press from fresh; flashed
       // once, so a poll doesn't redraw the bar under the pointer
