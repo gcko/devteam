@@ -181,13 +181,16 @@ const harnessCodex = {
     if (config.missing) return 'no';
     if (config.unreadable) return 'unknown';
     const lines = config.text.split('\n').map((l) => l.trim());
-    const at = lines.findIndex((l) => /^\[plugins\."superpowers@[^"]+"\]\s*(#.*)?$/.test(l));
-    if (at === -1) return lines.some((l) => !l.startsWith('#') && /superpowers@/.test(l)) ? 'unknown' : 'no';
-    const end = lines.findIndex((l, i) => i > at && l.startsWith('['));
-    const enabled = lines.slice(at + 1, end === -1 ? undefined : end).map((l) => /^enabled\s*=\s*(true|false)\b/.exec(l)?.[1]).find(Boolean);
-    if (enabled === 'false') return 'no';
-    const market = /superpowers@([^"]+)"/.exec(lines[at])[1];
-    return enabled === 'true' && harnessNamesIn(path.join(harnessCodexDir(), 'plugins', 'cache', market, 'superpowers'))?.length ? 'yes' : 'unknown';
+    // one table a marketplace it came from: any that is on and there will do
+    const tables = lines.flatMap((l, at) => {
+      const market = /^\[plugins\."superpowers@([^"]+)"\]\s*(#.*)?$/.exec(l)?.[1];
+      if (!market) return [];
+      const end = lines.findIndex((x, n) => n > at && x.startsWith('['));
+      return [{ market, enabled: lines.slice(at + 1, end === -1 ? undefined : end).map((x) => /^enabled\s*=\s*(true|false)\b/.exec(x)?.[1]).find(Boolean) }];
+    });
+    if (!tables.length) return lines.some((l) => !l.startsWith('#') && /superpowers@/.test(l)) ? 'unknown' : 'no';
+    if (tables.every((t) => t.enabled === 'false')) return 'no';
+    return tables.some((t) => t.enabled === 'true' && harnessNamesIn(path.join(harnessCodexDir(), 'plugins', 'cache', t.market, 'superpowers'))?.length) ? 'yes' : 'unknown';
   },
 };
 

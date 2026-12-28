@@ -62,6 +62,13 @@ test('the table holds claude-code and codex, whole, and cannot be changed', () =
   for (const e of [claude, codex]) assert.ok(Object.hasOwn(USAGE_SOURCES, e.usage), `${e.usage} is a key of USAGE_SOURCES`);
 });
 
+test('what a launch sets and what is measured, for each entry', () => {
+  const of = ({ env, process, usage, accounts }) => ({ env, process, usage, accounts });
+  // Claude Code's updater has a variable, Codex's only its arguments
+  assert.deepEqual(of(claude), { env: { DISABLE_AUTOUPDATER: '1' }, process: { name: 'claude', helpers: [] }, usage: 'claude-code', accounts: 'claude' });
+  assert.deepEqual(of(codex), { env: {}, process: { name: 'codex', helpers: ['codex-code-mode-host'] }, usage: 'codex', accounts: 'codex' });
+});
+
 const WRONG = {
   bin: ['', 7], version: ['--version', { args: ['--version'] }, { args: '--version', read: () => null }], start: ['--yes'], resume: ['--resume'], sessionId: ['x'],
   env: [null, ['A=1'], { A: 1 }, { 'A B': 'x' }], process: ['codex', { name: 'codex' }, { name: 'codex', helpers: 'x' }, { helpers: [] }], usage: [7, ''], accounts: [{}],
@@ -79,7 +86,10 @@ for (const field of Object.keys(WRONG)) {
   });
 }
 test('harnessProblem: the first in order is named, a field it does not know is no problem, and no entry is one', () => {
-  assert.equal(harnessProblem({}), 'bin is missing');
+  // built up a field at a time, each next one is the one it names
+  const part = {};
+  for (const field of Object.keys(WRONG)) { assert.equal(harnessProblem(part), `${field} is missing`); part[field] = fake[field]; }
+  assert.equal(harnessProblem(part), null);
   assert.equal(harnessProblem({ ...fake, tools: 7 }), null);
   for (const v of [null, undefined, 'codex', []]) assert.equal(harnessProblem(v), 'the entry is not an object');
 });
@@ -284,6 +294,7 @@ const STATES = [
   ['codex', 'skills', 'no', 'nothing', {}],
   ['codex', 'skills', 'no', 'other plugins only', { '.codex/config.toml': '[plugins."x@y"]\nenabled = true\n' }],
   ['codex', 'skills', 'no', 'turned off', { '.codex/config.toml': codexPlugin('enabled = false'), [CACHE]: '' }],
+  ['codex', 'skills', 'yes', 'off from one marketplace, on from another', { '.codex/config.toml': codexPlugin('enabled = true', '\n').replace('[plugins."other@x"]\nenabled = false', '').replace('[tui]\nx = 1', '[plugins."superpowers@old"]\nenabled = false'), [CACHE]: '' }],
   ['codex', 'skills', 'unknown', 'its folder gone', { '.codex/config.toml': codexPlugin('enabled = true') }],
   ['codex', 'skills', 'unknown', 'written another way', { '.codex/config.toml': `plugins = { "${PLUGIN}" = { enabled = true } }\n`, [CACHE]: '' }],
   ['codex', 'skills', 'unknown', 'a folder in its config\'s place', { '.codex/config.toml/x': '' }],
@@ -302,6 +313,25 @@ test('signedIn() and skills() answer yes, no and unknown for every entry', () =>
     try { assert.equal({ ...HARNESSES, fake }[name][ask](), want, `${name} ${ask}: ${what}`); } finally { for (const k of Object.keys(env)) delete process.env[k]; }
   }
   for (const name of ['claude-code', 'codex', 'fake']) for (const ask of ['signedIn', 'skills']) assert.deepEqual([...new Set(STATES.filter((s) => s[0] === name && s[1] === ask).map((s) => s[2]))].sort(), ['no', 'unknown', 'yes'], `${name} ${ask}`);
+});
+test('a harness\'s own folder, moved by its variable, is where its sessions, login and skills are read', (t) => {
+  const h = home(), moved = home(), w = folder();
+  process.env.HOME = h; // where there is nothing
+  t.after(() => { delete process.env.CLAUDE_CONFIG_DIR; delete process.env.CODEX_HOME; });
+  claudeSession(moved, w, ID, 1);
+  codexSession(moved, w, ID2, 1);
+  put(path.join(moved, '.claude/.credentials.json'), { claudeAiOauth: { accessToken: TOKEN } });
+  put(path.join(moved, '.claude/plugins/installed_plugins.json'), claudePlugins({ installPath: moved }));
+  put(path.join(moved, '.claude/settings.json'), on(true));
+  put(path.join(moved, '.codex/auth.json'), { OPENAI_API_KEY: TOKEN });
+  put(path.join(moved, '.codex/config.toml'), codexPlugin('enabled = true'));
+  put(path.join(moved, CACHE), '');
+  const all = (e) => [e.sessionId(w, iso(0)), e.signedIn(), e.skills()];
+  assert.deepEqual(all(codex), [null, 'no', 'no']);
+  process.env.CLAUDE_CONFIG_DIR = path.join(moved, '.claude');
+  process.env.CODEX_HOME = path.join(moved, '.codex');
+  assert.deepEqual(all(claude), [ID, 'yes', 'yes'], 'CLAUDE_CONFIG_DIR');
+  assert.deepEqual(all(codex), [ID2, 'yes', 'yes'], 'CODEX_HOME');
 });
 test('claude-code: an organisation\'s managed settings make a missing login unknown', (t) => {
   home();
@@ -382,6 +412,7 @@ test('the fake\'s session is null while a record is not whole', () => {
   const h = home(), w = folder();
   put(path.join(h, '.fake-harness', 'sessions', 'a.jsonl'), `${JSON.stringify({ type: 'session', id: ID, cwd: w, at: iso(1), script: false })}\n`);
   assert.equal(fake.sessionId(w, iso(0)), ID);
+  for (const bad of [undefined, '', 7]) assert.equal(fake.sessionId(bad, 0), null, 'no folder');
   put(path.join(h, '.fake-harness', 'sessions', 'b.jsonl'), '');
   assert.equal(fake.sessionId(w, iso(0)), null);
 });

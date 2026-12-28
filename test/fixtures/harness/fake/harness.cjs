@@ -20,6 +20,7 @@ module.exports = {
     start: (pointer) => ['--yes', text(pointer)],
     resume: (id, pointer) => ['--resume', known(id), '--yes', text(pointer)],
     sessionId: (worktree, since) => {
+      if (typeof worktree !== 'string' || !worktree.trim()) return null;
       const from = typeof since === 'number' ? since : Date.parse(since);
       let names = [];
       try { names = fs.readdirSync(path.join(home(), 'sessions')); } catch {}

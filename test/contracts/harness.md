@@ -57,7 +57,7 @@ Records are looked for in `CLAUDE_CONFIG_DIR` or `~/.claude`, and `CODEX_HOME` o
 
 Each answers `yes`, `no` or `unknown`, from files and variables alone. They never throw, and never print, return or keep any part of a login: only whether one is there is looked at.
 
-- `signedIn()`: `yes` when the harness's own login file holds a login, which doesn't say that it still works. `unknown` when the file can't be read, or when there is none but another way in may be set (a key, a cloud provider, an organisation's managed settings, the system's keychain). Else `no`.
+- `signedIn()`: `yes` when the harness's own login file holds a login, which doesn't say that it still works. `unknown` when the file can't be read, when Codex's is there but holds no login it knows, or when there is none but another way in may be set (a key, a cloud provider, an organisation's managed settings, the system's keychain). Else `no`.
 - `skills()`: superpowers is installed for every folder and turned on. `unknown` when it is there but that can't be told. Else `no`.
 
 A caller refuses on `no` and warns on `unknown`.
