@@ -23,6 +23,7 @@ import { pathToFileURL } from 'node:url';
 const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'errors-server-')));
 after(() => fs.rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
 const root = bareProject(base, 'errsrv');
+fs.rmSync(path.join(root, 'docs/devteam/apps'), { recursive: true, force: true }); // the pages a checkout has built (CI's has): I3 makes its own
 const settings = path.join(root, 'docs/devteam/project/settings.md');
 fs.writeFileSync(settings, fs.readFileSync(settings, 'utf8').replace('"upstream_base": null', '"upstream_base": "v0.0.1"'));
 execFileSync('git', ['add', '-A'], { cwd: root });
