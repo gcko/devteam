@@ -166,7 +166,7 @@ test('a log that moves at every look: locked, and the index stays', { skip: NO_I
   indexed('to begin with');
   const kept = indexDir(), before = fs.readFileSync(f, 'utf8');
   let looks = 0;
-  const moving = { DatabaseSync: class extends sqlite.DatabaseSync { prepare(q) { if (q.startsWith('SELECT f.name, f.kind')) fs.writeFileSync(f, before.replaceAll('"reason ', `"r${100000 + looks++} `)); return super.prepare(q); } } };
+  const moving = { DatabaseSync: class extends sqlite.DatabaseSync { prepare(q) { if (q.startsWith('SELECT f.name, f.kind')) fs.writeFileSync(f, before.replaceAll('"reason ', `"${'r'.repeat(++looks)} `)); return super.prepare(q); } } };
   fallsBack('locked', { sqlite: moving });
   assert.ok(looks > 1, 'it looked again');
   assert.equal(indexDir(), kept, 'the index is not the one at fault');
@@ -187,6 +187,19 @@ test('a constitution that is no JSON: error, and the full replay answers a quest
   const r = spawnSync(process.execPath, ['--input-type=module', '-e', src, 'cli.mjs', 'answer'], { cwd: home, encoding: 'utf8', timeout: 60000 });
   assert.equal(r.status, 0, `it ended the command: ${r.stderr.slice(-300)}`);
   assert.deepEqual(JSON.parse(r.stdout), ['full', 'error', 1, false]);
+});
+
+test('a command that must have origin\'s settings and can\'t: it is refused, whoever reads the log first', { skip: NO_INDEX }, () => {
+  const src = (first) => `await (await import(${JSON.stringify(path.join(lib, 'state.mjs'))})).init();
+    const { engineRead } = await import(${JSON.stringify(path.join(lib, 'engine', 'index.mjs'))});
+    const { readLog } = await import(${JSON.stringify(path.join(lib, 'log-sync.mjs'))});
+    ${first}
+    process.stdout.write('went on');`;
+  for (const first of ['readLog();', `engineRead({ ids: [${JSON.stringify(QUESTION)}] });`]) {
+    const r = spawnSync(process.execPath, ['--input-type=module', '-e', src(first), 'cli.mjs', 'worker'], { cwd: home, encoding: 'utf8', timeout: 60000 });
+    assert.deepEqual([r.status, r.stdout], [1, ''], `refused at ${first.split('(')[0]}`);
+    assert.match(r.stderr, /origin/);
+  }
 });
 
 test('the constitution\'s owner_only list changes, and the kit\'s code does not: a line it let in or kept out is read by the new list', { skip: NO_INDEX }, () => {
@@ -260,6 +273,19 @@ test('a row edited by hand: mismatch, and the next read has a new index', { skip
     dropLogCache();
     indexed(`after: ${set}`);
   }
+  // one of a file only main has, which says main hasn't: its lines would go, and their sums with them
+  const gone = 'supervisor-2026-07.jsonl';
+  land({ [gone]: line({ id: QUESTION, type: 'question', op: 'set', at: '2026-12-01T10:00:00.700Z', by: 'supervisor', reason: 'in July' }) }, { pulled: false });
+  indexed('a file only main has, not pulled');
+  const g = new sqlite.DatabaseSync(db());
+  assert.equal(g.prepare('UPDATE files SET blob = ? WHERE name = ?').run('-', gone).changes, 1);
+  g.close();
+  const r = engineRead(ask);
+  assert.deepEqual([r.path, r.reason], ['full', 'mismatch'], 'its file\'s row: not on main');
+  dropLogCache();
+  fs.writeFileSync(live(gone), line({ id: QUESTION, type: 'question', op: 'set', at: '2026-12-01T10:00:00.800Z', by: 'supervisor', reason: 'later in July' }));
+  assert.ok(indexed('main\'s line and the live one').records.get(QUESTION).updates.some((u) => u.reason === 'in July'));
+  git('checkout', '-q', '--', '.');
   // an edit that puts its sum right too is still not what the log's bytes say, in a live file or in one only main has
   const forge = (name) => {
     const d = new sqlite.DatabaseSync(db());
@@ -280,6 +306,15 @@ test('a row edited by hand: mismatch, and the next read has a new index', { skip
   forge('supervisor-2026-10.jsonl');
   fallsBack('mismatch');
   indexed('after the forged one');
+  // a file's row gone: the next one takes its number, and finds lines there
+  const last = 'supervisor-2026-04.jsonl';
+  fs.writeFileSync(live(last), line({ id: QUESTION, type: 'question', op: 'set', at: '2026-12-01T10:00:00.900Z', by: 'supervisor', reason: 'in April' }));
+  indexed('a file read last');
+  const e = new sqlite.DatabaseSync(db());
+  assert.equal(e.prepare('DELETE FROM files WHERE name = ? AND id = (SELECT max(id) FROM files)').run(last).changes, 1);
+  e.close();
+  fallsBack('corrupt');
+  indexed('after the row gone');
   // what SQLite gives back as an error, and a copy of main's by a name git doesn't know
   for (const sql of [`UPDATE lines SET off = 9007199254740993 WHERE ${where}`, "UPDATE files SET blob = 'none' WHERE name = 'supervisor-2026-10.jsonl'"]) {
     const d = new sqlite.DatabaseSync(db());

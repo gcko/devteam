@@ -13,6 +13,7 @@ import { isObj } from '../canvas-command.mjs';
 import { isPlanFile } from '../log.mjs';
 import { ladder } from '../links.mjs';
 import { liveLogDir } from '../log.mjs';
+import { loadSettings } from '../settings.mjs';
 import { mainRef } from '../log.mjs';
 import { mainSha } from '../log.mjs';
 import { mergeLogText } from '../log-sync.mjs';
@@ -48,9 +49,9 @@ export function loadSqlite() {
 }
 // Why the index can't be used, as one of the contract's words (§9)
 const noIndex = (reason) => Object.assign(new Error(`the log's index: ${reason}`), { indexReason: reason });
-// (SQLite's codes: 1 is a table or a column that isn't there, which only damage does, as only it leaves a number
-// too big for JavaScript)
-const whyNoIndex = (e) => e?.indexReason ?? (e?.code === 'ERR_OUT_OF_RANGE' ? 'corrupt' : null) ?? ({ 1: 'corrupt', 5: 'locked', 6: 'locked', 11: 'corrupt', 26: 'corrupt' })[(e?.errcode ?? 0) & 255] ?? 'error';
+// (SQLite's codes: 1 is a table or a column that isn't there and 19 two rows with one key, which only damage does,
+// as only it leaves a number too big for JavaScript)
+const whyNoIndex = (e) => e?.indexReason ?? (e?.code === 'ERR_OUT_OF_RANGE' ? 'corrupt' : null) ?? ({ 1: 'corrupt', 5: 'locked', 6: 'locked', 11: 'corrupt', 19: 'corrupt', 26: 'corrupt' })[(e?.errcode ?? 0) & 255] ?? 'error';
 
 const TABLES = `
 CREATE TABLE IF NOT EXISTS files(id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, stat TEXT NOT NULL, blob TEXT NOT NULL, kind TEXT NOT NULL, read INTEGER NOT NULL, lines INTEGER NOT NULL, hash TEXT NOT NULL, last TEXT NOT NULL, young TEXT NOT NULL, sum TEXT NOT NULL);
@@ -69,7 +70,15 @@ const KEEP_MS = 24 * 3600000; // another key's index, since it was last written
 const engineDir = () => path.join(runDir, 'cache', 'engine');
 // What decides which lines are accepted: the kit's code and schema, and the constitution's owner_only list, which a
 // lesson's scope is held to. Another of either is another index.
-const indexKey = () => sha256(`${threadLinesKitKey()}\0${JSON.stringify(ladder().owner_only)}`).slice(0, 16);
+const indexKey = () => sha256(`${threadLinesKitKey()}\0${JSON.stringify(ownerOnlyClasses())}`).slice(0, 16);
+// A constitution that is no JSON ends a command that reads it. The full replay may not need to, so here that is an
+// error like any other. The settings, which it does need, are read first: their refusal still ends the command.
+function ownerOnlyClasses() {
+  loadSettings();
+  const was = dieThrows;
+  setDieThrows(true);
+  try { return ladder().owner_only; } finally { setDieThrows(was); }
+}
 // An index's folder: its key, and a part of its own. A new index never takes an old one's path: a
 // process still opening the old one would join its database to the new one's -wal.
 const INDEX_DIR = /^[0-9a-f]{16}-[0-9a-f]{8}$/, GONE_DIR = /^\.gone-\d+-[0-9a-f]{12}$/;
@@ -190,8 +199,8 @@ function textOf(live, main) {
 const subjectIn = (k) => `subject:${JSON.stringify(k)}`;
 const keysOf = (o) => [`id:${o.id}`, ...(o.type === 'thread' && isObj(o.subject) ? [subjectIn(subjectKey(o.subject))] : []), ...(o.type === 'goal' && o.op === 'new' && o.kind === 'upkeep' ? ['upkeep'] : [])];
 const lineSum = (name, line, text) => crypto.createHash('sha256').update(`${name}\0${line}\0${text}`).digest('hex').slice(0, 32);
-// A file's own row is read on from, and rows are cut by it, so it has a sum too. Not of its times, its last line or
-// what it was while young: a wrong one of those only has the file read again.
+// A file's own row is read on from, and rows are cut by it, so it has a sum too. Not of its times or
+// its last line, since a wrong one only has the file read again, nor of young, which matters for one clock tick.
 const rowSum = (r) => sha256(JSON.stringify([r.name, r.blob, r.kind, r.read, r.lines, r.hash])).slice(0, 32);
 const xor = (a, b) => { if (!/^[0-9a-f]{32}$/.test(a)) throw noIndex('corrupt'); return (BigInt(`0x${a}`) ^ BigInt(`0x${b}`)).toString(16).padStart(32, '0'); };
 
@@ -211,6 +220,7 @@ function indexWriter(db, sha, stats) {
     unname: 'DELETE FROM main WHERE sha <> ?',
   }).map(([k, s]) => [k, db.prepare(s)]));
   const putRow = (name, stat, blob, kind, read, lines, hash, last, young) => q.put.run(name, stat, blob, kind, read, lines, hash, last, young, rowSum({ name, blob, kind, read, lines, hash }));
+  const sound = (row) => { if (row && row.sum !== rowSum(row)) throw noIndex('mismatch'); return row; };
   let open = false, held = 0;
   const sums = new Map();
   const count = (key, n, sum) => { const s = sums.get(key) ?? { n: 0, sum: '0'.repeat(32) }; sums.set(key, { n: s.n + n, sum: xor(s.sum, sum) }); };
@@ -234,13 +244,12 @@ function indexWriter(db, sha, stats) {
       q.cutKeys.run(row.id, n);
       q.cutLines.run(row.id, n);
     },
-    remove(name) { w.begin(); const row = q.file.get(name); if (row) { w.cut(row, 0); q.cutFile.run(row.id); } },
+    remove(name) { w.begin(); const row = sound(q.file.get(name)); if (row) { w.cut(row, 0); q.cutFile.run(row.id); } },
     // The file name, now with these bytes: read on from where the index stopped when what it read is still how
     // they start, else again from the top.
     advance(name, { bytes, kind, live }, stat, blob, young) {
       w.begin();
-      let row = q.file.get(name);
-      if (row && row.sum !== rowSum(row)) throw noIndex('mismatch');
+      let row = sound(q.file.get(name));
       const h = crypto.createHash('sha256');
       let at = 0, n = 0, last = '', lastAt = -1;
       if (row && row.read <= bytes.length) {
@@ -491,10 +500,7 @@ export function engineRead({ ids = [], subjects = [] } = {}, { sqlite = loadSqli
   const ask = { ids: [...new Set(ids)], subjects: [...new Set(subjects)] };
   const stats = { parsed: 0, replayed: 0 }, used = { dir: null };
   let reason;
-  // what would end the command here (a constitution that is no JSON, say) may be nothing the full replay asks
-  const was = dieThrows;
-  setDieThrows(true);
-  try { return { ...fromIndex(ask, sqlite, stats, used), path: 'index', reason: null, stats }; } catch (e) { reason = whyNoIndex(e); } finally { setDieThrows(was); }
+  try { return { ...fromIndex(ask, sqlite, stats, used), path: 'index', reason: null, stats }; } catch (e) { reason = whyNoIndex(e); }
   if (used.dir && (reason === 'corrupt' || reason === 'mismatch')) dropIndex(used.dir);
   return { ...indexAnswer(readLog().objects, ask), path: 'full', reason, stats };
 }
