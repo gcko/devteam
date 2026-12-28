@@ -646,9 +646,10 @@ export function poolPoints(recs, end) {
 export function poolReason(s, spend) {
   const cmd = String(s.agent_command ?? '');
   const harness = /^claude(\s|$)/.test(cmd) ? 'claude-code' : /^codex(\s|$)/.test(cmd) ? 'codex' : null;
-  // a launch that names its harness is judged by that harness's entry, never by usage_sources
-  const read = s.launched ? s.launched.usage !== null : harness && (s.usage_sources ?? []).includes(harness);
-  if (read) return 'no-record';
+  // a launch that names its harness is judged by the source its entry says reads it. Only a source in
+  // usage_sources is read (measuredSpend)
+  const source = s.launched ? s.launched.usage : harness;
+  if (source && (s.usage_sources ?? []).includes(source)) return 'no-record';
   if (!s.usage_command) return 'no-reader';
   return spend.usage_command === 'failed' ? 'command-failed' : 'no-record';
 }

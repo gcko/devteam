@@ -128,12 +128,13 @@ test('a worker with no tokens read is judged by the harness its last launch name
     // a Claude Code project as it comes, with no usage_command
     settings({ agent_command: command });
     assert.deepEqual(reasons(), { back: 'no-record', claude: 'no-record', codex: 'no-record', done: 'no-reader', fake: 'no-reader', moved: 'no-record', other: 'no-reader', unnamed: 'no-record' });
-    // usage_sources says nothing of a harness the launch names, and everything of one it doesn't
+    // a harness usage_sources leaves out is read by nothing, whether the launch names it or not
     settings({ agent_command: command, usage_sources: [] });
-    assert.deepEqual(reasons(), { back: 'no-reader', claude: 'no-record', codex: 'no-record', done: 'no-reader', fake: 'no-reader', moved: 'no-record', other: 'no-reader', unnamed: 'no-reader' });
-    // with a usage_command, a harness with no reader of its own is read by it, as today
+    assert.deepEqual(reasons(), { back: 'no-reader', claude: 'no-reader', codex: 'no-reader', done: 'no-reader', fake: 'no-reader', moved: 'no-reader', other: 'no-reader', unnamed: 'no-reader' });
+    // with a usage_command, it alone reads such a harness, and one with no reader: its failure shows
     settings({ agent_command: command, usage_command: `sh ${path.join(mem, 'usage.sh')}`, usage_sources: ['claude-code'] });
-    assert.deepEqual(reasons('exit3'), { back: 'no-record', claude: 'no-record', codex: 'no-record', done: 'command-failed', fake: 'command-failed', moved: 'no-record', other: 'command-failed', unnamed: 'no-record' });
-    assert.equal(reasons('empty').fake, 'no-record');
+    assert.deepEqual(reasons('exit3'), { back: 'no-record', claude: 'no-record', codex: 'command-failed', done: 'command-failed', fake: 'command-failed', moved: 'command-failed', other: 'command-failed', unnamed: 'no-record' });
+    const ran = reasons('empty');
+    assert.deepEqual([ran.fake, ran.codex], ['no-record', 'no-record']);
   } finally { F.done(); }
 });
