@@ -42,6 +42,7 @@ import { defaultGap } from './questions.mjs';
 import { die } from './base.mjs';
 import { draining } from './fleet.mjs';
 import { effectivePriorities } from './holds.mjs';
+import { factsRepo } from './repos.mjs';
 import { features } from './graph.mjs';
 import { finalsHold } from './reviews.mjs';
 import { flagStr } from './state.mjs';
@@ -61,6 +62,7 @@ import { holdCauseWords } from './orient.mjs';
 import { holdEnd } from './orient.mjs';
 import { holdEndWords } from './orient.mjs';
 import { holdView } from './holds.mjs';
+import { homeRecordsRef } from './repos.mjs';
 import { isActive } from './graph.mjs';
 import { isHeld } from './graph.mjs';
 import { isObj } from './canvas-command.mjs';
@@ -108,6 +110,7 @@ import { reached } from './goals.mjs';
 import { readLog } from './log-sync.mjs';
 import { readyOrderBy } from './holds.mjs';
 import { readySince } from './holds.mjs';
+import { recordsInHome } from './repos.mjs';
 import { recurringChores } from './chores.mjs';
 import { recurringFailures } from './chores.mjs';
 import { recurringRegistry } from './state.mjs';
@@ -135,6 +138,7 @@ import { threadNamerSources } from './goals.mjs';
 import { threadNamers } from './goals.mjs';
 import { threadSessionSlots } from './responder.mjs';
 import { threadViews } from './threads.mjs';
+import { ticketBranchRef } from './repos.mjs';
 import { ticketGoals } from './holds.mjs';
 import { ticketMode } from './holds.mjs';
 import { tickets } from './graph.mjs';
@@ -1353,7 +1357,7 @@ export function mergeLines() {
     return res;
   });
 }
-// The ticket rows, T1 to T14 (T4b after T4, T9c after T2, T2b after T3, T9b before T9), first match wins: one move
+// The ticket rows, T1 to T14 (T8u before T4, T4b after it, T9c after T2, T2b after T3, T9b before T9), first match wins: one move
 // per active, unmerged ticket, by id (designs/every-goal-always-has-a-next-move.md). A ticket waiting
 // on dependencies copies its line's lead root's move (T9, via; waitMove), waiting or stalled; one
 // with a dependency that doesn't exist or was closed unmerged has its own move to fix it (T9b), and
@@ -1509,6 +1513,15 @@ export function ticketMoves() {
     // a waiting ticket's line (T9): { ahead, depth, roots }; and the workers in flight gone silent
     const chains = new Map();
     const stale = new Set();
+    // the newest main each ticket's update stopped on (cmdUpdate's kit message, its sha), while its branch,
+    // or its records' in home, still lacks it: kit-2128
+    const clashes = new Map();
+    for (const m of logObjects('message')) if (m.kit === true && m.sha && m.to === m.ticket && String(m.text).startsWith('Update conflict: ') && !(clashes.get(m.to)?.created_at > m.created_at)) clashes.set(m.to, m);
+    const clashOf = (t) => {
+      const m = clashes.get(t.id);
+      const at = m && [[factsRepo(t.id), ticketBranchRef(t.id)], ...(recordsInHome(t) ? [[repo('home'), homeRecordsRef(t.id)]] : [])].find(([R, ref]) => ref && R?.resolveCommit(m.sha));
+      return at && at[0].git(['merge-base', '--is-ancestor', m.sha, at[1]]) !== null ? null : m ?? null;
+    };
     function ticketRow(t) {
       const id = t.id;
       const title = t.title ?? id;
@@ -1564,15 +1577,19 @@ export function ticketMoves() {
       const phase = w?.phase ?? null;
       const run = w?.phase_started_at ?? null;
       const msg = asks.get(id);
-      // merging and in its repo's merge line (its request standing, mergeLines): the line's move decides, a
-      // hold and its place included
-      if (phase === 'done' || (phase === 'merging' && !mergeLines().get(id))) return at({ move: 'merge-it', words: 'Merge it', holder: 'supervisor', since: run, command: `merge ${id}` }); // T4
       // A worker whose window is gone, or whose agent exited, receives nothing: a word or an answer
       // for it waits until it is resumed, and a phase in flight is held by nobody (T8b).
       // (paneWaiting reads the pane once, and that read is what agentExited reports.)
       const down = !phase ? null : (paneWaiting(id), agentExited(id)) ? 'its agent exited' : windowGone(id) ? 'its window is gone' : null;
       // a suspended worker (suspend_idle_minutes) needs nothing special: the line sent to it resumes it
       const asleep = down === 'its window is gone' && sessionSuspended(id);
+      // its last update met a conflict and nobody is there to resolve it, a worker ended on purpose too
+      const clash = phase ? clashOf(t) : null;
+      const over = clash && !tmuxWindowNames()?.has(id) && sessionEndedAt(id) >= (lastLaunches().get(id)?.at ?? Infinity) ? 'it was ended' : asleep ? null : down;
+      if (clash && over) return at({ move: 'resume-worker', words: `Resume the worker (${over}): ${clash.text.slice('Update conflict: '.length).split('. Nothing was merged.')[0]}`, holder: 'supervisor', ref: { kind: 'm', id: clash.id }, since: clash.created_at, command: `worker ${id} --resume`, owedNow: true }); // T8u
+      // merging and in its repo's merge line (its request standing, mergeLines): the line's move decides, a
+      // hold and its place included
+      if (phase === 'done' || (phase === 'merging' && !mergeLines().get(id))) return at({ move: 'merge-it', words: 'Merge it', holder: 'supervisor', since: run, command: `merge ${id}` }); // T4
       const resumeFirst = asleep ? '; it is suspended, and the line you send resumes it' : down ? `; resume it first, ${down}` : '';
       const line = mergeLines().get(id);
       if (line) {
