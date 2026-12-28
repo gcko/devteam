@@ -227,10 +227,12 @@ test('the arrow keys, Home and End move between the tabs', { ...CHROME, timeout:
     assert.equal(await p.ev('document.activeElement.dataset.tab'), tab, `${key}: focus on it`);
     assert.equal(await p.ev("document.getElementById('lib-pane').getAttribute('aria-labelledby')"), `tab-lib-pane-${tab}`, `${key}: the panel named by it`);
   }
-  // one restored elsewhere: the bar is drawn again with its new count, the focus still on its tab
-  await p.ev(`void (window.__fx.library.artifacts.find((a) => a.slug === ${JSON.stringify(fx.ids.docs)} && a.archived).archived = null)`);
-  await soon(tabsAre(ON('1')), 'the count follows the data');
-  assert.equal(await p.ev('document.activeElement.dataset?.tab'), 'current', 'the redraw keeps the focus on the tab');
+  // one restored elsewhere: the bar is drawn again with its new count, the focus still on its tab. The change, the
+  // Library's own redraw and the reads are one task: the page's poll can't come between them, and its redraw of every
+  // page, which puts the focus back itself, isn't the one tried
+  const redrawn = await p.ev(`(() => { DATA.library.artifacts.find((a) => a.slug === ${JSON.stringify(fx.ids.docs)} && a.archived).archived = null; renderLibrary(DATA.library);
+    return [document.querySelector('#lib-tabs [data-tab=archived] .n').textContent, document.activeElement.dataset?.tab ?? null]; })()`);
+  assert.deepEqual(redrawn, ['1', 'current'], 'redrawn with its new count, the focus kept on the tab');
   assert.deepEqual(await p.ev('window.__errors'), []);
 });
 
