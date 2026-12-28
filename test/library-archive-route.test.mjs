@@ -80,6 +80,7 @@ test('K1: every example of the contract parses, and says what its tables say', (
   }
   assert.deepEqual(Object.keys(L.unsettled), ['id', 'state']);
   assert.ok(['corrected', 'started', 'answered', 'open'].includes(L.unsettled.state));
+  if (L.unsettled.state === 'open') assert.ok(L.waiting.some((r) => r.reason === 'a question about it is open'), 'a page the open question names is waiting');
   const slugs = [...L.offer, ...L.unnamed, ...L.waiting].map((r) => r.slug);
   assert.equal(new Set(slugs).size, slugs.length, 'an artifact is in one list');
 });

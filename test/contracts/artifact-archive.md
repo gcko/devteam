@@ -142,6 +142,8 @@ A row in `waiting` has `reason`: why it isn't offered, in a few plain words. `un
 | `answered` | the owner answered, and a page it names that is still on main has no record yet | the question's |
 | `open` | the owner hasn't answered, and a page it names that is still on main has no record yet | the question's |
 
+A question names the pages in its `links` (section 5). A cleanup decision, class `artifact-archive`, names them in its `refs`, each as `artifact:<slug>`, whether or not a question came first.
+
 When there is more than one, it is the first in this table's order, then the oldest. A page that has left main, or that anyone has archived, restored or kept since, holds up nothing. `cleanup apply <id>` carries out each state but `open`; an answer in the owner's other words is carried out page by page, with `artifact archive` and `cleanup keep`. A question that was withdrawn, or whose default was applied, isn't unsettled: the owner never answered it, so nothing is archived and its pages may be offered again.
 
 Example `lists`:
@@ -155,7 +157,10 @@ Example `lists`:
     ] }
   ],
   "unnamed": [{ "slug": "latency-report", "title": "Where the time goes" }],
-  "waiting": [{ "slug": "refunds-flow", "title": "How a refund moves", "reason": "its goal isn't met yet" }],
+  "waiting": [
+    { "slug": "refunds-flow", "title": "How a refund moves", "reason": "its goal isn't met yet" },
+    { "slug": "search-demo", "title": "Search as you type", "reason": "a question about it is open" }
+  ],
   "unsettled": { "id": "q-20261228-120000000-supervisor", "state": "open" }
 }
 ```
