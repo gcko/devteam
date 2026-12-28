@@ -200,6 +200,10 @@ test('the wait line in the list row and below the last turn: the same words, cur
   await p.ev('window.__at(3.1)');
   await reads(whole(ROW), true, 'the row shows the line whole');
   await moves(ROW, 'the row');
+  // a press holds the list as the focus does
+  await p.ev(`void ${ROW}.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))`);
+  await moves(ROW, 'the row pressed');
+  await p.ev(`void ${ROW}.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }))`);
 
   await p.ev(`${ROW}.closest('button').click()`);
   await reads(words(LINE), at(3, 'expect a reply'), 'the thread');
@@ -229,9 +233,17 @@ test('the wait line in the list row and below the last turn: the same words, cur
   await p.ev(back);
   await reads(words(ROW), 'Supervisor: done', "the row's last words again");
   await reads(held, true, 'the row has the focus again');
-  F.hand('owner', { type: 'turn', thread: T, text: 'And the button?' }, 0);
+  const asks = (text) => { F.hand('owner', { type: 'turn', thread: T, text }, 0); F.sup(['thread', 'show', T]); };
+  asks('And the button?');
   await reads(`/ so far · /.test(${words(ROW)}) && ${ROW}.matches('.th-wait')`, true, 'a new message, the row with the focus: the line comes');
   F.sup(['thread', 'reply', T, 'the button too']);
   await reads(`${words(ROW)} + ' ' + ${ROW}.matches('.th-wait')`, 'Supervisor: the button too false', 'the reply in, the row with the focus: the line gone');
   assert.equal(await p.ev(held), true, 'the focus still on the row');
+  // a row with nothing under its title gets the line, and a thread resolved meanwhile loses it
+  const button = "document.activeElement.closest('#tl-list button')";
+  await p.ev(`${ROW}.remove()`);
+  asks('And the link?');
+  await reads(`${button}?.lastElementChild.matches('.th-wait')`, true, 'the line comes to a row with none');
+  F.owner(['thread', 'resolve', T, '--outcome', 'done']);
+  await reads(`${button}?.querySelector('.th-wait') === null`, true, 'resolved elsewhere, the row with the focus: the line gone');
 });
