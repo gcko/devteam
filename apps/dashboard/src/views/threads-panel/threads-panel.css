@@ -90,9 +90,10 @@
   .th-row .th-w { grid-column: 2; grid-row: 2; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 400; }
   .th-row.st-you .th-w { font-weight: 600; }
   /* the wait line (kit-2181), the same words in the row and below the thread's last turn, whole: it wraps. While the
-     thread shows it, the bar's shorter state words are for a screen reader alone (they are its live region) */
+     thread shows it, the bar's shorter state words are for a screen reader alone (they are its live region), but on the
+     resolve side, whose head is those words */
   .th-row .th-last.th-wait { grid-column: 2 / span 2; grid-row: 3; min-width: 0; font-size: 12px; color: var(--muted); white-space: normal; }
-  .tl-turns:has(> .tl-wait) ~ .tl-bar .tl-st { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .tl-turns:has(> .tl-wait) ~ .tl-bar:not(.res) .tl-st { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   /* the three states: ready to accept a green check, your move a filled blue dot, waiting a hollow grey one */
   .th-st.you, .th-st.wait { display: block; width: 7px; height: 7px; margin-top: 5px; border-radius: 50%; box-sizing: border-box; }
   .th-st.you { background: var(--blue); }

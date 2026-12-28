@@ -31,7 +31,7 @@ import { NR_NONE, NR_ORDER, avShowMe, nrFocus, nrKey, nrLead, nrOf, nrOpen, nrPi
 import { viewerState } from '../viewer/state';
 import { artHref, dlink, glink, qlink, tlink, words } from '../words';
 import { threadsPanelState } from './state';
-import { FEED, feedBack, feedBackHtml, feedDraw, feedOpen, feedRows, feedSync, inboxCardOf } from './feed';
+import { FEED, feedBack, feedBackHtml, feedDraw, feedOpen, feedRows, feedSync, feedThread, inboxCardOf } from './feed';
 import { qvBack, qvChatting, qvOf, qvRef } from './question';
 import { replaceEntry } from '../shell/pop';
 import { copyLinkButton } from '../../lib/copy-link';
@@ -521,8 +521,9 @@ export function tCounts(threads: Loose) {
 // An item subject no longer drawn anywhere, or a Settings or Efficiency row that isn't.
 export const thGone = (t: Loose) => (t.subject?.kind === 'item' && !tlHome(t.subject)) || tlRowOf(t.subject)?.el === null;
 // A row: one button. Its mark (open only), where its subject is with its pin's number (an open thread whose
-// subject is drawn), the time since, and its title. No line under it (spec §2.3). In the Inbox feed (kit-713, feed:
-// feedThread's), also its key, the kind "Thread", one line under the title (ask: the blue "Asks you" line), an open
+// subject is drawn), the time since, and its title. Under it, in every list, the wait line while the owner waits for a
+// reply (kit-2181), else no line (spec §2.3). In the Inbox feed (kit-713, feed: feedThread's), also its key, the kind
+// "Thread", one line under the title (feedThread's, where the wait line isn't; ask: the blue "Asks you" line), an open
 // ask's thread marked the owner's move; a resolved one has no mark, as without it.
 export function thRow(t: Loose, nums: Loose, feed: { st?: ReturnType<typeof tState>; line?: string; ask?: boolean } | null = null) {
   // an artifact note (kit-939): its round's one row, in every list, drawn for the note that stands for it; nothing for
@@ -552,6 +553,21 @@ export function thRow(t: Loose, nums: Loose, feed: { st?: ReturnType<typeof tSta
   // the feed's chips open the subject's peek; the Threads and Resolved lists' rows open the thread (task-3 F1)
   const pk = feed && t.subject ? sjPeek(t.subject, t) : null;
   return `<li><button type="button" class="th-row${st ? ` st-${st}` : ''}${feed && !st ? ' done' : ''}${on ? ' on' : ''}"${feed ? ` data-feed="thread:${esc(t.id)}"` : ''} data-tl-open="${esc(t.id)}"${on ? ' aria-current="true"' : ''}>${mark}<span class="th-s">${n ? `<span class="pinchip">${n}</span>` : ''}${kind}<span class="th-where${feed ? ' sj-chip' : ''}"${pk ? ` data-sj-peek="${esc(pk)}"` : ''}>${esc(where)}</span></span><span class="th-tm">${esc(thAgo(at))}</span><span class="th-w">${esc(t.title)}</span>${line}</button>${toCheck}</li>`;
+}
+// The wait lines of a list kept as it was while a row has the focus (after Back) or is pressed: written in place, so what
+// they say stays true; the rest of the row waits for the list's own draw. The line goes as the reply lands.
+function thWaitDraw() {
+  const ul = $('tl-list');
+  if (!ul || !(tlHeld(ul) || (FEED.pressed && ul.contains(FEED.pressed)))) return;
+  for (const b of ul.querySelectorAll('button[data-tl-open]') as Loose) {
+    const t = threadsPanelState.TL.threads.find((x: Loose) => x.id === b.dataset.tlOpen), box = document.createElement('template');
+    if (t?.status === 'open') box.innerHTML = b.dataset.feed ? feedThread(t, new Map()).html : thRow(t, new Map());
+    const was = b.querySelector('.th-last'), now = box.content.querySelector('.th-last');
+    if (!was?.matches('.th-wait') && !now?.matches('.th-wait')) continue;
+    if (!now) was.remove();
+    else if (!was) b.append(now);
+    else if (was.textContent !== now.textContent || was.className !== now.className) { was.className = now.className; was.textContent = now.textContent; }
+  }
 }
 // The threads list, under the Inbox filter's Threads or Resolved (kit-712): what the terminal asks (#ask-threads,
 // askDraw's), then every open thread, newest activity first, or (th=resolved) the last 50 resolved, newest first.
@@ -642,6 +658,7 @@ export function thDraw({ view = false }: Loose = {}) {
   if (slot && slot.hidden !== noSlot) slot.hidden = noSlot;
   // the feed's rows and cards (kit-713); back from an item, the feed where it was (feedBack)
   if (!noInbox) { feedDraw(view); if (view) feedBack(); }
+  thWaitDraw();
   // the terminal follows: polling only the one shown, Wide and the hidden + (kit-614)
   termSync(sel === 'terminal' ? threadState.TH.th : null);
   inboxMark();
