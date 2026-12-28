@@ -218,9 +218,11 @@ In `test/fixtures/errors/`, for every ticket that writes or reads these lines:
 
 ## 11. The measure
 
-`node test/errors-measure.mjs` prints how many of the goal's ten kinds reach a finding, in under a minute, and exits 0. When it can't tell, it exits 1 and prints no number. Once the pages' module exists it needs Node 22.18 or later, which runs TypeScript as it is. `--why` says what each kind lacks.
+`node test/errors-measure.mjs` prints how many of the goal's ten kinds reach a finding, in under a minute, and exits 0. When it can't tell, as when the sensor's poll fails, it exits 1 and prints no number. Once the pages' module exists it needs Node 22.18 or later, which runs TypeScript as it is. `--why` says what each kind lacks.
 
-A kind counts when its error, made as real use makes it, becomes an observation of the `errors` sensor on a started dashboard, and its browser test is in `test/errors-browser.test.mjs`, by exactly this name and not skipped:
+A kind counts when its error, made as real use makes it, becomes an observation of the `errors` sensor on a started dashboard, and its browser test is in `test/errors-browser.test.mjs`, by exactly this name and not skipped. A test with `skip` or `todo` set to `true` or a text is skipped; one that skips on a condition counts, since CI runs it. That a page error's frames map back to the kit's own files isn't measured yet: no build has maps until kit-2144, and kit-2146 adds a small stand-in build to the measure for it.
+
+The kinds:
 
 | Kind | Milestone | Browser test |
 |---|---|---|

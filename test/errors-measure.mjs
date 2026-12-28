@@ -9,6 +9,8 @@
 //   2. the error is made where real use makes it: for a page's kinds, the page's own module (errors.ts), run here with
 //      a stand-in window; for the others, a real request to a real server;
 //   3. a started dashboard keeps it, and the errors sensor's poll writes its observation.
+// Not yet: that a page error's frames map back to the kit's own files. No build has maps until kit-2144; kit-2146 adds
+// the small stand-in build here.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -32,16 +34,41 @@ export const KINDS = [
   { kind: 'background-job', milestone: 3, by: null },
   { kind: 'kit-load', milestone: 3, by: null },
 ];
-// the names of the tests a file runs: each test('…') at the start of a line, but a skipped or todo one
+// The names of the tests a file runs: each test('…') at the start of a line, but one whose options, all that stands
+// before its function, say skip or todo outright: true, or a text. A condition counts, since it holds in CI.
 export function testNames(text) {
   const names = new Set();
-  for (const m of text.matchAll(/^test\((['"`])((?:(?!\1)[^\\\n])+)\1\s*,(.*)$/gm)) if (!/^\s*\{[^}]*\b(?:skip|todo)\s*:\s*(?!false\b)/.test(m[3])) names.add(m[2]);
+  for (const part of text.split(/^(?=test\()/m)) {
+    const m = /^test\((['"`])((?:(?!\1)[^\\\n])+)\1\s*,/.exec(part);
+    if (m && !/\b(?:skip|todo)\s*:\s*(?:true|(['"`])(?:\\.|(?!\1)[^\\])+\1)\s*[,}]/.test(part.slice(m[0].length).split(/=>|\bfunction\b/)[0])) names.add(m[2]);
+  }
   return names;
 }
 // What each kind lacks, or null when it counts. tests: the names there are; found: the kinds whose error, made here,
 // ended as an observation (null when none was made)
 export function lacks(tests, found) {
   return KINDS.map((k) => [k.kind, !k.by ? `measured from milestone ${k.milestone}` : !tests.has(k.test) ? `no test named "${k.test}" in ${BROWSER_TESTS}` : !found?.has(k.kind) ? 'the error made here became no observation' : null]);
+}
+// The fingerprints of the errors a server kept, by kind: errors are the lines of its file, sends its failed sends. A
+// line that is not a finding (a warning) gives none. E is failures.mjs.
+export function kept(E, errors, sends) {
+  const by = new Map();
+  const add = (kind, fp) => { if (fp) by.set(kind, [...(by.get(kind) ?? []), fp]); };
+  for (const r of errors) if (E.errorLevel(r) === 'error') add(r.kind, E.errorFingerprint(r));
+  for (const r of sends) if (E.failedSendLevel(r) === 'error') add('failed-send', E.failedSendFingerprint(r, 'dashboard'));
+  return by;
+}
+// the kinds with a kept fingerprint that the sensor made an observation of, by the log's text
+export function reached(by, log) {
+  const keys = [];
+  for (const l of log.split('\n')) { try { const o = JSON.parse(l); if (o.type === 'observation' && String(o.source_key).startsWith('sensor:kit-errors:')) keys.push(o.source_key); } catch {} }
+  return new Set([...by].filter(([, fps]) => fps.some((fp) => keys.some((x) => x.endsWith(`:${fp}`)))).map(([kind]) => kind));
+}
+// The kinds found, when the last poll can tell that the others were not: it throws when that poll was stopped, did not
+// start or failed. The kit having no sensor of kind errors yet is an answer.
+export function told(found, { code, signal, said }) {
+  if (code === 0 || /sensors\.kit-errors: kind is one of /.test(said)) return found;
+  throw new Error(`the poll ${signal ? `was stopped (${signal})` : code === null ? 'did not start' : `failed (exit ${code})`}: ${said}`);
 }
 
 const LIMIT_MS = 50000;
@@ -80,35 +107,25 @@ export async function made(kinds, { say = () => {}, deadline = Date.now() + LIMI
       let o = '';
       p.stdout.on('data', (b) => { o += b; });
       p.stderr.on('data', (b) => { o += b; });
-      p.on('error', () => resolve('it did not start'));
-      p.on('close', () => resolve(o.trim().slice(-300)));
+      p.on('error', () => resolve({ code: null, signal: null, said: o.trim().slice(-300) }));
+      p.on('close', (code, signal) => resolve({ code, signal, said: o.trim().slice(-600) }));
     });
-    const observed = () => {
-      const keys = [];
-      for (const f of fs.existsSync(path.join(run, 'log')) ? fs.readdirSync(path.join(run, 'log')) : []) {
-        if (!f.endsWith('.jsonl')) continue;
-        for (const l of fs.readFileSync(path.join(run, 'log', f), 'utf8').split('\n')) { try { const o = JSON.parse(l); if (o.type === 'observation' && String(o.source_key).startsWith('sensor:kit-errors:')) keys.push(o.source_key); } catch {} }
-      }
-      return keys;
-    };
-    const prints = () => {
-      const by = new Map();
-      const add = (kind, fp) => { if (fp) by.set(kind, [...(by.get(kind) ?? []), fp]); };
-      for (const r of E.readErrors(path.join(run, 'sensors/.errors.jsonl'))) if (E.errorLevel(r) === 'error') add(r.kind, E.errorFingerprint(r));
-      for (const l of fs.existsSync(path.join(run, 'action-failures.jsonl')) ? fs.readFileSync(path.join(run, 'action-failures.jsonl'), 'utf8').split('\n').filter(Boolean) : []) { const r = JSON.parse(l); if (E.failedSendLevel(r) === 'error') add('failed-send', E.failedSendFingerprint(r, 'dashboard')); }
-      return by;
-    };
-    const found = new Set();
+    const logs = path.join(run, 'log');
+    const log = () => (fs.existsSync(logs) ? fs.readdirSync(logs) : []).filter((f) => f.endsWith('.jsonl')).map((f) => fs.readFileSync(path.join(logs, f), 'utf8')).join('\n');
+    const sends = path.join(run, 'action-failures.jsonl');
     for (let polls = 0; ;) {
-      const by = prints();
+      const by = kept(E, E.readErrors(path.join(run, 'sensors/.errors.jsonl')), fs.existsSync(sends) ? fs.readFileSync(sends, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
       // no poll before each kind asked for has its line, but for a last look (a kind may never get one)
       if (kinds.every((k) => by.has(k.kind)) || polls || Date.now() > deadline - 30000) {
-        const said = await poll();
+        const p = await poll();
         polls++;
-        const keys = observed();
-        for (const k of kinds) if (by.get(k.kind)?.some((fp) => keys.some((x) => x.endsWith(`:${fp}`)))) found.add(k.kind);
-        if (found.size === kinds.length) return found;
-        if (polls >= 3 || Date.now() > deadline - 5000) { for (const k of kinds) if (!found.has(k.kind)) say(`${k.kind}: ${by.has(k.kind) ? 'its line is kept, and the poll wrote no observation for it' : 'no line was kept'}`); say(`the poll said: ${said}`); return found; }
+        const found = reached(by, log());
+        if (kinds.every((k) => found.has(k.kind))) return found;
+        if (polls >= 3 || Date.now() > deadline - 5000) {
+          for (const k of kinds) if (!found.has(k.kind)) say(`${k.kind}: ${by.has(k.kind) ? 'its line is kept, and the poll wrote no observation for it' : 'no line was kept'}`);
+          say(`the poll said: ${p.said}`);
+          return told(found, p);
+        }
       }
       await new Promise((r) => setTimeout(r, 1000));
     }

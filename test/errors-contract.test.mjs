@@ -5,7 +5,7 @@
 //   P1 to P5  fingerprints: what a rebuild changes, and what it must not; and the events the sensor will make
 //   L1 to L3  levels, routes and views against the document and the code they describe
 //   F1 to F4  the files: written at once, moved past 5 MB, read past a bad line
-//   N1 to N4  the measure
+//   N1 to N6  the measure
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -15,7 +15,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import * as E from '../docs/devteam/scripts/lib/failures.mjs';
 import { eventInvalid } from '../docs/devteam/scripts/lib/probes.mjs';
-import { BROWSER_TESTS, KINDS, lacks, made, testNames } from './errors-measure.mjs';
+import { BROWSER_TESTS, KINDS, kept, lacks, made, reached, testNames, told } from './errors-measure.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (...p) => fs.readFileSync(path.join(root, ...p), 'utf8');
@@ -440,6 +440,7 @@ test('F4 a write that can\'t be made says false and never throws; the two files 
 // ---- the measure ----
 test('N1 the measure\'s ten kinds and its browser tests\' names are the document\'s', () => {
   assert.deepEqual(rows(section(11), 'Kind').map((r) => [bare(r[0]), Number(r[1]), r[2].startsWith('`') ? bare(r[2]) : undefined]), KINDS.map((k) => [k.kind, k.milestone, k.test]));
+  assert.ok(section(11).includes(`its browser test is in \`${BROWSER_TESTS}\``), 'the browser tests are in the file the document names');
   assert.deepEqual([1, 2, 3].map((m) => KINDS.filter((k) => k.milestone === m).length), [6, 1, 3]);
 });
 
@@ -452,12 +453,19 @@ test('N2 a kind counts only with its test there, not skipped, and its observatio
   assert.equal(count(text, null), 0);
   for (const k of first) {
     assert.equal(count(text, new Set([...all].filter((x) => x !== k.kind))), 5, `${k.kind} made no observation`);
-    for (const [was, is] of [[`test('${k.test}'`, `test('another name'`], [`test('${k.test}'`, `// test('${k.test}'`], [`test('${k.test}'`, `test.skip('${k.test}'`], [`${k.test}', { `, `${k.test}', { skip: 'later', `], [`${k.test}', { `, `${k.test}', { todo: true, `]]) assert.equal(count(text.replace(was, is), all), 5, is);
+    for (const [was, is] of [[`test('${k.test}'`, `test('another name'`], [`test('${k.test}'`, `// test('${k.test}'`], [`test('${k.test}'`, `test.skip('${k.test}'`], [`${k.test}', { `, `${k.test}', { skip: 'later', `], [`${k.test}', { `, `${k.test}', { todo: true, `],
+      [`${k.test}', { `, `${k.test}', { env: {}, skip: true, `], [`${k.test}', { `, `${k.test}',\n{\n  skip: true,\n  `]]) assert.equal(count(text.replace(was, is), all), 5, is);
+    for (const is of ["{ skip: canDrive ? false : 'needs Chrome', ", '{ skip: false, ']) assert.equal(count(text.replace(`${k.test}', { `, `${k.test}', ${is}`), all), 6, is);
   }
 });
 
-test('N3 the script prints one whole number, 0 until the browser tests exist', () => {
-  const r = spawnSync(process.execPath, [path.join(root, 'test', 'errors-measure.mjs')], { encoding: 'utf8', input: '', timeout: 120000, env: { ...process.env, NODE_TEST_CONTEXT: undefined } });
+test('N3 the script prints one whole number, 0 until the browser tests exist, and none when it can\'t tell', () => {
+  const run = (args, env) => spawnSync(process.execPath, [path.join(root, 'test', 'errors-measure.mjs'), ...args], { encoding: 'utf8', input: '', timeout: 120000, env: { ...process.env, NODE_TEST_CONTEXT: undefined, ...env } });
+  // a temp folder that can't be one: the path goes on below a file
+  const no = run(['--all'], { TMPDIR: path.join(root, 'test', 'errors-measure.mjs', 'x') });
+  assert.deepEqual([no.status, no.stdout], [1, ''], no.stderr);
+  assert.match(no.stderr, /^errors-measure: /m);
+  const r = run([]);
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /^(?:\d|10)\n$/);
   if (!fs.existsSync(path.join(root, BROWSER_TESTS))) assert.equal(r.stdout, '0\n');
@@ -465,9 +473,35 @@ test('N3 the script prints one whole number, 0 until the browser tests exist', (
 
 test('N4 its errors are real: a started dashboard fails the send and the request, and keeps the failed send', { timeout: 240000 }, async () => {
   const said = [];
-  await made(KINDS.filter((k) => k.by === 'server'), { say: (l) => said.push(l), deadline: Date.now() + 40000 });
+  // whether its poll could run in time is not this test's question
+  await made(KINDS.filter((k) => k.by === 'server'), { say: (l) => said.push(l), deadline: Date.now() + 40000 }).catch((e) => { if (!/^the poll /.test(e.message)) throw e; });
   const all = said.join('\n');
   assert.match(all, /^failed-send: the dashboard answered 5\d\d$/m);
   assert.match(all, /^server-error: the dashboard answered 500$/m);
   assert.doesNotMatch(all, /^failed-send: no line was kept$/m);
+});
+
+test('N5 a kind is found by the observation of its own finding alone', () => {
+  const at = { app: 'dashboard', kit: 'v1.2.3', at: R.at };
+  const line = (o) => E.errorLine({ ...at, ...o }, { known });
+  const page = line({ kind: 'page-error', class: 'TypeError', view: 'board' });
+  const down = line({ kind: 'gateway', why: 'instance-down', for_s: 10 });
+  assert.deepEqual([E.errorLevel(page), E.errorLevel(down)], ['error', 'warning']);
+  const by = kept(E, [page, down], []);
+  assert.deepEqual([...by.keys()], ['page-error'], 'a warning gives no fingerprint');
+  const log = (...o) => o.map((x) => JSON.stringify(x)).join('\n');
+  const seen = (fp, more) => ({ type: 'observation', source_key: `sensor:kit-errors:${fp}`, ...more });
+  const fp = E.errorFingerprint(page);
+  assert.deepEqual([...reached(by, `{torn\n${log(seen(fp))}`)], ['page-error']);
+  for (const [why, text] of [['no observation', ''], ["another finding's", log(seen(E.errorFingerprint(down)))], ['another type of line', log(seen(fp, { type: 'signal' }))], ["another sensor's", log(seen(fp, { source_key: `sensor:other:${fp}` }))]]) assert.deepEqual([...reached(by, text)], [], why);
+});
+
+test('N6 a poll that fails tells nothing, and the kit having no errors sensor is an answer', () => {
+  const found = new Set(['page-error']);
+  const none = 'devteam: warning: sensor "kit-errors" ignored: settings sensors.kit-errors: kind is one of http, probe, stream\ndevteam: no sensor kit-errors';
+  assert.equal(told(found, { code: 0, signal: null, said: 'ok' }), found);
+  assert.equal(told(found, { code: 1, signal: null, said: none }), found);
+  assert.throws(() => told(found, { code: 1, signal: null, said: 'the log is locked' }), /^Error: the poll failed \(exit 1\): the log is locked$/);
+  assert.throws(() => told(found, { code: null, signal: 'SIGTERM', said: '' }), /the poll was stopped \(SIGTERM\)/);
+  assert.throws(() => told(found, { code: null, signal: null, said: '' }), /the poll did not start/);
 });
