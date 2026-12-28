@@ -67,6 +67,7 @@ import { gitRun } from './reviews.mjs';
 import { gitTreeIds } from './base.mjs';
 import { goalMode } from './holds.mjs';
 import { goalMoveCounts } from './move-findings.mjs';
+import { guardMachine } from './engine/guard.mjs';
 import { guardedWrite } from './engine/guard.mjs';
 import { here } from './state.mjs';
 import { holdWords } from './holds.mjs';
@@ -1724,31 +1725,54 @@ export function fleetUndo(mode) {
   const hc = by === 'supervisor' ? hostCheck({ start: true }) : {};
   if (hc.refused) die(`fleet un${mode}: not here. ${hc.refused}`);
   const live = liveLogDir();
-  if (!(fs.existsSync(live) && fs.readdirSync(live).some((f) => f.endsWith('.jsonl')))) {
+  // made before the rebuild's first file and taken away after its last: while it is there, a rebuild was cut short
+  // (killed, or the guard was busy), and this run finishes it whatever run/log holds by now
+  const unfinished = path.join(live, 'rebuild-unfinished');
+  let begun = fs.existsSync(unfinished);
+  if (begun || !(fs.existsSync(live) && fs.readdirSync(live).some((f) => f.endsWith('.jsonl')))) {
+    const resumed = begun;
     const main = mainRef() ?? die('no main branch to rebuild run/log from');
     // all of it is read before any of it is written: a git that fails leaves run/log empty, to run again
     const tree = gitTreeIds(main, [`${projectRel}/log`, `${projectRel}/log/outside`]) ?? die(`git can't list ${projectRel}/log on ${main}: nothing is rebuilt`);
     const files = [...tree].filter(([, e]) => e.type === 'blob').map(([p]) => p.slice(`${projectRel}/log/`.length)).filter((f) => f.endsWith('.jsonl') && !isPlanFile(f));
     const texts = files.map((f) => `${git(['show', `${main}:${projectRel}/log/${f}`]) ?? die(`git can't read ${projectRel}/log/${f} on ${main}: nothing is rebuilt`)}\n`);
     // log-engine@1: under the log's guard, as every write to it. A save may have landed since the look above, and
-    // a job may have written outside/ before this ran: a file's whole lines that main lacks are kept
+    // a job may have written outside/ before this ran: a file's whole lines that main lacks are kept.
+    // A hold may write for 30 s only, and a big log takes longer: so a second of files a hold, one at the least, and
+    // a pause between holds longer than a waiter's between two looks, so other saves get in
     try {
-      underGuard(() => {
-        for (const [i, f] of files.entries()) {
-          const target = path.join(live, f);
-          fs.mkdirSync(path.dirname(target), { recursive: true });
-          onLogFile(target, () => {
-            const cur = readText(target) ?? '';
-            const text = mergeLogText(cur.slice(0, cur.lastIndexOf('\n') + 1), texts[i]);
-            // whole or not at all: killed in the middle, what was there is still there
-            guardedWrite(() => { fs.writeFileSync(`${target}.new`, text); syncFile(`${target}.new`); fs.renameSync(`${target}.new`, target); }, text.split('\n').length - 1);
-          });
-        }
-        for (const d of new Set(files.map((f) => path.dirname(path.join(live, f))))) syncFile(d);
-      });
-    } catch (e) { sayRefusal(e); }
+      for (let i = 0, more = true; more; ) {
+        if (i) guardMachine.wait(250);
+        more = underGuard(() => {
+          const from = os.uptime();
+          if (!begun) {
+            fs.mkdirSync(live, { recursive: true });
+            guardedWrite(() => { fs.writeFileSync(unfinished, `${main}\n`); syncFile(unfinished); syncFile(live); });
+            begun = true;
+          }
+          for (const first = i; i < files.length && (i === first || os.uptime() - from < 1); i++) {
+            const f = files[i], target = path.join(live, f);
+            fs.mkdirSync(path.dirname(target), { recursive: true });
+            onLogFile(target, () => {
+              const cur = readText(target) ?? '';
+              const text = mergeLogText(cur.slice(0, cur.lastIndexOf('\n') + 1), texts[i]);
+              if (cur === text) return; // a run before this one got as far
+              // whole or not at all: killed in the middle, what was there is still there
+              guardedWrite(() => { fs.writeFileSync(`${target}.new`, text); syncFile(`${target}.new`); fs.renameSync(`${target}.new`, target); }, text.split('\n').length - 1);
+            });
+          }
+          if (i < files.length) return true;
+          for (const d of new Set(files.map((f) => path.dirname(path.join(live, f))))) syncFile(d);
+          guardedWrite(() => { fs.rmSync(unfinished, { force: true }); syncFile(live); });
+          return false;
+        });
+      }
+    } catch (e) {
+      if (begun) warn(`run/log is not whole yet: run fleet un${mode} again to finish it`);
+      sayRefusal(e);
+    }
     dropLogCache();
-    out(`run/log was empty: rebuilt ${files.length} file(s) from ${projectRel}/log on ${main}`);
+    out(`run/log was ${resumed ? 'left part rebuilt' : 'empty'}: rebuilt ${files.length} file(s) from ${projectRel}/log on ${main}`);
   }
   const legacy = mode === 'park' ? draining() : null;
   const held = holdableGoals().filter((g) => g.hold?.fleet && fleetHoldMode(g.hold) === mode);
@@ -1841,8 +1865,8 @@ export function drainedPreface() {
   // a pause, not a move: this machine keeps supervising, and nothing here is about moving
   if (!legacy && !movingFleet()) return `The fleet is ${what}${host ? `, on ${host}` : ''}: a pause on this machine, not a move (the owner may be throttling spend or waiting on something). Start no planner and no ticket for the owner's goals; Upkeep's work goes on (the owner's 2026-11-30 ruling: it is never paused), so start chores, incident fix tickets and duties as usual. Keep the loop: observe, answer threads and messages, keep questions and the log current. Resume when the owner unparks it, or says to (fleet unpark). Moving machines is fleet park --move (supervisor.md §12).`;
   // A checkout with no live log is a fresh clone; hostnames repeat (a default laptop name), so a
-  // matching one counts only where run/log is still there.
-  const liveHere = fs.existsSync(liveLogDir()) && fs.readdirSync(liveLogDir()).some((f) => f.endsWith('.jsonl'));
+  // matching one counts only where run/log is still there, and whole: fleetUndo's rebuild of it may be cut short.
+  const liveHere = fs.existsSync(liveLogDir()) && !fs.existsSync(path.join(liveLogDir(), 'rebuild-unfinished')) && fs.readdirSync(liveLogDir()).some((f) => f.endsWith('.jsonl'));
   const here = liveHere && (!host || host === os.hostname());
   return `The fleet is ${what}${host ? `, on ${host}` : ''}. ${here
     ? 'This is the machine it was parked on. If a move is under way, carry on with it (supervisor.md §12): node docs/devteam/scripts/devteam.mjs fleet status until it says "ready to move", landing the log with log-sync and merge --chore log; start nothing. Run fleet unpark here only if the owner says to resume on this machine.'
