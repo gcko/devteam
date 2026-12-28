@@ -60,7 +60,7 @@ for (const [name, events] of ${JSON.stringify(steps)}) {
   P.setSENSOR_KEYS(null); L.dropLogCache();
   P.verifyIncidents();
   L.dropLogCache();
-  left.push({ incidents: P.incidentList().map((p) => ({ ...P.incidentView(p), verify: p.verify ?? null })), observations: L.logObjects('observation'), questions: L.logObjects('question') });
+  left.push({ incidents: P.incidentList().map((p) => ({ ...P.incidentView(p), verify: p.verify ?? null, updates: p.updates ?? [] })), observations: L.logObjects('observation'), questions: L.logObjects('question') });
 }
 process.stdout.write(JSON.stringify(left));`;
   const r = spawnSync(process.execPath, ['--input-type=module', '-e', code], { cwd: F.old, env: F.env(SUP), encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, timeout: 120e3 });
@@ -123,27 +123,30 @@ test('E2 an incident of several apps waits for each of them, and is checked from
 test('E3 with no link the fix is read in the home repo, and any other sensor\'s incident never counts an errors deploy', () => {
   const e = crash('0000000000000004', 'dashboard', 4 * DAY), w = { kind: 'exception', fingerprint: 'W1', class: 'Boom', level: 'error', at: iso(4 * DAY) };
   const p = incident('nolink', e), q = incident('web', w);
+  const before = F.g(['rev-parse', 'HEAD'], F.old);
   fix(p, 'ops-03-home', 'ops');
   // beside the web's: a hub error, never assumed out itself
   const g = crash('0000000000000028', 'hub', 4 * DAY), m = hand({ type: 'problem', title: 'both, no web deploy', severity: 3, realized: true, status: 'open', threatens: [], refs: [], fingerprints: [idOf('nolink', g), idOf('web', { ...w, fingerprint: 'W3' })], sensor: 'web' });
   fix(m, 'ops-04-both', 'ops', 3 * HOUR);
   const later = fix(q, 'ops-04-web', 'ops', 3 * HOUR);
-  const [ours, still, theirs] = polls(['nolink', [e, g, deploy('dashboard', NEW, later, HOUR)]], ['nolink', [deploy('hub', NEW, later, HOUR)]], ['web', [{ kind: 'deploy', release: 'v9', commit: later, at: iso(HOUR) }]]);
+  const [ours, still, older, theirs] = polls(['nolink', [e, g, deploy('dashboard', NEW, later, HOUR)]], ['nolink', [deploy('hub', NEW, later, HOUR)]], ['web', [{ kind: 'deploy', release: 'v8', commit: before, at: iso(HOUR) }]], ['web', [{ kind: 'deploy', release: 'v9', commit: later, at: iso(HOUR) }]]);
   assert.equal(ours.of(p).status, 'verifying', 'an ancestor of it in home');
   assert.equal(ours.of(q).verify.assumed, true, 'no deploy of its own kind since the merge: assumed, as ever');
   assert.equal(still.of(q).verify.assumed, true, 'an errors deploy is not the one its window waits for');
   assert.equal(ours.of(m).waiting, 'waiting for the hub to start on a version that has the fix');
   assert.equal(still.of(m).verify?.assumed, true, 'the web\'s part of it is assumed, as ever');
+  for (const x of [m, q]) assert.equal(older.of(x).status, 'verifying', 'a web deploy without the fix ends no window that runs');
   assert.equal(theirs.of(m).verify.assumed, false, 'until the web says');
   assert.equal(theirs.of(q).verify.assumed, false, 'its own deploy');
 });
 
 test('E4 with no deploy holding the fix it stays mitigating, never assumed, and every triage names the app it waits for', () => {
   const e = crash('0000000000000005', 'gateway', 4 * DAY), p = incident('waits', e), sha = fix(p, 'companion-05-waits');
-  const [, r] = polls(['waits', [e]], ['waits', []]);
+  const [, , r] = polls(['waits', [e]], ['waits', []], ['waits', []]);
   const words = 'waiting for the gateway to start on a version that has the fix';
   assert.equal(r.of(p).status, 'mitigating', 'three days after the merge');
   assert.equal(r.said(p, 'fix-deployed').length, 0);
+  assert.equal(r.of(p).updates.filter((u) => u.status === 'mitigating').length, 1, 'said once, not at each poll');
   assert.equal(r.of(p).waiting, words);
   triage();
   const text = triage();
@@ -200,6 +203,8 @@ test('E5 a linked repo that can\'t be read here, or a report that names no app, 
   assert.ok(wait(q), 'it waits for an app no report names');
   assert.match(wait(q).waiting, /an app its reports don't name/);
   assert.equal(wait(o)?.waiting, undefined, 'the owner set its status');
+  hand({ type: 'problem', op: 'set', id: q, status: 'resolved', opened: 'now' });
+  assert.equal(waits()(q), undefined, 'closed by hand, it waits no more');
 });
 
 test('E6 an event from before the deploy that arrives after it is no regression; a real one after it is, with one question', () => {

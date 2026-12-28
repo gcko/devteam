@@ -1278,19 +1278,21 @@ export function errorsDeploys(p, merge, mergedMs) {
     const dep = since.find((o) => o.source === sensor && deployRelease(o)?.startsWith(`${app}@`) && deployCommit(o) && ancestorOf(merge, deployCommit(o), repo(link).root));
     if (dep) { deps.add(dep); from.set(f, deployAt(dep)); } else apps.add(app);
   }
-  const rest = p.fingerprints.filter((f) => !fps.includes(f));
-  let assumed = false, out = true;
-  if (rest.length) {
+  const others = p.fingerprints.filter((f) => !fps.includes(f));
+  let assumed = false, runs = true;
+  if (others.length) {
     const theirs = since.filter((o) => !errorsEntry(o.source));
     const dep = theirs.find((o) => isAncestor(merge, deployCommit(o)));
     const lagged = (mergedMs ?? Infinity) + verifyDefaults().deploy_lag_minutes * 60000;
-    assumed = !dep && !theirs.some((o) => knownCommit(deployCommit(o))) && Date.now() >= lagged;
-    out = !!dep || assumed;
+    // assumed once stays so until a deploy has it, as for an incident of theirs alone
+    const kept = p.verify?.commit === merge && !!p.verify.until && !!p.verify.assumed;
+    assumed = !dep && (kept || (!theirs.some((o) => knownCommit(deployCommit(o))) && Date.now() >= lagged));
+    runs = !!dep || assumed;
     if (dep) deps.add(dep);
-    if (out) for (const f of rest) from.set(f, dep ? deployAt(dep) : lagged);
+    if (runs) for (const f of others) from.set(f, dep ? deployAt(dep) : lagged);
   }
   const names = [...apps].map((a) => (a ? `the ${a}` : 'an app its reports don\'t name'));
-  const waiting = [unread.size ? `can't tell which version has the fix: no checkout of ${[...unread].join(', ')} can be read here` : '', names.length ? `waiting for ${names.join(' and ')} to start on a version that has the fix` : '', out ? '' : 'waiting for a deploy that has the fix, for its other errors'].filter(Boolean).join('; ') || null;
+  const waiting = [unread.size ? `can't tell which version has the fix: no checkout of ${[...unread].join(', ')} can be read here` : '', names.length ? `waiting for ${names.join(' and ')} to start on a version that has the fix` : '', runs ? '' : 'waiting for a deploy that has the fix, for its other errors'].filter(Boolean).join('; ') || null;
   return { deps: [...deps].sort((a, b) => deployAt(a) - deployAt(b)), from, start: Math.max(...from.values()), assumed, apps: [...apps].filter(Boolean), waiting };
 }
 // The fix's ticket reads as unmerged where its repo can't be read on this machine: what the incident waits for then,
@@ -1419,11 +1421,11 @@ export function verifyIncidents() {
       continue;
     }
     let v = v0;
-    // assumed, and the real deploy has turned up since: the window starts there
     if (own) {
       // an app that joined and started later moves the window, as does a deploy that was assumed
       if (own.start !== Date.parse(v.from) || own.assumed !== v.assumed) { v = { ...v, from: new Date(own.start).toISOString(), until: new Date(own.start + verifyWindowMs(p)).toISOString(), assumed: own.assumed }; setIncident(p, { verify: v }); }
     } else if (v.assumed) {
+      // assumed, and the real deploy has turned up since: the window starts there
       const dep = deploysSince(mergedMs).find((o) => !errorsEntry(o.source) && isAncestor(merge, deployCommit(o)));
       if (dep) {
         v = { ...v, from: new Date(deployAt(dep)).toISOString(), until: new Date(deployAt(dep) + verifyWindowMs(p)).toISOString(), assumed: false };
