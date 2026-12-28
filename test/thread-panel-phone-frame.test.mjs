@@ -54,7 +54,7 @@ test('a thread in the panel on a phone: a fixed header and bar, the chat scrolli
   const { F } = fixture([]);
   const N = long(F, 'A long thread, with a title that is itself too long for the one row it has'), W = long(F, 'Another long thread'), E = long(F, 'A thread to follow'), L = long(F, 'Settled at length'), M = long(F, 'Settled at length too'), O = long(F, 'The last word is mine, in a title too long for its one row', 'owner');
   for (const id of [L, M]) F.owner(['thread', 'resolve', id, '--outcome', 'All of it was settled over a long talk. The first half went in last week, the second goes in tomorrow. Nothing here is left for anyone to do.']);
-  F.sup(['ask', '--question', 'Which way?', '--context', Array.from({ length: 40 }, (_, i) => `Context line ${i + 1} of 40.`).join('\n'), '--choices', '[{"label":"Left"},{"label":"Right"}]', '--goal', F.goal, '--stake', '1', '--urgency', '1']);
+  F.sup(['ask', '--question', 'Which way?', '--context', Array.from({ length: 40 }, (_, i) => `Context line ${i + 1} of 40.`).join('\n'), '--choices', '[{"label":"Left"},{"label":"Right"}]', '--goal', F.goal, '--stake', '3', '--urgency', '3']);
   const P = await open(t, F, { width: 390, height: 844 });
   const { p, soon, go } = P;
   const size = async (width, height) => { await p.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false }); await p.ev(FRAMES); };
@@ -154,11 +154,12 @@ test('a thread in the panel on a phone: a fixed header and bar, the chat scrolli
 
   await t.test("a question's view keeps its bar at the panel's foot, nothing drawn under it", async () => {
     const q = await p.ev('DATA.questions[0].id');
-    for (const [w, h] of [[320, 568], [390, 844], [1200, 800]]) {
+    for (const [w, h] of [[320, 568], [360, 780], [390, 844], [1200, 800]]) {
       await size(w, h);
       await p.ev(`void (location.hash = ${J(`#overview?th=inbox&i=${q}`)})`);
       await soon(`!!${AT('.qv-open > .qv-bar')}`, "the question's view");
       await p.ev(FRAMES);
+      if (w >= 390) assert.equal(await p.ev(`document.querySelector('.qv-open > .qv-ctx > .card-head').offsetHeight`), await p.ev(`parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--head-h'))`), `${w}px: its card's head is one row`);
       for (const top of [0, 1e6]) {
         await p.ev(`document.getElementById('th-body').scrollTop = ${top}; void 0`);
         await p.ev(FRAMES);

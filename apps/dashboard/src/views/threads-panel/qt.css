@@ -127,8 +127,10 @@
 #questions > .qv-open { flex: 1 0 auto; display: flex; flex-direction: column; margin-bottom: 0; padding-bottom: 0; }
 #th-inbox > #questions:has(> .qv-open:not([hidden])) ~ #answered { display: none; } /* it shows nothing here, and its gap would lift the bar */
 .qv-open > .qv-ctx { margin-bottom: 12px; }
-/* on a narrow phone the head's words take a second row, not a sideways scroll */
-.qv-open > .qv-ctx > .card-head { flex-wrap: wrap; height: auto; min-height: var(--head-h); padding-top: 4px; padding-bottom: 4px; }
+/* the head's words never scroll the panel sideways: when they're too long the last is cut, and on a narrow phone it takes
+   a second row */
+.qv-open > .qv-ctx > .card-head > .qv-age { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+@container (max-width: 330px) { .qv-open > .qv-ctx > .card-head { flex-wrap: wrap; height: auto; min-height: var(--head-h); padding-top: 4px; padding-bottom: 4px; } }
 .qv-open > .qv-bar { position: sticky; bottom: 0; z-index: 1; box-sizing: border-box; max-height: 60cqh; margin-top: auto; padding-bottom: 12px; }
 .qv-open > .qv-bar > .qv-body { overflow-y: auto; min-height: 0; }
 /* the standing rule inside the note box's bottom row, before the send key's hint: one line, cut with an ellipsis */
