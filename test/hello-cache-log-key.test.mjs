@@ -262,3 +262,22 @@ test('the supervisor\'s hello notes a planner\'s question and turns as first see
   assert.deepEqual(b, a);
   assert.deepEqual([Object.keys(a.q), Object.keys(a.t)], [[Q5], [T5]]);
 });
+
+test('a line written while a hello folds is the next hello\'s to read', () => {
+  // the fold's trace is written once hello has the log's key and before the fold reads the files: a line goes in then
+  const late = path.join(F.base, 'late.mjs');
+  const at = iso(T0 - MIN), to = path.join(live, `supervisor-${at.slice(0, 7)}.jsonl`);
+  const o = line({ op: 'new', id: id('o', 'supervisor'), type: 'observation', source: 'supervisor', kind: 'note', subject: 'project', detail: 'late', at, by: 'supervisor' });
+  fs.writeFileSync(late, `import fs from 'node:fs';
+const append = fs.appendFileSync;
+fs.appendFileSync = (file, ...rest) => {
+  if (file === process.env.DEVTEAM_TEST_FOLD_TRACE) append(${JSON.stringify(to)}, ${JSON.stringify(o)});
+  return append(file, ...rest);
+};
+`);
+  fs.rmSync(store, { force: true });
+  assert.equal(hello({ role: { NODE_OPTIONS: `${FREEZE} --import=${pathToFileURL(late)}` } }).folds, 1);
+  assert.ok(cliRead(fs.readFileSync, fs, to, 'utf8').endsWith(o), 'the line went in');
+  assert.equal(hello().folds, 1, 'the kept part has the key from before the line');
+  assert.equal(hello().folds, 0);
+});

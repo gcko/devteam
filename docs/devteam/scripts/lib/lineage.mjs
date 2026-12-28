@@ -172,11 +172,14 @@ import { writerClass } from './log.mjs';
 // hello's log, kept for the next hello (kit-1386). The dashboard runs hello every 30 s, and a fold of a long
 // log is most of what a run holds, while hello reads a small part of it. A fold's part is kept in
 // run/cache/hello-log.json by logKey() and the kit's code, and while both are the same the next hello takes it as
-// its log and folds nothing: memo and every reader then work over it, and what the clock, git, tmux and other
-// files say is read now, as always. Five minutes at most, so a fold made while git gave no answer for main lasts
-// no longer. A hello that comes to show another type, more of one in part, or more of the lines (it reads where an
-// owner's turn stands in them, turnLogPos, and shows nothing of it), keeps that here too. Never written by the box
-// operator, which only reads.
+// its log and folds nothing: memo and every reader then work over it, and what they ask of the clock, git, tmux and
+// other files is read now, as always. What the fold itself asked stays as it found it: whether a fleet move is past
+// its hours, and which of a planner's twice-written questions was seen first. Five minutes at most, so neither that
+// nor a fold made while git gave no answer for main lasts longer. A hello that comes to show another type, more of
+// one in part, or more of the lines (it reads where an owner's turn stands in them, turnLogPos, and shows nothing of
+// it), keeps that here too, as one that comes to read the log's ignored, errors, unknown or holdLines, or a mark of
+// the fold's that JSON leaves out: none of these is kept, but for __duplicate. Never written by the box operator,
+// which only reads.
 function helloLog() {
   const whole = ['question', 'goal', 'feature', 'thread', 'turn', 'knowledge', 'problem'];
   const less = ({ title, notes, done_when, touches, serves, ...o }) => o;
