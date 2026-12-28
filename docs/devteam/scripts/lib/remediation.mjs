@@ -45,6 +45,7 @@ import { flags } from './state.mjs';
 import { fleetMode } from './holds.mjs';
 import { fmtMs } from './sensors.mjs';
 import { fold } from './log.mjs';
+import { fpLastEvent } from './probes.mjs';
 import { fpObservations } from './probes.mjs';
 import { frameWords } from './probes.mjs';
 import { fromSensor } from './sensors.mjs';
@@ -73,6 +74,7 @@ import { loadSettings } from './settings.mjs';
 import { logCache } from './log-sync.mjs';
 import { logGet } from './log-sync.mjs';
 import { logKey } from './log-sync.mjs';
+import { logLinesWith } from './log-sync.mjs';
 import { logObjects } from './log-sync.mjs';
 import { mainRef } from './log.mjs';
 import { mainRoot } from './state.mjs';
@@ -82,6 +84,7 @@ import { nowIso } from './base.mjs';
 import { out } from './base.mjs';
 import { overdueDuties } from './chores.mjs';
 import { overdueLine } from './chores.mjs';
+import { ownerHolds } from './probes.mjs';
 import { ownerWriter } from './log.mjs';
 import { parseLines } from './log.mjs';
 import { pollSensor } from './sensors.mjs';
@@ -453,16 +456,44 @@ export async function cmdSensor() {
     const res = await Promise.all(due.map(async (m) => ({ name: m.name, ...(await pollSensor(m, { rollupDay: flagStr('rollup-day') ?? null })) })));
     // then incidents' fixes: deployed, verified, or regressed (a regression wakes wait)
     let ver = { alerts: [], notes: [] };
-    if (res.length) { setSENSOR_KEYS((null)); dropLogCache(); ver = verifyIncidents(); }
+    // Whether verifyIncidents has an incident to look at, told from the log's problem lines alone, so a
+    // quiet poll never folds the log (kit-1385): one not resolved, or one the kit resolved whose
+    // fingerprint came back since and that no later incident refs yet (never one the owner resolved: that
+    // is theirs). True when the lines can't be read, and an ignored fingerprint counts as come back:
+    // verifyIncidents then judges it over the whole log.
+    const incidentsDue = () => {
+      const lines = logLinesWith('"type":"problem"');
+      if (!lines) return true;
+      const incs = [...fold(lines).objects.values()].filter(isIncident);
+      return incs.some((p) => {
+        if (p.status !== 'resolved') return true;
+        if (!p.verify?.until || ownerHolds(p, 'status')) return false;
+        const at = Date.parse([...(p.updates ?? [])].reverse().find((u) => u.status === 'resolved')?.at ?? p.created_at);
+        const back = p.fingerprints.filter((x) => fpLastEvent(x) > at);
+        return back.length > 0 && !incs.some((x) => (x.refs ?? []).includes(p.id) && x.fingerprints.some((y) => back.includes(y)));
+      });
+    };
+    const verify = res.length > 0 && incidentsDue();
+    if (verify) { setSENSOR_KEYS((null)); dropLogCache(); ver = verifyIncidents(); }
+    // the escape scan, incident or not: only when the log has a sensor's exception past the scan's mark (a
+    // new one, or what is left of more than it takes at once), told from the exception lines alone
+    const escapes = () => {
+      if (!res.length) return;
+      const mark = jsonOr(path.join(runDir, 'sensors', 'escapes.json'), {})?.at;
+      const lines = logLinesWith('"kind":"exception"');
+      if (lines && !lines.some((l) => l.detector === 'sensor' && l.at > (typeof mark === 'string' ? mark : ''))) return;
+      if (!verify) { setSENSOR_KEYS((null)); dropLogCache(); }
+      suspectEscapes();
+    };
     const alerts = [...res.flatMap((r) => r.alerts ?? []), ...ver.alerts];
     // what wait needs goes out first; the escape scan after it may be slow, and a poll killed then
     // has already said its alerts
-    if (flags.json) { json({ polled: res.map((r) => r.name), alerts }); if (res.length) suspectEscapes(); return; }
+    if (flags.json) { json({ polled: res.map((r) => r.name), alerts }); escapes(); return; }
     if (!res.length) return out(all.length ? 'nothing due' : 'no sensors (settings: sensors)');
     for (const r of res) out(r.skipped ? `${r.name}: skipped (${r.skipped})` : `${r.name}: ${r.sample.ok ? 'ok' : r.sample.error}${r.sample.events != null ? `, ${r.sample.events} event(s)` : ''} ${fmtMs(r.sample.ms)}`);
     for (const n of ver.notes) out(n);
     for (const a of alerts) out(`ALERT ${a}`);
-    if (res.length) suspectEscapes();
+    escapes();
     return;
   }
   die('usage: sensor status [--json] | sensor test <name> [--since t] | sensor poll [--due] [--name n] [--rollup-day yyyy-mm-dd] [--json] | sensor series <name> [--range 24h|7d] | sensor show <fingerprint> | sensor discover [--record] [--json] | sensor stream <name> | sensor scrub < text | sensor reconsider <name> [--from-chat --said …] | sensor triage [--all] [--peek] [--json] | sensor ignore|unignore <fingerprint> [--reason r] [--owner] | sensor incident <fingerprint…> --title t | sensor incident <p-id> --add <fingerprint…>');
