@@ -19,6 +19,11 @@
       "why": "It restarts the supervisor, which saves, while it holds the watchdog lock.",
       "own_lock": "The lock keeps two restarts apart. One restart at a time is claimed in a file besides, so a lock passed on early gives a refused restart, and the line records only what was done."
     },
+    "afterActsTick": {
+      "kind": "holds",
+      "why": "It sends the workers what they are owed, a message each, while it holds its own lock.",
+      "own_lock": "The lock keeps two ticks apart. Before each message the lines saved since the reading are looked at, so a lock passed on early finds the other tick's message there and sends none."
+    },
     "suspendSession": {
       "kind": "decides",
       "reads": "whether the session is suspended already, before it closes its window",

@@ -20,7 +20,10 @@ import { SUPERVISOR_QUIET_LOOKS } from './hub/health-room.mjs';
 import { TMUX_TIMEOUT_MS } from './base.mjs';
 import { WATCHDOG_FILE } from './state.mjs';
 import { appendLog } from './log-sync.mjs';
+import { approvalOf } from './panes.mjs';
+import { approvedBy } from './panes.mjs';
 import { byTime } from './log-sync.mjs';
+import { correctionOf } from './log-sync.mjs';
 import { currentCause } from './holds.mjs';
 import { draining } from './fleet.mjs';
 import { dropHeld } from './panes.mjs';
@@ -38,10 +41,13 @@ import { heldLock } from './panes.mjs';
 import { heldPending } from './panes.mjs';
 import { holdLine } from './panes.mjs';
 import { holdWords } from './holds.mjs';
+import { hostState } from './host.mjs';
+import { hubRecordOff } from './recover.mjs';
 import { isAgentArgs } from './recover.mjs';
 import { isHeld } from './graph.mjs';
 import { isObj } from './canvas-command.mjs';
 import { lastPhaseOf } from './fleet.mjs';
+import { liveLogDir } from './log.mjs';
 import { loadSettings } from './settings.mjs';
 import { logObjects } from './log-sync.mjs';
 import { mainLog } from './repos.mjs';
@@ -62,6 +68,8 @@ import { paneKey } from './panes.mjs';
 import { paneReadyIn } from './panes.mjs';
 import { paneScreen } from './panes.mjs';
 import { parkRulingSent } from './holds.mjs';
+import { parseLines } from './log.mjs';
+import { pidLive } from './hub/health-room.mjs';
 import { planners } from './panes.mjs';
 import { plural } from './questions.mjs';
 import { processStart } from './recover.mjs';
@@ -79,6 +87,7 @@ import { repoReadable } from './repos.mjs';
 import { report } from './log-rules.mjs';
 import { resolvePane } from './sessions.mjs';
 import { runDir } from './state.mjs';
+import { sendLine } from './sessions.mjs';
 import { sentFile } from './panes.mjs';
 import { sessionEndedAt } from './sessions.mjs';
 import { sessionMarkerPrefix } from './sessions.mjs';
@@ -101,6 +110,7 @@ import { tmux } from './sessions.mjs';
 import { tmuxSession } from './base.mjs';
 import { tmuxTarget } from './base.mjs';
 import { tmuxWindowList } from './sessions.mjs';
+import { tryLock } from './log.mjs';
 import { typeLock } from './log.mjs';
 import { typeNow } from './sessions.mjs';
 import { warn } from './base.mjs';
@@ -867,10 +877,147 @@ export function suspendSession(name, role, { target, waits }, idleMs) {
     });
   } catch { return false; }
 }
+// What the workers are owed from the supervisor's saved acts and haven't been sent (kit-2157), read from
+// this process's fold alone: { ticket, act, kind, text, re }, in the order to send them. An act the kit
+// refused is no line, so nothing is owed for it. Two kinds, each for an act under 2 hours old:
+// - its ticket merged (merge's act, or merge --landed's): one info, until the supervisor has written to
+//   that ticket after the act or its worker has logged done. These go first: a message sent for an
+//   approval would read as the supervisor's own word after the merge.
+// - its spec or plan was approved: one ruling for each act, until a message from the supervisor to that
+//   ticket names the act's id. Only the newest act of its class for the ticket, and none corrected
+//   (itself, or the decision it carries out). A decision's id is no proof that its act was saved, and a
+//   reply to the same request may be about something else, so neither counts as told.
+// unsaid: messages in the log to read as never sent, by id (afterActsTick's, cut short).
+export function workerWordsOwed(now = Date.now(), unsaid = []) {
+  const fresh = logObjects('act').filter((a) => a.created_by === 'supervisor' && ['merge-word', 'approve-spec', 'approve-plan'].includes(a.class) && now - Date.parse(a.created_at) < 2 * 3600000).sort(byTime);
+  if (!fresh.length) return [];
+  const messages = logObjects('message').filter((m) => !unsaid.includes(m.id)).sort(byTime);
+  const answered = new Set(messages.map((m) => m.re).filter(Boolean));
+  const told = (id) => messages.filter((m) => m.created_by === 'supervisor' && m.to === id);
+  const asked = (id, kinds) => messages.filter((m) => m.created_by === id && m.to === 'supervisor' && kinds.includes(m.kind));
+  const flat = (t) => String(t ?? '').replace(/[\s\u0000-\u001f\u007f-\u009f]+/g, ' ').trim();
+  const merged = [];
+  const approved = [];
+  const landed = new Map();
+  for (const a of fresh) if (a.class === 'merge-word' && a.refs?.length && String(a.what ?? '').startsWith(`merged ticket/${a.refs[0]} at `)) landed.set(a.refs[0], a);
+  for (const [id, act] of landed) {
+    if (told(id).some((m) => m.created_at > act.created_at)) continue;
+    if (logObjects('phase').some((p) => p.created_by === id && p.to === 'done' && p.created_at > act.created_at)) continue;
+    const request = asked(id, ['merge-request']).filter((m) => m.created_at < act.created_at).pop();
+    merged.push({ ticket: id, act, kind: 'info', re: request?.id ?? null, text: `${id} merged (act ${act.id}). Finish as worker.md §8 says: log phase done, then exit.` });
+  }
+  for (const act of fresh) for (const id of act.class === 'merge-word' ? [] : new Set(approvedBy(act))) {
+    if (!tickets().has(id) || approvalOf(id, act.class)?.id !== act.id) continue;
+    const decision = act.decision ? readLog().objects.get(act.decision) : null;
+    if (correctionOf(act) || (decision && correctionOf(decision)) || told(id).some((m) => String(m.text).includes(act.id))) continue;
+    // the request it answers: the newest unanswered one the act or its decision names, a review request
+    // before any other; when they name none, the ticket's one open review request, and none if several
+    const refs = [...(act.refs ?? []), ...(decision?.refs ?? [])];
+    const review = asked(id, ['review-request']);
+    const unanswered = (ms) => ms.filter((m) => !answered.has(m.id));
+    const named = [review, asked(id, ['merge-request', 'blocked', 'design-change'])].map((ms) => ms.filter((m) => refs.includes(m.id)));
+    const open = unanswered(review.filter((m) => m.created_at < act.created_at));
+    const re = named.some((ms) => ms.length) ? named.map(unanswered).find((ms) => ms.length)?.pop().id ?? null : open.length === 1 ? open[0].id : null;
+    const head = `Approved by act ${act.id} (${act.class}${act.selfcheck?.draft ? `, draft ${act.selfcheck.draft}` : ''}): `;
+    // a message is at most 600 characters: the act's own words are what is cut, never its id or the draft
+    const words = flat(act.what);
+    const room = 600 - head.length;
+    const text = words.length > room ? `${words.slice(0, room - 1).replace(/[\ud800-\udbff]$/, '')}…` : words;
+    approved.push({ ticket: id, act, kind: 'ruling', re, text: `${head}${text}` });
+  }
+  return [...merged, ...approved];
+}
+// The tick's own messages to workers (kit-2157), first in suspendIdleSessions, whatever suspend_idle_minutes
+// says: only on the machine that holds the fleet, and one tick at a time (two dashboards can tick one
+// project). All that is owed is listed, then sent. The fold may be a minute old by then, so just before
+// each send the lines the log has gained since are read, from where the fold ended in each file, and
+// nothing is folded again: a new line from the supervisor about that ticket, a message to its worker, a
+// correction, or (for a merge) its worker's done leaves that one for the next tick, which reads it.
+export function afterActsTick() {
+  if (hubRecordOff() || hostState().refused) return;
+  const log = readLog();
+  const sent = new Set();
+  const gained = (id) => (fs.existsSync(liveLogDir()) ? fs.readdirSync(liveLogDir()) : []).filter((f) => /^(supervisor|owner)-\d{4}-\d{2}\.jsonl$/.test(f) || f === `${id}.jsonl`).flatMap((f) => {
+    const last = log.tails.get(f)?.last ?? '';
+    const file = path.join(liveLogDir(), f);
+    // from the end back, twice as far each time, until a line the fold had is reached: a file only grows, in the order of its times
+    const fd = fs.openSync(file, 'r');
+    try {
+      const { size } = fs.fstatSync(fd);
+      for (let n = 65536; ; n *= 2) {
+        const from = Math.max(0, size - n);
+        const buf = Buffer.alloc(size - from);
+        fs.readSync(fd, buf, 0, buf.length, from);
+        const text = buf.toString('utf8');
+        const { lines } = parseLines(from ? text.slice(text.indexOf('\n') + 1) : text, f, { validate: false });
+        if (!from || (lines.length && lines[0].at <= last)) return lines.filter((l) => l.at > last);
+      }
+    } finally { fs.closeSync(fd); }
+  }).filter((l) => !sent.has(l.id));
+  const changed = ({ ticket, act }) => gained(ticket).some((l) => {
+    if (l.corrected !== undefined) return l.id === act.decision || (log.objects.get(l.id)?.refs ?? []).includes(ticket);
+    if (l.type === 'message' && [l.to, l.ticket].includes(ticket)) return true;
+    if (l.by === ticket) return act.class === 'merge-word' && l.type === 'phase' && l.to === 'done';
+    return l.by === 'supervisor' && (l.id === ticket || (l.refs ?? []).includes(ticket));
+  });
+  // The lock names its holder, so one a killed tick left is let go at once, not after the 120 s a tick may
+  // take. It is moved aside first and looked at again: another tick's new lock goes back where it was
+  const lock = path.join(runDir, 'after-acts');
+  const read = (file) => { try { return JSON.parse(readText(file)); } catch { return null; } };
+  const holder = (dir) => read(path.join(dir, 'holder'));
+  // the messages begun and not known to have reached their worker, [{ ticket, act }]
+  const begunFile = path.join(runDir, 'after-acts.json');
+  const begunNow = () => { const b = read(begunFile); return Array.isArray(b) ? b.filter((x) => typeof x?.ticket === 'string' && typeof x.act === 'string') : []; };
+  if (!workerWordsOwed().length && !begunNow().length) return;
+  const was = holder(`${lock}.lock`);
+  if (was && !pidLive(was.pid, was.start)) {
+    const aside = `${lock}.gone-${process.pid}`;
+    try { fs.renameSync(`${lock}.lock`, aside); } catch { return; }
+    if (holder(aside)?.pid !== was.pid) { try { fs.renameSync(aside, `${lock}.lock`); } catch { fs.rmSync(aside, { recursive: true, force: true }); } return; }
+    fs.rmSync(aside, { recursive: true, force: true });
+  }
+  tryLock(lock, () => {
+    writeJson(path.join(`${lock}.lock`, 'holder'), { pid: process.pid, start: processStart(process.pid) });
+    // One a dead tick had begun can be in the log and neither typed nor held, and only a held line wakes a
+    // suspended session. Such a message is read as unsaid, so it goes again if it is still owed, and is
+    // not logged twice; never after a later message to that worker, which would then read this one last
+    const messages = logObjects('message').sort(byTime);
+    const cut = new Map();
+    let begun = begunNow();
+    for (const { ticket, act } of begun) {
+      const last = messages.filter((m) => m.to === ticket).pop();
+      if (last?.kit && String(last.text).includes(act)) cut.set(`${ticket} ${act}`, last);
+    }
+    // the cut ones first: they are older than anything this tick sends, and a worker reads the last one last
+    const isCut = (o) => cut.has(`${o.ticket} ${o.act.id}`);
+    const owed = workerWordsOwed(Date.now(), [...cut.values()].map((m) => m.id)).sort((a, b) => isCut(b) - isCut(a));
+    const keep = (list) => { begun = list; writeJson(begunFile, begun); };
+    const others = (o) => begun.filter((b) => b.act !== o.act.id || b.ticket !== o.ticket);
+    // one no longer owed is let go; one whose act this reading of the log is too old to have is not
+    keep(begun.filter((b) => !log.objects.has(b.act) || owed.some((o) => o.act.id === b.act && o.ticket === b.ticket)));
+    const answered = new Set();
+    for (const o of owed) {
+      // one that can't be sent is said and costs the others nothing; a refusal (die) is thrown here, not an exit
+      setDieThrows(true);
+      try {
+        if (changed(o)) continue;
+        keep([...others(o), { ticket: o.ticket, act: o.act.id }]);
+        const report = {};
+        const line = sendLine({ to: o.ticket, kind: o.kind, text: o.text, re: answered.has(o.re) ? null : o.re, from: 'supervisor', ticket: o.ticket, kit: true, logged: cut.get(`${o.ticket} ${o.act.id}`) ?? null }, report);
+        sent.add(line.id);
+        if (o.re) answered.add(o.re);
+        // a suspended worker's that was not held is still to reach it: the next tick tries again
+        if (report.typed || !sessionSuspended(o.ticket)) keep(others(o));
+      } catch (e) { warn(`after acts: ${o.ticket} was not told of ${o.act.id}: ${e?.message ?? e}`); } finally { setDieThrows(false); }
+    }
+  }, { staleMs: 120000 });
+}
 // The tick's suspends: at most SUSPEND_PER_TICK, of this project's own windows only, never one held
 // on purpose or finished (held: those are parked or ended by their own commands). The names suspended.
 export const SUSPEND_PER_TICK = 3;
 export function suspendIdleSessions(launchOf, held) {
+  // first, and whatever the setting says: what the workers are owed (kit-2157)
+  try { afterActsTick(); } catch (e) { warn(`after acts: ${e?.message ?? e}`); }
   const idleMs = suspendIdleMs();
   if (idleMs === null) return [];
   const did = [];

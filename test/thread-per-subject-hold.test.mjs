@@ -1,7 +1,7 @@
 // One open thread per subject, held (kit-336). thread reopen on a subject where another thread is open
 // is refused, naming that thread, with nothing written; and two commands at once that would each open
 // a thread on one subject leave one open. At once: a preload stops each process at the first lock it
-// takes to write (the subject's, or its log file's), past every check it makes before that, until both
+// takes to write (the subject's, its numbered hold first, or its log file's), past every check it makes before that, until both
 // are there; then they go on together, or one once the other is done. And the lock never sticks.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -59,7 +59,7 @@ const path = require('node:path');
 const mk = fs.mkdirSync;
 let held = false;
 fs.mkdirSync = function (p, ...a) {
-  if (!held && /^(thread-subject|(owner|supervisor)-\\d{4}-\\d\\d\\.jsonl)\\.lock$/.test(path.basename(String(p)))) {
+  if (!held && /^(thread-subject(\\.lock)?|(owner|supervisor)-\\d{4}-\\d\\d\\.jsonl\\.lock)$/.test(path.basename(String(p)))) {
     held = true;
     fs.writeFileSync(process.env.DT_TEST_GATE + '-at', '');
     while (!fs.existsSync(process.env.DT_TEST_GATE + '-go')) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);

@@ -12,8 +12,11 @@
 import { useEffect } from 'react';
 import { hostHere } from '../../lib/library-items';
 import { expose } from '../../shared/compat';
+import { bindTabBar } from '../shell';
+import { $ } from '../shell/page';
+import { pageTabGo } from '../shell/page-tab';
 import { bootLibrary } from './boot';
-import { renderLibrary } from './render';
+import { LIB_TABS, renderLibrary } from './render';
 import { THUMB_MAX, THUMBS } from './thumbs';
 import './wire';
 
@@ -30,6 +33,7 @@ export default function LibraryClient(): null {
   useEffect(() => {
     if (booted) return;
     booted = true;
+    bindTabBar($('lib-tabs') as any, { onSelect: (id) => { if (LIB_TABS.some((x) => x.id === id)) pageTabGo('library', 'lb', id!, 'current'); } });
     try {
       bootLibrary();
     } catch (e) {
