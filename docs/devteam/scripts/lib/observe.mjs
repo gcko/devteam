@@ -115,6 +115,7 @@ import { scrubText } from './probes.mjs';
 import { setDieThrows } from './base.mjs';
 import { settingsAt } from './settings.mjs';
 import { shFlag } from './scores.mjs';
+import { shallowOf } from './base.mjs';
 import { shq } from './scores.mjs';
 import { signalsFlag } from './questions.mjs';
 import { slug } from './base.mjs';
@@ -125,6 +126,7 @@ import { threadViews } from './threads.mjs';
 import { tickets } from './graph.mjs';
 import { tuningBindingFails } from './check-ticket.mjs';
 import { typeLock } from './log.mjs';
+import { upgradeAt } from './repos.mjs';
 import { upkeepAllows } from './chore-idle.mjs';
 import { warn } from './base.mjs';
 import { within } from './recover.mjs';
@@ -696,12 +698,13 @@ export function salienceOf(o, w = salienceSettings(), demoted = loadSettings().t
 // highest; the first of equals), capped just under the act bar while every item is an agent's or
 // relayed: nothing the supervisor or its agents write crosses alone, however much of it there is.
 // Two latches. A key that reached orient is owed an explanation, one that reached act an answer, and
-// each stays owed, S falling or not, until a record answers it; then it opens again only once S is
-// 0.2 over what the items that answer covered give by then (its level at the answer, fading as they
-// do, so a key answered at a high S is never silenced for good). A line of the owner's that adds an
-// item opens the answer latch whatever came before it, however often they wrote on the key before
-// (d-20261214-111816714); it opens the explanation latch when S or the owner's items alone rose by
-// that much, so what lower writers wrote never keeps it from being owed. What answers:
+// each stays owed, S falling or not, until a record answers it or the rule's start sets it aside
+// (below). Once answered, it opens again only once S is 0.2 over what the items that answer covered
+// give by then (its level at the answer, fading as they do, so a key answered at a high S is never
+// silenced for good). A line of the owner's that adds an item opens the answer latch whatever came
+// before it, however often they wrote on the key before (d-20261214-111816714); it opens the
+// explanation latch when S or the owner's items alone rose by that much, so what lower writers wrote
+// never keeps it from being owed. What answers:
 //   both      an act, question or problem whose signals name the key or one of its items; an incident's
 //             fingerprints and refs, from the line that wrote them; a signal-judgment routed covered or
 //             wait; signal explain --no-action; on a thread's key, a reply there that leaves none of
@@ -720,13 +723,21 @@ export function salienceOf(o, w = salienceSettings(), demoted = loadSettings().t
 // many writers share holds thousands at once, so its S is worked out at an item only when a latch could
 // open there: never while both are owed, nor while the most S can be is under what opening takes. ops
 // counts the steps taken, for the tests that bound them.
+// A project isn't asked for what fell due before its kit had the rule (kit-1845). At the date of the
+// commit that added the rule to its main (upgradeAt), each latch already past due (answer_minutes for
+// an answer, a day for an explanation) is set aside: no longer owed, with before the time it had been
+// owed since. The key's next line with S at the latch's bar opens it as new, with no rise needed, a
+// repeat of that day too. A key stays owed, whatever its date, when since its last answer it has the
+// owner's line, or their words as the supervisor relayed them, or a production sensor's down that no
+// up has followed. With no such date known, or in a shallow clone, whose oldest commit would pass for
+// it, nothing is set aside.
 // { keys: [{ key, s, capped, lasting, first, named, items, explain, answer }], ops }, highest S first; items
 // the ones behind S. Since the key's last answer, owed or not:
 // lasting, whether the owner's line or the production floor's came; first, when the first item did, one a
 // stronger item of its day replaced included. named: its newest item's id, there when all have faded.
 export function signalState({ now = Date.now(), w = salienceSettings() } = {}) {
   const demoted = loadSettings().telemetry_kinds;
-  const keys = new Map(), keyOf = new Map();
+  const keys = new Map(), keyOf = new Map(), ups = new Map();
   let ops = 0;
   const ms = (at) => Date.parse(at);
   // a hand-written line may hold any type where a word belongs, and what reads it then throws: such a
@@ -735,11 +746,12 @@ export function signalState({ now = Date.now(), w = salienceSettings() } = {}) {
   for (const o of [...logObjects('observation'), ...logObjects('turn')]) {
     ops++;
     if (!(ms(o.created_at) <= now)) continue;
+    if (o.kind === 'up' && fromSensor(o)) ups.set(o.subject, Math.max(ups.get(o.subject) ?? 0, ms(o.created_at)));
     const x = read(() => salienceOf(o, w, demoted));
     if (!x) continue;
     keyOf.set(o.id, x.key);
     const k = keys.get(x.key) ?? keys.set(x.key, { items: [], answers: [] }).get(x.key);
-    k.items.push({ id: o.id, at: o.created_at, lasting: x.cls === 'owner' || (x.cls === 'sensor' && o.trust === 'production' && (o.kind === 'down' || o.severity === 4)), ...x });
+    k.items.push({ id: o.id, at: o.created_at, lasting: x.cls === 'owner' || (x.cls === 'sensor' && o.trust === 'production' && (o.kind === 'down' || o.severity === 4)), down: x.cls === 'sensor' && o.trust === 'production' && o.kind === 'down' ? o.subject : null, ...x });
   }
   // a record at `at` names keys and item ids: whole, it answers both latches, else the explanation's
   const names = (id, at, vs, whole) => {
@@ -774,6 +786,7 @@ export function signalState({ now = Date.now(), w = salienceSettings() } = {}) {
     }
   }
   const EPS = 1e-9, RISE = 0.2, FADED = 1e-6;
+  const start = keys.size && !shallowOf() ? upgradeAt('salient-unanswered') : null;
   const res = [];
   for (const [key, k] of keys) {
     // the key's items and answers in time order, an answer after an item of the same time
@@ -811,30 +824,44 @@ export function signalState({ now = Date.now(), w = salienceSettings() } = {}) {
     const SLACK = 0.01;
     const mayOpen = (l, t) => { const top = most.alone ? Math.min(most.raw, w.act - 0.01) : most.raw; return top >= l.bar - EPS && (!l.covered || top >= floorOf(l, t) + RISE - SLACK); };
     const latch = { explain: { bar: w.orient, owed: false }, answer: { bar: w.act, owed: false } };
+    // the rule's start, met once: before the first event after it, or once every event is read
+    let met = start === null || start > now;
+    const meetStart = () => {
+      met = true;
+      for (const [l, within] of [[latch.explain, DAY], [latch.answer, w.answer_minutes * 60000]]) {
+        if (!l.owed || ms(l.since) + within >= start) continue;
+        const stays = k.items.some((i) => (ops++, ms(i.at) <= start && !(l.at && ms(i.at) <= ms(l.at)) && (['owner', 'relayed'].includes(i.cls) || (i.down !== null && !(ups.get(i.down) >= ms(i.at))))));
+        if (!stays) { Object.assign(l, { owed: false, before: l.since }); delete l.since; delete l.covered; }
+      }
+    };
     let seen = false; // a record before the key's first line names nothing that was there
     for (const e of events) {
       ops++;
+      if (!met && e.t > start) meetStart();
       if (e.item) {
         seen = true;
         const slot = `${e.source}|${e.at.slice(0, 10)}`;
-        if (e.s <= (slots.get(slot)?.s ?? 0)) continue; // a repeat that day adds nothing
-        slots.set(slot, e);
+        const adds = e.s > (slots.get(slot)?.s ?? 0);
+        if (!adds && !latch.explain.before && !latch.answer.before) continue; // a repeat that day adds nothing
+        if (adds) slots.set(slot, e);
         const owner = e.cls === 'owner';
-        most = { raw: 1 - (1 - most.raw) * (1 - e.s), alone: most.alone && ['agent', 'relayed'].includes(e.cls) };
-        const open = Object.values(latch).filter((l) => !l.owed && (owner || mayOpen(l, e.t)));
+        if (adds) most = { raw: 1 - (1 - most.raw) * (1 - e.s), alone: most.alone && ['agent', 'relayed'].includes(e.cls) };
+        const open = Object.values(latch).filter((l) => !l.owed && (adds || l.before) && (owner || mayOpen(l, e.t)));
         if (!open.length) continue;
         const s = weigh(e.t);
         const rose = (l) => !l.covered || (owner && l === latch.answer) || s >= keepFloor(l, e.t) + RISE - EPS || (owner && sAt(owners(slots), e.t).s >= sAt(owners(l.covered), e.t).s + RISE - EPS);
-        for (const l of open) if (s >= l.bar - EPS && rose(l)) Object.assign(l, { owed: true, since: e.at });
+        for (const l of open) if (s >= l.bar - EPS && rose(l)) { Object.assign(l, { owed: true, since: e.at }); delete l.before; }
       } else if (seen) for (const [n, l] of Object.entries(latch)) if (n === 'explain' || e.whole) {
         // level is S when a latch last closed, the base its rise is read from; a record that closes nothing
         // keeps it, and weighs S only when none came before it, so naming a key often costs no more steps
-        Object.assign(l, { by: e.id, at: e.at, ...(l.owed || l.level === undefined ? { level: weigh(e.t) } : {}) });
-        if (!l.owed) continue;
+        Object.assign(l, { by: e.id, at: e.at, ...(l.owed || l.before || l.level === undefined ? { level: weigh(e.t) } : {}) });
+        if (!l.owed && !l.before) continue;
         Object.assign(l, { owed: false, covered: new Map(slots) });
+        delete l.before;
         keepFloor(l, e.t);
       }
     }
+    if (!met) meetStart();
     const { s, capped } = sAt(slots, now);
     for (const l of Object.values(latch)) { delete l.covered; delete l.low; }
     const worth = (i) => i.s * 2 ** (-(now - i.t) / (w.half_life_days * DAY));
@@ -1328,12 +1355,13 @@ export function cmdSignals() {
     if (!Number.isFinite(at)) die('--at is a time: signals [--json] [--all] [--at <iso>]');
     const { keys, ops } = signalState({ now: at, w });
     const n = (x) => +x.toFixed(4);
-    const latch = (l) => ({ owed: l.owed, since: l.since ?? null, ...(l.by ? { answered_by: l.by, answered_at: l.at, level: n(l.level) } : {}) });
-    const listed = keys.filter((k) => flags.all || k.s >= w.orient - 1e-9 || dues(k).length);
+    const latch = (l) => ({ owed: l.owed, since: l.since ?? null, ...(l.before ? { before_rule: l.before } : {}), ...(l.by ? { answered_by: l.by, answered_at: l.at, level: n(l.level) } : {}) });
+    const listed = keys.filter((k) => flags.all || k.s >= w.orient - 1e-9 || dues(k).length || k.explain.before || k.answer.before);
     const shown = listed.map((k) => ({ key: k.key, s: n(k.s), capped: k.capped, inputs: k.items.map((i) => ({ ...i, s: n(i.s) })), owes: dues(k)[0]?.what ?? null, latch: { explain: latch(k.explain), answer: latch(k.answer) }, deadline: dues(k).map((d) => d.by).sort()[0] ?? null }));
     if (flags.json) return json({ at: new Date(at).toISOString(), orient: w.orient, act: w.act, signals: shown, ops });
     if (!shown.length) return out('no signals over the bar, and none owed');
-    for (const [nth, k] of shown.entries()) out(`${k.s.toFixed(2)}${k.capped ? ' (capped: only agents\' notes)' : ''}  ${quoteData(k.key)}  ${k.owes ? `owed ${dues(listed[nth]).map((d) => `an ${d.what} by ${d.by}`).join(', ')}` : 'nothing owed'}  (${k.inputs.slice(0, 3).map((i) => `${i.id} ${i.cls} ${i.s.toFixed(2)}`).join(', ')}${k.inputs.length > 3 ? `, ${k.inputs.length - 3} more` : ''})`);
+    const from = (k) => { const ls = [['an answer', k.answer], ['an explanation', k.explain]].filter(([, l]) => l.before); return ls.length ? `, ${ls.map(([what, l]) => `${what} since ${l.before}`).join(' and ')} from before the rule` : ''; };
+    for (const [nth, k] of shown.entries()) out(`${k.s.toFixed(2)}${k.capped ? ' (capped: only agents\' notes)' : ''}  ${quoteData(k.key)}  ${k.owes ? `owed ${dues(listed[nth]).map((d) => `an ${d.what} by ${d.by}`).join(', ')}` : 'nothing owed'}${from(listed[nth])}  (${k.inputs.slice(0, 3).map((i) => `${i.id} ${i.cls} ${i.s.toFixed(2)}`).join(', ')}${k.inputs.length > 3 ? `, ${k.inputs.length - 3} more` : ''})`);
     return;
   }
   // signal tune <production_sensors|salience> --to '<json>' --because "<why>" [--evidence <ids>] [--from-turn <u-id>]

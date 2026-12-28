@@ -10,7 +10,9 @@ import { FRAMES, soonIn, POLL_FAST } from './lib/dashboard-page.mjs';
 // a dashboard, a Chrome page under POLL_FAST at #goals, and the steps its subtests share), for each
 // part; a part then builds the rest of the state its subtests read, through the kit's commands.
 // a thread that asks (kit-716): the question shows in the bar, with no Resolve, until Ask about this swaps to the chat
-const askChat = async (soon, click, q) => {
+// (the bar draws it from the page's data, so that is built first)
+const askChat = async (built, soon, click, q) => {
+  await built();
   await soon(`(DATA.questions || []).some((x) => x.id === '${q}') && !!document.querySelector('#tl-c-bar #t-qa-${q}')`, 'the question in the bar');
   await click('#tl-c-bar [data-qa-chat]');
 };
@@ -22,7 +24,10 @@ async function openThreadsPage(t, name) {
   const F = threadsFixture(name);
   later(() => F.done());
   const Q0 = F.sup(['ask', '--question', 'Which way?', '--choices', '[{"label":"Left"},{"label":"Right"}]', '--goal', F.goal, '--stake', '1', '--urgency', '1']);
-  const { dash, port } = await dashboardOnFreePort(F.old, F.env({}));
+  // no read is answered from a build older than the log (kit-2156): once a build has run over 5 s, as on a loaded runner,
+  // the dashboard answers at once from its last one, up to three builds old, and a question asked here took over 30 s to
+  // reach the page. Here every read waits for a build that holds what was written before it
+  const { dash, port } = await dashboardOnFreePort(F.old, F.env({ DEVTEAM_DATA_QUICK_MS: '600000', DEVTEAM_DATA_WAIT_MS: '600000' }));
   later(() => dash.stop());
   const chrome = await openChrome();
   later(() => chrome.close());
@@ -32,6 +37,14 @@ async function openThreadsPage(t, name) {
   await p.send('Runtime.enable');
   await p.send('Emulation.setDeviceMetricsOverride', { width: 1200, height: 800, deviceScaleFactor: 1, mobile: false });
   await p.send('Page.addScriptToEvaluateOnNewDocument', { source: POLL_FAST });
+  // the data built with all that is written so far: the server's own answer, however long its build takes (it stops a hung
+  // one itself). The page's next poll has the same build, so a wait after this is for the page to draw it
+  const built = async () => {
+    const r = await fetch(`http://127.0.0.1:${port}/api/data`);
+    const body = await r.text();
+    assert.ok(r.ok && r.headers.get('x-devteam-stale') !== 'true', `the dashboard's data built: ${r.status} ${r.ok ? 'stale' : body.slice(0, 400)}`);
+  };
+  await built();
   await p.send('Page.navigate', { url: `http://127.0.0.1:${port}/#goals` });
   // 30 s, however long each look takes: a loaded runner's page answers slowly
   const soon = soonIn(p);
@@ -80,11 +93,11 @@ async function openThreadsPage(t, name) {
   // (each poll waits for the read before it, so a loaded runner stretches them: 2 minutes to see 8)
   const soonTicks = soonIn(p, 120000);
   const ticks = async (n = 8) => { const at = await p.ev('window.__polls'); await soonTicks(`window.__polls >= ${at + n}`, `${n} polls`); };
-  return { F, Q0, dash, port, p, soon, still, released, click, onThreads, goalSel, shown, slid, threads, enter, composing, lastKey, posts, soonTicks, ticks, later };
+  return { F, Q0, dash, port, p, built, soon, still, released, click, onThreads, goalSel, shown, slid, threads, enter, composing, lastKey, posts, soonTicks, ticks, later };
 }
 
 test("threads on the dashboard page: Shift and point, the card, the pins and the dock (part 7 of 8: secrets, ready to resolve)", { skip: canDrive ? false : 'needs Chrome and a Node with WebSocket', timeout: 300000 }, async (t) => {
-  const { F, p, soon, click, onThreads, goalSel, threads } = await openThreadsPage(t, 'threads-page-7');
+  const { F, p, built, soon, click, onThreads, goalSel, threads } = await openThreadsPage(t, 'threads-page-7');
   let T;
   // T as the page makes it in subtest 6 (base :3328-3349: the owner's first words on the goal, with
   // the subject and title its Shift+click gives, as :3344 asserts) and subtest 9's reply (:3373)
@@ -106,6 +119,7 @@ test("threads on the dashboard page: Shift and point, the card, the pins and the
 
   await t.test('a secrets question in the thread is a link to the Inbox, never a second form', async () => {
     const Q = F.sup(['thread', 'ask', T, '--kind', 'owner-action', '--question', 'Post the API key', '--secrets', JSON.stringify([{ name: 'KEY', sink: 'file:secrets/key.txt' }]), '--goal', F.goal, '--stake', '1', '--urgency', '1']);
+    await built();
     await soon(`!!document.querySelector('#q-${Q} [data-secret]') && /Post the API key/.test(document.getElementById('tl-c-turns').textContent)`, 'the Inbox form, the thread turn');
     assert.equal(await p.ev(`document.querySelectorAll('#tl [data-secret], #tl [data-post-secrets], #t-q-${Q}').length`), 0, 'no form in the thread');
     assert.equal(await p.ev(`document.querySelector('#tl-c-turns a[href="#q/${Q}"]')?.textContent`), 'Answer it in the Inbox');
@@ -118,7 +132,7 @@ test("threads on the dashboard page: Shift and point, the card, the pins and the
     F.sup(['thread', 'ready', T, '--outcome', 'Goal narrowed to EU orders']);
     // the proposal arriving with the card open doesn't swap its sides (kit-714): the reply side's head says so, and Resolve opens the resolve side
     await soon(`document.getElementById('tl-c-prop') && !document.getElementById('tl-c-prop').hidden`, 'an outcome is proposed');
-    await askChat(soon, click, Q2);
+    await askChat(built, soon, click, Q2);
     await click('[data-tl-resolve]');
     await soon(`document.querySelector('#tl-c-ready .tl-ready')?.textContent.includes('Goal narrowed to EU orders')`, 'the resolve side');
     assert.match(await p.ev(`document.querySelector('#tl-c-ready .tl-ready').textContent`), /1 question asked here is still open; it stays in the Inbox/);
@@ -155,7 +169,7 @@ test("threads on the dashboard page: Shift and point, the card, the pins and the
 });
 
 test("threads on the dashboard page: Shift and point, the card, the pins and the dock (part 8 of 8: reopen, Resolve across a read, the drawer, the hidden tab, Resolve in the header, the Loop spot, a half-typed resolution)", { skip: canDrive ? false : 'needs Chrome and a Node with WebSocket', timeout: 300000 }, async (t) => {
-  const { F, p, soon, still, released, click, onThreads, shown, slid, threads } = await openThreadsPage(t, 'threads-page-8');
+  const { F, p, built, soon, still, released, click, onThreads, shown, slid, threads } = await openThreadsPage(t, 'threads-page-8');
   let T;
   // T as the page makes it in subtest 6 (base :3328-3349: the owner's first words on the goal, with
   // the subject and title its Shift+click gives, as :3344 asserts) and subtest 9's reply (:3373)
@@ -191,7 +205,7 @@ test("threads on the dashboard page: Shift and point, the card, the pins and the
 
   await t.test('a press on Resolve across a read still opens the form', async () => {
     await soon(`!!document.querySelector('[data-tl-resolve]')`, 'Resolve in its header');
-    await askChat(soon, click, QU);
+    await askChat(built, soon, click, QU);
     // held still from finding the button to pressing it, so the press lands on it; a read then lands
     // under the press (the button itself isn't redrawn by it, so this shows the press survives a read,
     // not that a redraw of the header is held)
@@ -238,7 +252,7 @@ test("threads on the dashboard page: Shift and point, the card, the pins and the
 
   await t.test("Resolve in the card's header: a line for how it ended, the open question's warning, Cancel keeps it open", async () => {
     await soon(`!!document.querySelector('[data-tl-resolve]')`, 'Resolve in its header');
-    await askChat(soon, click, QU);
+    await askChat(built, soon, click, QU);
     await click('[data-tl-resolve]');
     await soon(`!!document.getElementById('tl-outcome')`, 'the form');
     assert.match(await p.ev(`document.querySelector('#tl-c-ready .tl-ready').textContent`), /1 question asked here is still open; it stays in the Inbox/);
@@ -287,7 +301,7 @@ test("threads on the dashboard page: Shift and point, the card, the pins and the
     await soon(`document.getElementById('tl-card').dataset.key === '${R}' && !!document.querySelector('[data-tl-resolve]')`, 'its card');
     // no subject: its card is in the Threads panel, which the link opened; pressed once it has slid in
     await soon(`!!document.querySelector('#th-card-slot #tl-card.in-panel') && getComputedStyle(document.getElementById('threads')).transform === 'none'`, 'the panel at rest');
-    await askChat(soon, click, Q);
+    await askChat(built, soon, click, Q);
     await click('[data-tl-resolve]');
     await soon(`!!document.getElementById('tl-outcome')`, 'the form');
     await p.ev(`document.getElementById('tl-outcome').focus()`);

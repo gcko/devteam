@@ -73,6 +73,7 @@ import { sopsPrivateDir } from './secrets.mjs';
 import { spawn } from 'node:child_process';
 import { spawnSync } from 'node:child_process';
 import { supervisorOnly } from './log.mjs';
+import { threadLog } from './log-sync.mjs';
 import { tickets } from './graph.mjs';
 import { timedOut } from './box-pins.mjs';
 import { upkeepGoal } from './log-sync.mjs';
@@ -837,7 +838,8 @@ export function sensorSecret(tracker) {
 // any other answer leaves it open (not a no, and not asked again).
 export function sensorCredentialState(name) {
   const latest = (rows) => rows.sort(byTime).at(-1) ?? null;
-  const q = latest(logObjects('question').filter((x) => x.sensor === name));
+  // from the thread fold, which holds the questions: every sensor poll asks this for each sensor (kit-1385)
+  const q = latest((threadLog().byType.get('question') ?? []).filter((x) => x.sensor === name));
   if (!q) return { status: 'none', question: null };
   const v = questionView(q);
   if (['withdrawn', 'superseded'].includes(v.status)) return { status: 'none', question: v };
