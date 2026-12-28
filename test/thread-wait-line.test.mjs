@@ -244,6 +244,8 @@ test('the wait line in the list row and below the last turn: the same words, cur
   await p.ev(`${ROW}.remove()`);
   asks('And the link?');
   await reads(`${button}?.lastElementChild.matches('.th-wait')`, true, 'the line comes to a row with none');
+  // (another thread open, or the list would be empty and hidden, and the focus gone)
+  F.hand('owner', { type: 'turn', thread: F.hand('owner', { type: 'thread', title: 'The footer' }, 0), text: 'Is it done?' }, 0);
   F.owner(['thread', 'resolve', T, '--outcome', 'done']);
   await reads(`${button}?.querySelector('.th-wait') === null`, true, 'resolved elsewhere, the row with the focus: the line gone');
 });
