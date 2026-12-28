@@ -4,7 +4,7 @@ import { LIB_PV_BADGE, canPublish, libArchBadge, libForRefs, libGo, libLinkLoc, 
 import { flash, unflash } from '../../shared/flash/flash';
 import { filtersNow } from '../board';
 import { peekFor } from '../peeks';
-import { empty, esc, subj } from '../shell';
+import { empty, esc, subj, tabBar } from '../shell';
 import { $ } from '../shell/page';
 import { shell } from '../shell/state';
 import { artViewer, pvViewer } from '../viewer';
@@ -21,6 +21,21 @@ type Loose = any;
 
 // renderLibrary's Edit listener is on the grid (index.html's renderLibrary.canvasWired)
 let canvasWired = false;
+export const LIB_TABS = [{ id: 'current', label: 'Library' }, { id: 'archived', label: 'Archived' }];
+// The Library's bar (tabBar, its panel #lib-pane), Archived with how many it holds before any filter (none: no count),
+// written only when its HTML changed, the focus kept on its tab (as Progress's pgBar)
+function libBar(tab: string, archived: number): void {
+  const box: Loose = $('lib-tabs');
+  const html = tabBar({ tabs: LIB_TABS.map((t) => (t.id === 'archived' ? { ...t, count: archived || null } : t)), selected: tab, panel: 'lib-pane' });
+  if (box.__html !== html) {
+    const had = box.contains(document.activeElement) ? (document.activeElement as Loose).closest('[data-tab]')?.dataset.tab : null;
+    box.__html = html;
+    box.innerHTML = html;
+    box.querySelector('[role=tablist]')?.setAttribute('aria-label', 'Library views');
+    if (had) box.querySelector(`[data-tab="${had}"]`)?.focus();
+  }
+  $('lib-pane')!.setAttribute('aria-labelledby', `tab-lib-pane-${tab}`);
+}
 // The Library (kit-92): one .cards grid of libraryItems kept by the page's Kind and Goal filters, in kind order;
 // above it, only when there is something to say, #lib-top: where publishing happens, or one confirm for every
 // published artifact not live on this box, the notice for a box whose gateway doesn't serve previews, and,
@@ -164,15 +179,20 @@ export function renderLibrary(lib: Loose) {
       + libThumb(x, pvHere)
       + `<div class="lib-body">${x.summary ? `<div class="lib-sum">${esc(x.summary)}</div>` : ''}${pub}${details}${meta ? `<div class="lib-meta small muted">${meta}</div>` : ''}${alsoRemote}</div></div>`;
   };
-  const f = filtersNow('library');
+  const f: Loose = filtersNow('library');
+  const arch = f.lb === 'archived';
+  const all = items.filter((x: Loose) => !!x.archived === arch).length; // the tab's own items, before any filter
+  libBar(arch ? 'archived' : 'current', items.filter((x: Loose) => x.archived).length);
   const cards = items.filter((x: Loose) => libraryKeep(x, f)).map((x: Loose) => [x.id, libraryCard(x)]);
   const grid = $('lib-grid');
-  const html = cards.map(([, h]: Loose) => h).join('');
+  // no card: the tab holds nothing, or its filters keep none of it
+  const none = all ? empty('Nothing matches these filters.') : arch ? empty('Nothing archived. Archive a page from the menu on its card.') : empty('None');
+  const html = cards.map(([, h]: Loose) => h).join('') || none;
   // written only when it changes; then patched card by card, so an unchanged card keeps its node (its live frame,
   // its open ⋯) and a changed one is replaced, its ⋯ opened again if it was open
   if ((grid as Loose)!._libHtml === html && grid!.childElementCount) return void avBarPoll();
   (grid as Loose)!._libHtml = html;
-  if (!cards.length) grid!.innerHTML = empty('None');
+  if (!cards.length) grid!.innerHTML = none;
   else {
     const was = new Map([...grid!.querySelectorAll(':scope > .lib-card')].map((el: Loose) => [el.dataset.libId, el]));
     for (const el of [...grid!.children]) if (!el.classList.contains('lib-card')) el.remove();

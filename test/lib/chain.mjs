@@ -3975,8 +3975,8 @@ http.createServer((req, res) => {
     // the nav is drawn from the page registry (kit-87): Library is registered in the Project group (the
     // app's registry, PAGES)
     assert.match(appText('dashboard', 'src', 'lib', 'shell-page.ts'), /\{ id: 'library', title: 'Library', group: 'project', icon: 'library' \}/);
-    // on the shell (kit-92): its section unfenced, holding the line above the grid and the one grid of cards
-    assert.match(appText('dashboard', 'src', 'views', 'library', 'index.tsx'), /<section id="library" data-page="library">\s*<div id="lib-top" hidden><\/div>\s*<div className="cards" id="lib-grid"><\/div>\s*<\/section>/);
+    // on the shell (kit-92): its section unfenced, holding the tab bar (kit-2185), then in its panel the line above the grid and the one grid of cards
+    assert.match(appText('dashboard', 'src', 'views', 'library', 'index.tsx'), /<section id="library" data-page="library">\s*<div id="lib-tabs"><\/div>\s*<div id="lib-pane" role="tabpanel">\s*<div id="lib-top" hidden><\/div>\s*<div className="cards" id="lib-grid"><\/div>\s*<\/div>\s*<\/section>/);
     const viewer = appText('dashboard', 'src', 'views', 'viewer', 'index.tsx');
     assert.match(viewer, /id="artifact-view"/);
     assert.match(viewer, /<iframe id="av-frame"[^>]* sandbox="allow-scripts allow-forms allow-modals allow-pointer-lock" allow="fullscreen" referrerPolicy="no-referrer">/);

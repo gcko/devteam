@@ -117,6 +117,7 @@ A hash is one of two kinds of head.
 | `goals` | `gt` | `active` | `met`, `letgo` |
 | `sensors` | `st` | `production` | `fleet` |
 | `loop` | `lt` | `observe` | `orient`, `decide`, `act` |
+| `library` | `lb` | `current` | `archived` |
 
 So `#progress/changelog?goal=g-1&maint=1&p=ticket%2Fkit-88`. `parseHead` puts the segment in the page's state under its key (`state.pt`), and `headFor` writes it back as the segment, never in the query. The key is absent for the default. **What isn't in that form still opens, and is rewritten** (`parseHead` adds `redirected: true`, and the router replaces the head in place):
 
@@ -143,6 +144,7 @@ The query holds the rest. The state keys, each that control's default when missi
 | `kind` | library, loop | Library's Kind filter; Self Improvement's Kind filter on Orient |
 | `gt` | goals | the subpage |
 | `st` | sensors | the subpage |
+| `lb` | library | the subpage |
 | `lt`, `orient` | loop | the subpage; `1` (Needs orienting) |
 
 Only page heads carry state. `STATE_KEYS` in the block lists them, a page's own keys first and then `th`, `t`, `i`, `u`, `p` (`STATE_KEYS['*']`), which is the order `headFor` writes them in, so `p` is always last. `parseHead` keeps only the keys of the head's page. **An empty value is a value** (a subpage's key aside): `goal=` is kept as present with the value `''`, and `headFor` writes it back as `goal=`; the router reads `''` as the control's default (no filter, the panel closed), so `th=` names the panel closed and stays in the head as written.
@@ -269,7 +271,7 @@ The hub (`hub.html`) frames each project's dashboard on that project's own origi
 
 `@6` (kit-635). The JS block holds the one client of the server's `/presence` socket (`presence@1`, `test/contracts/presence.md`) for both pages; the layout block styles what it draws. Its names are declared nowhere else in either page: `presence`, `PRESENCE_TABS`, `presenceAt`, `presenceHash`, `presenceWords`, `presenceGo`, `presenceFaces`. The block still runs in an empty `vm` context: it adds one `message` listener when it runs, behind `typeof window !== 'undefined'`, and otherwise touches the DOM, timers and `location` only in `presence.start` and the handlers.
 
-**Where you are, `at`.** `presenceAt(hash, routes)` builds `{ page, tab, peek, art }` from `parseHead`: `page` the head's page (a link head: its home); `tab` the page's subpage, by its key from `PRESENCE_TABS` (`SUBPAGES`' keys: `{ goals: 'gt', loop: 'lt', sensors: 'st', progress: 'pt' }`); a `p` naming an artifact (`artifact/<ver>/<slug>`) becomes `art` = `<slug>@<ver>`, any other `p` becomes `peek`, a file's without its `view`. With no `routes`, all four are null. Each part in `^[A-Za-z0-9._:@/-]{1,120}$` goes as it is; any other becomes `presenceHash(part)`: `h:` and the first 16 hex of its SHA-256, over UTF-8 bytes the block encodes itself (synchronous; an empty `vm` has no `TextEncoder`, and `crypto.subtle` can be missing). `thread` comes only from `setAt`.
+**Where you are, `at`.** `presenceAt(hash, routes)` builds `{ page, tab, peek, art }` from `parseHead`: `page` the head's page (a link head: its home); `tab` the page's subpage, by its key from `PRESENCE_TABS` (`SUBPAGES`' keys: `{ goals: 'gt', loop: 'lt', sensors: 'st', progress: 'pt', library: 'lb' }`); a `p` naming an artifact (`artifact/<ver>/<slug>`) becomes `art` = `<slug>@<ver>`, any other `p` becomes `peek`, a file's without its `view`. With no `routes`, all four are null. Each part in `^[A-Za-z0-9._:@/-]{1,120}$` goes as it is; any other becomes `presenceHash(part)`: `h:` and the first 16 hex of its SHA-256, over UTF-8 bytes the block encodes itself (synchronous; an empty `vm` has no `TextEncoder`, and `crypto.subtle` can be missing). `thread` comes only from `setAt`.
 
 **The object.**
 
@@ -318,3 +320,4 @@ The socket's messages are read with `addEventListener('message', …)`, never `o
 - within **@10** (`kit-739`): `threadsTabs.render`'s optional `{ onError }` in the JS block, additive: a page that passes none gets the red line as before. No bump, by ruling d-20261211-152651601: `test/dashboard-shell.test.mjs`, which the ticket keeps unchanged, asserts the header `@10`.
 - within **@10** (`kit-1405`): §11's cursors on a page without `main.page` (the hub), inside its `main`, additive: a page with `main.page` is unchanged. No bump, as kit-739's.
 - **@11** (`kit-1563`): §6, a page's subpage is a path segment of its head (`#progress/changelog`, `#goals/met`, `#sensors/fleet`, `#loop/orient`), no longer a query key: `SUBPAGES` in the JS block, `parseHead` and `headFor` by it, `PRESENCE_TABS` derived from it. The `@10` form, and a segment the page doesn't have, open as before and are rewritten (`redirected`). The router's `loop/orient`, `loop/decide` and `loop/act` redirects go, those heads being canonical, and `health` goes to `sensors/fleet`. The router rewrites a redirected head, and its stamp, before it decodes the head or shows a page, and on a fresh entry adds the remembered filters (§8).
+- within **@11** (`kit-2185`): §6, the Library's subpage (`lb`: the Library tab, or `archived`, `#library/archived`), one row of `SUBPAGES`, `STATE_KEYS` and `PRESENCE_TABS` each, additive. The Library's Kind no longer has `archived`: the router rewrites `#library?kind=archived` to `#library/archived`, its other keys kept, and drops it from the remembered filters.
