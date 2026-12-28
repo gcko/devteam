@@ -49,7 +49,7 @@ const quiet = () => {
 // how far the escape scan has read
 const scanned = () => rows(path.join(F.old, 'docs/devteam/run/sensors/escapes.json'))[0]?.at;
 const boom = (fp, at = Date.now()) => ({ kind: 'exception', fingerprint: fp, level: 'error', class: `Boom${fp}`, message: `boom ${fp}`, at: iso(at) });
-const incident = (fp) => { poll(boom(fp)); return /p-[\w-]+/.exec(F.ok(F.old, ['sensor', 'incident', `fake:exception:${fp}`, '--title', `${fp} fails`], SUP))[0]; };
+const incident = (...fps) => { poll(...fps.map((fp) => boom(fp))); return /p-[\w-]+/.exec(F.ok(F.old, ['sensor', 'incident', ...fps.map((fp) => `fake:exception:${fp}`), '--title', `${fps.join(' and ')} fails`], SUP))[0]; };
 // a line of the supervisor's own, as the kit writes it
 const supLine = (id, type, op, fields) => fs.appendFileSync(path.join(live, `supervisor-${iso(Date.now()).slice(0, 7)}.jsonl`), `${JSON.stringify({ v: 1, id, type, op, at: iso(Date.now()), by: 'supervisor', ...fields })}\n`);
 const supSets = (id, fields) => supLine(id, 'problem', 'set', fields);
@@ -115,7 +115,7 @@ test('a quiet poll verifies an incident only main\'s log has', () => {
 });
 
 // resolved by the kit a second ago, its window over
-const kitResolved = (fp) => { const p = incident(fp); supSets(p, { status: 'resolved', verify: { commit: 'a'.repeat(40), from: iso(Date.now() - 2000), until: iso(Date.now() - 1000), assumed: false, seen: 1 } }); return p; };
+const kitResolved = (...fps) => { const p = incident(...fps); supSets(p, { status: 'resolved', verify: { commit: 'a'.repeat(40), from: iso(Date.now() - 2000), until: iso(Date.now() - 1000), assumed: false, seen: 1 } }); return p; };
 const recurred = (p) => problems().filter((x) => (x.refs ?? []).includes(p) && /\(recurred\)$/.test(x.title));
 
 test('an incident the kit resolved that comes back opens a new one', () => {
@@ -123,6 +123,17 @@ test('an incident the kit resolved that comes back opens a new one', () => {
   poll(boom('E3', Date.now() + 1000));
   assert.equal(recurred(p).length, 1, 'a new incident refs it');
   supSets(recurred(p)[0].id, { status: 'resolved' });
+  // two fingerprints: the first comes back and is then ignored, so its incident says nothing of the second
+  const both = kitResolved('E9', 'E10');
+  poll(boom('E9', Date.now() + 1000));
+  const [first] = recurred(both);
+  assert.deepEqual(first?.fingerprints, ['fake:exception:E9']);
+  F.ok(F.old, ['sensor', 'ignore', 'fake:exception:E9', '--reason', 'known noise'], SUP);
+  supSets(first.id, { status: 'resolved' });
+  poll(boom('E10', Date.now() + 1000));
+  const second = recurred(both).filter((x) => x.id !== first.id);
+  assert.deepEqual(second.map((x) => x.fingerprints), [['fake:exception:E10']], 'the second opens its own');
+  supSets(second[0].id, { status: 'resolved' });
 });
 
 test('a quiet poll never folds the log for resolved incidents: one still quiet, one a later incident refs, one the owner resolved', () => {

@@ -457,10 +457,10 @@ export async function cmdSensor() {
     // then incidents' fixes: deployed, verified, or regressed (a regression wakes wait)
     let ver = { alerts: [], notes: [] };
     // Whether verifyIncidents has an incident to look at, told from the log's problem lines alone, so a
-    // quiet poll never folds the log (kit-1385): one not resolved, or one the kit resolved whose
-    // fingerprint came back since and that no later incident refs yet (never one the owner resolved: that
-    // is theirs). True when the lines can't be read, and an ignored fingerprint counts as come back:
-    // verifyIncidents then judges it over the whole log.
+    // quiet poll never folds the log (kit-1385): one not resolved, or one the kit resolved with a
+    // fingerprint that came back since and that no later incident for it holds (never one the owner
+    // resolved: that is theirs). True when the lines can't be read, and an ignored fingerprint counts
+    // as come back: verifyIncidents then judges it over the whole log.
     const incidentsDue = () => {
       const lines = logLinesWith('"type":"problem"');
       if (!lines) return true;
@@ -469,8 +469,7 @@ export async function cmdSensor() {
         if (p.status !== 'resolved') return true;
         if (!p.verify?.until || ownerHolds(p, 'status')) return false;
         const at = Date.parse([...(p.updates ?? [])].reverse().find((u) => u.status === 'resolved')?.at ?? p.created_at);
-        const back = p.fingerprints.filter((x) => fpLastEvent(x) > at);
-        return back.length > 0 && !incs.some((x) => (x.refs ?? []).includes(p.id) && x.fingerprints.some((y) => back.includes(y)));
+        return p.fingerprints.some((x) => fpLastEvent(x) > at && !incs.some((y) => (y.refs ?? []).includes(p.id) && y.fingerprints.includes(x)));
       });
     };
     const verify = res.length > 0 && incidentsDue();
