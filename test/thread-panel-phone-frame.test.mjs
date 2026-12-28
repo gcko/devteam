@@ -52,8 +52,8 @@ const SIDEWAYS = `[document.documentElement, ...document.querySelectorAll('#thre
 
 test('a thread in the panel on a phone: a fixed header and bar, the chat scrolling between them', { skip: canDrive ? false : 'needs Chrome and a Node with WebSocket', timeout: 280000 }, async (t) => {
   const { F } = fixture([]);
-  const N = long(F, 'A long thread, with a title that is itself too long for the one row it has'), W = long(F, 'Another long thread'), E = long(F, 'A thread to follow'), L = long(F, 'Settled at length'), O = long(F, 'The last word is mine, in a title too long for its one row', 'owner');
-  F.owner(['thread', 'resolve', L, '--outcome', 'All of it was settled over a long talk. The first half went in last week, the second goes in tomorrow. Nothing here is left for anyone to do.']);
+  const N = long(F, 'A long thread, with a title that is itself too long for the one row it has'), W = long(F, 'Another long thread'), E = long(F, 'A thread to follow'), L = long(F, 'Settled at length'), M = long(F, 'Settled at length too'), O = long(F, 'The last word is mine, in a title too long for its one row', 'owner');
+  for (const id of [L, M]) F.owner(['thread', 'resolve', id, '--outcome', 'All of it was settled over a long talk. The first half went in last week, the second goes in tomorrow. Nothing here is left for anyone to do.']);
   F.sup(['ask', '--question', 'Which way?', '--context', Array.from({ length: 40 }, (_, i) => `Context line ${i + 1} of 40.`).join('\n'), '--choices', '[{"label":"Left"},{"label":"Right"}]', '--goal', F.goal, '--stake', '1', '--urgency', '1']);
   const P = await open(t, F, { width: 390, height: 844 });
   const { p, soon, go } = P;
@@ -109,11 +109,17 @@ test('a thread in the panel on a phone: a fixed header and bar, the chat scrolli
     const ended = `(() => { const s = ${SCROLLER}; return !!s && s.scrollHeight - s.scrollTop - s.clientHeight <= 1; })()`;
     await go(E);
     await soon(ended, 'the chat at its end');
-    // the outcome's words take rows in the bar just after the chat was put at its end
-    await p.ev(`void (location.hash = '#overview?th=threads&t=${L}')`);
-    await soon(`document.getElementById('tl-card').dataset.key === ${J(L)} && document.getElementById('tl-c-state').getBoundingClientRect().height > 30 && !!${SCROLLER}`, 'the resolved thread, its outcome on more than one row');
-    await p.ev(FRAMES);
-    assert.equal(await p.ev(ended), true, 'the resolved thread shows its newest turn');
+    // the outcome's words take rows in the bar just after the chat was put at its end; the second bar is the first's height
+    for (const [id, name] of [[L, 'from an open thread'], [M, 'from another resolved thread'], [L, 'and back']]) {
+      await p.ev(`void (location.hash = '#overview?th=threads&t=${id}')`);
+      await soon(`document.getElementById('tl-card').dataset.key === ${J(id)} && document.getElementById('tl-c-state').getBoundingClientRect().height > 30 && !!${SCROLLER}`, 'the resolved thread, its outcome on more than one row');
+      await p.ev(FRAMES);
+      assert.equal(await p.ev(ended), true, `the resolved thread shows its newest turn, ${name}`);
+    }
+    for (const [w, h] of [[844, 500], [320, 500], [390, 844]]) {
+      await size(w, h);
+      assert.equal(await p.ev(ended), true, `the window at ${w}x${h}, the chat still at its end`);
+    }
     await go(E);
     await soon(ended, 'the chat at its end again');
     const tall = await p.ev(`${SCROLLER}.clientHeight`);

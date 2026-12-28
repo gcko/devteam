@@ -195,15 +195,20 @@ export function tlCardBody(t: Loose) {
   const turns = tlEl('tl-c-turns');
   // the chat follows its newest turn until the owner scrolls back from the end, and again once they return to it
   // (kit-2178). Only a scroll changes that: the bar growing, a window resized or the panel showing the card changes the
-  // chat's height, and it is then put at its end again, unless a turn is marked. A scroll event that finds a new height
-  // is that move's own, not the owner's
+  // chat's height, and it is then put at its end again, unless a turn is marked. A scroll event that finds the chat
+  // where it was last put, or in a box of a new size, is the page's own, not the owner's
   const TLF = threadsPanelState.TL as Loose;
+  const sized = () => `${turns!.clientWidth}x${turns!.clientHeight}`;
+  const toEnd = () => { turns!.scrollTop = turns!.scrollHeight; TLF.followAt = turns!.scrollTop; };
   if (TLF.followEl !== turns) {
     TLF.followEl = turns;
     TLF.follow = true;
-    turns!.addEventListener('scroll', () => { if (TLF.followEl === turns && turns!.clientHeight && turns!.clientHeight === TLF.followTall) TLF.follow = turns!.scrollHeight - turns!.scrollTop - turns!.clientHeight <= 24; }, { passive: true });
+    turns!.addEventListener('scroll', () => {
+      if (TLF.followEl !== turns || !turns!.clientHeight || sized() !== TLF.followBox || (TLF.follow && turns!.scrollTop === TLF.followAt)) return;
+      TLF.follow = turns!.scrollHeight - turns!.scrollTop - turns!.clientHeight <= 24;
+    }, { passive: true });
     TLF.followSize?.disconnect();
-    TLF.followSize = typeof ResizeObserver === 'function' ? new ResizeObserver(() => { TLF.followTall = turns!.clientHeight; if (TLF.follow && MARK.id === null) turns!.scrollTop = turns!.scrollHeight; }) : null;
+    TLF.followSize = typeof ResizeObserver === 'function' ? new ResizeObserver(() => { TLF.followBox = sized(); if (TLF.follow && MARK.id === null) toEnd(); }) : null;
     TLF.followSize?.observe(turns);
   }
   const sig = JSON.stringify([t, s, title, qv, qa?.id ?? null, !!t && tlTyping(t), (t?.questions || []).map((q: Loose) => [q.id, ((shell.DATA as Loose)?.questions || []).some((x: Loose) => x.id === q.id), !!dataAnswered(q.id), attachmentsState.ANSWERED.has(q.id), attachmentsState.REFUSED.get(q.id)?.n ?? null, ((shell.DATA as Loose)?.questions || []).find((x: Loose) => x.id === q.id)?.links_moved ?? null, oaSig(((shell.DATA as Loose)?.questions || []).find((x: Loose) => x.id === q.id))])]);
@@ -230,7 +235,8 @@ export function tlCardBody(t: Loose) {
     if (box) (box as Loose).placeholder = qv ? 'Ask the supervisor about this question…' : check ? 'Not yet? Say what is still wrong' : live ? 'Not yet? Tell the supervisor what’s missing…' : t?.turns?.length ? 'Reply' : 'Message';
     const back = mk !== null ? turns!.querySelector(`.tl-turn[data-u="${CSS.escape(MARK.id)}"]`) : null;
     if (back) turns!.scrollTop += back.getBoundingClientRect().top - turns!.getBoundingClientRect().top - mk!;
-    else turns!.scrollTop = TLF.follow ? turns!.scrollHeight : at;
+    else if (TLF.follow) toEnd();
+    else turns!.scrollTop = at;
   }
   tlMarkU();
   // each bubble's age, as of now, with no redraw of the chat
