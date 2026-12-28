@@ -193,6 +193,18 @@ export function tlCardBody(t: Loose) {
   // seen only when the owner can see it: a reply landing in a hidden tab still gets its dot
   if (t && document.visibilityState === 'visible') tlSeen(t);
   const turns = tlEl('tl-c-turns');
+  // the chat follows its newest turn until the owner scrolls back from the end, and again once they return to it
+  // (kit-2178). Only a scroll changes that: the bar growing, a window resized or the panel showing the card changes the
+  // chat's height, and it is then put at its end again, unless a turn is marked
+  const TLF = threadsPanelState.TL as Loose;
+  if (TLF.followEl !== turns) {
+    TLF.followEl = turns;
+    TLF.follow = true;
+    turns!.addEventListener('scroll', () => { if (TLF.followEl === turns && turns!.clientHeight) TLF.follow = turns!.scrollHeight - turns!.scrollTop - turns!.clientHeight <= 24; }, { passive: true });
+    TLF.followSize?.disconnect();
+    TLF.followSize = typeof ResizeObserver === 'function' ? new ResizeObserver(() => { if (TLF.follow && MARK.id === null) turns!.scrollTop = turns!.scrollHeight; }) : null;
+    TLF.followSize?.observe(turns);
+  }
   const sig = JSON.stringify([t, s, title, qv, qa?.id ?? null, !!t && tlTyping(t), (t?.questions || []).map((q: Loose) => [q.id, ((shell.DATA as Loose)?.questions || []).some((x: Loose) => x.id === q.id), !!dataAnswered(q.id), attachmentsState.ANSWERED.has(q.id), attachmentsState.REFUSED.get(q.id)?.n ?? null, ((shell.DATA as Loose)?.questions || []).find((x: Loose) => x.id === q.id)?.links_moved ?? null, oaSig(((shell.DATA as Loose)?.questions || []).find((x: Loose) => x.id === q.id))])]);
   if (sig !== threadsPanelState.TL.sig && !turns!.contains(document.activeElement)) {
     threadsPanelState.TL.sig = sig;
@@ -208,12 +220,16 @@ export function tlCardBody(t: Loose) {
     // (a live proposal on a question's thread: its last turn, the supervisor's)
     // a marked turn keeps its place in the box through a redraw (kit-270): no jump to the newest
     const mk = MARK.el && turns!.contains(MARK.el) && headU() === MARK.id ? MARK.el.getBoundingClientRect().top - turns!.getBoundingClientRect().top : null;
+    // this page's own Send shows itself, once
+    const own = threadsPanelState.TL.pend.at(-1);
+    if (t && own?.client && own.client !== TLF.sentShown && [own.thread, own.real].includes(t.id)) { TLF.sentShown = own.client; TLF.follow = true; }
+    const at = turns!.scrollTop;
     turns!.innerHTML = t ? tlTurns(t, !qv) + (qv && live ? `<div class="tl-turn supervisor qv-prop"><div class="tl-text">Proposed: ${esc(tlProposal(t).outcome)}</div><div class="meta">Supervisor</div></div>` : '') : '';
     const box = tlEl('tl-c-text');
     if (box) (box as Loose).placeholder = qv ? 'Ask the supervisor about this question…' : check ? 'Not yet? Say what is still wrong' : live ? 'Not yet? Tell the supervisor what’s missing…' : t?.turns?.length ? 'Reply' : 'Message';
     const back = mk !== null ? turns!.querySelector(`.tl-turn[data-u="${CSS.escape(MARK.id)}"]`) : null;
     if (back) turns!.scrollTop += back.getBoundingClientRect().top - turns!.getBoundingClientRect().top - mk!;
-    else turns!.scrollTop = turns!.scrollHeight;
+    else turns!.scrollTop = TLF.follow ? turns!.scrollHeight : at;
   }
   tlMarkU();
   // each bubble's age, as of now, with no redraw of the chat

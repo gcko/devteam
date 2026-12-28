@@ -49,7 +49,8 @@
 /* qt-feed-css end */
 /* qt-bar-css start */
 /* A thread's bottom bar (kit-714; design question-threads.md, A thread's bottom bar and chat; D3, D8, D11): the card's
-   composer block is its foot, the chat scrolling above it. Its head: the state line, Resolve or Reopen at its top right.
+   composer block is its foot, the chat scrolling above it. Its head: the state line, Resolve or Reopen at its top right
+   (in the side panel, across from Back in the header: kit-2178).
    Then one side: the reply box (.tl-reply) or the resolve side (#tl-c-ready, the muted green .tl-ready panel). */
 .tl-compose.tl-bar { display: flex; flex-direction: column; gap: 4px; }
 .tl-bar-h { display: flex; align-items: center; gap: 8px; min-height: 28px; }
@@ -68,13 +69,23 @@
 .tl-proposal-by { font-size: 11px; color: var(--green-fg); font-weight: 500; }
 .tl-ready .cb-row > button[data-tl-resolve-go]:not(:disabled) { background: var(--green-fg); border-color: var(--green-fg); color: var(--surface); }
 #tl-res-bytes:empty { display: none; }
-/* in the side panel #th-body scrolls: the open card fills it at least, so a short chat still has the bar at the panel's
-   foot, and a long one scrolls under a bar that sticks there */
+/* a thread open in the side panel (kit-2178) is a column of fixed parts and one scroller, as a floating card is: Back's
+   row (#th-pane), the chat (#tl-c-turns, which scrolls), the bar. Nothing scrolls behind the row or the bar, so no turn
+   shows past either. #th-body scrolls only in a window too short for the parts' floors. */
 .tl-card.in-panel > .tl-head { display: none; }
-.threads-body:has(> #th-card-slot > .tl-card.in-panel:not([hidden])) { display: flex; flex-direction: column; }
-.threads-body:has(> #th-card-slot > .tl-card.in-panel:not([hidden])) > #th-card-slot { flex: 1 0 auto; display: flex; flex-direction: column; }
-#th-card-slot > .tl-card.in-panel:not([hidden]) { flex: 1 0 auto; }
-.tl-card.in-panel > .tl-compose { position: sticky; bottom: 0; z-index: 1; background: var(--surface); border-top: 1px solid var(--line); padding: 8px 0 4px; margin-top: auto; }
+#th-body:has(> #th-card-slot:not([hidden]) > .tl-card.in-panel:not([hidden])) { position: relative; display: flex; flex-direction: column; padding-top: 0; padding-bottom: 0; }
+#th-body:has(> #th-card-slot:not([hidden]) > .tl-card.in-panel:not([hidden])) > #th-pane { flex: none; padding: 8px 0; }
+#th-body:has(> #th-card-slot:not([hidden]) > .tl-card.in-panel:not([hidden])) > #th-card-slot { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; }
+#th-card-slot > .tl-card.in-panel:not([hidden]) { flex: 1 1 0; min-height: 0; }
+#th-card-slot > .tl-card.in-panel > .tl-turns { padding-bottom: 12px; overscroll-behavior: contain; }
+.tl-card.in-panel > .tl-compose { background: var(--surface); border-top: 1px solid var(--line); padding: 8px 0 12px; }
+/* Resolve or Reopen in Back's row: placed there (against #th-body), the row's title ending before it. The bar's head is
+   then only words, and takes no height without any */
+#th-card-slot > .tl-card.in-panel > .tl-bar:not(.res) #tl-c-acts { position: absolute; top: 8px; right: var(--panel-pad); height: 32px; display: flex; align-items: center; }
+#th-card-slot > .tl-card.in-panel .tl-bar-h { min-height: 0; }
+#th-card-slot > .tl-card.in-panel > .tl-bar > :empty { display: none; }
+#th-body:has(> #th-card-slot:not([hidden]) > .tl-card.in-panel:not([hidden])) .th-back { min-height: 32px; margin: 0; }
+#th-body:has(> #th-card-slot:not([hidden]) > .tl-card.in-panel:not([hidden])):has(.tl-bar:not(.res, .asks) #tl-c-acts:not(:empty)) .th-back { padding-right: 84px; }
 /* who and when, under each bubble, muted (D8) */
 .tl-turn > .meta { margin-top: 2px; color: var(--muted); }
 .tl-turn.owner > .meta { text-align: right; }
@@ -110,12 +121,15 @@
 /* pinned only in the panel's open view (.qv-open, feedDraw): #th-body a flex column and a size container, the open
    card filling it, its answer stuck at the foot at most 60% of the panel, the middle scrolling inside; a thread's or
    a peek's copy flows as before */
-#th-body:has(> #th-inbox:not([hidden]) > #questions > .qv-open:not([hidden])) { display: flex; flex-direction: column; container-type: size; }
+#th-body:has(> #th-inbox:not([hidden]) > #questions > .qv-open:not([hidden])) { display: flex; flex-direction: column; container-type: size; padding-bottom: 0; }
 #th-body:has(> #th-inbox:not([hidden]) > #questions > .qv-open:not([hidden])) > #th-inbox,
 #th-inbox > #questions:has(> .qv-open:not([hidden])) { flex: 1 0 auto; display: flex; flex-direction: column; }
-#questions > .qv-open { flex: 1 0 auto; display: flex; flex-direction: column; }
+#questions > .qv-open { flex: 1 0 auto; display: flex; flex-direction: column; margin-bottom: 0; padding-bottom: 0; }
+#th-inbox > #questions:has(> .qv-open:not([hidden])) ~ #answered { display: none; } /* empty here, and its gap would lift the bar */
 .qv-open > .qv-ctx { margin-bottom: 12px; }
-.qv-open > .qv-bar { position: sticky; bottom: 0; z-index: 1; max-height: 60cqh; margin-top: auto; }
+/* on a narrow phone the head's words take a second row, not a sideways scroll */
+.qv-open > .qv-ctx > .card-head { flex-wrap: wrap; height: auto; min-height: var(--head-h); padding-top: 4px; padding-bottom: 4px; }
+.qv-open > .qv-bar { position: sticky; bottom: 0; z-index: 1; box-sizing: border-box; max-height: 60cqh; margin-top: auto; padding-bottom: 12px; }
 .qv-open > .qv-bar > .qv-body { overflow-y: auto; min-height: 0; }
 /* the standing rule inside the note box's bottom row, before the send key's hint: one line, cut with an ellipsis */
 .cbox > .cbar > .rulebox { flex: 0 1 auto; min-width: 0; margin: 0; align-items: center; gap: 6px; font-size: 12px; }
@@ -128,7 +142,7 @@
 .qv-chatting > .qv-bar { display: none; }
 .qv-chatting > .qv-chat-slot { flex: 1 0 auto; display: flex; flex-direction: column; }
 .qv-chatting > .qv-chat-slot > #tl-card { flex: 1 0 auto; }
-.qv-open #tl-card.in-panel > #tl-c-bar { max-height: 60cqh; overflow-y: auto; }
+.qv-open #tl-card.in-panel > #tl-c-bar { position: sticky; bottom: 0; z-index: 1; margin-top: auto; box-sizing: border-box; max-height: 60cqh; overflow-y: auto; }
 .qv-chat .tl-bar-h #tl-c-acts { order: -1; margin-left: 0; }
 .qv-chat [data-qv-back] { display: inline-flex; align-items: center; gap: 4px; margin: 0; }
 /* qt-question-css end */
