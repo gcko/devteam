@@ -1,6 +1,7 @@
 {
   "file": "test/library-archived.test.mjs",
-  "ticket": "kit-1002-dashboard-library",
-  "sha256": "2b459b588062ddcd1d8eafe64d755f77a80ecedd97187d216cb44ab7cc613973",
-  "source_sha256": "b89da4ce73d03a8dc979e459754a6cd7a5f1f47f716604b6437f0657b18a2f72"
+  "ticket": "kit-2185-library-archived-tab",
+  "sha256": "90c95b811655a11c43dd94ec90b832e326f9332be155515fc8c8fff7e02b7e09",
+  "source_sha256": "90c95b811655a11c43dd94ec90b832e326f9332be155515fc8c8fff7e02b7e09",
+  "note": "kit-2185-library-archived-tab: the archived items are read on the Library's Archived tab (lb=archived), not under a kind Archived; the tab is not remembered from page to page, as that kind was. Before: kit-1002-dashboard-library"
 }

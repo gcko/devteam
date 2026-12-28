@@ -16,7 +16,7 @@ export function startPresenceSmallFaces({ presence, presenceFaces }: Loose) {
 // #threads: its Terminal is rewritten on every update). Nothing before a welcome; greyed while not live.
   presenceSmallFaces = (() => {
   let state = null, asked = false;
-  const OWN_TABS = { goals: 'goals-pane', sensors: 'sensors-pane', loop: 'loop-pane', progress: 'pg-pane' };
+  const OWN_TABS = { goals: 'goals-pane', sensors: 'sensors-pane', loop: 'loop-pane', progress: 'pg-pane', library: 'lib-pane' };
   // every target: its element, where its span goes, its test, whether it sits inside a tab, link or row
   function targets(spot) {
     const out = [];

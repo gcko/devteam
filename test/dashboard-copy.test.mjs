@@ -145,6 +145,9 @@ const NOT_EMPTY_STATES = [
   'Not public', 'Not yet', 'Not the published version: this is the one on main', 'Not that version: this is the one on main', 'Not the draft: this is the one on main',
   'No measured rate yet', 'Nothing measured: spend shows only what agents reported', 'No goal approved yet', 'No tickets planned yet',
   'No readings from … to …', 'No projects running',
+  // the Library's two empty states that say more than None (kit-2185's done-when): where Archive is, and that a filter
+  // hides what is there
+  'Nothing archived. Archive a page from the menu on its card.', 'Nothing matches these filters.',
   // an artifact's notes (kit-145): a press's answer, where a note is, the composer's placeholder
   'Nothing to hand over', 'Not on this view', 'Not yet? Say what is still wrong', 'Not yet? Tell the supervisor what’s missing…', /^Not typed: (?:… has no pane\. It waits in its messages until … or the supervisor reads it|the supervisor has no pane\. It waits in its messages until it reads them|neither … nor the supervisor has a pane\. It waits in their messages until one of them is back)\.$/,
   // the hand-over reminder (kit-148): its Not now button, and an open note's card line
@@ -202,7 +205,7 @@ test('every empty state outside the Loop reads None', () => {
   for (const m of ix.matchAll(/\b(empty|effNone)\(([^)]*)\)/g)) {
     const a = m[2].trim();
     // (a view's stub of the shell's empty forwards its arguments, ...a: APPS.md, the shell's cycle)
-    if ((m[1] === 'effNone' && a === '') || a === '...a' || a === '...a: Parameters<typeof Page.empty>' ||["'None'", "'None this week'"].includes(a)) continue;
+    if ((m[1] === 'effNone' && a === '') || a === '...a' || a === '...a: Parameters<typeof Page.empty>' ||["'None'", "'None this week'", "'Nothing archived. Archive a page from the menu on its card.'", "'Nothing matches these filters.'"].includes(a)) continue;
     bad.push(`the dashboard: ${lineOf(ix, m.index)} ${m[1]}(${a.slice(0, 80)})`);
   }
   // the hub's page-wide #empty, with no heading over it: once it has looked, with no project listed, it names its subject in

@@ -54,8 +54,8 @@ test('library-items: kinds, order, goals and keep', () => {
   const { patch: data, ids } = libraryFixture({ now });
   const plain = (x) => JSON.parse(JSON.stringify(x));
 
-  // Archived (kit-936) is a pseudo-kind no item has: picked, it shows the archived items (test/library-archived.test.mjs)
-  assert.deepEqual(plain(LIB_KINDS), [['mock', 'Mock', 'layout-dashboard'], ['diagram', 'Diagram', 'workflow'], ['docs', 'Docs', 'book-open'], ['review', 'Review page', 'list-checks'], ['preview', 'Preview', 'monitor-play'], ['link', 'Link', 'link'], ['archived', 'Archived', 'archive']]);
+  // Archived is no kind: the archived items have a tab of their own (kit-2185, test/library-archived.test.mjs)
+  assert.deepEqual(plain(LIB_KINDS), [['mock', 'Mock', 'layout-dashboard'], ['diagram', 'Diagram', 'workflow'], ['docs', 'Docs', 'book-open'], ['review', 'Review page', 'list-checks'], ['preview', 'Preview', 'monitor-play'], ['link', 'Link', 'link']]);
   const before = JSON.stringify(data);
   // in this realm, so deepEqual compares values, not the vm's prototypes
   const items = plain(libraryItems(data, now, ctx));
@@ -63,12 +63,11 @@ test('library-items: kinds, order, goals and keep', () => {
   const byId = new Map(items.map((x) => [x.id, x]));
   assert.equal(byId.size, items.length, 'one item per id');
 
-  // kind order, every kind held (but Archived, which no item has); the fixture lists them out of order
+  // kind order, every kind held; the fixture lists them out of order
   const order = LIB_KINDS.map((k) => k[0]);
   const kinds = items.map((x) => x.kind);
   assert.ok(kinds.every((k, i) => i === 0 || order.indexOf(kinds[i - 1]) <= order.indexOf(k)), `kind order: ${kinds.join(' ')}`);
-  for (const k of order.filter((k) => k !== 'archived')) assert.ok(kinds.includes(k), `a ${k} item`);
-  assert.ok(!kinds.includes('archived'), 'no item of the pseudo-kind Archived');
+  for (const k of order) assert.ok(kinds.includes(k), `a ${k} item`);
   const rawKinds = data.library.artifacts.map((a) => a.kind ?? 'mock');
   assert.ok(rawKinds.some((k, i) => i > 0 && order.indexOf(rawKinds[i - 1]) > order.indexOf(k === 'x' ? 'mock' : k)), 'the fixture lists artifacts out of kind order');
   // artifacts in the server's order within a kind (first row of each slug)

@@ -105,7 +105,7 @@ test('Kind and Goal ride in the hash', { ...CHROME, timeout: 300000 }, async (t)
   await go('#library');
   await soon(idsAre(items.map((x) => x.id)), 'every card');
   assert.deepEqual(await p.ev(EXTRA), ['goal', 'kind'], 'Goal, then Kind');
-  assert.deepEqual(await p.ev(`[...${ctl('kind')}.options].map((o) => [o.value, o.textContent])`), [['', 'All kinds'], ['mock', 'Mock'], ['diagram', 'Diagram'], ['docs', 'Docs'], ['review', 'Review page'], ['preview', 'Preview'], ['link', 'Link'], ['archived', 'Archived']]);
+  assert.deepEqual(await p.ev(`[...${ctl('kind')}.options].map((o) => [o.value, o.textContent])`), [['', 'All kinds'], ['mock', 'Mock'], ['diagram', 'Diagram'], ['docs', 'Docs'], ['review', 'Review page'], ['preview', 'Preview'], ['link', 'Link']]);
   assert.equal(await p.ev(`${ctl('kind')}.getAttribute('aria-label')`), 'Kind');
   assert.deepEqual(await p.ev(`[...${ctl('goal')}.options].map((o) => o.value)`), ['', ids.goal1, ids.goal2]);
 
@@ -140,12 +140,12 @@ test('Kind and Goal ride in the hash', { ...CHROME, timeout: 300000 }, async (t)
   await go('#library?goal=g-20200101-000000009-supervisor');
   await soon(idsAre(items.map((x) => x.id)), 'an unknown goal: every card');
   assert.equal(await p.ev(`${ctl('goal')}.value`), '', 'All goals');
-  // filters that keep nothing: None
+  // filters that keep nothing say so
   const kinds = ['mock', 'diagram', 'docs', 'review', 'preview', 'link'];
   const nothing = kinds.flatMap((k) => [ids.goal1, ids.goal2].map((x) => [k, x])).find(([k, x]) => !keep({ kind: k, goal: x }).length);
   assert.ok(nothing, 'a kind and goal that keep nothing');
   await go(`#library?kind=${nothing[0]}&goal=${nothing[1]}`);
-  await soon("document.getElementById('lib-grid').textContent.trim() === 'None'", 'None');
+  await soon("document.getElementById('lib-grid').textContent.trim() === 'Nothing matches these filters.'", 'nothing matches');
   assert.equal(await p.ev(IDS + '.length'), 0);
   assert.deepEqual(await p.ev('window.__errors'), []);
 });
