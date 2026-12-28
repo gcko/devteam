@@ -1,0 +1,10 @@
+{
+  "module": "host.mjs",
+  "functions": {
+    "hostRefusedWhileRunning": {
+      "kind": "decides",
+      "reads": "whether this machine's claim was already told",
+      "reason": "Two at once tell the owner twice that another machine holds the claim. Nothing is approved by it."
+    }
+  }
+}

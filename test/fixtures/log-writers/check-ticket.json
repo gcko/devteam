@@ -1,0 +1,9 @@
+{
+  "module": "check-ticket.mjs",
+  "functions": {
+    "seedWorktree": {
+      "kind": "plain",
+      "why": "It records something this command has just done or seen, and that stays true."
+    }
+  }
+}
