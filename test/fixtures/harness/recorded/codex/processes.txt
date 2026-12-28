@@ -1,0 +1,5 @@
+3176076 bash --norc --noprofile
+  3176278 /scratch/npm/node_modules/@openai/codex-linux-x64/vendor/x86_64-unknown-linux-musl/bin/codex --dangerously-bypass-approvals-and-sandbox --no-daemon
+    3179478 /scratch/npm/node_modules/@openai/codex-linux-x64/vendor/x86_64-unknown-linux-musl/bin/codex-code-mode-host --listen grpc+stdio://
+    3179654 /bin/bash -c printenv PATH | cut -d: -f1-3; command -v gh; gh --version; sleep 9; echo end
+      3179767 sleep 9

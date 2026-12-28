@@ -86,6 +86,7 @@ import { listFlag } from './state.mjs';
 import { liveDecision } from './probes.mjs';
 import { loadSettings } from './settings.mjs';
 import { logGet } from './log-sync.mjs';
+import { logKey } from './log-sync.mjs';
 import { logObjects } from './log-sync.mjs';
 import { logWriter } from './log.mjs';
 import { mainRef } from './log.mjs';
@@ -117,6 +118,7 @@ import { questionView } from './log-sync.mjs';
 import { questions } from './log-sync.mjs';
 import { reached } from './goals.mjs';
 import { readCoverage } from './reviews.mjs';
+import { readJson } from './base.mjs';
 import { readLog } from './log-sync.mjs';
 import { readText } from './base.mjs';
 import { readUnattended } from './move-findings.mjs';
@@ -146,6 +148,7 @@ import { sensorShown } from './sensors.mjs';
 import { sensorStatus } from './sensors.mjs';
 import { sensorSubject } from './sensors.mjs';
 import { setGitReadCache } from './base.mjs';
+import { setLogCache } from './log-sync.mjs';
 import { setSettingsCache } from './settings.mjs';
 import { settingsAt } from './settings.mjs';
 import { shq } from './scores.mjs';
@@ -158,15 +161,80 @@ import { supervisorAsk } from './panes.mjs';
 import { supervisorOnly } from './log.mjs';
 import { supervisorTarget } from './sessions.mjs';
 import { threadCounts } from './threads.mjs';
+import { threadLinesKitKey } from './log-sync.mjs';
 import { threadSessionBadges } from './responder.mjs';
 import { tickets } from './graph.mjs';
 import { timelineView } from './dashboard/data.mjs';
 import { tmuxSession } from './base.mjs';
+import { writeJsonAtomic } from './probes.mjs';
 import { writerClass } from './log.mjs';
 /* imports end */
+// hello's log, kept for the next hello (kit-1386). The dashboard runs hello every 30 s, and a fold of a long
+// log is most of what a run holds, while hello reads a small part of it. A fold's part is kept in
+// run/cache/hello-log.json by logKey() and the kit's code, and while both are the same the next hello takes it as
+// its log and folds nothing: memo and every reader then work over it, and what they ask of the clock, git, tmux and
+// other files is read now, as always. What the fold itself asked stays as it found it: whether a fleet move is past
+// its hours, and which of a planner's twice-written questions was seen first. Five minutes at most, so neither that
+// nor a fold made while git gave no answer for main lasts longer. A hello that comes to show another type, more of
+// one in part, or more of the lines (it reads where an owner's turn stands in them, turnLogPos, and shows nothing of
+// it), keeps that here too, as one that comes to read the log's ignored, errors, unknown or holdLines, or a mark of
+// the fold's that JSON leaves out: none of these is kept, but for __duplicate. Never written by the box operator,
+// which only reads.
+function helloLog() {
+  const whole = ['question', 'goal', 'feature', 'thread', 'turn', 'knowledge', 'problem'];
+  const less = ({ title, notes, done_when, touches, serves, ...o }) => o;
+  const part = {
+    // all but its long words, and its updates the same
+    ticket: (t) => ({ ...less(t), updates: (t.updates ?? []).map(less) }),
+    phase: (o) => (phases.has(o) ? o : null),
+    message: (o) => (o.kind === 'addressed' ? o : null), // a session's mark on a note (threadViews)
+    observation: (o) => (o.kind === 'retro' ? o : null), // retroDue
+    act: () => null, // builtinDuties dates the last kit sync by them, which hello doesn't show
+  };
+  const file = path.join(runDir, 'cache', 'hello-log.json');
+  const [key, kit] = [logKey(), threadLinesKitKey()]; // before the fold: a line written during it is the next hello's to read
+  try {
+    const j = readJson(file);
+    const age = Date.now() - j.at;
+    if (j.v === 1 && j.kit === kit && j.key === key && age >= 0 && age < 5 * 60000 && Array.isArray(j.lines)) {
+      const objects = new Map(j.objects.map((o) => [o.id, o]));
+      // the fold's own mark on a question asked twice, which JSON leaves out
+      for (const id of j.twice) Object.defineProperty(objects.get(id), '__duplicate', { value: true });
+      const byType = new Map([...whole, ...Object.keys(part)].map((t) => [t, []]));
+      for (const o of j.objects) byType.get(o.type).push(o);
+      setLogCache({ lines: j.lines, objects, byType });
+      return;
+    }
+  } catch {}
+  const { lines, objects } = readLog();
+  if (process.env.DEVTEAM_ROLE === 'operator') return;
+  // the lines helloPulse and movesCacheNow go by: the first, each writer's newest and newest phase, and the
+  // newest that says something moved
+  const picks = new Map();
+  const pick = (k, l, better) => { if (!picks.has(k) || better(l, picks.get(k))) picks.set(k, l); };
+  const later = (a, b) => a.at >= b.at;
+  for (const l of lines) {
+    if (l.by !== 'owner') pick('first', l, (a, b) => a.at < b.at);
+    pick(`by ${l.by}`, l, later);
+    if (l.type === 'phase') pick(`phase ${l.by}`, l, later);
+    if (l.by === 'owner' || !((l.type === 'observation' && l.kind !== 'reading') || l.type === 'spend' || (l.type === 'phase' && l.from === l.to))) pick('moved', l, later);
+  }
+  // the first phase (when work began), and each writer's newest (lastPhaseOf)
+  const byWriter = new Map();
+  for (const o of objects.values()) if (o.type === 'phase') {
+    if (!(byWriter.get('')?.created_at <= o.created_at)) byWriter.set('', o);
+    if (!byWriter.has(o.created_by) || byTime(byWriter.get(o.created_by), o) <= 0) byWriter.set(o.created_by, o);
+  }
+  const phases = new Set(byWriter.values());
+  const kept = [...objects.values()].map((o) => (whole.includes(o.type) ? o : part[o.type]?.(o))).filter(Boolean);
+  try {
+    writeJsonAtomic(file, { v: 1, kit, key, at: Date.now(), twice: kept.filter((o) => o.__duplicate).map((o) => o.id), lines: [...new Set(picks.values())].map(({ type, at, by, kind, from, to }) => ({ type, at, by, kind, from, to })), objects: kept });
+  } catch { try { fs.rmSync(`${file}.${process.pid}.tmp`, { force: true }); } catch {} }
+}
 export function cmdHello() {
   // read-only, and the pulse asks whether each open ticket has merged: every ref in one git call
   setGitReadCache((new Map()));
+  helloLog();
   const s = loadSettings();
   // the Inbox as the dashboard counts it: open questions and the lessons sent to the owner to keep
   const inbox = questions().filter(inInbox).length + logObjects('knowledge').filter(forOwner).length;
