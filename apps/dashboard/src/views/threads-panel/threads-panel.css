@@ -39,8 +39,8 @@
   .tl-pin.check::after { content: '\2713'; position: absolute; right: -7px; bottom: -6px; width: 13px; height: 13px; border-radius: 50%; background: var(--green); color: #fff; font: 700 9px/13px var(--sans); }
   .tl-pin sup { font-size: 9px; margin-left: 1px; }
   /* the in-panel thread (kit-89 spec §2.4): the one card, moved into #th-card-slot, static, the slot's width,
-     no frame of its own and no height of its own (the slot scrolls); its title and × are the pane's row and the
-     panel's ×, its Resolve / Reopen stay */
+     no frame of its own, the slot's height (its chat scrolls: qt.css); its title and × are the pane's row and the
+     panel's ×, its Resolve / Reopen shown in that row */
   .tl-card.in-panel { position: static; z-index: auto; width: auto; max-height: none; border: 0; border-radius: 0; box-shadow: none; padding: 0; background: none; }
   .tl-card.in-panel #tl-c-title, .tl-card.in-panel [data-tl-close] { display: none; }
   .th-back { display: flex; align-items: center; gap: 6px; margin: 0 0 4px; }

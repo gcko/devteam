@@ -1,0 +1,59 @@
+#!/usr/bin/env node
+// A stand-in agent harness for the kit's tests (harness@1, test/contracts/harness.md §7). It asks no
+// model and no network. Its records are under $FAKE_HARNESS_HOME, else ~/.fake-harness.
+//   fake-harness [--resume <id>] --yes <prompt>   a session in a terminal
+//   fake-harness -p <prompt>                      a script's run: a record, and it ends
+//   fake-harness --version
+// In a session, a line typed to it: /busy, /idle and /limit show that screen; /run <command> runs the
+// command as a harness does (bash -c, a child of this process) and shows its output; /quit ends it.
+// Anything else is a message: it is recorded and shown.
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const readline = require('node:readline');
+const { spawn } = require('node:child_process');
+
+// as a real harness does, it shows under its own name (process.name in its entry), not as node
+process.title = 'fake-harness';
+const args = process.argv.slice(2);
+if (args[0] === '--version') { console.log('fake-harness 1.0.0'); process.exit(0); }
+let id = null, script = false;
+while (args.length > 1) {
+  const a = args.shift();
+  if (a === '--resume') id = args.shift();
+  else if (a === '-p') script = true;
+  else if (a !== '--yes') { console.error(`fake-harness: unknown option ${a}`); process.exit(2); }
+}
+const prompt = args[0] ?? '';
+const dir = path.join(process.env.FAKE_HARNESS_HOME || path.join(os.homedir(), '.fake-harness'), 'sessions');
+fs.mkdirSync(dir, { recursive: true });
+const resumed = id !== null;
+if (!resumed) id = crypto.randomUUID();
+const file = path.join(dir, `${id}.jsonl`);
+if (resumed && !fs.existsSync(file)) { console.error(`fake-harness: no session ${id}`); process.exit(1); }
+const record = (o) => fs.appendFileSync(file, `${JSON.stringify({ at: new Date().toISOString(), ...o })}\n`);
+if (!resumed) record({ type: 'session', id, cwd: process.cwd(), script });
+record({ type: 'prompt', text: prompt, args: process.argv.slice(2) });
+if (script) { console.log('done'); process.exit(0); }
+
+const SCREENS = {
+  idle: ['● Ready.', '', '❯ ', '  ? for shortcuts'],
+  busy: ['✻ Working… (3s · esc to interrupt)', '', '❯ ', '  esc to interrupt'],
+  limit: ["  ⎿  You've hit your session limit · resets 3pm (UTC)", '', '❯ ', '  ? for shortcuts'],
+};
+let shown = [`❯ ${prompt}`], screen = 'idle';
+const draw = () => process.stdout.write(`\x1b[2J\x1b[H${['Fake Harness v1.0.0', '', ...shown, '', ...SCREENS[screen]].join('\n')}\n`);
+const rl = readline.createInterface({ input: process.stdin });
+rl.on('line', (line) => {
+  const run = /^\/run (.+)$/.exec(line);
+  if (line === '/quit') process.exit(0);
+  if (Object.hasOwn(SCREENS, line.slice(1)) && line[0] === '/') { screen = line.slice(1); draw(); return; }
+  if (!run) { record({ type: 'message', text: line }); shown = [`❯ ${line}`]; draw(); return; }
+  screen = 'busy'; shown = [`● Bash(${run[1]})`]; draw();
+  const child = spawn('/bin/bash', ['-c', run[1]], { stdio: ['ignore', 'pipe', 'pipe'] });
+  let out = '';
+  for (const s of [child.stdout, child.stderr]) s.on('data', (d) => { out += d; });
+  child.on('close', (code) => { record({ type: 'command', command: run[1], code, output: out }); shown.push(...out.trimEnd().split('\n').map((l) => `  ${l}`), `  exit ${code}`); screen = 'idle'; draw(); });
+});
+draw();
