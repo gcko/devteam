@@ -40,7 +40,7 @@ const CASES = `
         by: 'supervisor', ...parts,
       }, io);
     } catch (e) { return { threw: e.message, code: e.code ?? null, cause: e.cause?.code ?? null, ...seen, added: lineCount() - before, inside: hold() !== null }; }
-    return { rounds: r.rounds, path: r.path, reason: r.reason, written: r.written.map((l) => l.detail), missing: (r.missing ?? []).map((l) => (Array.isArray(l) ? l[0] : l).detail), ...seen, added: lineCount() - before, inside: hold() !== null };
+    return { rounds: r.rounds, path: r.path, reason: r.reason, written: r.written.map((l) => l.detail), missing: (r.missing ?? []).map((l) => (Array.isArray(l) ? l[0] : l).detail), why: r.why, ...seen, added: lineCount() - before, inside: hold() !== null };
   }
   // the guard held by a live process until 300 s have gone by for the waiter
   // (a wait is 5.001 s: the machine's uptime is a decimal, and one near 128 s plus 20 less itself can come to under 20)
@@ -116,6 +116,7 @@ const CASES = `
     // one that has acted loses its hold after the first of three lines
     lostMiddle: () => { let n = 0; return decide(null, (t) => ({ keepWaiting: true, lines: () => { n++; return [note('A' + n), { ...note('B' + n), get subject() { if (!t.lost) { t.lost = true; t.up += 31; } return 'project'; } }, note('C' + n)]; } })); },
     // the same, and then the guard can't be taken again
+    nodeCode: () => decide(null, { lines: () => [note('first'), { ...note('second'), get subject() { throw Object.assign(new TypeError('not a string'), { code: 'ERR_INVALID_ARG_TYPE' }); } }] }),
     lostThenFull: () => { const o = fs.openSync; try { return decide(null, (t) => ({ keepWaiting: true, lines: () => [note('first'), { ...note('second'), get subject() { if (!t.lost) { t.lost = true; t.up += 31; fs.openSync = (f, ...a) => { if (String(f).includes('.tmp-')) throw Object.assign(new Error('no space'), { code: 'ENOSPC' }); return o(f, ...a); }; } return 'project'; } }] })); } finally { fs.openSync = o; } },
     // how die ends once it is over: the process, as before, and no throw
     after: () => { dropLogCache(); const had = logObjects('observation').length; const r = decide(once(() => landed('something else')), { lines: () => [] }); const more = logObjects('observation').length - had, exit = process.exit; let ends = null; process.exit = () => { throw new Error('exits'); }; try { die('a refusal'); } catch (e) { ends = e.message; } finally { process.exit = exit; } return { ...r, ends, more }; },
@@ -141,7 +142,7 @@ before(() => {
   PROBE = kitProbe(path.join(F.old, 'docs/devteam'), 'decide-probe.mjs', { names: ['appendLog', 'logObjects', 'decideAndAppend', 'guardMachine', 'nowIso', 'runDir', 'mainRoot', 'kitDir', 'die', 'out', 'setDieThrows', 'mainSha', 'mainLog', 'loadSettings', 'ladder', 'linkChangedOnMain', 'dropLogCache', 'underGuard'], body: `const { spawnSync } = await import('node:child_process');\n${CASES}` });
   F.ok(F.old, ['observe', '--subject', 'project', '--kind', 'note', '--detail', 'the first line'], SUP);
   const names = [...CASES.matchAll(/^ {4}(\w+): (?:async )?\(\) =>/gm)].map((m) => m[1]);
-  assert.equal(names.length, 47);
+  assert.equal(names.length, 48);
   const r = spawnSync(process.execPath, [PROBE], { cwd: F.old, env: { ...F.env(SUP), DEVTEAM_OWN_KIT: '1', BASE: F.base, CASES: names.join(',') }, encoding: 'utf8', timeout: 200000, killSignal: 'SIGKILL' });
   assert.equal(r.status, 0, r.stdout + r.stderr);
   results = JSON.parse(r.stdout);
@@ -149,7 +150,7 @@ before(() => {
 after(() => F?.done());
 
 test('nothing moved: one read, before the guard, and one line', () => {
-  assert.deepEqual(got('still'), { rounds: 1, path: 'full', reason: 'no-index-yet', written: ['decided'], missing: [], reads: 1, holds: [null], calls: [[got('still').calls[0][0], false]], added: 1, inside: false });
+  assert.deepEqual(got('still'), { rounds: 1, path: 'full', reason: 'no-index-yet', written: ['decided'], missing: [], why: null, reads: 1, holds: [null], calls: [[got('still').calls[0][0], false]], added: 1, inside: false });
 });
 
 test('a watched line, a commit on main, a settings edit, a linked artifact\'s new version and a log file replaced or cut shorter, each landing between the read and the write, make it read and check again', () => {
@@ -245,6 +246,8 @@ test('it says what it saved: a refusal and a failure save nothing, and a later l
   assert.match(got('badFirst').threw, /log line refused: .*nonsense/);
   assert.deepEqual([got('badFirst').code, got('badFirst').added], [null, 0]);
   assert.deepEqual(pick(got('badSecond')), [['first'], ['second', 'third'], 1, false]);
+  assert.match(got('badSecond').why, /^log line refused: .*nonsense/, 'and says why');
+  assert.deepEqual([got('nodeCode').written, got('nodeCode').missing.length, got('nodeCode').why], [['first'], 1, 'not a string'], 'a code of Node\'s own is no file error: its words are said');
   assert.deepEqual(pick(got('none')), [[], [], 0, false]);
   assert.deepEqual(pick(got('two')), [['first', 'second'], [], 2, false]);
   assert.deepEqual([got('broken').code, got('broken').cause, got('broken').added], ['failed', 'ENOSPC', 0]);
@@ -254,13 +257,14 @@ test('it says what it saved: a refusal and a failure save nothing, and a later l
 test('a hold lost before a line: the first, and nothing is saved; a later one, and it is missing; one that has acted takes another', () => {
   assert.deepEqual([got('lostFirst').code, got('lostFirst').added], ['busy', 0]);
   assert.deepEqual([got('lostSecond').written, got('lostSecond').missing, got('lostSecond').added], [['first'], ['second'], 1]);
-  assert.deepEqual([got('lostActed').written, got('lostActed').missing, got('lostActed').added], [['decided'], [], 1]);
+  assert.equal(got('lostSecond').why, 'the hold on the log was lost');
+  assert.deepEqual([got('lostActed').written, got('lostActed').missing, got('lostActed').why, got('lostActed').added], [['decided'], [], null, 1]);
   // before the first line it reads, checks and asks for its lines again; after it, only the rest are written
   assert.deepEqual([got('lostActed').reads, got('lostActed').calls.length], [2, 2]);
   const r = got('lostMiddle');
   assert.deepEqual([r.written, r.missing, r.added, r.reads, r.rounds], [['A1', 'B1', 'C1'], [], 3, 1, 2]);
   const f = got('lostThenFull');
-  assert.deepEqual([f.threw ?? f.written, f.missing, f.added], [['first'], ['second'], 1], 'what was saved is said, whatever came after');
+  assert.deepEqual([f.threw ?? f.written, f.missing, f.why, f.added], [['first'], ['second'], 'ENOSPC', 1], 'what was saved is said, whatever came after');
 });
 
 test('it leaves nothing behind: no fold of before, no refusal that throws, and each line under its own writer', () => {
