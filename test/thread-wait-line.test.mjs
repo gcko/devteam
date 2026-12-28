@@ -42,9 +42,12 @@ test('the wait line: who has it, what they are doing, how long so far and when t
   assert.equal(line({ past: FIVE.slice(1) }), 'Waiting for the supervisor · 3 min so far · expect a reply within 10 min', 'under five replies to go by');
   assert.equal(line({ t: thread(owner(0.5)) }), 'Waiting for the supervisor · under 1 min so far · usually replies within 5 min');
   assert.equal(line({ t: thread(owner(3), notice(2)) }), 'Waiting for the supervisor · 3 min so far · usually replies within 5 min', "the kit's own notice is no reply");
+  assert.equal(line({ t: thread(owner(-2)) }), 'Waiting for the supervisor · under 1 min so far · usually replies within 5 min', "a turn the server's clock puts ahead of the page's");
+  assert.equal(line({ t: thread(owner(3 * 1440)) }), 'Waiting for the supervisor · 3 d so far · late, usually replies within 5 min');
   const two = thread(owner(4), owner(1));
   assert.equal(line({ t: two, working: { 't-1': { stage: 'responding', by: 'supervisor', turn: two.turns[0].id, at: iso(2) } } }), 'The supervisor is on it · 4 min so far · usually replies within 5 min', 'at work on the first message when a second comes');
   // the estimate reads the newest twenty replies on the turn's own route, and no artifact note's
+  assert.match(line({ past: Array.from({ length: 5 }, () => ({ subject: null, turns: [owner(1000), owner(970), reply(960)] })) }), /within 45 min$/, 'a reply to two messages is timed from the first');
   const forty = [...past(Array(20).fill(2)), ...past(Array(20).fill(50)).map((t) => ({ ...t, turns: t.turns.map((u) => ({ ...u, at: new Date(Date.parse(u.at) - 1e9).toISOString() })) }))];
   for (const [order, list] of [['newest first', forty], ['oldest first, as the log has them', [...forty].reverse()]]) assert.match(line({ past: list }), /within 2 min$/, order);
   assert.match(line({ past: FIVE.map((t) => ({ ...t, turns: [t.turns[0], notice(Math.round((now - Date.parse(t.turns[0].at)) / MIN)), t.turns[1]] })) }), /within 5 min$/, 'nor is a notice one of the replies');
@@ -119,6 +122,9 @@ test('the wait line: none while nobody has the turn, and none on an artifact not
   assert.equal(line(thread(owner(4, { routed_to: 'responder' })), undefined, false), null, 'no supervisor running to take over from the responder');
   assert.equal(line(thread(owner(1, { routed_to: 'responder' })), 'responder-late'), null, "the responder's terminal didn't take it");
   for (const session of ['held', 'missed', 'starting', 'busy', 'waits', 'failed']) assert.equal(line(thread(owner(12), owner(1, { routed_to: 'session', routed_session: 'session-t-1' })), { session, who: "this thread's agent" }), null, `${session}: the newest message, whatever the first one's age`);
+  // those states end: ten minutes on, or the responder's three, the turn is somebody else's to see to
+  assert.equal(line(thread(owner(11, { routed_to: 'session', routed_session: 'session-t-1' })), { session: 'held', who: "this thread's agent" }), "This thread's agent hasn't replied yet, and the supervisor has been told · 11 min so far · late, expected within 10 min");
+  assert.equal(line(thread(owner(4, { routed_to: 'responder' })), 'responder-late'), "The supervisor has it now, as the responder didn't reply · 4 min so far · expect a reply within 8 min");
   // the first message taken up, the newest held or not delivered: its own words say so, and no line hides them
   const two = thread(owner(4), owner(1)), first = { 't-1': { stage: 'picked-up', by: 'supervisor', turn: two.turns[0].id, at: iso(3) } };
   assert.equal(card(two, now, 'held', true, null, first, FIVE), null, 'the newest held, the first taken up');

@@ -217,12 +217,13 @@ export function tFit(s: Loose) {
 // supervisor running (a pane, as /api/threads says), that it hasn't replied. A session that has the
 // newest owner turn (working: /api/threads' records, as tlRefresh keeps them) says it picked it up or
 // is responding, even after its own first reply, and over held or not delivered for that turn.
-// wait (kit-2181), the page's threads: the wait line instead, or null when the owner is owed nothing, when nobody has the
-// turn yet (sending, held, not delivered: the words above say so) or on an artifact note (kit-1511's). Who has the owner's
-// turn and what they are doing, as far as the page knows · how long the owner has waited · when to expect the reply, or
-// that it is late. The time to expect is what 8 in 10 of the last 20 replies on the turn's route (the responder, a session,
-// the supervisor) took in these threads, rounded up; with fewer than 5, T_WAIT_MS. The responder has T_RESPONDER_MS at
-// most; then the turn is the supervisor's, whose own time counts from there.
+// wait (kit-2181), the page's threads: the wait line instead. Who has the owner's turn and what they are doing, as far as
+// the page knows · how long the owner has waited · when to expect the reply, or that it is late. The time to expect is what
+// 8 in 10 of the last 20 replies took in these threads, on the route of who has it (the responder, a session, the
+// supervisor), rounded up; with fewer than 5, T_WAIT_MS. The responder has T_RESPONDER_MS at most; then the turn is the
+// supervisor's. A time to expect counts from when that one took the turn, or got it. Null when the owner is owed nothing or
+// an outcome is proposed, on an artifact note (kit-1511's), and when nobody has the turn yet: it is sending, held or not
+// delivered, no supervisor runs, or its own agent isn't running or asks the owner something.
 export function tCardState(t: Loose, now: Loose, typed: Loose, pane: Loose, sup = typeof threadsPanelState.TL !== 'undefined' ? threadsPanelState.TL.sup ?? null : null, working = typeof threadsPanelState.TL !== 'undefined' ? threadsPanelState.TL.working ?? null : null, wait: Loose = null) {
   const turns = t.turns;
   const last = turns[turns.length - 1];
