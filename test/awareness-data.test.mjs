@@ -1,12 +1,13 @@
 // The Awareness Score's data (kit-242): /api/data's awareness, from one hand-written fixture log with
 // known answers (awarenessFixture, below; the plan's table is its oracle), and the helpers it shares
 // with the debt lists, the weekly learning record and the Efficiency Score's suggestions.
-import { test } from 'node:test';
+import { test as nodeTest } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { fleetFixture, json, line, kit, dashboardOnFreePort } from './lib/kit.mjs';
 import { cliRead } from './lib/cli-source.mjs';
 
@@ -23,8 +24,26 @@ const isoWeek = (ms) => {
 };
 // The fixture's clock, as test/autonomy-data.test.mjs keeps it: M is this Monday 00:00 UTC, week k
 // of the 12 starts at W(k), h(k, d, hh) is d days and hh hours into it, and E(k) is week k's last
-// millisecond (k < 11). Under 10 minutes into this week, the tests that read week 11 skip.
-const M = mondayOf(Date.now());
+// millisecond (k < 11). Under 10 minutes into this week, the tests that read week 11 skip. The CLI
+// and the server read the week as they run, so M is set as each test starts, and a test that failed
+// as Monday passed under it runs again on the new week (kit-2100).
+let M;
+const test = (name, fn) => nodeTest(name, async (t) => {
+  for (;;) {
+    M = mondayOf(Date.now());
+    try { return await fn(t); } catch (e) { if (mondayOf(Date.now()) === M) throw e; }
+  }
+});
+// A fixture several tests read, built on first use, and again once M has moved: its lines are dated from M.
+const perWeek = (build, done) => {
+  let at, v = null;
+  process.on('exit', () => { if (v) done(v); });
+  return () => {
+    if (v && at !== M) { done(v); v = null; }
+    at = M;
+    return (v ??= build());
+  };
+};
 const span = () => Date.now() - M;
 const W = (k) => M - (11 - k) * WEEK;
 const h = (k, d, hh) => W(k) + d * DAY + hh * HOUR;
@@ -244,9 +263,7 @@ test('other callers read the clock as before', () => {
 
 // One fixture for the tests that read its awareness, built on first use (each build writes a fleet
 // and a few hundred lines); every test that uses it reads the same dashboard-data run.
-let SHARED = null;
-const shared = () => (SHARED ??= (() => { const A = awarenessFixture('aw-weeks'); return { A, d: A.data() }; })());
-process.on('exit', () => SHARED?.A.done());
+const shared = perWeek(() => { const A = awarenessFixture('aw-weeks'); return { A, d: A.data() }; }, ({ A }) => A.done());
 const P = (count, of) => ({ count, of, share: of ? Math.round((100 * count) / of) / 100 : null });
 const NONE = P(0, 0);
 // the plan's expected awareness.weeks, [count, of] per part, and the score
@@ -373,8 +390,7 @@ test('awareness: exactly a quarter unused gets the lessons suggestion, in the si
 
 // The third fixture: dated from now, not from Monday, since "Fixed today" and "1 day ago" count from
 // now; nothing in it depends on which week a line falls in.
-let THIRD = null;
-const third = () => (THIRD ??= (() => {
+const third = perWeek(() => {
   const Fx = fleetFixture('aw-third');
   const hand = handFor(Fx);
   const now = Date.now();
@@ -394,8 +410,7 @@ const third = () => (THIRD ??= (() => {
   const tBefore = Date.now();
   const d = json(Fx.ok(Fx.old, ['dashboard-data']));
   return { Fx, X, d, now, tBefore, tAfter: Date.now() };
-})());
-process.on('exit', () => THIRD?.Fx.done());
+}, ({ Fx }) => Fx.done());
 
 test('awareness: clashing ids, singular words, and no lessons suggestion under a quarter', () => {
   const { X, d, now, tBefore, tAfter } = third();
@@ -535,4 +550,18 @@ test('awareness: this week is read as of now, and the score uses unrounded share
     // round(100 × (0 + 2/3 + 2/3) / 3) = round(44.44); rounded shares would give 45, and E at the week's end 33
     assert.equal(w.score, 44);
   } finally { Fx.done(); }
+});
+
+// Two tests that read this week, one from the shared fixture and one from its own, in a run of their
+// own whose first two clock reads in this file are Sunday's last millisecond and the rest the real
+// time, as if Monday came just then.
+test('a run that crosses Monday 00:00 UTC reads the new week', (t) => {
+  if (tooSoon()) return t.skip(TOO_SOON);
+  const clock = `const now = Date.now; let left = 2; Date.now = () => (left > 0 && new Error().stack.includes('awareness-data.test.mjs') ? (left--, ${M - 1}) : now());`;
+  const env = { ...process.env };
+  delete env.NODE_TEST_CONTEXT; // it would make the child report to a runner it hasn't got
+  const names = ["awareness: each week's parts and score, read at its end", 'awareness: a week before the log is not folded'];
+  const r = spawnSync(process.execPath, [`--import=data:text/javascript,${encodeURIComponent(clock)}`, '--test-reporter=tap', '--test-name-pattern=^awareness: (each week|a week before the log)', fileURLToPath(import.meta.url)], { env, encoding: 'utf8', timeout: 200000 });
+  for (const name of names) assert.match(r.stdout, new RegExp(`^ok \\d+ - ${name}$`, 'm'), `${name}: ${r.stdout}${r.stderr}`);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
 });
