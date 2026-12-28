@@ -1,7 +1,7 @@
 {
   "file": "test/dashboard-library.test.mjs",
-  "ticket": "kit-1131-dashboard-files-split-rest",
-  "sha256": "ada21835a5c553c45ca62f0051c60167b510b7d8c1c9c9e224a9810a7d4b2cf9",
-  "source_sha256": "d814b4c875e3a1213c1b36432a64e99260df080d383277c7c70cbae242419ab2",
-  "note": "kit-1131-dashboard-files-split-rest: the tests left in dashboard-library.test.mjs after its split, cut from the tree's copy by the kit's own layout; no line of a test changed. Before: kit-1002-dashboard-library"
+  "ticket": "kit-2185-library-archived-tab",
+  "sha256": "7f8a56fcc4d5aa2ca4c84005c469f64be84e6736595bc320887c9d58c636d5e4",
+  "source_sha256": "7f8a56fcc4d5aa2ca4c84005c469f64be84e6736595bc320887c9d58c636d5e4",
+  "note": "kit-2185-library-archived-tab: LIB_KINDS has no Archived, which is now a tab of the Library's, so every kind has an item; the checks for the pseudo-kind go. Before: kit-1131-dashboard-files-split-rest: the tests left in dashboard-library.test.mjs after its split, cut from the tree's copy by the kit's own layout; no line of a test changed. Before: kit-1002-dashboard-library"
 }

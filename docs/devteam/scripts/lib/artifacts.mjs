@@ -933,16 +933,36 @@ export function describeArtifact(slug, at, src) {
   // other artifact asks nothing more
   return { slug, at, title: m?.title ?? null, summary: m?.summary ?? null, by: m?.by ?? null, for: m?.for ?? [], kind: m?.kind ?? null, private: m?.private === true, error: src.error ?? p.errors[0] ?? null, fp: fingerprint(src.entries), updated_at: mtime ? new Date(mtime).toISOString() : null, ...(src.entries.some((e) => e.path === 'canvas.json') ? { canvas: true } : {}) };
 }
+// When git can't read main, or part of it, the list holds what was read and carries unread { why, slugs }:
+// slugs names the artifacts main lists and git can't read, or is null when nothing is known. A caller about
+// to say an artifact isn't on main asks it first (kit-2271). Not enumerable, so the list prints, spreads and
+// compares as it did. A main with no artifacts folder is read, and empty.
 export function landedArtifacts() {
+  const answer = (list, why, slugs = null) => (why ? Object.defineProperty(list, 'unread', { value: { why, slugs } }) : list);
   const ref = mainRef();
-  if (!ref) return [];
+  if (!ref) return answer([], 'no main branch resolves here');
+  // mainRef falls back to the local branch when origin's doesn't resolve. If origin's is here all the same,
+  // it can't be read, and the local one may be behind it: here, when git names its commit though the commit
+  // is lost, or when its file is there though git can't read an id in it (a crash can leave it empty)
+  const origin = `origin/${loadSettings().main_branch}`;
+  const at = `refs/remotes/${origin}`;
+  const named = () => git(['rev-parse', '--verify', '--quiet', at], mainRoot) !== null;
+  const filed = () => fs.statSync(path.resolve(mainRoot, git(['rev-parse', '--git-path', at], mainRoot) ?? ''), { throwIfNoEntry: false })?.isFile() === true;
+  const stale = ref !== origin && (named() || filed()) ? `git can't read ${origin}, and ${ref} may be behind it` : null;
   // one ls-tree for every slug's tree id; an artifact whose tree hasn't changed is described from
   // run/cache instead of spawning git for its manifest and page on every refresh
-  const rows = (git(['ls-tree', `${ref}:${ARTIFACTS_REL}`], mainRoot) ?? '').split('\n').map((l) => /^040000 tree ([0-9a-f]+)\t(.+)$/.exec(l)).filter((m) => m && LINK_ID.test(m[2]));
+  const ls = git(['ls-tree', `${ref}:${ARTIFACTS_REL}`], mainRoot);
+  // that fails for a folder main doesn't have too; asked by path, git answers that with nothing, not an error
+  if (ls === null) {
+    const entry = git(['ls-tree', ref, '--', ARTIFACTS_REL], mainRoot);
+    return answer([], entry === null || entry.startsWith('040000 ') ? `git can't list ${ARTIFACTS_REL} at ${ref}` : stale);
+  }
+  const rows = ls.split('\n').map((l) => /^040000 tree ([0-9a-f]+)\t(.+)$/.exec(l)).filter((m) => m && LINK_ID.test(m[2]));
   const file = path.join(runDir, 'cache', 'artifacts-landed.json');
   let cache = {};
   try { cache = JSON.parse(fs.readFileSync(file, 'utf8')); } catch {}
   const next = {};
+  const lost = [];
   // the cache holds what the tree says (describeArtifact); the row adds the tree id itself, for
   // publishing, and nothing that changes without the tree changing goes in the cache
   const res = rows.map(([, tree, slug]) => {
@@ -951,12 +971,13 @@ export function landedArtifacts() {
     // or no canvas key (kit-665: a folder holding canvas.json is a canvas)
     let d = cache[tree]?.slug === slug && 'kind' in cache[tree] && 'private' in cache[tree] && 'canvas' in cache[tree] ? cache[tree] : null;
     if (!d) { const src = artifactSource('main', slug); d = src ? { ...describeArtifact(slug, 'main', src), canvas: src.entries.some((e) => e.path === 'canvas.json') } : null; }
-    if (!d) return null;
+    if (!d) { lost.push(slug); return null; }
     next[tree] = d;
     return { ...d, tree };
   }).filter(Boolean);
   if (canonical(next) !== canonical(cache) && process.env.DEVTEAM_ROLE !== 'operator') try { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, JSON.stringify(next)); } catch {}
-  return res;
+  if (stale) return answer(res, stale);
+  return answer(res, lost.length ? `git can't read the files of ${lost.length} of its artifacts at ${ref}` : null, lost);
 }
 // A worktree's copy identical to the landed one is not a draft: a merged branch's worktree not yet
 // removed shows nothing.

@@ -73,7 +73,8 @@ RUN curl -fsSL --retry 5 --retry-all-errors https://www.postgresql.org/media/key
 # `devteam.mjs box-pins bump` at each minor (or by hand), and redeployed with it.
 #   Names: <TOOL>_VERSION, and for a downloaded binary <TOOL>_SHA256_X86_64 and <TOOL>_SHA256_AARCH64
 #   (the release's published sha256 for each arch). One ARG per line, the value unquoted, in that
-#   order, right above the tool's RUN; no version or sum is written anywhere else in this file.
+#   order, right above the tool's RUN; no version or sum is written anywhere else in this file, but in
+#   the list of packages ccswap comes with (box-pins refuses a tool's pin that equals one of those).
 #   To hold a tool back, put a line `# hold: <reason>` right above its _VERSION ARG: box-pins check
 #   reports it held, and bump leaves it alone. (A Dockerfile comment is a whole line, never the end of one.)
 #   A changed ARG rebuilds its layer and every one after it, so the tools come after the apt layers,
@@ -131,10 +132,90 @@ RUN case "$(uname -m)" in \
  && curl -fsSL --retry 5 --retry-all-errors -o /tmp/uv.tgz "https://github.com/astral-sh/uv/releases/download/$UV_VERSION/uv-$(uname -m)-unknown-linux-gnu.tar.gz" \
  && echo "$sum  /tmp/uv.tgz" | sha256sum -c - && tar -xzf /tmp/uv.tgz -C /usr/local/bin --strip-components=1 && rm /tmp/uv.tgz
 
-# claude-swap: with it devteam rotates this box's Claude accounts on its own; its logins land in $HOME, on the volume
+# claude-swap: with it devteam rotates this box's Claude accounts on its own; its logins land in $HOME, on the volume.
+# Its programs go to a folder off the PATH: cswap and claude-swap on the PATH are the launcher below.
 ARG CLAUDE_SWAP_VERSION=1.9.0
-RUN UV_PYTHON_INSTALL_DIR=/opt/uv/python UV_TOOL_DIR=/opt/uv/tools UV_TOOL_BIN_DIR=/usr/local/bin uv tool install --python 3.12 "claude-swap==$CLAUDE_SWAP_VERSION" \
- && chmod -R a+rX /opt/uv
+RUN UV_PYTHON_INSTALL_DIR=/opt/uv/python UV_TOOL_DIR=/opt/uv/tools UV_TOOL_BIN_DIR=/opt/claude-swap/bin uv tool install --python 3.12 "claude-swap==$CLAUDE_SWAP_VERSION" \
+ && chmod -R a+rX /opt/uv /opt/claude-swap
+
+# ccswap, a fork of claude-swap that also knows other harnesses' accounts, over the same folder of logins.
+# It holds nothing until ~/.devteam/accounts-tool says so (the launcher below). Installed with every
+# package at a version and sha256 that were read, so a new version needs its own list here, made again:
+# with the old one the build fails.
+# hold: a release may hold logins only once someone has read it and seen it read a login again before writing it, refuse a redirect to another host, set aside a login it can't verify, and save a renewed one when stopped
+ARG CCSWAP_VERSION=1.14.0
+RUN <<'EOF'
+set -e
+cat > /tmp/ccswap.txt <<REQS
+ccswap==$CCSWAP_VERSION --hash=sha256:56b010bfda087a93c8df9ce9c0667d984d16eced055cc1ddfc0d7657f77efe28 --hash=sha256:dfcd8e6925191349e02580a3d13150e694c858b8cf1c93b56a27e35e075923e0
+linkify-it-py==2.2.3 --hash=sha256:6f559c39c0a40dcb935f3b1e98c7ee6c82d9f1fe6da4d17bdc7be6276b1a647f --hash=sha256:a0b0f5a80780d0898e414976c3f1aebba64247f2cdcefaa3f9565a8e1af7a767
+markdown-it-py==4.4.0 --hash=sha256:54aabf22be5c222fb6267aa11bed4c616658c7cee1ba0dc9bd87a1e3258395ad --hash=sha256:fd3818d620986c906b06e15cd8d2013a55fe58c948ce1fe6f2ebf926145a0503
+mdit-py-plugins==0.8.0 --hash=sha256:7a6e8cfb7e01906ea60ac6d81b2375090a06e32484fcf2f6aa55dd56b00c3c26 --hash=sha256:f8a0ef23a46fd7f647512f9df77b66aefeabd9909ac0fa384ccfa5619c06f31d
+mdurl==0.1.2 --hash=sha256:84008a41e51615a49fc9966191ff91509e3c40b939176e643fd50a5c2196b8f8 --hash=sha256:bb413d29f5eea38f31dd4754dd7377d4465116fb207585f97bf925588687c1ba
+platformdirs==4.16.0 --hash=sha256:95b650a05a7ff99a7b1dc618e19ae3fd4711431d0bd42fef3ece7d4014b6a2ef --hash=sha256:b1e850499b77dd0c1d949a34c72f54efa964c59e66eb94bcc9ea05ceeb33dc18
+pygments==2.21.1 --hash=sha256:25abec17e464ad42ce80606a0f2f9d9097c59868e168ec41f28620c1d74f15e6 --hash=sha256:53c6f74de0141a082ac434e208b3f467b4698804b75b40e5e1570f331b04243d
+rich==15.0.0 --hash=sha256:33bd4ef74232fb73fe9279a257718407f169c09b78a87ad3d296f548e27de0bb --hash=sha256:edd07a4824c6b40189fb7ac9bc4c52536e9780fbbfbddf6f1e2502c31b068c36
+textual==8.2.8 --hash=sha256:267375fd402dc8d981457212efa71f0e3365fd17bba144ba9bb3ed7563cb374a --hash=sha256:3f106a9fbc73e39dd266c9712432087de78a6d644084c7c241d6a25c3169115b
+truststore==0.10.5 --hash=sha256:30d36967ccaded5cbb38d602c433f53600036c79d502f4533a49b60a03bbefcd --hash=sha256:9aaaedaefaf06d8b206278cf8b5012bc897f485a874503501e12d776df78951c
+typing-extensions==4.16.0 --hash=sha256:481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8 --hash=sha256:dc983d19a509c94dba722ee6abd33940f7c05a89e243c47e907eb4db6f1a43e5
+REQS
+UV_PYTHON_INSTALL_DIR=/opt/uv/python uv venv --python 3.12 /opt/ccswap
+uv pip install --no-cache --python /opt/ccswap/bin/python --require-hashes -r /tmp/ccswap.txt
+rm /tmp/ccswap.txt
+chmod -R a+rX /opt/uv /opt/ccswap
+ln -s /opt/ccswap/bin/ccswap /usr/local/bin/ccswap
+EOF
+# a person typing ccswap itself sends no usage data either
+ENV CCSWAP_TELEMETRY=0
+
+# cswap and claude-swap: one launcher, so every kit on the box (whatever its version), the boot and a
+# person use the one tool that holds the accounts. ~/.devteam/accounts-tool names it: ccswap; or moving,
+# while a move between the two is under way (for five minutes at most, so a move that died blocks nothing
+# for longer); no file, or anything else, is claude-swap. It becomes the tool (exec), so a time limit's
+# kill and the exit code are the tool's own. ccswap lists every harness's accounts, and the kits read
+# Claude's alone, so exactly `list --json` asks for those; the rest goes through as typed.
+COPY --chmod=755 <<'EOF' /usr/local/bin/cswap
+#!/bin/sh
+switch=${HOME:-}/.devteam/accounts-tool
+tool=
+if [ -f "$switch" ]; then { read -r tool < "$switch"; } 2>/dev/null; fi
+case $tool in
+  moving)
+    written=$(/usr/bin/stat -L -c %Y "$switch" 2>/dev/null) || written=0
+    age=$(( $(/usr/bin/date +%s) - written ))
+    if [ "$age" -ge 0 ] && [ "$age" -lt 300 ]; then
+      echo "cswap: the accounts are moving from one tool to the other; try again in a few minutes" >&2
+      exit 1
+    fi ;;
+  ccswap)
+    export CCSWAP_TELEMETRY=0
+    if [ "$#" -eq 2 ] && [ "$1" = list ] && [ "$2" = --json ]; then set -- list --json --provider claude; fi
+    exec /opt/ccswap/bin/ccswap "$@" ;;
+esac
+exec /opt/claude-swap/bin/cswap "$@"
+EOF
+RUN ln -s cswap /usr/local/bin/claude-swap
+
+# OpenCode. npm brings a build for every kind of Linux and links the right one into place; the rest go.
+# Its own update check is off (it couldn't write here anyway), as Claude Code's and Codex's are.
+ARG OPENCODE_VERSION=2.6.7
+RUN npm install -g @opencode/cli@$OPENCODE_VERSION && npm cache clean --force \
+ && rm -rf /usr/local/lib/node_modules/@opencode/cli/node_modules
+ENV OPENCODE_DISABLE_AUTOUPDATE=1
+
+# Codex. Its update switches are in the machine's own config, under any a person sets in ~/.codex. The
+# background server it would start has an updater with no switch that takes, so that server is off too.
+ARG CODEX_VERSION=0.180.0
+RUN npm install -g @openai/codex@$CODEX_VERSION && npm cache clean --force
+# the folder first, as /opt/devteam's below: a builder may give one COPY creates the file's own mode
+RUN install -d -m 755 /etc/codex
+COPY --chmod=644 <<'EOF' /etc/codex/config.toml
+check_for_update_on_startup = false
+
+[features]
+in_app_updates = false
+daemon_auto_start = false
+EOF
 
 # Claude Code (its own updater can't write to /usr/local)
 ARG CLAUDE_CODE_VERSION=2.1.358
@@ -754,6 +835,8 @@ eval "$(mise activate bash)"
 devteam box. Window 0 (operator) looks after the box: tell it what you want. Closed, it comes back within a minute; don't rename it. First time here:
   in window 0, log in to Claude Code
   claude plugin marketplace add obra/superpowers-marketplace && claude plugin install superpowers@superpowers-marketplace
+  for Codex:     codex plugin marketplace add obra/superpowers && codex plugin add superpowers@superpowers-dev
+  for OpenCode:  add "plugins": ["superpowers@git+https://github.com/obra/superpowers.git"] to ~/.config/opencode/opencode.json; it is fetched at the next start
   gh auth login && gh auth setup-git       # GitHub, and git over HTTPS with it
   git config --global user.name '…' && git config --global user.email '…'
 Add a repo:  cd ~/code && gh repo clone <owner/repo> && cd <repo> && claude "Use github.com/sanctuarycomputer/devteam to set up a fleet in this repo"; once it is done, /exit it and start the supervisor with its guards: box-recover --force --fresh --only <repo>
@@ -1157,7 +1240,39 @@ ENV CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1
 # stamp rebuilds only what follows: the package's install for that release.
 ARG DEVTEAM_RELEASE=v0.131.0
 ENV DEVTEAM_KIT_RELEASE=$DEVTEAM_RELEASE \
-    DEVTEAM_BOX_TOOLS="claude-code=$CLAUDE_CODE_VERSION claude-swap=$CLAUDE_SWAP_VERSION gh=$GH_VERSION ttyd=$TTYD_VERSION mise=$MISE_VERSION uv=$UV_VERSION"
+    DEVTEAM_BOX_TOOLS="claude-code=$CLAUDE_CODE_VERSION claude-swap=$CLAUDE_SWAP_VERSION ccswap=$CCSWAP_VERSION codex=$CODEX_VERSION opencode=$OPENCODE_VERSION gh=$GH_VERSION ttyd=$TTYD_VERSION mise=$MISE_VERSION uv=$UV_VERSION"
+
+# The build stops here unless dev, who every agent runs as, gets each tool at its pin, the launcher for
+# cswap and claude-swap, no tool it could rewrite, and Codex's update switches off. It prints the versions.
+RUN <<'EOF'
+set -e
+home=$(mktemp -d)
+chown dev:dev "$home"
+setpriv --reuid=dev --regid=dev --init-groups env HOME="$home" sh -e <<'DEV'
+cd /
+fail() { echo "box: $*" >&2; exit 1; }
+for tool in $DEVTEAM_BOX_TOOLS; do
+  p=${tool%%=*} pin=${tool#*=}
+  case $p in claude-code) p=claude ;; claude-swap) p=cswap ;; esac
+  said=$("$p" --version </dev/null 2>/dev/null) || fail "$p does not run"
+  got=$(echo "$said" | grep -oE '[0-9]+(\.[0-9]+)+' | head -n 1)
+  [ "$got" = "${pin#v}" ] || fail "$p is '$got', not $pin"
+  echo "$p: $got"
+done
+for p in cswap claude-swap; do
+  [ "$(readlink -f "$(command -v $p)")" = /usr/local/bin/cswap ] || fail "$p on the PATH is not the launcher"
+done
+# everything the tools are made of, but uv's empty lock files, which it leaves open to all
+loose=$(find /usr/local/bin /usr/local/lib/node_modules /opt/claude-swap /opt/ccswap /opt/uv ! -type l ! -name .lock -writable -print -quit) || fail "could not look through the tools' folders"
+[ -z "$loose" ] || fail "dev can write $loose"
+codex features list </dev/null > "$HOME/features" 2>/dev/null || fail "codex does not list its features"
+for f in in_app_updates daemon_auto_start; do
+  grep -Eq "^$f .*false\$" "$HOME/features" || fail "Codex's $f is not off"
+done
+DEV
+rm -rf "${home:?}"
+du -sm /opt/ccswap /usr/local/lib/node_modules/@openai/codex /usr/local/lib/node_modules/@opencode/cli
+EOF
 
 # The kit's package: the stamped release, installed and checked by the kit's one install step
 # (kit-install@2) into /opt/devteam/package. The hub, the box's commands and the gateway's hub page run from
