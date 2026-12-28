@@ -1096,7 +1096,8 @@ export function errorThrew(app, e, url = null) {
     if (route && !failureRateOk(`${file}|threw|${route}`, FAILURE_SENDER_RATE)) return false;
     const message = typeof e === 'string' ? e : of(() => e.message);
     const name = [of(() => e.name), of(() => e.constructor.name)].find((n) => ERROR_CLASSES.has(n) && n !== 'Error');
-    const ok = appendError(file, errorLine({ kind: 'server-error', app, kit: errorKitOf(app), class: name, message, frames: errorStack(of(() => e.stack), message), route }));
+    const line = { kind: 'server-error', app, kit: errorKitOf(app), route };
+    const ok = appendError(file, errorLine({ ...line, class: name, message, frames: errorStack(of(() => e.stack), message) }));
     if (ok && route) errorApp(app).threw.set(route, Date.now());
     return ok;
   } catch { return false; }
