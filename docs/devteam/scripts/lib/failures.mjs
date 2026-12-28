@@ -844,7 +844,7 @@ export function errorRouteOf(app, url) {
   const fits = ([name]) => name === p || (name.includes('*') && new RegExp(`^${name.split('*').map((x) => x.replace(/[.]/g, '\\.')).join('\0').replace(/\0$/, '.+').replace(/\0/g, '[^/]+')}$`).test(p));
   return ERROR_ROUTES[app]?.find(fits)?.[0] ?? 'other';
 }
-export const errorVersion = (v) => (typeof v === 'string' && /^(?:v?\d{1,4}\.\d{1,4}\.\d{1,4}(?:-(?:alpha|beta|rc)\.\d{1,4})?|unreleased)(?:\+local)?$/.test(v) ? v : undefined);
+export const errorVersion = (v) => (typeof v === 'string' && /^(?:v?\d{1,4}\.\d{1,4}\.\d{1,4}(?:-(?:beta|rc)\.\d{1,4})?|unreleased)(?:\+local)?$/.test(v) ? v : undefined);
 export const errorTime = (v) => (typeof v === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(v) && Number.isFinite(Date.parse(v)) ? v : undefined);
 // One rule a field: what the line holds for what was given (o the thing given, c { known }), undefined for absent
 export const ERROR_RULES = {

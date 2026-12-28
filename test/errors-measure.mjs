@@ -35,12 +35,14 @@ export const KINDS = [
   { kind: 'kit-load', milestone: 3, by: null },
 ];
 // The names of the tests a file runs: each test('…') at the start of a line, but one whose options, all that stands
-// before its function, say skip or todo outright: true, or a text. A condition counts, since it holds in CI.
+// before its function, say skip or todo outright: true, or a text. A condition counts, since it holds in CI. A text is
+// stepped over whole, so one that says => or function doesn't end the options.
+const OPTIONS = /^(?:(['"`])(?:\\.|(?!\1)[^\\])*\1|(?!=>|\bfunction\b)[\s\S])*/;
 export function testNames(text) {
   const names = new Set();
   for (const part of text.split(/^(?=test\()/m)) {
     const m = /^test\((['"`])((?:(?!\1)[^\\\n])+)\1\s*,/.exec(part);
-    if (m && !/\b(?:skip|todo)\s*:\s*(?:true|(['"`])(?:\\.|(?!\1)[^\\])+\1)\s*[,}]/.test(part.slice(m[0].length).split(/=>|\bfunction\b/)[0])) names.add(m[2]);
+    if (m && !/\b(?:skip|todo)\s*:\s*(?:true|(['"`])(?:\\.|(?!\1)[^\\])+\1)\s*[,}]/.test(OPTIONS.exec(part.slice(m[0].length))[0])) names.add(m[2]);
   }
   return names;
 }
@@ -65,15 +67,16 @@ export function reached(by, log) {
   return new Set([...by].filter(([, fps]) => fps.some((fp) => keys.some((x) => x.endsWith(`:${fp}`)))).map(([kind]) => kind));
 }
 // The kinds found, when the last poll can tell that the others were not: it throws when that poll was stopped, did not
-// start or failed. The kit having no sensor of kind errors yet is an answer.
+// start, failed or was skipped. A failed run of the sensor exits 0 too: only its own ok says it worked. The kit having no sensor of kind errors yet is an answer.
 export function told(found, { code, signal, said }) {
-  if (code === 0 || /sensors\.kit-errors: kind is one of /.test(said)) return found;
-  throw new Error(`the poll ${signal ? `was stopped (${signal})` : code === null ? 'did not start' : `failed (exit ${code})`}: ${said}`);
+  if ((code === 0 && /^kit-errors: ok\b/m.test(said)) || /sensors\.kit-errors: kind is one of /.test(said)) return found;
+  throw new Error(`the poll ${signal ? `was stopped (${signal})` : code === null ? 'did not start' : `failed (exit ${code})`}: ${said.slice(-300)}`);
 }
 
 const LIMIT_MS = 50000;
-// Each kind's error made for real on one started dashboard, then the sensor's poll: the kinds that became observations
-export async function made(kinds, { say = () => {}, deadline = Date.now() + LIMIT_MS } = {}) {
+// Each kind's error made for real on one started dashboard, then the sensor's poll: the kinds that became observations.
+// sensor: its entry in the settings (a test gives one that can't work)
+export async function made(kinds, { say = () => {}, deadline = Date.now() + LIMIT_MS, sensor = { kind: 'errors', hub: true, link: 'devteam-kit' } } = {}) {
   const K = await import('./lib/kit.mjs');
   const E = await import(pathToFileURL(path.join(root, 'docs/devteam/scripts/lib/failures.mjs')).href);
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'errors-measure-'));
@@ -87,7 +90,7 @@ export async function made(kinds, { say = () => {}, deadline = Date.now() + LIMI
     const block = /```json devteam\s*\n([\s\S]*?)\n```/;
     const s = JSON.parse(block.exec(text)[1]);
     s.links = { ...s.links, 'devteam-kit': { kind: 'repo', title: 'the kit', remote: 'sanctuarycomputer/devteam', for: ['all'] } };
-    s.sensors = { ...s.sensors, 'kit-errors': { kind: 'errors', hub: true, link: 'devteam-kit' } };
+    s.sensors = { ...s.sensors, 'kit-errors': sensor };
     fs.writeFileSync(settings, text.replace(block, () => `\`\`\`json devteam\n${JSON.stringify(s, null, 2)}\n\`\`\``));
     // an origin that isn't there, for the send whose command fails
     execFileSync('git', ['remote', 'add', 'origin', path.join(base, 'gone.git')], { cwd: project });
@@ -103,12 +106,12 @@ export async function made(kinds, { say = () => {}, deadline = Date.now() + LIMI
     await fetch(`${at}/api/file?path=a%00b`).then((r) => say(`server-error: the dashboard answered ${r.status}`));
     const run = path.join(project, 'docs/devteam/run');
     const poll = () => new Promise((resolve) => {
-      const p = spawn(process.execPath, [path.join(project, 'docs/devteam/scripts/devteam.mjs'), 'sensor', 'poll', '--name', 'kit-errors', '--json'], { cwd: project, env, stdio: ['ignore', 'pipe', 'pipe'], timeout: Math.max(1000, deadline - Date.now()) });
+      const p = spawn(process.execPath, [path.join(project, 'docs/devteam/scripts/devteam.mjs'), 'sensor', 'poll', '--name', 'kit-errors'], { cwd: project, env, stdio: ['ignore', 'pipe', 'pipe'], timeout: Math.max(1000, deadline - Date.now()) });
       let o = '';
       p.stdout.on('data', (b) => { o += b; });
       p.stderr.on('data', (b) => { o += b; });
       p.on('error', () => resolve({ code: null, signal: null, said: o.trim().slice(-300) }));
-      p.on('close', (code, signal) => resolve({ code, signal, said: o.trim().slice(-600) }));
+      p.on('close', (code, signal) => resolve({ code, signal, said: o.trim() }));
     });
     const logs = path.join(run, 'log');
     const log = () => (fs.existsSync(logs) ? fs.readdirSync(logs) : []).filter((f) => f.endsWith('.jsonl')).map((f) => fs.readFileSync(path.join(logs, f), 'utf8')).join('\n');
@@ -123,7 +126,7 @@ export async function made(kinds, { say = () => {}, deadline = Date.now() + LIMI
         if (kinds.every((k) => found.has(k.kind))) return found;
         if (polls >= 3 || Date.now() > deadline - 5000) {
           for (const k of kinds) if (!found.has(k.kind)) say(`${k.kind}: ${by.has(k.kind) ? 'its line is kept, and the poll wrote no observation for it' : 'no line was kept'}`);
-          say(`the poll said: ${p.said}`);
+          say(`the poll said: ${p.said.slice(-600)}`);
           return told(found, p);
         }
       }

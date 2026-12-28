@@ -102,7 +102,7 @@ test('S4 the values at and past the end of each range', () => {
   for (const [v, want] of [[0, 0], [7 * 86400000, 7 * 86400000], [7 * 86400000 + 1, 0], [-5, 0]]) assert.equal(Date.parse(of({ age: v }).seen_at), NOW - want, `age ${v}`);
   const many = of({ frames: Array(50).fill({ file: R.known.files[0] }) }, 'page-error', { mapFrames: (f) => f }).frames;
   assert.equal(many.length, 20);
-  for (const [v, want] of [['v0.131.0', 'v0.131.0'], ['v0.131.0+local', 'v0.131.0+local'], ['unreleased', 'unreleased'], ['v1.2.3-rc.1', 'v1.2.3-rc.1'], ['v1.2.3-zqname.1', 'other'], [undefined, 'other']]) assert.equal(E.errorLine({ kind: 'stop', app: 'hub', kit: v }).kit, want, `kit ${v}`);
+  for (const [v, want] of [['v0.131.0', 'v0.131.0'], ['v0.131.0+local', 'v0.131.0+local'], ['unreleased', 'unreleased'], ['v1.2.3-rc.1', 'v1.2.3-rc.1'], ['v1.2.3-beta.2', 'v1.2.3-beta.2'], ['v1.2.3-zqname.1', 'other'], [undefined, 'other']]) assert.equal(E.errorLine({ kind: 'stop', app: 'hub', kit: v }).kit, want, `kit ${v}`);
   assert.equal(E.errorLine({ kind: 'start', app: 'dashboard', image: 'v1.2.3' }).image, undefined, 'only a hub has an image');
 });
 
@@ -454,9 +454,10 @@ test('N2 a kind counts only with its test there, not skipped, and its observatio
   for (const k of first) {
     assert.equal(count(text, new Set([...all].filter((x) => x !== k.kind))), 5, `${k.kind} made no observation`);
     for (const [was, is] of [[`test('${k.test}'`, `test('another name'`], [`test('${k.test}'`, `// test('${k.test}'`], [`test('${k.test}'`, `test.skip('${k.test}'`], [`${k.test}', { `, `${k.test}', { skip: 'later', `], [`${k.test}', { `, `${k.test}', { todo: true, `],
-      [`${k.test}', { `, `${k.test}', { env: {}, skip: true, `], [`${k.test}', { `, `${k.test}',\n{\n  skip: true,\n  `]]) assert.equal(count(text.replace(was, is), all), 5, is);
+      [`${k.test}', { `, `${k.test}', { env: {}, skip: true, `], [`${k.test}', { `, `${k.test}', { skip: 'the function is not built', `], [`${k.test}', { `, `${k.test}',\n{\n  skip: true,\n  `]]) assert.equal(count(text.replace(was, is), all), 5, is);
     for (const is of ["{ skip: canDrive ? false : 'needs Chrome', ", '{ skip: false, ']) assert.equal(count(text.replace(`${k.test}', { `, `${k.test}', ${is}`), all), 6, is);
   }
+  assert.equal(count(text.replaceAll('=> {}', "=> { run({ skip: true }); }"), all), 6, 'only the options skip a test');
 });
 
 test('N3 the script prints one whole number, 0 until the browser tests exist, and none when it can\'t tell', () => {
@@ -471,10 +472,11 @@ test('N3 the script prints one whole number, 0 until the browser tests exist, an
   if (!fs.existsSync(path.join(root, BROWSER_TESTS))) assert.equal(r.stdout, '0\n');
 });
 
-test('N4 its errors are real: a started dashboard fails the send and the request, and keeps the failed send', { timeout: 240000 }, async () => {
+test('N4 its errors are real: a started dashboard fails the send and the request, and keeps the failed send; a sensor that can\'t work gives no answer', { timeout: 240000 }, async () => {
   const said = [];
-  // whether its poll could run in time is not this test's question
-  await made(KINDS.filter((k) => k.by === 'server'), { say: (l) => said.push(l), deadline: Date.now() + 40000 }).catch((e) => { if (!/^the poll /.test(e.message)) throw e; });
+  // the sensor asks a port nothing listens on: its poll exits 0 and says what went wrong
+  const sensor = { kind: 'http', url: 'http://127.0.0.1:1/', for: 'the measure\'s own test' };
+  await assert.rejects(made(KINDS.filter((k) => k.by === 'server'), { say: (l) => said.push(l), deadline: Date.now() + 40000, sensor }), /^Error: the poll /);
   const all = said.join('\n');
   assert.match(all, /^failed-send: the dashboard answered 5\d\d$/m);
   assert.match(all, /^server-error: the dashboard answered 500$/m);
@@ -499,8 +501,9 @@ test('N5 a kind is found by the observation of its own finding alone', () => {
 test('N6 a poll that fails tells nothing, and the kit having no errors sensor is an answer', () => {
   const found = new Set(['page-error']);
   const none = 'devteam: warning: sensor "kit-errors" ignored: settings sensors.kit-errors: kind is one of http, probe, stream\ndevteam: no sensor kit-errors';
-  assert.equal(told(found, { code: 0, signal: null, said: 'ok' }), found);
+  assert.equal(told(found, { code: 0, signal: null, said: 'kit-errors: ok, 2 event(s) 14 ms' }), found);
   assert.equal(told(found, { code: 1, signal: null, said: none }), found);
+  for (const said of ['', 'kit-errors: exited 1 20 ms', 'kit-errors: skipped (another poll is running)', 'other: ok 3 ms']) assert.throws(() => told(found, { code: 0, signal: null, said }), /the poll failed \(exit 0\)/, said);
   assert.throws(() => told(found, { code: 1, signal: null, said: 'the log is locked' }), /^Error: the poll failed \(exit 1\): the log is locked$/);
   assert.throws(() => told(found, { code: null, signal: 'SIGTERM', said: '' }), /the poll was stopped \(SIGTERM\)/);
   assert.throws(() => told(found, { code: null, signal: null, said: '' }), /the poll did not start/);

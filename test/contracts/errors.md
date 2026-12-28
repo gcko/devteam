@@ -20,7 +20,7 @@ One JSON object a line, its keys in this order. "Absent" means the key isn't the
 | `at` | when the server wrote the line, in UTC with milliseconds | the time now |
 | `kind` | `page-error`, `unhandled-rejection`, `server-error`, `failed-read`, `gateway`, `start`, `stop` | no line |
 | `app` | `dashboard` or `hub`, the server that writes; `gateway` for a gateway error, whichever page met it | no line |
-| `kit` | the version of the server that writes: `v1.2.3` (the `v` may be missing, and `-alpha.1`, `-beta.1` or `-rc.1` may follow), `unreleased`, either with `+local` | `other` |
+| `kit` | the version of the server that writes: `v1.2.3` (the `v` may be missing, and `-beta.1` or `-rc.1` may follow), `unreleased`, either with `+local` | `other` |
 | `image` | on a hub's `start`: the box image's version, when it runs from one | absent |
 | `old_tab` | `true`: the page runs code this server no longer serves | absent |
 | `view` | a name from §5 | `other` |
