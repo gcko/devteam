@@ -75,12 +75,14 @@ const JOBS = `
 // WHOLE: each write of a whole file under run/log, and each rename there, in order.
 // FRESH: the lock folders under run/log always look as if just made.
 // SLOW=<s>: each log file renamed into place takes so many seconds of the time since boot. CUT=kill:<n>|full:<n>:
-// the process is killed, or the disk is full, at the nth of them. PAUSES: each wait of 200 ms or more, and whether
+// the process is killed, or the disk is full, at the nth of them; CUT=kill:read: killed when it first reads one from git. PAUSES: each wait of 200 ms or more, and whether
 // the guard was free in it.
-// LOOKS=<n>: a mark once it has read a hold n times. SYNCS: each sync of a file, and its size then, in order.
+// BETWEEN=<file>: another rebuild makes its mark and this first file, right after fleetUndo's first look for either.
+// LOOKS=<n>: a mark once it has read a hold n times. SYNCS: each sync of a file, and its size then, in order, with each log
+// file renamed into place and the taking away of the mark of an unfinished rebuild.
 const HOOK = `
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
-const { FAST, STOP, LOOKS, SYNCS, RACE, WHOLE, FRESH, MARKS, SLOW, CUT, PAUSES } = process.env;
+const { FAST, STOP, LOOKS, SYNCS, RACE, WHOLE, FRESH, MARKS, SLOW, CUT, PAUSES, BETWEEN } = process.env;
 const mark = (n) => fs.appendFileSync(path.join(MARKS, n), '');
 if (FAST) { const up = os.uptime(), t = Date.now(); os.uptime = () => up + ((Date.now() - t) / 1000) * 60; }
 if (STOP) { const w = fs.writeFileSync; fs.writeFileSync = function (f, text, ...a) {
@@ -89,16 +91,22 @@ if (STOP) { const w = fs.writeFileSync; fs.writeFileSync = function (f, text, ..
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 120000);
 }; }
 if (LOOKS) { let n = 0; const r = fs.readFileSync; fs.readFileSync = function (f, ...a) { if (typeof f === 'string' && /log-(guard|holds).*[/][0-9]+$/.test(f) && ++n === Number(LOOKS)) mark('looked'); return r.call(this, f, ...a); }; }
-if (SYNCS) { const s = fs.fsyncSync; fs.fsyncSync = function (fd) { const r = s.call(this, fd); fs.appendFileSync(SYNCS, fs.readlinkSync('/proc/self/fd/' + fd) + ' ' + fs.fstatSync(fd).size + '\\n'); return r; }; }
+if (SYNCS) { const s = fs.fsyncSync; fs.fsyncSync = function (fd) { const r = s.call(this, fd); fs.appendFileSync(SYNCS, fs.readlinkSync('/proc/self/fd/' + fd) + ' ' + fs.fstatSync(fd).size + '\\n'); return r; };
+  const m = fs.renameSync, d = fs.rmSync, say = (w, f) => fs.appendFileSync(SYNCS, w + ':' + path.basename(f) + ' 0\\n');
+  fs.renameSync = function (a, b) { const r = m.call(this, a, b); if (/[/]run[/]log[/].*[.]jsonl$/.test(String(b))) say('renamed', b); return r; };
+  fs.rmSync = function (f, ...a) { const r = d.call(this, f, ...a); if (String(f).endsWith('log-rebuild-unfinished')) say('gone', f); return r; }; }
 if (FRESH) { const s = fs.statSync; fs.statSync = function (f, ...a) { const r = s.call(this, f, ...a); if (r && typeof f === 'string' && f.endsWith('.jsonl.lock')) r.mtimeMs = Date.now(); return r; }; }
 if (WHOLE) { const say = (s) => fs.appendFileSync(WHOLE, s + '\\n'), log = (f) => typeof f === 'string' && /[/]run[/]log[/]/.test(f), w = fs.writeFileSync, r = fs.renameSync, o = fs.openSync;
   fs.writeFileSync = function (f, ...a) { if (log(f)) say('write ' + path.basename(f)); return w.call(this, f, ...a); };
   fs.openSync = function (f, how, ...a) { if (log(f) && String(how).startsWith('w')) say('open ' + path.basename(f)); return o.call(this, f, how, ...a); };
   fs.renameSync = function (a, b) { if (log(b)) say('rename ' + path.basename(a) + ' ' + path.basename(b)); return r.call(this, a, b); }; }
+if (CUT === 'kill:read') { const cp = require('node:child_process'), x = cp.execFileSync; cp.execFileSync = function (c, a, ...o) { if (c === 'git' && a[0] === 'show' && /[/]log[/].*[.]jsonl$/.test(a[1])) process.kill(process.pid, 'SIGKILL'); return x.call(this, c, a, ...o); }; require('node:module').syncBuiltinESMExports(); }
 if (SLOW || CUT) { let n = 0, on = 0; const up = os.uptime, r = fs.renameSync, [how, at] = String(CUT).split(':'); os.uptime = () => up() + on;
   fs.renameSync = function (a, b) { if (!/[/]run[/]log[/].*[.]jsonl$/.test(String(b))) return r.call(this, a, b);
     if (++n === Number(at)) { if (how === 'kill') process.kill(process.pid, 'SIGKILL'); throw Object.assign(new Error('ENOSPC: no space left on device, rename'), { code: 'ENOSPC' }); }
     on += Number(SLOW ?? 0); return r.call(this, a, b); }; }
+if (BETWEEN) { let done = false; const e = fs.existsSync, log = path.dirname(BETWEEN), mark = path.join(path.dirname(log), 'log-rebuild-unfinished');
+  fs.existsSync = function (p) { const r = e.call(this, p); if (!done && (p === log || p === mark) && /fleetUndo/.test(new Error().stack)) { done = true; fs.writeFileSync(mark, ''); fs.mkdirSync(log, { recursive: true }); fs.writeFileSync(BETWEEN, ''); } return r; }; }
 if (PAUSES) { const w = Atomics.wait; Atomics.wait = function (a, i, v, t) { if (t >= 200) { const d = path.join(process.env.GUARD), n = Math.max(...fs.readdirSync(d).filter((f) => /^[0-9]+$/.test(f)).map(Number)); fs.appendFileSync(PAUSES, (fs.existsSync(path.join(d, n + '.free')) ? 'free' : 'held') + '\\n'); } return w.call(this, a, i, v, t); }; }
 if (RACE) { let done = false; const m = fs.mkdirSync; fs.mkdirSync = function (p, ...a) { if (!done && String(p).endsWith('log-guard')) { done = true; m.call(this, path.dirname(RACE), { recursive: true }); fs.writeFileSync(RACE, process.env.RACE_TEXT); } return m.call(this, p, ...a); }; }
 `;
@@ -529,6 +537,9 @@ test('fleetUndo rebuilds an empty log under the guard, and keeps a line saved wh
     assert.match(r.stderr, /^devteam: the log is busy: .*log-guard/m);
     assert.doesNotMatch(r.stderr, /\n {4}at /, 'said, not thrown at the reader');
     assert.ok(!fs.existsSync(file), 'nothing rebuilt while another holds the guard');
+    assert.ok(fs.existsSync(path.join(RUN, 'log-rebuild-unfinished')), 'and the next run is told, whatever is saved before it');
+    assert.match(r.stderr, /run\/log is not whole yet: run fleet unpark again to finish it/);
+    fs.rmSync(path.join(RUN, 'log-rebuild-unfinished'));
   } finally { free(); }
   const late = `${JSON.stringify({ ...JSON.parse(kept.trim().split('\n').at(-1)), id: 'o-20991231-000000000-supervisor', detail: 'landed meanwhile' })}\n`;
   const trace = path.join(F.base, 'whole-rebuild');
@@ -545,9 +556,12 @@ test('fleetUndo rebuilds an empty log under the guard, and keeps a line saved wh
   // the one write in place is this test's own, the line that landed meanwhile
   assert.ok(steps.filter((l) => l === `write ${name}`).length <= 1, steps.join());
   if (process.platform === 'linux') {
-    const synced = read(path.join(F.base, 'syncs-rebuild')).split('\n').map((l) => l.split(' ')[0]), written = synced.findLastIndex((f) => f.endsWith('.jsonl.new'));
-    assert.ok(synced.some((f) => f.endsWith(`${name}.new`)), 'and synced');
-    assert.equal(synced.slice(written).filter((f) => f === fs.realpathSync(LOG)).length, 2, 'and then the folder they were renamed in, before the mark goes and after it');
+    const steps = read(path.join(F.base, 'syncs-rebuild')).split('\n').map((l) => l.split(' ')[0]), run = fs.realpathSync(RUN), log = fs.realpathSync(LOG), at = (s) => steps.indexOf(s);
+    const first = steps.findIndex((s) => s.startsWith('renamed:')), last = steps.findLastIndex((s) => s.startsWith('renamed:')), gone = at('gone:log-rebuild-unfinished');
+    assert.ok(steps.some((s) => s.endsWith(`${name}.new`)), 'and synced');
+    // what a power cut may leave: never a file without the mark, nor a log without a file once the mark is gone
+    assert.ok(at(path.join(run, 'log-rebuild-unfinished')) >= 0 && at(path.join(run, 'log-rebuild-unfinished')) < at(run) && at(run) < first, `the mark, on disk before the first file: ${steps}`);
+    assert.ok(steps.slice(last, gone).includes(log), `the files' folder, on disk before the mark goes: ${steps}`);
   }
 });
 
@@ -557,33 +571,38 @@ test('a rebuild longer than a hold may write is made in short ones, and one cut 
   for (const m of months) fs.writeFileSync(path.join(LOG, `supervisor-${m}.jsonl`), `${JSON.stringify({ ...line, id: `o-${m.replace('-', '')}01-000000000-supervisor`, at: `${m}-01T00:00:00.000Z`, detail: `of ${m}` })}\n`);
   assert.equal(cli(['fleet', 'park', '--move', '--reason', 'new laptop']).status, 0);
   F.land();
-  const names = fs.readdirSync(main).filter((f) => f.endsWith('.jsonl')).sort(), mark = path.join(LOG, 'rebuild-unfinished');
+  const names = fs.readdirSync(main).filter((f) => f.endsWith('.jsonl')).sort(), mark = path.join(RUN, 'log-rebuild-unfinished');
   assert.ok(names.length >= 13);
   const there = () => names.filter((f) => fs.existsSync(path.join(LOG, f))), whole = (f) => read(path.join(LOG, f)).startsWith(read(path.join(main, f)));
   const all = (why) => { assert.deepEqual(names.filter((f) => !whole(f)), [], why); assert.ok(!fs.existsSync(mark), why); };
   const none = () => fs.rmSync(LOG, { recursive: true });
 
-  // 4 s a file is 52 s and more in all, where one hold may write for 30
+  // 4 s a file is 52 s and more in all, where one hold may write for 30. Another rebuild starts as this one looks:
+  // it sees the log empty, or the other's mark, and never neither
   none(); fresh();
   const pauses = path.join(F.base, 'pauses');
-  const slow = cli(['fleet', 'unpark'], { SLOW: '4', PAUSES: pauses, GUARD });
-  assert.match(slow.stdout, /run\/log was empty: rebuilt/, slow.stderr);
+  const slow = cli(['fleet', 'unpark'], { SLOW: '4', PAUSES: pauses, GUARD, BETWEEN: path.join(LOG, 'supervisor-2025-01.jsonl') });
+  assert.match(slow.stdout, /run\/log had a rebuild cut short: rebuilt/, slow.stderr);
   all('a slow one');
   assert.ok(saves().filter((s) => s.part === 'guard' && s.outcome === 'saved').length >= names.length, 'a hold a file, at that pace');
   const waited = read(pauses).trim().split('\n');
   assert.ok(waited.length >= names.length - 1 && waited.every((w) => w === 'free'), `the others' turn between holds: ${waited}`);
 
-  // killed at the fifth file; a save lands; the next run goes on, though run/log is not empty
+  // killed as it reads main, before it holds the guard or writes a file; a save lands, so run/log is not empty
   none();
+  assert.equal(cli(['fleet', 'unpark'], { CUT: 'kill:read' }).signal, 'SIGKILL');
+  assert.equal(cli(['observe', '--subject', 'project', '--kind', 'note', '--detail', 'before any of it']).status, 0);
+
+  // killed at the fifth file; a save lands; the next run goes on, though run/log is not empty
   const killed = cli(['fleet', 'unpark'], { CUT: 'kill:5' });
   assert.equal(killed.signal, 'SIGKILL');
-  assert.ok(fs.existsSync(mark) && there().length === 4, there().join());
+  assert.ok(fs.existsSync(mark) && there().length === 5, there().join());
   assert.match(cli(['prompt', 'supervisor']).stdout, /^The fleet is parked .*This looks like the machine it moved to\. Before anything else: .*fleet unpark/, 'a session that starts here is told to finish it');
   assert.equal(cli(['observe', '--subject', 'project', '--kind', 'note', '--detail', 'between the two runs']).status, 0);
   const again = cli(['fleet', 'unpark']);
-  assert.match(again.stdout, /run\/log was left part rebuilt: rebuilt/, again.stderr);
+  assert.match(again.stdout, /run\/log had a rebuild cut short: rebuilt/, again.stderr);
   all('killed, and run again');
-  assert.match(logText(), /between the two runs/);
+  assert.match(logText(), /before any of it[^]*between the two runs/);
 
   // one that fails says what to do, and leaves the mark for it
   none();
