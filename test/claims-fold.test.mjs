@@ -33,7 +33,7 @@ before(() => {
   // another: a line some other process writes meanwhile.
   // CLAIMS_GATE: a folder where the process says it reached the claims lock (<me>.lock) and, in takeClaim, its
   // first write of the log (<me>.write), which waits there for go. Both are seen on fs, which every module shares:
-  // withLock takes run/claims.lock with a mkdir, and appendLog makes the log's folder before its own lock. The
+  // withLock makes run/log-holds/claims, for its numbered hold, then run/claims.lock, each with a mkdir, and appendLog makes the log's folder before its own lock. The
   // write waits whether or not the lock is held, so a take with no lock still races (no-lock is red on C3's count).
   PROBE = kitProbe(kit, 'claims-probe.mjs', {
     names: ['out', 'takeClaim', 'endClaim', 'claimsNow'],
@@ -41,8 +41,10 @@ before(() => {
   const said = { locks: [] };
   const { mkdirSync, rmSync } = fs;
   const isLock = (p) => typeof p === 'string' && path.basename(p) === 'claims.lock';
+  const isHold = (p) => typeof p === 'string' && p.endsWith(path.join('log-holds', 'claims'));
   let asking = false, holding = false, taking = false, paused = false;
   fs.mkdirSync = (p, o, ...x) => {
+    if (isHold(p) && gate) fs.writeFileSync(path.join(gate, me + '.lock'), '');
     if (isLock(p) && !asking && !holding) { asking = true; said.locks.push(path.join(path.basename(path.dirname(p)), path.basename(p))); if (gate) fs.writeFileSync(path.join(gate, me + '.lock'), ''); }
     if (gate && taking && !paused && o?.recursive && path.basename(p) === 'log') {
       paused = true;
@@ -145,7 +147,12 @@ const race = async (broken, second = B) => {
   const there = (f) => until(() => fs.existsSync(path.join(gate, f)), f);
   const a = child(A, gate, 'a');
   await there('a.write'); // A has read, holds the lock, and has written nothing
-  if (broken) fs.rmSync(path.join(RUN, 'claims.lock'), { recursive: true });
+  if (broken) {
+    // both of its halves: the numbered hold let go, and the folder an older kit looks at
+    const holds = path.join(RUN, 'log-holds', 'claims');
+    fs.writeFileSync(path.join(holds, `${Math.max(...fs.readdirSync(holds).filter((f) => /^\d+$/.test(f)).map(Number))}.free`), '');
+    fs.rmSync(path.join(RUN, 'claims.lock'), { recursive: true });
+  }
   const b = child(second, gate, 'b');
   await (broken ? there('b.write') : until(() => ['b.lock', 'b.write'].some((x) => fs.existsSync(path.join(gate, x))), 'b at the lock or its write'));
   fs.writeFileSync(path.join(gate, 'go'), '');

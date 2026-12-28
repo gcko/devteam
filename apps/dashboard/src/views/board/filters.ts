@@ -150,6 +150,10 @@ export function filterHead(fresh: Loose) {
   let p = parseHead(location.hash, SHELL_ROUTES);
   if (p.link !== undefined || p.legacy || (!p.redirected && !boardState.FILTER_PAGES.includes(p.page))) return;
   const r = fresh ? rememberedFilters(p.page, Object.keys(p.state), true) : null;
+  // the Library's archived items were its Kind Archived (kit-936), now a tab (kit-2185): an old link opens the tab with
+  // its goal kept, and a remembered Archived is no kind, so it is dropped
+  if (p.page === 'library' && p.state.kind === 'archived') p = { page: p.page, state: { ...p.state, kind: undefined, lb: 'archived' } };
+  if (r && p.page === 'library' && r.kind === 'archived') delete r.kind;
   if (r) p = { page: p.page, state: { ...p.state, ...r } };
   const head = headFor(p);
   if (location.hash === head) return;
