@@ -8,6 +8,7 @@ import { OUTCOME_MAX } from './threads.mjs';
 import { OWNER_ACTION_CHOICES } from './log-sync.mjs';
 import { OWNER_ACTS } from './links.mjs';
 import { OWNER_WORDS_MAX } from './log-sync.mjs';
+import { REPLY_FD } from './state.mjs';
 import { SCHEMA } from './state.mjs';
 import { STUCK_CLASS } from './move-findings.mjs';
 import { TURN_ID } from './threads.mjs';
@@ -596,7 +597,13 @@ function openStill(id, okStatuses) {
 const notSaved = (e) => (e?.code === 'failed' ? die(e.message) : sayRefusal(e));
 // The line that decides is on disk, so the command has saved, whatever fails after it: each step that did is named.
 const STEP_WORDS = { rule: 'its standing rule', acks: 'setting its finding aside, which the owner can still do with ack --owner', 'goal-met': "the goal's own lines", 'thread-resolve': 'its thread', 'tell-asker': 'telling who waits on it', act: 'the act that records it', draft: 'removing its saved draft', held: 'saying which other question its turn holds' };
-const sayMissing = (id, what, missing) => { if (missing.length) warn(`${id}'s ${what} is saved. Not done after it: ${missing.map((m) => `${m.step} (${STEP_WORDS[m.step]}${m.why ? `: ${m.why}` : ''})`).join('; ')}`); };
+// It goes on the reply too when a page asked: the page is sent only that, and an exit of 0 says all is well.
+function sayMissing(id, what, missing) {
+  if (!missing.length) return;
+  const words = `${id}'s ${what} is saved. Not done after it: ${missing.map((m) => `${m.step} (${STEP_WORDS[m.step]}${m.why ? `: ${m.why}` : ''})`).join('; ')}`;
+  warn(words);
+  if (REPLY_FD !== null) out(words);
+}
 // A step after the save, which a refusal or an error in it never turns into "not saved".
 function afterSave(step, missing, fn) {
   const was = dieThrows;
@@ -850,6 +857,11 @@ export function cmdAnswer() {
     // rule would apply (ask --rule-scope; the dashboard shows it next to the rule field), else the
     // whole project.
     const rule = flagStr('rule') ? { type: 'knowledge', kind: 'preference', statement: flagStr('rule'), scope: flagStr('rule-scope') ?? v.rule_scope ?? 'project', status: 'accepted', confidence: 1, evidence: [id], channel: fromChat ? 'chat' : turn ? 'thread' : undefined } : null;
+    // one the log would refuse is said now, while nothing is saved, and never after the answer
+    if (rule) {
+      const errs = checkLine(JSON.parse(JSON.stringify(logLineFor(redactClaimLinks(rule), by, `${SCHEMA['x-id'].prefix.knowledge}-00000000-000000000-${by}`))), logFileFor(by, 'knowledge'));
+      if (errs.length) die(`${id} could not be answered with that standing rule (${errs.join('; ')}); nothing was saved`);
+    }
     // the owner's own answer resolves the question's thread; the supervisor's record of the owner's
     // turn there proposes it; chat, a default and a review sent back leave it open (kit-720)
     const threads = turn ? questionThreadLines(id, null, 'supervisor', { turn: { id: turn.turn, thread: logGet(turn.turn)?.thread, said: turn.said } }) : !fromChat && !decline ? questionThreadLines(id, setLine.answer, by) : [];
@@ -873,11 +885,20 @@ export function cmdAnswer() {
   if (r.missing.includes(d.plan.line)) die(`${id} could not be answered: only a part of your words was written (${r.why}), which counts for nothing; send the answer again`);
   const missing = [];
   if (d.rule && r.missing.includes(d.rule)) missing.push({ step: 'rule', why: r.why });
-  const metNote = metPlan ? afterSave('goal-met', missing, () => goalMetApply(v, metPlan, by, fromChat ? { channel: 'chat' } : turn ? { channel: 'thread' } : {})) : null;
+  const metNote = metPlan ? afterSave('goal-met', missing, () => {
+    try { return goalMetApply(v, metPlan, by, fromChat ? { channel: 'chat' } : turn ? { channel: 'thread' } : {}); } catch (e) {
+      // its lines are written, and only the archiving after them failed: the goal is met, and says so
+      if (!metPlan.g || logGet(metPlan.g.id)?.status !== 'met') throw e;
+      return `${metPlan.g.id} is met, but the Library items drawn for it were not all archived (${e.message}): artifact archive <slug> does the rest`;
+    }
+  }) : null;
   // an --acks question: the owner's Yes sets each finding it names aside (ackFromAnswer). The answer stands
   // whatever happens here; the owner can still run ack --owner.
   const ackNote = acksList(v.acks).length ? afterSave('acks', missing, () => ackFromAnswer(id, by)) : null;
   if (v.kind === 'review') afterSave('draft', missing, () => fs.rmSync(reviewDraftFile(id), { force: true }));
+  if (d.threads.some((t) => t.lines.some((l) => r.missing.includes(l)))) missing.push({ step: 'thread-resolve', why: r.why });
+  // the supervisor is told what is missing with the answer, since a page's owner sees only that it was saved
+  const undone = missing.length ? `not done after it: ${missing.map((m) => `${m.step} (${STEP_WORDS[m.step]})`).join(', ')}` : '';
   const settledNote = settled.length ? `it settles ${plural(settled.length, 'open question')} (${settled.join(', ')}): withdraw each with withdraw <qid> --reason "settled by the owner's answer to ${id}"` : '';
   // planner-asks-1: a planner's own clarification is answered into the planner's pane while it is at
   // work, with no relay; the supervisor reads it in unread, as every owner line. What it settles is the
@@ -887,8 +908,8 @@ export function cmdAnswer() {
     const toPlanner = writerClass(asker) === 'planner' && sessionLive(asker) === null ? asker : null;
     // review 15 F: a planner not at work: the supervisor is told it is the planner's, to relay
     const relay = writerClass(asker) === 'planner' && !toPlanner ? `; ${asker} asked it and isn't at work: relay this to it when it runs again (send ${asker} "…" --kind answer)` : '';
-    if (!fromChat && !turn) nudgeSupervisor(`[devteam answer ${id} from owner] read it with: devteam.mjs questions --id ${id}${relay}${metNote ? `; ${metNote}` : ''}${ackNote ? `; ${ackNote}` : ''}${settledNote && !toPlanner ? `; ${settledNote}` : ''}${droppedWords(files)}`, droppedPaths(files), toPlanner);
-    if (!fromChat && !turn && toPlanner && settledNote) nudgeSupervisor(`[devteam answer ${id} from owner, typed to ${toPlanner}] ${settledNote}`);
+    if (!fromChat && !turn) nudgeSupervisor(`[devteam answer ${id} from owner] read it with: devteam.mjs questions --id ${id}${relay}${metNote ? `; ${metNote}` : ''}${ackNote ? `; ${ackNote}` : ''}${settledNote && !toPlanner ? `; ${settledNote}` : ''}${undone && !toPlanner ? `; ${undone}` : ''}${droppedWords(files)}`, droppedPaths(files), toPlanner);
+    if (!fromChat && !turn && toPlanner && (settledNote || undone)) nudgeSupervisor(`[devteam answer ${id} from owner, typed to ${toPlanner}] ${[settledNote, undone].filter(Boolean).join('; ')}`);
     // recorded by the supervisor from chat or a turn: the planner still needs it
     return fromChat || turn ? tellAsker(id, `[devteam answer ${id} from owner, recorded by the supervisor] read it with: devteam.mjs questions --id ${id}`) : null;
   });
@@ -900,7 +921,7 @@ export function cmdAnswer() {
   // it (unreadOwnerWords), so the supervisor is told now, not a window later at --defaulted
   if (turn) afterSave('held', missing, () => { for (const [q1, ps] of pendingTurns()) if (q1 !== id && ps.some((p) => p.id === turn.turn && spentOn(p, q1) === id) && questionView(logGet(q1)).status === 'open') out(`${turn.turn} is in ${q1}'s own thread (${logGet(turn.turn).thread}), so ${q1}'s answer may be in it too, and it holds ${q1}'s default; one turn settles one question: ask them there about ${q1} and record their reply, ${nameThere(q1, logGet(turn.turn).thread)}`); });
   if (told) out(told);
-  if (sayThreads(id, d.threads, r, turn)) missing.push({ step: 'thread-resolve', why: r.why });
+  sayThreads(id, d.threads, r, turn);
   sayMissing(id, 'answer', missing);
 }
 // Round 11 (U1): the owner's new answer to an answered detail question (the card's answer box, their
@@ -994,18 +1015,16 @@ function questionThreadLines(qid, answer, by, { turn = null } = {}) {
     return { id: v.id, outcome, why, lines: why ? [] : lines };
   });
 }
-// What became of each thread of questionThreadLines, once its lines are written or missing: true when some are missing.
+// What became of each thread of questionThreadLines, once its lines are written or missing.
 function sayThreads(qid, threads, { missing, why }, turn) {
-  let some = false;
   for (const t of threads) {
     const byHand = turn ? 'propose it yourself (thread ready)' : 'resolve it by hand (thread resolve)';
     if (t.why) { warn(`${t.id} stays open (${t.why}); ${qid} is answered, so ${byHand}`); continue; }
-    if (t.lines.some((l) => missing.includes(l))) { some = true; warn(`${t.id}: its lines were not all written (${why}); ${qid} is answered, so check the thread (thread show ${t.id}) and ${byHand}`); continue; }
+    if (t.lines.some((l) => missing.includes(l))) { warn(`${t.id}: its lines were not all written (${why}); ${qid} is answered, so check the thread (thread show ${t.id}) and ${byHand}`); continue; }
     // the thread's turn is settled, as thread resolve and thread ready clear it (spoke)
     try { markThreadWorking(t.id, null); } catch {}
     out(turn ? `proposed resolving ${t.id}: ${t.outcome} (the owner's Accept resolves it)` : `resolved ${t.id}: ${t.outcome}`);
   }
-  return some;
 }
 // The same for an answer another command has saved (a goal decided, a secret posted): the threads still open as
 // they are written, since a resolve since the read is the owner's, and stands.

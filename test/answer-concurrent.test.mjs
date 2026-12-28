@@ -51,7 +51,7 @@ fs.appendFileSync = (f, ...more) => (f === process.env.DEVTEAM_TEST_FOLD_TRACE ?
 const SUP = { DEVTEAM_ROLE: 'supervisor' };
 const RATE = ['--stake', '1', '--urgency', '1'];
 const YN = JSON.stringify([{ label: 'Yes' }, { label: 'No' }]);
-const WORDS = ['Should checkout move to the new pricing page before launch?', 'Do invoices go out on the first business day of each month?', 'Can refunds skip the manual review queue under fifty dollars?', 'Will the mobile app share the website sign-in?', 'Does the archive keep attachments older than a year?', 'Is the weekly digest sent on Mondays or Fridays?', 'May support staff see full card numbers?', 'Should the map load before the list on slow phones?', 'Do trial accounts expire after two weeks of silence?', 'Can suppliers upload their own photographs?', 'Is dark mode the default for new visitors?', 'Should exports include deleted rows?', 'Does the kiosk print receipts without asking?', 'Will translators edit strings in the app itself?', 'Should alarms ring through quiet hours?', 'Are gift vouchers refundable in cash?', 'Does the forecast use last winter as its baseline?', 'Should the robot vacuum map be shared between floors?', 'Can guests rename a shared album?', 'Do penalties apply to late library books?', 'Is the garden sensor worth a paid data plan?', 'Should couriers photograph every doorstep?', 'Is the lift out of service on Sundays?', 'May apprentices sign for deliveries?', 'Does the choir rehearse in the main hall?', 'Should parking be free after eight?', 'Does the tram stop outside the library?', 'Are the cellar lights on a timer?', 'May members borrow the projector overnight?', 'Is the ferry timetable printed or online?', 'Should the oven preheat before the dough rests?', 'Do pilots file plans by telephone?', 'Should the clock tower chime at night?', 'Is the museum shop part of the ticket?', 'Must couriers photograph a parcel at the door?', 'Is the staff canteen menu shown on the lobby screen?'];
+const WORDS = ['Should checkout move to the new pricing page before launch?', 'Do invoices go out on the first business day of each month?', 'Can refunds skip the manual review queue under fifty dollars?', 'Will the mobile app share the website sign-in?', 'Does the archive keep attachments older than a year?', 'Is the weekly digest sent on Mondays or Fridays?', 'May support staff see full card numbers?', 'Should the map load before the list on slow phones?', 'Do trial accounts expire after two weeks of silence?', 'Can suppliers upload their own photographs?', 'Is dark mode the default for new visitors?', 'Should exports include deleted rows?', 'Does the kiosk print receipts without asking?', 'Will translators edit strings in the app itself?', 'Should alarms ring through quiet hours?', 'Are gift vouchers refundable in cash?', 'Does the forecast use last winter as its baseline?', 'Should the robot vacuum map be shared between floors?', 'Can guests rename a shared album?', 'Do penalties apply to late library books?', 'Is the garden sensor worth a paid data plan?', 'Should couriers photograph every doorstep?', 'Is the lift out of service on Sundays?', 'May apprentices sign for deliveries?', 'Does the choir rehearse in the main hall?', 'Should parking be free after eight?', 'Does the tram stop outside the library?', 'Are the cellar lights on a timer?', 'May members borrow the projector overnight?', 'Is the ferry timetable printed or online?', 'Should the oven preheat before the dough rests?', 'Do pilots file plans by telephone?', 'Should the clock tower chime at night?', 'Is the museum shop part of the ticket?', 'Must couriers photograph a parcel at the door?', 'Is the staff canteen menu shown on the lobby screen?', 'Does the harbour office open on public holidays?', 'Should the choir rehearse in the small hall?', 'Are bicycles allowed on the late train?', 'Can the greenhouse be heated by the bakery?', 'Is the spare key kept with the neighbour?', 'Should lost umbrellas be given away each spring?', 'Does the lighthouse need painting this autumn?'];
 let F, RACES, nth = 0, asks = 0;
 const DT = () => path.join(F.old, 'docs/devteam/scripts/devteam.mjs');
 const lines = () => ['', 'outside'].flatMap((d) => { const dir = path.join(F.logDir, d); return fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => f.endsWith('.jsonl')).flatMap((f) => cliRead(fs.readFileSync, fs, path.join(dir, f), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l))) : []; });
@@ -67,18 +67,21 @@ let talk = null;
 const toPlanner = (words, q = null) => (talk ? F.say(talk, words, {}, { answering: q }) : (talk = F.start(`planner:${P.slice('plan-'.length)}`, words, {}, { answering: q })));
 const about = (q) => first(F.owner(['thread', 'new', 'Tell me more about this', '--subject', JSON.stringify({ kind: 'item', ref: `question:${q}` })]));
 
-// one command of the kit, with the hook in it: paused() once it is at the guard, go() lets it on, end: { status, out, err, folds }
-function command(args, role = {}, { pause = 0, input = null, ...race } = {}) {
+// one command of the kit, with the hook in it: paused() once it is at the guard, go() lets it on, end: { status, out, err, folds };
+// page: started as the dashboard starts it, and reply is all the page is sent
+function command(args, role = {}, { pause = 0, input = null, page = false, ...race } = {}) {
   const name = `c${++nth}`, folds = path.join(RACES, `${name}.folds`);
   const env = { ...F.env(role), NODE_OPTIONS: `--import=${path.join(RACES, 'hook.mjs')}`, RACE: JSON.stringify({ dir: RACES, name, pause, ...race }), DEVTEAM_TEST_FOLD_TRACE: folds };
   if (!('DEVTEAM_SUPERVISOR' in role)) delete env.DEVTEAM_SUPERVISOR;
-  const p = spawn(process.execPath, [DT(), ...args], { cwd: F.old, env, stdio: ['pipe', 'pipe', 'pipe'] });
-  let out = '', err = '', over = false;
+  if (page) Object.assign(env, { DEVTEAM_CHANNEL: 'dashboard', DEVTEAM_REPLY_FD: '3' });
+  const p = spawn(process.execPath, [DT(), ...args], { cwd: F.old, env, stdio: ['pipe', 'pipe', 'pipe', 'pipe'] });
+  let out = '', err = '', reply = '', over = false;
+  p.stdio[3].on('data', (d) => { reply += d; });
   p.stdout.on('data', (d) => { out += d; });
   p.stderr.on('data', (d) => { err += d; });
   p.stdin.on('error', () => {});
   p.stdin.end(input ?? '');
-  const run = new Promise((resolve) => { p.on('close', (status) => { over = true; resolve({ status, out: out.trim(), err: err.trim(), folds: fs.existsSync(folds) ? fs.readFileSync(folds, 'utf8').trim().split('\n') : [] }); }); });
+  const run = new Promise((resolve) => { p.on('close', (status) => { over = true; resolve({ status, reply: reply ? JSON.parse(reply).out : null, out: out.trim(), err: err.trim(), folds: fs.existsSync(folds) ? fs.readFileSync(folds, 'utf8').trim().split('\n') : [] }); }); });
   // the log is never folded under the guard, by any command here, but in a fourth round
   const end = run.then((r) => { assert.equal(r.folds.filter((x) => x === 'under').length, race.land ? 1 : 0, `${args.join(' ')}: folds of the log under the guard`); return r; });
   return {
@@ -352,6 +355,36 @@ test('a step that fails after the answer: it exits 0, says the answer is saved, 
   assert.deepEqual([view(q3).status, view(q4).status], ['defaulted', 'withdrawn']);
 });
 
+test('a step that fails after an answer given on the page is said in the reply, which is all the page is sent, and typed to the supervisor', async () => {
+  const sup = F.pane('sup-stand-in'), role = { DEVTEAM_SUPERVISOR: `${F.sup(['settings', '--get', 'tmux_session'])}:sup-stand-in` };
+  const typed = async (re) => { await until(() => re.test(sup.typed()), `typed to the supervisor: ${re}`); };
+  const q = ask(), t = about(q);
+  let r = await command(['answer', q, 'Yes', '--rule', 'Always ask first'], role, { page: true, fail: '"type":"knowledge"' }).end;
+  saved(r);
+  assert.match(r.reply, new RegExp(`^answered ${q}\\n[^]*${q}'s answer is saved\\. Not done after it: rule \\(its standing rule: ENOSPC\\); thread-resolve \\(its thread: ENOSPC\\)`));
+  assert.equal(sets(t).length, 0);
+  await typed(new RegExp(`answer ${q} from owner\\] read it with: [^\\r\\n]*; not done after it: rule \\(its standing rule\\), thread-resolve \\(its thread\\)`));
+  // nothing missing, nothing said of it
+  const q2 = ask();
+  r = await command(['answer', q2, 'Yes'], role, { page: true }).end;
+  saved(r);
+  assert.equal(r.reply, `answered ${q2}\n`);
+  await typed(new RegExp(`answer ${q2} from owner\\] read it with: devteam\\.mjs questions --id ${q2} ?[\\r\\n]`));
+  // a planner at work is typed its answer, and the supervisor what is missing
+  F.pane(P);
+  try {
+    const q3 = first(F.pask('How are seats priced?').out);
+    saved(await command(['answer', q3, 'monthly', '--rule', 'Always per seat'], role, { page: true, fail: '"type":"knowledge"' }).end);
+    await typed(new RegExp(`answer ${q3} from owner, typed to ${P}\\] not done after it: rule \\(its standing rule\\)`));
+  } finally { F.kill(P); }
+});
+
+test('a standing rule the log would refuse is said before the answer is saved', async () => {
+  const q = ask(), t = about(q);
+  refused(await command(['answer', q, 'Yes', '--rule', 'Always ask first', '--rule-scope', 'not a scope']).end, new RegExp(`${q} could not be answered with that standing rule \\(.*knowledge\\.scope "not a scope".*\\); nothing was saved`));
+  assert.deepEqual([view(q).status, sets(q).length, sets(t).length], ['open', 0, 0]);
+});
+
 // a goal ready to be met, its check read once, and the question that asks the owner
 function goalMet() {
   write(path.join(F.old, 'gaps.txt'), '0\n');
@@ -393,6 +426,38 @@ test("a step outside the log's guard that is refused after the answer is named t
   saved(r, new RegExp(`answered ${q}`));
   assert.match(r.err, new RegExp(`${q}'s answer is saved\\. Not done after it: goal-met \\(the goal's own lines: `));
   assert.equal(runs() - had, 1, "the goal's check ran once, though the answer was decided twice");
+});
+
+test('a goal met whose Library items could not be archived is said to be met, never named as not done', async () => {
+  const { g, q } = goalMet();
+  const dir = path.join(F.old, 'docs/devteam/project/artifacts/floor-mock');
+  write(path.join(dir, 'artifact.json'), JSON.stringify({ v: 1, title: 'Floor', summary: 'A page about the floor', by: 'supervisor', for: [`goal:${g}`] }));
+  write(path.join(dir, 'index.html'), '<!doctype html><title>Floor</title><p>x</p>\n');
+  F.g(['add', '-A'], F.old);
+  F.g(['commit', '-qm', 'a page for the goal'], F.old);
+  F.g(['push', '-q', 'origin', 'main'], F.old);
+  const r = await command(['answer', q, 'Yes'], {}, { fail: '"type":"artifact"' }).end;
+  saved(r, new RegExp(`${g} is met, but the Library items drawn for it were not all archived \\(ENOSPC.*\\): artifact archive <slug> does the rest`));
+  assert.doesNotMatch(r.err, /Not done after it/);
+  assert.equal(lines().filter((l) => l.id === g && l.status === 'met').length, 1);
+});
+
+test('the thread of a question another command answered: the owner\'s resolve meanwhile stands, and a line that fails is a warning', async () => {
+  // goal status met answers its goal-met question, and then resolves the thread on it
+  const { g, q } = goalMet(), t = about(q);
+  const c = command(['goal', 'status', g, 'met'], {}, { pause: 3 });
+  for (const n of [1, 2]) { await c.paused(n); c.go(n); }
+  await c.paused(3);
+  assert.deepEqual([answers(q), sets(t).length], [['Yes'], 0], 'at the guard for the thread\'s lines');
+  F.owner(['thread', 'resolve', t, '--outcome', 'Settled by me']);
+  c.go(3);
+  saved(await c.end);
+  assert.deepEqual(sets(t).filter((l) => l.status === 'resolved').map((l) => l.outcome), ['Settled by me']);
+  const b = goalMet(), t2 = about(b.q);
+  const r = await command(['goal', 'status', b.g, 'met'], {}, { fail: `"id":"${t2}"` }).end;
+  saved(r, new RegExp(`${b.g} is met`));
+  assert.match(r.err, new RegExp(`${b.q} is answered, but its thread wasn't resolved \\(.*ENOSPC.*\\): resolve it by hand`));
+  assert.equal(sets(t2).length, 0);
 });
 
 test("a goal the owner lets go while their Yes to it waits is not marked met", async () => {
