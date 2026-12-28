@@ -285,6 +285,13 @@ const COVERS = `(() => {
   const name = (e) => (e.id || e.className || e.tagName) + ' ' + e.textContent.trim().slice(0, 24);
   return { own: all.filter(([e]) => e.closest('main.page')).length, tops: all.map(([e, r]) => name(e) + ' ' + Math.round(r.top)), bars: document.querySelectorAll('#flashes .flash').length, hit: all.filter(([, r]) => r.top < b.bottom && r.bottom > b.top && r.left < b.right && r.right > b.left).map(([e, r]) => name(e) + ' at ' + Math.round(r.top) + '-' + Math.round(r.bottom) + ', the bar ' + Math.round(b.top) + '-' + Math.round(b.bottom)) };
 })()`;
+// the pages that draw from a read of their own, which DATA being in says nothing of: true once that read is in and drawn
+const OWN_READ = {
+  '#overview': '!!HELLO && !!(RECENT.events || RECENT.failed)',
+  '#library': '!!HELLO',
+  '#governance': "!!document.querySelector('#governance .db-t tr[data-row]')",
+  '#settings': '!!FLEET.data && !FLEET.busy',
+};
 test('flash@3: a one-line flash covers no control and moves none, coming or going, on every dashboard page at three sizes', { skip: canDrive ? false : 'needs Chrome and a Node with WebSocket', timeout: 280000 }, async (t) => {
   const { p, dashUrl } = await boot(t);
   const covered = [];
@@ -296,12 +303,15 @@ test('flash@3: a one-line flash covers no control and moves none, coming or goin
     assert.equal(y, 0, `${where}: the page is at its top, not scrolled to ${y} (${state})`);
   };
   const one = async (where) => {
+    const pg = where.split(' ')[2];
+    // the page's own read in and drawn before the first look: one landing between two looks moves controls, and no flash did (kit-2245)
+    if (OWN_READ[pg]) await until(() => p.ev(OWN_READ[pg]).catch(() => false), `${where}: its own data drawn`);
     await p.ev("(window.scrollTo(0, 0), unflash('*'), true)");
     await p.ev(SETTLE);
     await atTop(where);
     const none = await p.ev(COVERS);
     assert.ok(none.tops.length > 0, `${where}: there are controls to keep clear`);
-    if (none.own) own.add(where.split(' ')[2]);
+    if (none.own) own.add(pg);
     await p.ev("(flash({ key: 'o1', tone: 'error', text: 'Not saved.', action: { label: 'Retry', run: () => {} } }), true)");
     await p.ev(SETTLE);
     await atTop(`${where}, a flash up`);
