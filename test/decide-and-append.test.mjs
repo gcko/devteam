@@ -107,6 +107,7 @@ const CASES = `
     refused: () => decide(null, { check: () => die('not now') }),
     badFirst: () => timed(() => decide(null, { lines: () => [{ ...note('x'), nonsense: 1 }, note('second')] })),
     badSecond: () => timed(() => decide(null, { lines: () => [note('first'), { ...note('second'), nonsense: 1 }, note('third')] })),
+    nodeCode: () => decide(null, { lines: () => [note('first'), { ...note('second'), get subject() { throw Object.assign(new TypeError('not a string'), { code: 'ERR_INVALID_ARG_TYPE' }); } }] }),
     none: () => decide(null, { lines: () => [] }),
     two: () => decide(null, { lines: () => [note('first'), [note('second'), 'supervisor']] }),
     lostFirst: () => timed(() => decide(null, (t) => ({ lines: () => { t.up += 31; return [note('decided')]; } }))),
@@ -116,7 +117,6 @@ const CASES = `
     // one that has acted loses its hold after the first of three lines
     lostMiddle: () => { let n = 0; return decide(null, (t) => ({ keepWaiting: true, lines: () => { n++; return [note('A' + n), { ...note('B' + n), get subject() { if (!t.lost) { t.lost = true; t.up += 31; } return 'project'; } }, note('C' + n)]; } })); },
     // the same, and then the guard can't be taken again
-    nodeCode: () => decide(null, { lines: () => [note('first'), { ...note('second'), get subject() { throw Object.assign(new TypeError('not a string'), { code: 'ERR_INVALID_ARG_TYPE' }); } }] }),
     lostThenFull: () => { const o = fs.openSync; try { return decide(null, (t) => ({ keepWaiting: true, lines: () => [note('first'), { ...note('second'), get subject() { if (!t.lost) { t.lost = true; t.up += 31; fs.openSync = (f, ...a) => { if (String(f).includes('.tmp-')) throw Object.assign(new Error('no space'), { code: 'ENOSPC' }); return o(f, ...a); }; } return 'project'; } }] })); } finally { fs.openSync = o; } },
     // how die ends once it is over: the process, as before, and no throw
     after: () => { dropLogCache(); const had = logObjects('observation').length; const r = decide(once(() => landed('something else')), { lines: () => [] }); const more = logObjects('observation').length - had, exit = process.exit; let ends = null; process.exit = () => { throw new Error('exits'); }; try { die('a refusal'); } catch (e) { ends = e.message; } finally { process.exit = exit; } return { ...r, ends, more }; },
