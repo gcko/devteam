@@ -698,13 +698,13 @@ export function salienceOf(o, w = salienceSettings(), demoted = loadSettings().t
 // highest; the first of equals), capped just under the act bar while every item is an agent's or
 // relayed: nothing the supervisor or its agents write crosses alone, however much of it there is.
 // Two latches. A key that reached orient is owed an explanation, one that reached act an answer, and
-// each stays owed, S falling or not, until a record answers it, or the rule's start sets it aside
-// (below); then it opens again only once S is 0.2 over what the items that answer covered give by then
-// (its level at the answer, fading as they do, so a key answered at a high S is never silenced for
-// good). A line of the owner's that adds an item opens the answer latch whatever came before it,
-// however often they wrote on the key before (d-20261214-111816714); it opens the explanation latch
-// when S or the owner's items alone rose by that much, so what lower writers wrote never keeps it from
-// being owed. What answers:
+// each stays owed, S falling or not, until a record answers it or the rule's start sets it aside
+// (below). Once answered, it opens again only once S is 0.2 over what the items that answer covered
+// give by then (its level at the answer, fading as they do, so a key answered at a high S is never
+// silenced for good). A line of the owner's that adds an item opens the answer latch whatever came
+// before it, however often they wrote on the key before (d-20261214-111816714); it opens the
+// explanation latch when S or the owner's items alone rose by that much, so what lower writers wrote
+// never keeps it from being owed. What answers:
 //   both      an act, question or problem whose signals name the key or one of its items; an incident's
 //             fingerprints and refs, from the line that wrote them; a signal-judgment routed covered or
 //             wait; signal explain --no-action; on a thread's key, a reply there that leaves none of
@@ -723,13 +723,14 @@ export function salienceOf(o, w = salienceSettings(), demoted = loadSettings().t
 // many writers share holds thousands at once, so its S is worked out at an item only when a latch could
 // open there: never while both are owed, nor while the most S can be is under what opening takes. ops
 // counts the steps taken, for the tests that bound them.
-// A project isn't asked for what fell due before its kit had the rule (kit-1845). At the date of the commit
-// that added the rule to its main (upgradeAt), each latch already past due (answer_minutes for an answer, a
-// day for an explanation) is set aside: no longer owed, with before the time it had been owed since. The
-// key's next line opens it as new, a repeat of that day too. A key stays owed, whatever its date, when
-// since its last answer it has the owner's line, or their words as the supervisor relayed them, or a
-// production sensor's down that no up has followed. With no such date known, or in a shallow clone, whose
-// oldest commit would pass for it, nothing is set aside.
+// A project isn't asked for what fell due before its kit had the rule (kit-1845). At the date of the
+// commit that added the rule to its main (upgradeAt), each latch already past due (answer_minutes for
+// an answer, a day for an explanation) is set aside: no longer owed, with before the time it had been
+// owed since. The key's next line with S at the latch's bar opens it as new, with no rise needed, a
+// repeat of that day too. A key stays owed, whatever its date, when since its last answer it has the
+// owner's line, or their words as the supervisor relayed them, or a production sensor's down that no
+// up has followed. With no such date known, or in a shallow clone, whose oldest commit would pass for
+// it, nothing is set aside.
 // { keys: [{ key, s, capped, lasting, first, named, items, explain, answer }], ops }, highest S first; items
 // the ones behind S. Since the key's last answer, owed or not:
 // lasting, whether the owner's line or the production floor's came; first, when the first item did, one a

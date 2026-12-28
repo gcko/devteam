@@ -722,19 +722,27 @@ test('salience Q2: the owner\'s line still waiting and a production sensor still
   W.sensor('web-down', {}, t);
   W.sensor('api-down', { subject: 'sensor:api' }, t);
   W.sensor('api-up', { subject: 'sensor:api', kind: 'up', severity: 0 }, t + HOUR);
+  // down and up again a second time: the newest up is the one that counts
+  W.sensor('api-again', { subject: 'sensor:api' }, t + 2 * HOUR);
+  W.sensor('api-back', { subject: 'sensor:api', kind: 'up', severity: 0 }, t + 3 * HOUR);
   W.sensor('crash', { kind: 'exception' }, t);
   // an ask answered, then two days of a finding on its key: the owner is not waiting on that
   W.note('owner', 'met', { kind: 'ask', source: 'owner' }, t);
   W.put('supervisor', 'decision', { class: 'signal-explain', scope: 'no-action', what: 'x', authority: 'constitution', rationale: 'done', signals: ['met'] }, t + HOUR);
   for (let d = 1; d < 4; d++) for (const s of ['metrics', 'spend']) W.finding('met', { severity: 4, source: s, detector: s }, t + d * DAY);
   const s = W.state(R + MIN);
-  assert.deepEqual(['ask', 'relayed', 'web-down', 'api-down', 'crash', 'met'].map((k) => [k, s.get(k).owes]), [['ask', 'answer'], ['relayed', 'explanation'], ['web-down', 'explanation'], ['api-down', null], ['crash', null], ['met', null]]);
+  assert.deepEqual(['ask', 'relayed', 'web-down', 'api-down', 'api-again', 'crash', 'met'].map((k) => [k, s.get(k).owes]), [['ask', 'answer'], ['relayed', 'explanation'], ['web-down', 'explanation'], ['api-down', null], ['api-again', null], ['crash', null], ['met', null]]);
   assert.equal(s.get('ask').latch.answer.since, iso(t));
   assert.ok(s.get('met').latch.answer.before_rule, 'met was owed again before the rule');
   assert.deepEqual(owedAt(W, R + MIN), ['salient-unanswered 1', 'salient-unexplained 2']);
   // the sensor back up, its old down is owed nothing
   W.sensor('web-up', { kind: 'up', severity: 0 }, R + 2 * MIN);
   assert.equal(W.state(R + 3 * MIN).get('web-down').owes, null);
+  // the owner's line after the start keeps nothing from before it: the key is owed from that line
+  twice(W, 'asked', t);
+  W.note('owner', 'asked', { kind: 'ask', source: 'owner' }, R + HOUR);
+  const asked = W.state(R + 2 * HOUR).get('asked').latch;
+  assert.deepEqual([asked.answer.since, asked.explain.since], [iso(R + HOUR), iso(R + HOUR)]);
 });
 
 test('salience Q3: signals lists a key from before the rule and says so; its next line is owed as a new one, and an answer takes the mark away', () => {
@@ -747,6 +755,15 @@ test('salience Q3: signals lists a key from before the rule and says so; its nex
   // due at the rule's very start: owed still
   twice(W, 'edge', R - HOUR);
   assert.deepEqual(at(R + MIN, 'edge'), ['answer', iso(R - HOUR), null], 'due at the start itself');
+  // a repeat opens only what was set aside: here the explanation was answered, and S, 0.195 over it at the
+  // day's first line, is 0.215 over it by the repeat, as both fade
+  const dawn = R - 12 * HOUR + 5 * MIN, big = (s) => ({ severity: 4, clarity: s / 0.9, stake: 3, urgency: 3 });
+  W.finding('half', big(0.773), dawn - DAY);
+  W.put('supervisor', 'decision', { class: 'signal-explain', scope: 'reason', what: 'x', authority: 'constitution', rationale: 'known', signals: ['half'] }, dawn - DAY + MIN);
+  W.finding('half', big(0.65), dawn);
+  W.finding('half', big(0.65), dawn + DAY - 10 * MIN);
+  const half = W.state(dawn + DAY - 9 * MIN).get('half').latch;
+  assert.deepEqual([half.answer.since, half.explain.owed], [iso(dawn + DAY - 10 * MIN), false], 'the explanation stays answered');
   const later = R + 60 * DAY; // faded far under the bar, and listed still
   const say = (x) => G.ok(G.old, ['signals', '--at', iso(x)], W.env).split('\n').find((l) => l.includes('left'));
   assert.ok(W.all(later).signals.some((k) => k.key === 'left'), 'listed, long faded');
