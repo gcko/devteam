@@ -2,11 +2,12 @@
 // answers. decisions: each of the last 12 calendar weeks, its counts from the weekly learning record
 // (stored, else computed) and the rest counted from the log on read; trust: the kinds it decides
 // alone and this week's rung moves; senses: what it needs, has and sees working.
-import { test } from 'node:test';
+import { test as nodeTest } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { fleetFixture, json, line, dashboardOnFreePort } from './lib/kit.mjs';
 import { cliRead } from './lib/cli-source.mjs';
 
@@ -23,8 +24,15 @@ const isoWeek = (ms) => {
 // The fixture's clock: M is this Monday 00:00 UTC, week k of the 12 starts at W(k), and h(k, d, hh)
 // is d days and hh hours into it. This week's lines sit at M + span × f, so they are in the past and
 // inside this week however soon after Monday 00:00 the test runs; under 10 minutes in, the tests
-// that need them skip.
-const M = mondayOf(Date.now());
+// that need them skip. The CLI and the server read the week as they run, so M is set as each test
+// starts, and a test that failed as Monday passed under it runs again on the new week (kit-2100).
+let M;
+const test = (name, fn) => nodeTest(name, async (t) => {
+  for (;;) {
+    M = mondayOf(Date.now());
+    try { return await fn(t); } catch (e) { if (mondayOf(Date.now()) === M) throw e; }
+  }
+});
 const span = () => Date.now() - M;
 const W = (k) => M - (11 - k) * WEEK;
 const h = (k, d, hh) => W(k) + d * DAY + hh * HOUR;
@@ -217,13 +225,16 @@ test('the server sees new lines', async (t) => {
   let dash = null;
   try {
     const { rung } = decisionsFixture(F);
-    const D = await dashboardOnFreePort(F.old, F.env());
+    // each read waits for a build that has the log as it is: past DATA_QUICK_MS, a loaded machine's
+    // second read would be answered from the build before the new line
+    const D = await dashboardOnFreePort(F.old, F.env({ DEVTEAM_DATA_QUICK_MS: '600000', DEVTEAM_DATA_WAIT_MS: '600000' }));
     dash = D.dash;
     const get = async () => (await (await fetch(`http://127.0.0.1:${D.port}/api/data`)).json()).autonomy;
     const first = await get();
     const cli = autonomy(F);
     assert.deepEqual(timeless(first.decisions.weeks), timeless(cli.decisions.weeks));
-    rung('raised the payments retry', M + span() * 0.6);
+    // under half of span: when the forced crossing below has M a week behind, the line is in that week
+    rung('raised the payments retry', M + span() * 0.4);
     const second = await get();
     assert.equal(second.decisions.weeks[11].alone, first.decisions.weeks[11].alone + 1);
   } finally { await dash?.stop(); F.done(); }
@@ -299,6 +310,20 @@ test('trust: each step capped as rungFor caps it', (t) => {
     const now = json(F.ok(F.old, ['trust', '--json']));
     assert.equal(T.own, now.filter((r) => r.rung === 3).length);
   } finally { F.done(); }
+});
+
+// The tests that read this week, in a run of their own whose first two clock reads in this file are
+// Sunday's last millisecond and the rest the real time, as if Monday came just then. Every dashboard
+// build counts as slow there, so the server test also shows that its reads wait for a current one.
+test('a run that crosses Monday 00:00 UTC reads the new week', (t) => {
+  if (tooSoon()) return t.skip(TOO_SOON);
+  const clock = `const now = Date.now; let left = 2; Date.now = () => (left > 0 && new Error().stack.includes('autonomy-data.test.mjs') ? (left--, ${M - 1}) : now());`;
+  const env = { ...process.env, DEVTEAM_DATA_QUICK_MS: '0' };
+  delete env.NODE_TEST_CONTEXT; // it would make the child report to a runner it hasn't got
+  const names = ['the server sees new lines', "trust: kinds on its own, and this week's moves", 'trust: each step capped as rungFor caps it'];
+  const r = spawnSync(process.execPath, [`--import=data:text/javascript,${encodeURIComponent(clock)}`, '--test-reporter=tap', '--test-name-pattern=^(the server sees|trust: )', fileURLToPath(import.meta.url)], { env, encoding: 'utf8', timeout: 200000 });
+  for (const name of names) assert.match(r.stdout, new RegExp(`^ok \\d+ - ${name}$`, 'm'), `${name}: ${r.stdout}${r.stderr}`);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
 });
 
 // Sensors in place, committed and pushed (main's settings apply), with their state files.
