@@ -1,0 +1,34 @@
+{
+  "module": "probes.mjs",
+  "functions": {
+    "sensorObserveOnce": {
+      "kind": "decides",
+      "reads": "whether a sensor line with that key is there",
+      "reason": "Two passes at once log one sighting twice under one key, and a reader takes the first."
+    },
+    "ingestEvents": {
+      "kind": "decides",
+      "reads": "which fingerprints are ignored, and which sightings have a line",
+      "reason": "A fingerprint ignored while a poll runs can leave one more sighting, which the next look at it shows as ignored."
+    },
+    "cmdSensorIgnore": {
+      "kind": "decides",
+      "reads": "whether the fingerprint is ignored now",
+      "reason": "The later of ignore and unignore stands."
+    },
+    "cmdSensorIncident": {
+      "kind": "decides",
+      "reads": "which open incident holds each fingerprint",
+      "reason": "Two at once can open two incidents on one fingerprint. The supervisor resolves one, and nothing ships on it."
+    },
+    "setIncident": {
+      "kind": "passes",
+      "why": "It writes the fields its caller decided, less any the owner set."
+    },
+    "verifyIncidents": {
+      "kind": "decides",
+      "reads": "each incident's state, its fix and what recurred",
+      "reason": "One tick runs it, for the supervisor alone. Two at once can open a problem and its question twice, and the next tick finds both."
+    }
+  }
+}

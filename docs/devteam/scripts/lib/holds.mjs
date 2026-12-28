@@ -13,6 +13,7 @@ import { RECENT_DAYS } from './reviews.mjs';
 import { RECORDS_ONLY_FIX } from './panes.mjs';
 import { RESERVED_LINKS } from './links.mjs';
 import { SCHEMA } from './state.mjs';
+import { STALE_STATES } from './graph.mjs';
 import { STARTING_DIR } from './state.mjs';
 import { UNSAFE_TEXT } from './links.mjs';
 import { UPKEEP_MOVE_SKEW_MS } from './log.mjs';
@@ -20,6 +21,7 @@ import { UPKEEP_MOVE_STALE_HOURS } from './log.mjs';
 import { activeTickets } from './graph.mjs';
 import { activeWorker } from './graph.mjs';
 import { ancestorOf } from './base.mjs';
+import { apartSince } from './graph.mjs';
 import { appendLog } from './log-sync.mjs';
 import { asList } from './state.mjs';
 import { backgroundWork } from './panes.mjs';
@@ -27,6 +29,7 @@ import { byTime } from './log-sync.mjs';
 import { causeWords } from './fleet.mjs';
 import { citing } from './questions.mjs';
 import { claimFit } from './graph.mjs';
+import { claimPlaces } from './graph.mjs';
 import { closures } from './graph.mjs';
 import { commitDateOf } from './base.mjs';
 import { componentsOf } from './graph.mjs';
@@ -47,6 +50,7 @@ import { drainActs } from './fleet.mjs';
 import { draining } from './fleet.mjs';
 import { dropLogCache } from './log-sync.mjs';
 import { durableText } from './log-sync.mjs';
+import { entryWrittenAt } from './graph.mjs';
 import { factsRepo } from './repos.mjs';
 import { features } from './graph.mjs';
 import { finalsHold } from './reviews.mjs';
@@ -113,6 +117,7 @@ import { moveLine } from './next-moves.mjs';
 import { moveStartsOf } from './log.mjs';
 import { nextMoves } from './next-moves.mjs';
 import { nowIso } from './base.mjs';
+import { openFits } from './graph.mjs';
 import { out } from './base.mjs';
 import { ownerLineOpen } from './recover.mjs';
 import { parseMainLog } from './repos.mjs';
@@ -140,6 +145,7 @@ import { repoOfTicketLink } from './repos.mjs';
 import { repoReadable } from './repos.mjs';
 import { resolveCommit } from './log-sync.mjs';
 import { resolvePane } from './sessions.mjs';
+import { resumedAt } from './graph.mjs';
 import { revertedBy } from './graph.mjs';
 import { reviewStats } from './reviews.mjs';
 import { runDir } from './state.mjs';
@@ -862,6 +868,19 @@ export function waitsOf(t, ctx) {
   if (!isActive(t) || landedSha(t.id) || building(t)) return null;
   const waits = [];
   const addWait = (cls, kind, ref, clear, since, words, flags = {}) => waits.push({ class: cls, kind, ref, clear, since: since ?? null, words, ...flags });
+  // the artificial kinds that claim-fit@1 brought: never null, and never before its goal last began to run
+  const made = iso(t.created_at), resumed = resumedAt(t), since3 = (x) => later(x ?? made, resumed);
+  const rowsOf = (x) => openFits().get(x.id) ?? [];
+  const wideIn = (x) => new Set(rowsOf(x).filter((r) => r.state === 'wide').map((r) => r.entry));
+  // the overlapping entries of t and another ticket: [[mine, theirs]…]
+  const pairsWith = (x, mine = t.touches ?? [], theirs = x.touches ?? []) => { const rn = repoOfTicketLink(t); return repoOfTicketLink(x) !== rn ? [] : mine.flatMap((a) => theirs.filter((b) => touchesOverlap(a, b, rn)).map((b) => [a, b])); };
+  // when a wait made only by whole-folder claims began: once the first of them was written; null when it isn't one
+  const wideOnly = (x, pairs) => {
+    const a = wideIn(t), b = wideIn(x);
+    if (!pairs.length || !pairs.every(([m, y]) => a.has(m) || b.has(y))) return null;
+    const names = [...new Set(pairs.flatMap(([m, y]) => [...(a.has(m) ? [m] : []), ...(b.has(y) ? [y] : [])]))].sort();
+    return { names, at: pairs.map(([m, y]) => [a.has(m) ? entryWrittenAt(t, m) : null, b.has(y) ? entryWrittenAt(x, y) : null].filter(Boolean).sort()[0]).sort()[0] };
+  };
   const landedAt = (ids) => later(...ids.filter((d) => landedSha(d)).map((d) => freedAt(d)));
   // 1. the goal's hold
   const mode = ticketMode(t);
@@ -883,7 +902,15 @@ export function waitsOf(t, ctx) {
     if (end?.move === 'release' && end.done) addWait('artificial', 'resolved-hold', t.id, 'kit', iso(end.since), `its hold's causes are all done (${causes.join(', ')}): the kit releases it`);
     else addWait('real', 'hold', t.id, null, iso(line?.at), `held by the ${line ? writerClass(line.by) : 'log'}${causes.length ? ` for ${causes.join(', ')}` : ''}`);
   }
-  // 3. its dependencies
+  // 3. its repo: no new ticket starts while main has a gap in its component lines (the start gate, fleet.mjs)
+  const home = repoOfTicketLink(t);
+  if (!phasesOf(t.id).length && repoReadable(home) && coverageGap(home, repo(home))) addWait('real', 'repo', `repo:${home}`, null, null, `${home}'s main has a gap in its component lines (components check names it): no new ticket starts there until a chore fixes it`);
+  // 4. its own claims that don't fit main
+  for (const r of rowsOf(t)) {
+    if (r.state === 'wide') addWait('artificial', 'wide-claim', t.id, 'supervisor', since3(entryWrittenAt(t, r.entry)), `claims the whole of ${r.entry}: the supervisor narrows it or judges it right`, { entry: r.entry });
+    else if (STALE_STATES.includes(r.state)) addWait('artificial', 'stale-path', t.id, r.certain ? 'kit' : 'supervisor', since3(iso(r.since)), `its claim ${r.entry} no longer fits main (${r.state}${r.certain ? `, now ${r.to[0]}` : ''}): ${r.certain ? 'the kit rewrites it' : 'the supervisor rules on it'}`, { entry: r.entry, state: r.state });
+  }
+  // 5. its dependencies
   const deps = t.depends_on ?? [];
   const realDeps = [];
   const myPrio = (x) => { const own = ownPriority(x); if (own) return own.priority; const ps = ticketGoals(x).map((g) => g.priority).filter((p) => typeof p === 'number'); return ps.length ? Math.min(...ps) : null; };
@@ -900,16 +927,30 @@ export function waitsOf(t, ctx) {
     }
     const w = why(t.id, d);
     const hasWhy = typeof t.depends_why?.[d] === 'string' && t.depends_why[d].trim() !== '';
-    if (w.class === 'collision' && dt.feature !== t.feature && !hasWhy) {
-      const a = myPrio(t), b = myPrio(dt);
-      const flags = { ...(a !== null && b !== null && b - a >= 3 ? { inverted: true } : {}), ...(ticketMode(dt) !== 'run' ? { paused: true } : {}) };
-      addWait('artificial', 'order-edge', d, 'supervisor', since, `waits on ${d} only to keep their files apart (${w.files.join(', ')}): the supervisor rules on it`, flags);
-      continue;
+    if (w.class !== 'real' && !hasWhy && repoOfTicketLink(dt) === repoOfTicketLink(t)) {
+      const held = building(dt) || (ctx.claimed ??= new Set(claimsNow().map((c) => c.ticket))).has(d);
+      const pairs = pairsWith(dt, claimPlaces(t, false), claimPlaces(dt, held));
+      if (pairs.length && dt.feature !== t.feature) {
+        const a = myPrio(t), b = myPrio(dt);
+        const flags = { ...(a !== null && b !== null && b - a >= 3 ? { inverted: true } : {}), ...(ticketMode(dt) !== 'run' ? { paused: true } : {}) };
+        const wide = wideOnly(dt, pairs);
+        const files = w.files.length ? w.files : [...new Set(pairs.map(([m, y]) => trimSlash(touchPath(hasWild(touchPath(m)) ? y : m))))].sort();
+        if (wide) addWait('artificial', 'wide-claim', d, 'supervisor', since3(later(wide.at, since)), `waits on ${d} only because of a whole-folder claim (${wide.names.join(', ')}): the supervisor narrows it`, flags);
+        else addWait('artificial', 'order-edge', d, 'supervisor', since, `waits on ${d} only to keep their files apart (${files.join(', ')}): the supervisor rules on it`, flags);
+        continue;
+      }
+      // git couldn't say for one of them, or some of what is being built is where no row says: nothing says they share none
+      const apart = pairs.length || [...rowsOf(t), ...rowsOf(dt)].some((r) => r.warning) || (held && rowsOf(dt).some((r) => r.unsure)) ? null : apartSince(t, dt, edge, held);
+      if (apart) {
+        const by = ticketLines(t.id).find((l) => iso(l.at) === edge && (l.depends_on ?? []).includes(d))?.by ?? t.created_by;
+        addWait('artificial', 'stale-edge', d, 'supervisor', since3(later(apart, since)), `waits on ${d} for files they no longer share: the supervisor drops it or says why it is real`, dt.feature === t.feature && writerClass(by) === 'planner' ? { planned: true } : {});
+        continue;
+      }
     }
     realDeps.push(d);
     addWait('real', 'dependency', d, null, since, `waits for ${d} to merge`);
   }
-  // 4. the owner
+  // 6. the owner
   const seen = new Set();
   for (const id of [t.id, ...realDeps]) {
     for (const q of qs) {
@@ -918,16 +959,16 @@ export function waitsOf(t, ctx) {
       addWait('real', 'owner', q.id, null, iso(q.created_at), id === t.id ? `waits on your answer to ${q.id}` : `${id}, which it waits on, waits on your answer to ${q.id}`);
     }
   }
-  // 5. parts, before claims: only once every dependency has landed
+  // 7. parts, before claims: only once every dependency has landed
   if (depsLanded(t)) {
-    const repo = repoOfTicketLink(t);
-    const mine = t.touches ?? [];
     const ready = later(t.created_at, landedAt(deps));
     for (const a of ts.values()) {
-      if (a.id === t.id || !activeWorker(a.id) || landedSha(a.id) || repoOfTicketLink(a) !== repo) continue;
-      if (!(a.touches ?? []).some((ga) => mine.some((gb) => touchesOverlap(ga, gb, repo)))) continue;
+      if (a.id === t.id || !activeWorker(a.id) || landedSha(a.id)) continue;
+      if (!pairsWith(a).length) continue;
       const since = later(lastStart(a.id)?.at, ready);
-      if (building(a)) addWait('real', 'claim', a.id, null, since, `waits for ${a.id}, building on the same files, to merge`);
+      const wide = building(a) && !rowsOf(a).some((r) => r.unsure) ? wideOnly(a, pairsWith(a, claimPlaces(t, false), claimPlaces(a, true))) : null;
+      if (wide) addWait('artificial', 'wide-claim', a.id, 'supervisor', since3(later(wide.at, since)), `waits for ${a.id} only because of a whole-folder claim (${wide.names.join(', ')}): the supervisor narrows it`);
+      else if (building(a)) addWait('real', 'claim', a.id, null, since, `waits for ${a.id}, building on the same files, to merge`);
       else addWait('artificial', 'footprint-guess', a.id, 'kit', since, `waits on ${a.id}, which only plans on the same files: claims (kit-1688) end this wait`);
     }
   }
@@ -1038,20 +1079,28 @@ export function endClaim(id, cause, of = null) {
 // An artificial wait counts once it has lasted this long from its since (kit-1685): a resolved hold
 // has a few ticks to be released, and ordinary work reads 0 while the supervisor and the kit keep up.
 export const ARTIFICIAL_GRACE_HOURS = 6;
-// The tickets that wait artificially (every wait artificial, wait-class@1) with at least one wait past
-// the grace, oldest first: [{ id, kinds, waits, since }], kinds and waits being those past it. What the
+// past: the tickets that wait artificially (every wait artificial, wait-class@1) with at least one wait past
+// the grace, oldest first: [{ id, kinds, waits, since }], kinds and waits being those past it. behind: how many
+// (ticket, kind) artificial waits past the grace sit behind a real one, so aren't in past. withheld: how many
+// tickets' own claims don't fit main. What the
 // findings (collectMetrics) and the count (waits --artificial --count) both read, so they agree.
 export function artificialPast(now = Date.now()) {
+  let behind = 0, withheld = 0;
+  const pastGrace = (w) => w.class === 'artificial' && now - Date.parse(w.since) >= ARTIFICIAL_GRACE_HOURS * 3600000;
+  const kindsOf = (ws) => [...new Set(ws.map((w) => w.kind))].sort();
   const ts = tickets();
   const ctx = { ts, why: edgeWhy(ts), qs: logObjects('question').filter((q) => (q.status ?? 'open') === 'open' && !q.detail) };
   const rows = [];
   for (const t of ts.values()) {
     const all = waitsOf(t, ctx) ?? [];
-    if (!all.every((w) => w.class === 'artificial')) continue;
-    const waits = all.filter((w) => now - Date.parse(w.since) >= ARTIFICIAL_GRACE_HOURS * 3600000).sort((a, b) => a.since.localeCompare(b.since));
-    if (waits.length) rows.push({ id: t.id, kinds: [...new Set(waits.map((w) => w.kind))].sort(), waits, since: waits[0].since });
+    if (all.some((w) => w.kind === 'stale-path' || (w.kind === 'wide-claim' && w.ref === t.id))) withheld++;
+    const waits = all.filter(pastGrace).sort((a, b) => a.since.localeCompare(b.since));
+    if (!waits.length) continue;
+    if (all.some((w) => w.class === 'real')) behind += kindsOf(waits).length;
+    else rows.push({ id: t.id, kinds: kindsOf(waits), waits, since: waits[0].since });
   }
-  return rows.sort((a, b) => a.since.localeCompare(b.since) || a.id.localeCompare(b.id));
+  const past = rows.sort((a, b) => a.since.localeCompare(b.since) || a.id.localeCompare(b.id));
+  return { past, behind, withheld };
 }
 // waits --artificial --count --box: the sum of every fleet's own count on this machine, each asked of its
 // own kit (which may be older), read-only, with none of this session's DEVTEAM_* or pane, nor the GIT_* a
@@ -1109,11 +1158,14 @@ export function cmdWaits() {
     if (!Number.isInteger(days) || days < 1 || days > 365) die('--days is a whole number of days, 1 to 365');
     if (flags.box) return out(String(boxWaitCount(days)));
     const now = Date.now();
-    const seen = new Set(artificialPast(now).flatMap((r) => r.kinds.map((k) => `${r.id} ${k}`)));
+    const { past, behind, withheld } = artificialPast(now);
+    const seen = new Set(past.flatMap((r) => r.kinds.map((k) => `${r.id} ${k}`)));
     for (const o of logObjects('observation')) {
       if (o.kind !== 'artificial-wait' || o.detector !== 'metrics' || o.created_by !== 'supervisor' || now - Date.parse(o.created_at) > days * DAY) continue;
       for (const k of String(o.source_key ?? '').split(':').slice(3).join(':').split('+').filter(Boolean)) seen.add(`${o.subject} ${k}`);
     }
+    // beside the number, which may have one of these from an earlier day; the last line stays the bare number (boxWaitCount and a goal's check read it)
+    out(`${plural(behind, 'more artificial wait')} past the grace behind a real one; ${plural(withheld, 'ticket')} withheld because ${withheld === 1 ? 'its claims don\'t' : 'their claims don\'t'} fit main`);
     return out(String(seen.size));
   }
   const ts = tickets();
@@ -1133,7 +1185,7 @@ export function cmdWaits() {
   if (!rows.length) return out('no open ticket waits');
   for (const r of rows) {
     out(`${r.id}  ${!r.waits.length ? 'none' : r.artificial ? 'artificial' : 'real'}`);
-    for (const w of r.waits) out(`  ${w.class} ${w.kind} ${w.ref} since ${w.since ?? '-'}${w.clear ? ` (clears: ${w.clear})` : ''}${w.inverted ? ' (inverted)' : ''}${w.paused ? ' (paused)' : ''}: ${w.words}`);
+    for (const w of r.waits) out(`  ${w.class} ${w.kind} ${w.ref} since ${w.since ?? '-'}${w.clear ? ` (clears: ${w.clear})` : ''}${w.inverted ? ' (inverted)' : ''}${w.paused ? ' (paused)' : ''}${w.planned ? ' (planned)' : ''}: ${w.words}`);
   }
 }
 // The open graph's shape now, for graph --shape, metrics and the dashboard.

@@ -1,0 +1,11 @@
+{
+  "module": "threads.mjs",
+  "functions": {
+    "cmdNews": {
+      "kind": "decides",
+      "reads": "when the last news was, what ended since, and the thread it goes in",
+      "lock": "news",
+      "reason": "Only this command writes news, in the outer lock."
+    }
+  }
+}

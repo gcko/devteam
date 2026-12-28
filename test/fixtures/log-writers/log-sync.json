@@ -1,0 +1,21 @@
+{
+  "module": "log-sync.mjs",
+  "functions": {
+    "appendWords": {
+      "kind": "passes",
+      "why": "It writes the parts and the line that wordsLines planned for its caller."
+    },
+    "notAnswerMark": {
+      "kind": "decides",
+      "reads": "which of the owner's turns wait on the question",
+      "reason": "It marks one turn as read, by its id, so a turn that lands meanwhile still waits."
+    },
+    "applyGoalOrder": {
+      "kind": "decides",
+      "reads": "each goal's place now",
+      "tickets": [
+        "kit-1561"
+      ]
+    }
+  }
+}

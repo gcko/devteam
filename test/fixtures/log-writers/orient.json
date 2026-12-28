@@ -1,0 +1,10 @@
+{
+  "module": "orient.mjs",
+  "functions": {
+    "cmdAck": {
+      "kind": "decides",
+      "reads": "whether the finding stands, and whether it is part of a stuck move",
+      "reason": "It sets one finding aside as it stood. A finding that changed is raised again."
+    }
+  }
+}

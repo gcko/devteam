@@ -1,0 +1,24 @@
+{
+  "module": "lineage.mjs",
+  "functions": {
+    "settingsSet": {
+      "kind": "decides",
+      "reads": "the owner's newest request for the setting",
+      "reason": "It edits a branch that the settings chore lands, and that merge checks the request again."
+    },
+    "cmdLink": {
+      "kind": "decides",
+      "reads": "which tickets and features name the link it removes",
+      "reason": "It edits a branch. A ticket that names the link meanwhile is reported by validate, and the link is added again."
+    },
+    "linkByOwner": {
+      "kind": "decides",
+      "reads": "the answers that cover the change, and whether one was asked already",
+      "reason": "It runs under its answer's lock (§5). The merge that lands the change checks the answer again."
+    },
+    "editUnownedField": {
+      "kind": "plain",
+      "why": "It records the registry entry just written to a branch. The merge that lands it makes the checks."
+    }
+  }
+}
