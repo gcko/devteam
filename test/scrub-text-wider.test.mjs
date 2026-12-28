@@ -7,7 +7,8 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { fleetFixture } from './lib/kit.mjs';
 import { outsideDoorFake } from './lib/outside-door-fake.mjs';
 import { failureScrub } from '../docs/devteam/scripts/lib/failures.mjs';
@@ -166,4 +167,22 @@ test('W7 a recurring job that names its secret by reference, or a user at localh
     const refused = `${r.out}\n${r.err}`.split('\n').flatMap((l) => l.match(/recurring\.json ([a-z-]+)\.run: it carries a credential/)?.[1] ?? []);
     assert.deepEqual(refused.sort(), Object.keys(secret).sort(), 'W7: the jobs refused');
   } finally { if (had) fs.writeFileSync(file, had); else fs.rmSync(file); }
+});
+
+// A secret scanner (gitleaks' slack-webhook-url) reads a made-up webhook URL as a real one: join it from
+// pieces, as SLACK is above. Any path at all after services/, workflows/ or triggers/ counts. Plain text
+// only: gitleaks also decodes an encoded URL, this doesn't.
+const WHOLE_HOOK = /hooks\.slack\.com(?::\d{1,5})?\/+(?:services|workflows|triggers)\/+[\w+]/i;
+test('W8 no committed file under test/ holds a whole Slack webhook URL', () => {
+  // ok, not match: a failure names the kind, and never prints the URL
+  for (const [kind, url] of Object.entries({ SLACK, SLACK_WORKFLOW, SLACK_TRIGGER })) assert.ok(WHOLE_HOOK.test(url), `W8: the check knows a whole URL (${kind})`);
+  const repo = fileURLToPath(new URL('..', import.meta.url));
+  const files = execFileSync('git', ['ls-files', '-z', '--', 'test'], { cwd: repo, encoding: 'utf8' }).split('\0').filter(Boolean);
+  assert.ok(files.includes('test/scrub-text-wider.test.mjs'), 'W8: git lists the files under test/');
+  const text = (f) => {
+    const at = path.join(repo, f);
+    const s = fs.lstatSync(at, { throwIfNoEntry: false }); // none: deleted here, not yet committed
+    return !s ? '' : s.isSymbolicLink() ? fs.readlinkSync(at) : fs.readFileSync(at, 'latin1');
+  };
+  assert.deepEqual(files.filter((f) => WHOLE_HOOK.test(text(f))), [], 'W8: join the URL from pieces in these files');
 });

@@ -1556,11 +1556,11 @@ export function collectMetrics(since, reviewsSince = 0) {
   // artificial waits past the grace (kit-1685): one low finding a ticket, observed daily so a wait cleared
   // later still counts in its window (waits --artificial --count), and one for the fleet
   {
-    const past = artificialPast(now);
+    const { past, behind, withheld } = artificialPast(now);
     for (const r of past) add('low', 'artificial-wait', r.id, r.waits.map((w) => `${w.words} (${w.kind}, since ${w.since})`).join('; '), `devteam.mjs waits ${r.id} shows it; the supervisor rules on it`, { key: r.kinds.join('+') });
     if (past.length) {
       const n = past.reduce((a, r) => a + r.kinds.length, 0);
-      add('medium', 'artificial-waits', 'graph', `${plural(n, 'artificial wait')} past the grace on ${plural(past.length, 'ticket')}; the oldest: ${past[0].id} on ${past[0].waits[0].ref} (${past[0].waits[0].kind}) since ${past[0].since}`, 'devteam.mjs waits --artificial lists them; the supervisor rules on each: drop a dependency nothing needs or say why it is real (ticket set <id> depends_why), and release a hold whose causes are done');
+      add('medium', 'artificial-waits', 'graph', `${plural(n, 'artificial wait')} past the grace on ${plural(past.length, 'ticket')}; the oldest: ${past[0].id} on ${past[0].waits[0].ref} (${past[0].waits[0].kind}) since ${past[0].since}; ${behind} more behind a real wait, and ${plural(withheld, 'ticket')} withheld because of claims that don't fit main`, 'devteam.mjs waits --artificial lists them; the supervisor rules on each: drop a dependency nothing needs or say why it is real (ticket set <id> depends_why), narrow a claim or judge it right (ticket judge), and release a hold whose causes are done');
     }
   }
   lap('graph', f);

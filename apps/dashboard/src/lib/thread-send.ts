@@ -116,6 +116,15 @@ export function tlSend() {
   const within = (n: Loose, lo: Loose, hi: Loose) => Math.min(hi, Math.max(lo, Math.round(n)));
   const frame = f ? { frame: { w: within(f.clientWidth, 320, 3840), h: within(f.clientHeight, 240, 2160), hash: viewerState.TS.hash ?? '' } } : {};
   let taken: Loose = null;
+  // kit-2179: words set here fire no input event, so the field is measured again for them (cbGrow, the page's global,
+  // reached as unflash is below). A field its bar hides now (the resolve side, a question) is measured as it shows.
+  const grow = (box: Loose) => {
+    const { cbGrow } = globalThis as Loose;
+    if (!cbGrow) return;
+    if (box.scrollHeight) return void cbGrow(box);
+    const shows = new ResizeObserver(() => { if (box.scrollHeight) { shows.disconnect(); cbGrow(box); } });
+    shows.observe(box);
+  };
   // kit-1614 E2: a Send on its way past 5 s says how long, in the note under the composer, while the card is its
   // thread's and it is the oldest of that thread's Sends still on their way; gone once the server answers
   const SLOW = 'Still sending: ';
@@ -168,6 +177,7 @@ export function tlSend() {
       if (typeof setInterval === 'function') p.tick = setInterval(tick, 1000);
       lsDel(tlDraftKey(key));
       ta.value = '';
+      grow(ta);
       tlBytes();
       // fix 18 (final K F3): the chip is held while the words are on their way, spent only once the server takes
       // them; a new thread's chip state goes with it to its pending id
@@ -198,7 +208,7 @@ export function tlSend() {
       tlDraw();
       const box = tlEl('tl-c-text');
       // after the words an earlier refusal put back, never over them
-      if (box && text) { box.value = box.value.trim() ? `${box.value}\n${text}` : text; tlDraftSet(tlEl('tl-card').dataset.key, box.value); tlBytes(); }
+      if (box && text) { box.value = box.value.trim() ? `${box.value}\n${text}` : text; tlDraftSet(tlEl('tl-card').dataset.key, box.value); grow(box); tlBytes(); }
       // the files come back with the words, into the box they go to; a new thread's, with any dropped while it
       // was pending (under its pending key) after them. With the card closed (hidden, no key) they go back under
       // the key they were taken from (its thread's id once a pending one was named), where its box will draw them.

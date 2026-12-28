@@ -168,10 +168,14 @@ export function upgradeAt(token) {
   // the first release with each check. Every token upgradeAt is asked about has one: for a new check, the
   // newest release's next patch version, which any release that carries the check is at or above (raised if
   // a release ships before the check merges, or the date could be that release's)
-  const first = { 'merged-out-of-order': '0.20.1', 'merged-without-merge': '0.20.1', [PUSHED_TO_MAIN_TOKEN]: '0.116.0' }[token];
+  const first = { 'merged-out-of-order': '0.20.1', 'merged-without-merge': '0.20.1', [PUSHED_TO_MAIN_TOKEN]: '0.116.0', 'salient-unanswered': '0.122.0' }[token];
   // u2: an answer kept by a kit that read no pins is asked again
   const k = sha ? `u2\0${gitCommonDirOf()}\0${shallowOf()}\0${sha}\0${file}\0${token}\0${first}` : null;
   let at = k ? factGet(k) : null;
+  // a date found holds while the commit it was found at is in main's history, so the search isn't run again
+  // for every commit that lands (30 s on a long history, and signalState asks on wait's own path: kit-1845)
+  const kept = k ? k.replace(`\0${sha}\0`, '\0found\0') : null;
+  if (k && at === undefined) { const was = factGet(kept); if (was && ancestorOf(was.sha, sha)) at = was.at; }
   if (k && at === undefined) {
     const r = gitStatus(['-c', 'log.showRoot=true', 'log', '--reverse', '--format=%ct', `-S${token}`, sha, '--', file]);
     const rows = r.status === 0 ? r.stdout.toString('utf8').split('\n').filter(Boolean) : null;
@@ -188,6 +192,7 @@ export function upgradeAt(token) {
       }
     }
     if (read) factSet(k, at);
+    if (read && at !== null) factSet(kept, { sha, at });
   }
   at ??= null;
   upgradeAtCache.set(token, at);
