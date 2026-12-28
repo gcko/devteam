@@ -330,22 +330,27 @@ function logWrites(code, text, tree, given = null) {
   return found;
 }
 // Whether a function returns what is plainly a path in the log: the folder, a path that starts with it, or a name
-// given one, by an arrow's one expression, a return, or either side of ? :.
+// given one, by an arrow's one expression or a return.
 function returnsPath({ code, text, body }, makers) {
   if (!FOLDER.test(text) && !named(makers, code)) return false;
   const own = new Set();
   const isPath = (at, end) => {
-    const lead = /^\s*(?:path\.(?:join|resolve)\(\s*)?/.exec(code.slice(at, end))[0].length, s = code.slice(at + lead, end), q = text.slice(at + lead, end);
-    const f = FOLDER.exec(q), n = /^[A-Za-z_$][\w$]*/.exec(s)?.[0];
-    return (f && /^[`${]*$/.test(q.slice(0, f.index))) || (n && (makers.has(n) || (own.has(n) && /^\s*(?:,|$)/.test(s.slice(n.length))))) || [...own].some((o) => q.startsWith('`${' + o + '}'));
+    while (at < end && /\s/.test(code[at])) at++;
+    // brackets round the whole, either side of ? :, and a joined path by what it starts with
+    if (code[at] === '(') { const to = endOf(code, at + 1, ''); if (!code.slice(to + 1, end).trim()) return isPath(at + 1, to); }
+    for (let i = at; i < end; i++) { const to = Math.min(endOf(code, i, '?:'), end); if (i === at && to === end) break; if (isPath(i, to)) return true; i = to; }
+    const joined = /^path\.(?:join|resolve)\(/.exec(code.slice(at, end))?.[0];
+    if (joined) return FOLDER.exec(text.slice(at + joined.length, end))?.index === 0 || isPath(at + joined.length, Math.min(endOf(code, at + joined.length, ','), end));
+    const s = code.slice(at, end), q = text.slice(at, end), f = FOLDER.exec(q), n = /^[A-Za-z_$][\w$]*/.exec(s)?.[0];
+    return !!(f && /^[`${]*$/.test(q.slice(0, f.index))) || !!(n && (makers.has(n) || (own.has(n) && !s.slice(n.length).trim()))) || [...own].some((o) => q.startsWith('`${' + o + '}'));
   };
   for (let was = -1; was !== own.size;) {
     was = own.size;
     for (const m of code.matchAll(/(?<![\w$.])([A-Za-z_$][\w$]*)\s*=(?![=>])/g)) { const at = m.index + m[0].length; if (isPath(at, endOf(code, at, ';,\n'))) own.add(m[1]); }
   }
   for (const m of code.slice(body).matchAll(/(?:^\)?\s*=>|\breturn\b)/g)) {
-    let at = body + m.index + m[0].length;
-    for (const end = endOf(code, at, ';,\n'); at < end;) { const to = Math.min(endOf(code, at, '?:;,\n'), end); if (isPath(at, to)) return true; at = to + 1; }
+    const at = body + m.index + m[0].length;
+    if (isPath(at, endOf(code, at, ';,\n'))) return true;
   }
   return false;
 }
@@ -401,6 +406,9 @@ test('nothing writes under run/log but appendLog and fleetUndo, and every write 
     "export function i(f) {\n  fs.appendFileSync(`${runDir}/log/${f}`, 'x');\n}\n",
     "function at(f) {\n  const dir = liveLogDir();\n  const to = path.join(dir, f);\n  return to;\n}\nexport function j(f) {\n  fs.appendFileSync(at(f), 'x');\n}\n",
     "const at = (f, own) => own ? path.join(durableLogDir(), f) : path.join(liveLogDir(), f);\nexport function k(f) {\n  fs.appendFileSync(at(f), 'x');\n}\n",
+    "const at = (f) => path.join(runDir, 'log', f);\nexport function p(f) {\n  fs.appendFileSync(at(f), 'x');\n}\n",
+    "const at = (f, live) => (live ? path.join(liveLogDir(), f) : path.join(durableLogDir(), f));\nexport function n(f) {\n  fs.appendFileSync(at(f, true), 'x');\n}\n",
+    "function at(f, live) {\n  const dir = live ? liveLogDir() : durableLogDir();\n  return path.join(dir, f);\n}\nexport function o(f) {\n  fs.appendFileSync(at(f, true), 'x');\n}\n",
     "export function l(f) {\n  [liveLogDir(), durableLogDir()].forEach((d) => fs.appendFileSync(path.join(d, f), 'x'));\n}\n",
     "const LOG = path.join(runDir, 'log');\nexport function m(f) {\n  fs.appendFileSync(path.join(LOG, f), 'x');\n}\n"]) assert.equal(count(bad), 1, bad);
   for (const good of ["function a() {\n  const t = readText(path.join(liveLogDir(), 'x'));\n  fs.writeFileSync(path.join(runDir, 'cache', 'x'), t);\n}\n", "function b() {\n  return fs.openSync(path.join(liveLogDir(), 'x'), 'r');\n}\n"]) assert.equal(count(good), 0, good);
