@@ -68,6 +68,8 @@ test('a breaker paused while others take 130 holds and clear the old ones takes 
   assert.equal(slow.runTo('held').hold.n, now.hold.n + 1);
   assert.equal(w.most, 1);
   assert.ok(w.names().length < 220, `${w.names().length} files left`);
+  const kept = slow.hold.n - GUARD_LIMITS.keepHolds + 1;
+  assert.deepEqual([kept - 1, kept].map((n) => w.names().includes(String(n))), [false, true], 'the last hundred numbers stay');
 }));
 
 test('a taker paused with its hold written and not linked, while a clean-up takes that away, starts over', () => world((w) => {
@@ -121,6 +123,35 @@ test('a hold that can\'t be let go says nothing, and goes the next time it is tr
   assert.equal(w.actor(2).runTo('held').hold.n, 2);
 }));
 
+// One of fs's functions replaced while fn runs.
+const withFs = (name, make, fn) => { const real = fs[name]; fs[name] = make(real); try { return fn(); } finally { fs[name] = real; } };
+
+test('a step that fails once the hold is linked lets it go, and a clean-up that fails is no error', () => {
+  world((w) => {
+    const a = w.actor(1).runTo('linked');
+    withFs('readdirSync', () => () => { throw Object.assign(new Error('too many open files'), { code: 'EMFILE' }); }, () => assert.throws(a.step, { code: 'EMFILE' }));
+    assert.equal(w.actor(2).runTo('held').hold.n, 2, 'though the process of the first lives');
+  });
+  world((w) => {
+    fs.mkdirSync(path.join(w.dir, '5.x'));
+    for (let i = 0; i < 110; i++) w.actor(10 + i).runTo('held').free();
+    assert.ok(w.names().includes('5.x') && !w.names().includes('5'), 'one old file can\'t go, and the others do');
+  });
+  world((w) => {
+    const a = w.actor(1).runTo('written');
+    withFs('rmSync', (rm) => (f, ...more) => { if (String(f).includes('.tmp-')) throw Object.assign(new Error('not now'), { code: 'EACCES' }); return rm(f, ...more); }, () => assert.equal(a.step(), 'linked'));
+    assert.equal(a.runTo('held').hold.n, 1);
+  });
+});
+
+test('a hold is on disk before it has its name, and its age runs from when it was made', () => world((w) => {
+  const did = [], says = (what) => (real) => (...a) => { did.push(what); return real(...a); };
+  const a = withFs('fsyncSync', says('synced'), () => withFs('linkSync', says('linked'), () => { const b = w.actor(1).runTo('written'); w.up += 7; return b.runTo('held'); }));
+  assert.deepEqual(did, ['synced', 'linked']);
+  assert.equal(a.hold.up, JSON.parse(fs.readFileSync(path.join(w.dir, '1'), 'utf8')).up);
+  assert.equal(a.hold.up, w.up - 7);
+}));
+
 test('a taker killed between link and check is passed at once', () => world((w) => {
   w.actor(1).runTo('linked').kill();
   assert.equal(w.actor(2).runTo('held').hold.n, 2);
@@ -130,6 +161,7 @@ test('a hold that can\'t be read is aged from the first waiter\'s note, and a ba
   for (const text of ['', '{"v":1,"pid":', '[]', '{"v":1}']) world((w) => {
     fs.writeFileSync(path.join(w.dir, '7'), text);
     const first = w.actor(1).runTo('wait');
+    withFs('fsyncSync', () => () => assert.fail('a note that is there is not written again'), () => { for (let i = 0; i < 9; i++) first.step(); });
     const note = fs.readFileSync(path.join(w.dir, '7.seen'), 'utf8');
     assert.deepEqual(shapeErrors('note', JSON.parse(note)), []);
     w.up += GUARD_LIMITS.wait;
@@ -189,6 +221,9 @@ test('a holder may write while its number is the highest and its hold is inside 
   assert.equal(stillHeld(a.hold, a.io), true);
   w.up += 0.01;
   assert.equal(stillHeld(a.hold, a.io), false, 'past half');
+  w.up -= GUARD_LIMITS.unseen;
+  assert.equal(stillHeld(a.hold, a.io), false, 'an age below zero says nothing');
+  w.up += GUARD_LIMITS.unseen;
   const b = w.actor(2, { ns: 'another', long: true });
   w.up += GUARD_LIMITS.unseen;
   b.runTo('held');

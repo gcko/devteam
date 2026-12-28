@@ -99,11 +99,15 @@ function linkBeside(tmp, dir, name) {
   try { fs.linkSync(tmp, path.join(dir, name)); return true; } catch (e) {
     if (e.code === 'EEXIST' || (e.code === 'ENOENT' && fs.existsSync(dir))) return false;
     throw e;
-  } finally { fs.rmSync(tmp, { force: true }); }
+  } finally { clearFile(tmp); }
 }
+// Takes a file away that nothing rests on: one that can't go now is no error, since the next clean-up tries again.
+const clearFile = (f) => { try { fs.rmSync(f, { force: true }); } catch {} };
 // Files 100 or more behind n go; the highest number never does.
 function clearOldHolds(dir, n) {
-  for (const f of fs.readdirSync(dir)) { const m = /^([1-9]\d*)(\.|$)/.exec(f); if (m && Number(m[1]) <= n - GUARD_LIMITS.keepHolds) fs.rmSync(path.join(dir, f), { force: true }); }
+  let names = [];
+  try { names = fs.readdirSync(dir); } catch {}
+  for (const f of names) { const m = /^([1-9]\d*)(\.|$)/.exec(f); if (m && Number(m[1]) <= n - GUARD_LIMITS.keepHolds) clearFile(path.join(dir, f)); }
 }
 // Taking a hold in dir, a step at a time: it yields the step it is at ('looked', 'wait', 'written', 'linked') and
 // returns the hold, or null when it waited its limit out (once: when it would wait at all). wait(long): the seconds to wait
@@ -120,7 +124,7 @@ export function* takingHold(dir, { long = false, unseen = null, wait = (l) => (l
       theirs = guardHoldIn(text);
       let note = null;
       if (!theirs) {
-        linkBeside(writeBeside(dir, `${top}.seen`, { v: 1, boot: io.me().boot, up: io.up() }), dir, `${top}.seen`);
+        if (!fs.existsSync(path.join(dir, `${top}.seen`))) linkBeside(writeBeside(dir, `${top}.seen`, { v: 1, boot: io.me().boot, up: io.up() }), dir, `${top}.seen`);
         note = guardParsed(guardRead(path.join(dir, `${top}.seen`)) ?? '', () => true);
       }
       clear = holderGone(theirs, { unseen: limitOf(theirs?.long), note }, io);
@@ -136,10 +140,13 @@ export function* takingHold(dir, { long = false, unseen = null, wait = (l) => (l
     const tmp = writeBeside(dir, String(n), hold);
     yield 'written';
     if (!linkBeside(tmp, dir, String(n))) continue;
-    yield 'linked';
-    if (highestHold(dir) !== n) { fs.rmSync(path.join(dir, String(n)), { force: true }); continue; }
+    const held = { dir, n, up: hold.up, long, half: limitOf(long) / 2 };
+    try {
+      yield 'linked';
+      if (highestHold(dir) !== n) { fs.rmSync(path.join(dir, String(n)), { force: true }); continue; }
+    } catch (e) { freeHold(held); throw e; } // others wait for it from the link on, and the caller never got it
     clearOldHolds(dir, n);
-    return { dir, n, up: hold.up, long, half: limitOf(long) / 2 };
+    return held;
   }
 }
 function takeHold(dir, opts, io) {
@@ -260,9 +267,10 @@ export function outerFolder(file) {
   const m = /^landings\/([^/]+)\/landed-([^/]+)$/.exec(rel);
   return m ? `landed-${m[1]}-${m[2]}` : null;
 }
-// The files of outer locks held at once, in the one order they may be taken in: their names' bytes. A live holder
+// The files of outer locks held at once, in the one order they may be taken in: the bytes of their folders' names (§3). A live holder
 // is never passed by, so two commands taking two of them the other way round would wait each other out.
-export const lockOrder = (files) => [...new Set(files)].sort((a, b) => Buffer.compare(Buffer.from(path.basename(a)), Buffer.from(path.basename(b))));
+const lockName = (file) => Buffer.from(outerFolder(file) ?? path.basename(file));
+export const lockOrder = (files) => [...new Set(files)].sort((a, b) => Buffer.compare(lockName(a), lockName(b)));
 // Takes the outer lock kept on file: undefined for a lock that isn't one; null when it is held (once) or was
 // waited for too long; else { free }, with the older kit's folder cleared of a dead holder's. again: this
 // process is inside it already.
@@ -273,8 +281,8 @@ export function takeOuter(file, { staleMs, waitMs = 0, once = false }, io = guar
   if (outerHeld.has(dir)) return { again: true };
   const h = takeHold(dir, { unseen: Math.min(staleMs / 1000, GUARD_LIMITS.outerUnseen), wait: () => Math.max(waitMs / 1000, GUARD_LIMITS.outerWait), once }, io);
   if (!h) return null;
+  try { clearLeftFolder(`${file}.lock`, h); } catch (e) { freeHold(h); throw e; }
   outerHeld.set(dir, h);
-  clearLeftFolder(`${file}.lock`, h);
   return { mark: () => markLockFolder(`${file}.lock`, h), free: () => { outerHeld.delete(dir); freeHold(h); } };
 }
 
