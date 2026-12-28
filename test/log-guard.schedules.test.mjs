@@ -259,10 +259,14 @@ test('this machine: a live process, a reused pid, one exited and not collected, 
   const isGone = (h) => holderGone(h, { unseen: GUARD_LIMITS.unseen });
   assert.equal(isGone(hold), false, 'this process, however old its hold');
   assert.equal(isGone({ ...hold, start: `${me.start}0` }), true, 'the pid is another process\'s now');
-  // sh starts a child that exits, then becomes a sleep, which never collects it
-  const parent = spawn('sh', ['-c', 'true & echo $!; exec sleep 60'], { stdio: ['ignore', 'pipe', 'ignore'] });
+  // sh starts a child, then becomes a sleep, which never collects it. The child is ended only when sh has let go of
+  // its output on the way: a shell that is still one collects a child that has ended
+  const parent = spawn('sh', ['-c', 'sleep 60 >/dev/null & echo $!; exec sleep 60 >/dev/null'], { stdio: ['ignore', 'pipe', 'ignore'] });
+  const past = new Promise((r) => parent.stdout.once('end', r));
   try {
     const pid = await new Promise((resolve) => parent.stdout.once('data', (d) => resolve(Number(String(d)))));
+    await past;
+    process.kill(pid, 'SIGKILL');
     for (let i = 0; i < 1200 && processSeen(pid)?.state !== 'Z'; i++) await new Promise((r) => setTimeout(r, 25));
     assert.equal(processSeen(pid)?.state, 'Z');
     assert.equal(isGone({ ...hold, pid, start: processSeen(pid).start }), true, 'exited, and not collected');
