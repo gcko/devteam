@@ -1023,7 +1023,7 @@ export const overdueLine = (ds) => (ds.length ? `Overdue: ${ds.map((d) => `${d.n
 // The scheduled duties builtinDuties doesn't hold (kit-2164), then main's recurring jobs, for `duties`
 // alone: builtinDuties is also the Jobs page's, hello's and the hub card's, which stay as they are.
 // { rows: [{ name, kind: duty | check | chore, every, last_at, next_due, state, overdue_days }], problem },
-// problem why main's jobs don't read, else null. A duty never run is due from the log's first line. The
+// problem why main's jobs don't read, else null. A timed duty never run is due from the log's first line. The
 // last observe-metrics is the newest line only it writes (a spend line, a metrics observation), and the last
 // log-sync is the stamp on origin's chore-log as last fetched, else its last landing: observeMetricsOverdue
 // and logUnsynced read them so. While a fleet move holds Upkeep a late landing or chore is held; observe-metrics is held

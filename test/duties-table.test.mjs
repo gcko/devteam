@@ -213,14 +213,17 @@ test('duties prints observe-metrics, log-sync, log-landing and news after its ow
     // a metrics finding, then a spend line: the newest counts
     const finding = (ms, by) => F.hand({ type: 'observation', source: 'metrics', kind: 'finding', subject: 'x', detector: 'metrics', detail: 'x' }, ms, by);
     const spend = (ms) => F.hand({ type: 'spend', who: 'supervisor', role: 'supervisor', phase: 'supervisor', through: iso(ms), usd: 0.01, input_tokens: 1, output_tokens: 1, cache_read_tokens: 0, cache_write_tokens: 0, by_model: {} }, ms);
+    finding(now - 2.5 * HOUR);
     finding(now - 2 * HOUR);
     // newer, and no run of it: the supervisor's own other observations, and another writer's line
     F.hand({ type: 'observation', source: 'supervisor', kind: 'note', subject: 'x', detector: 'recurring', detail: 'x' }, now - HOUR);
     finding(now - HOUR, 'ops-01-start');
     assert.equal(repeated(F)['observe-metrics'].last_at, secs(now - 2 * HOUR), 'a metrics observation');
+    spend(now - 30 * 60000);
     spend(now - 5 * 60000);
     assert.deepEqual(repeated(F)['observe-metrics'], { name: 'observe-metrics', kind: 'duty', every: 'tick', last_at: secs(now - 5 * 60000), next_due: secs(now + 10 * 60000), state: 'ok', overdue_days: 0 }, 'a spend line');
     // the log landed 5 hours ago, and nothing of chore-log on origin: the last sync is no older than that
+    logLanded(F, now - 6 * HOUR);
     logLanded(F, now - 5 * HOUR);
     // another chore merged since is no landing
     F.hand({ type: 'act', class: 'merge-chore', what: `merged chore-retro at ${'b'.repeat(40)}`, refs: ['chore-retro'], reversible: false }, now - HOUR);
@@ -239,7 +242,8 @@ test('duties prints observe-metrics, log-sync, log-landing and news after its ow
     assert.deepEqual([repeated(F)['log-sync'].last_at, repeated(F)['log-sync'].state], [secs(now - 20 * 60000), 'due'], 'the stamp origin holds');
     assert.equal(repeated(F)['log-landing'].last_at, secs(now - 5 * HOUR), 'a sync is no landing');
     // news: its last message; a turn that is no news isn't one
-    const thread = F.hand({ type: 'thread', title: 'What I started on my own', subject: { kind: 'item', ref: 'goal:g-20261101-000000000-supervisor' } }, now - 2 * HOUR);
+    const thread = F.hand({ type: 'thread', title: 'What I started on my own', subject: { kind: 'item', ref: 'goal:g-20261101-000000000-supervisor' } }, now - 2.5 * HOUR);
+    F.hand({ type: 'turn', thread, text: 'Started on my own: w', news: true }, now - 2.5 * HOUR);
     F.hand({ type: 'turn', thread, text: 'Started on my own: x', news: true }, now - 2 * HOUR);
     F.hand({ type: 'turn', thread, text: 'a reply' }, now - HOUR);
     assert.deepEqual(repeated(F).news, { name: 'news', kind: 'duty', every: 'tick', last_at: secs(now - 2 * HOUR), next_due: null, state: null, overdue_days: null });
@@ -273,12 +277,16 @@ test("duties then prints main's recurring jobs, each with its last run and next 
       'f-daily': { kind: 'check', title: 'T', what: 'W', every: '1d', at: '00:00', run: 'true' },
       'g-daily': chore('1d', { at: '00:00' }),
     }), landed);
-    run('z-check', { status: 'pass', slot: secs(landed), seconds: 0 }, now - 2 * HOUR);
+    // an earlier run of a check and of a chore: the last one counts
+    run('z-check', { status: 'pass', slot: secs(landed), seconds: 0 }, now - 26 * HOUR);
+    run('z-check', { status: 'pass', slot: secs(now - 2 * HOUR), seconds: 0 }, now - 2 * HOUR);
     run('a-late', { status: 'started', slot: secs(landed), ref: 'chore-recurring-a-late-20261101' }, now - 9.5 * DAY);
     run('a-late', { status: 'nothing', slot: secs(landed), ref: 'chore-recurring-a-late-20261101' }, now - 9.4 * DAY);
     run('c-open', { status: 'started', slot: secs(landed), ref: 'chore-recurring-c-open-20261101' }, now - HOUR);
-    run('d-done', { status: 'started', slot: secs(landed), ref: 'chore-recurring-d-done-20261101' }, now - DAY);
-    run('d-done', { status: 'nothing', slot: secs(landed), ref: 'chore-recurring-d-done-20261101' }, now - HOUR);
+    run('d-done', { status: 'started', slot: secs(landed), ref: 'chore-recurring-d-done-20261031' }, now - 9 * DAY);
+    run('d-done', { status: 'nothing', slot: secs(landed), ref: 'chore-recurring-d-done-20261031' }, now - 8.9 * DAY);
+    run('d-done', { status: 'started', slot: secs(now - 2 * DAY), ref: 'chore-recurring-d-done-20261101' }, now - DAY);
+    run('d-done', { status: 'nothing', slot: secs(now - 2 * DAY), ref: 'chore-recurring-d-done-20261101' }, now - HOUR);
     const midnight = now - (now % DAY) - 8 * DAY;
     run('f-daily', { status: 'pass', slot: secs(midnight), seconds: 0 }, midnight + 60000);
     run('g-daily', { status: 'started', slot: secs(midnight), ref: 'chore-recurring-g-daily-20261101' }, midnight + 60000);
@@ -325,6 +333,7 @@ test('no log landing for over two days: duties says log-landing is overdue by th
     F.started(now - 9 * DAY);
     // never landed at all: due a day after the log began
     assert.match(row(), /last never {2}due \S+Z {2}overdue 8 days$/);
+    logLanded(F, now - 6 * DAY);
     logLanded(F, now - 4.5 * DAY);
     assert.match(row(), new RegExp(`last ${secs(now - 4.5 * DAY)}  due ${secs(now - 3.5 * DAY)}  overdue 3 days$`));
     // a pause never holds Upkeep; observe-metrics is held in any park, as its finding is quiet there
