@@ -824,6 +824,28 @@ export function foldLog(skip = null) {
   for (const o of objects.values()) { if (!byType.has(o.type)) byType.set(o.type, []); byType.get(o.type).push(o); }
   return { lines, objects, errors, ignored, unknown, byType, tails, span, holdLines };
 }
+// The log's lines that hold mark (text as appendLog writes it, `"type":"problem"`), parsed, with no fold
+// and no other line parsed, for a command that asks one thing of a long log (kit-1385). Every file a fold
+// reads: main's lines (one git grep), the checkout's and the live file's, each once, main's first (where the
+// checkout's copy and main's part ways, both; a fold takes the checkout's). null when git can't answer for
+// main: the caller then reads the whole log.
+export function logLinesWith(mark) {
+  const dirs = [durableLogDir(), liveLogDir()].filter((d) => fs.existsSync(d));
+  const texts = new Map(dirs.flatMap((d) => fs.readdirSync(d)).filter((f) => f.endsWith('.jsonl')).map((f) => [f, new Set()]));
+  const add = (f, lines) => { for (const l of lines) if (l.includes(mark)) texts.get(f)?.add(l); };
+  if (projectInRepo && mainRef()) {
+    const r = gitTimed(() => spawnSync('git', ['grep', '-z', '-a', '-F', '--no-color', '--no-line-number', '--no-column', '--no-heading', '--no-break', '--full-name', '-e', mark, mainSha(), '--', `:(top)${projectRel}/log`], { cwd: HOME_CWD, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 }));
+    if (r.status !== 0 && r.status !== 1) return null;
+    for (const l of r.stdout.split('\n').filter(Boolean)) { const i = l.indexOf('\0'); add(l.slice(0, i).split(`:${projectRel}/log/`)[1], [l.slice(i + 1)]); }
+  }
+  for (const d of dirs) for (const f of texts.keys()) {
+    if (d === liveLogDir() && isPlanFile(f)) continue; // a plan's lines are its branch's, never a live file's
+    const p = path.join(d, f);
+    const b = fs.existsSync(p) ? fs.readFileSync(p) : null;
+    if (b?.includes(mark)) add(f, b.toString('utf8').split('\n'));
+  }
+  return [...texts].flatMap(([f, ls]) => parseLines([...ls].join('\n'), f, { validate: false }).lines);
+}
 // What readLog folds, as one string: main's sha (the durable log is read at it, so a merge or a fetch
 // that moves main changes it with no file in the checkout changed) and each log file's name, size and
 // mtime under run/log and project/log. Equal means a fold would read the same lines.
