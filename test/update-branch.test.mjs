@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { hasTmux, kit, review, write } from './lib/kit.mjs';
 import { updateFixture } from './lib/update-branch-fixture.mjs';
+import { pushedFromOwnerFails } from '../docs/devteam/scripts/lib/world-model.mjs';
 
 const F = updateFixture('update-branch');
 after(() => F.done());
@@ -22,11 +23,11 @@ test('its worker, in build: main is merged as git merges it, no hook runs, it is
   const before = head(wt);
   // main changed the same file elsewhere, so an approval holds only over exactly git's own merge
   const main = mainMoves({ 'api/shared.txt': file({ 35: 'main here' }) });
+  // a tag of main's that only this machine has; git is set below to push such tags along
+  g(['tag', '-a', 'v9.9.9', '-m', 'not published', main], old);
   const hooks = path.join(F.base, 'hooks'), ran = path.join(F.base, 'hook-ran');
   for (const h of ['pre-merge-commit', 'commit-msg', 'prepare-commit-msg', 'post-merge', 'pre-push', 'reference-transaction']) { write(path.join(hooks, h), `#!/bin/sh\necho ${h} >> ${ran}\n`); fs.chmodSync(path.join(hooks, h), 0o755); }
   g(['config', 'core.hooksPath', hooks], old);
-  // a tag of main's that only this machine has, with git set to push such tags along
-  g(['tag', '-a', 'v9.9.9', '-m', 'not published', main], old);
   g(['config', 'push.followTags', 'true'], old);
   let r;
   try { r = update(id); } finally { g(['config', '--unset', 'core.hooksPath'], old); g(['config', '--unset', 'push.followTags'], old); }
@@ -254,8 +255,10 @@ test('the docs that say to merge main into a branch, and merge\'s refusal, name 
   assert.match(shared?.[0] ?? '', /`devteam\.mjs update <id>`/, 'supervisor.md §5, a worker on a shared file');
   assert.match(part('supervisor.md', '5. ').match(/\*\*A ticket's branch behind main\.\*\*.*/)?.[0] ?? '', /`devteam\.mjs update <id>` merges main into it/, 'supervisor.md §5, who runs it when');
   assert.doesNotMatch(part('worker.md', '8. '), /Merge `origin\/main` into your branch/);
-  const src = fs.readFileSync(path.join(kit, 'scripts/lib/world-model.mjs'), 'utf8');
-  const refuse = src.split('\n').find((l) => l.includes("isn't this box's"));
-  assert.match(refuse, /with update \$\{branch/);
-  assert.doesNotMatch(refuse, /gh pr update-branch/);
+  // merge's refusal as it is printed, where origin's tip is not this machine's and main can't be read
+  const R = { settings: { main_branch: 'trunk' }, git: (args) => (args[0] === 'rev-parse' ? 'a'.repeat(40) : null) };
+  const refusal = (branch) => pushedFromOwnerFails(R, branch, 'b'.repeat(40))[0];
+  assert.match(refusal('ticket/api-01-clean'), /isn't this box's .*take in or drop what origin has there first, then bring it up to date with trunk with update api-01-clean, then merge again$/);
+  assert.match(refusal('chore-notes'), /isn't this box's .*Push it from that worktree, then merge again$/);
+  assert.doesNotMatch(refusal('ticket/api-01-clean'), /gh pr update-branch/);
 });
