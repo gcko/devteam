@@ -133,10 +133,13 @@ test("a refused press puts the card back and shows the route's words; the card m
   await p.click('#lib-tabs [data-tab="current"]');
   await soon(idsAre(gone), 'back on the Library tab');
   const words = 'This artifact is being archived or restored already. Try again in a moment.';
-  assert.equal(await p.ev(`window.__answer([409, { why: 'busy', words: ${J(words)} }])`), true);
+  // the read after the refusal is held: the card is back by the refusal itself, not by what a read says
+  assert.equal(await p.ev(`(() => { window.__reads = [{ hold: true }]; return window.__answer([409, { why: 'busy', words: ${J(words)} }]); })()`), true);
   await soon(`${idsAre(here)} && ${ARCHIVED_N} === '1'`, 'the card is back');
   assert.deepEqual(await p.ev(FLASH), [`Not saved: ${words}`], "the route's words");
   assert.deepEqual(await p.ev(GROUP(art(docs))), { buttons: [['Archive', false]], words: [MOVES] }, 'it can be pressed again');
+  await soon('window.__held.length === 1', 'the read after the refusal, held');
+  await p.ev('window.__held.shift()()');
   // two presses in one task: the card gone within it, by no poll, and one request; its yes clears the failure
   assert.deepEqual(await p.ev(`(() => { const b = ${art(docs)}.querySelector('[data-lib-archive]'); b.click(); b.click(); return [!!${art(docs)}, ${ARCHIVED_N}]; })()`), [false, '2'], 'moved as it is pressed');
   assert.deepEqual(await p.ev('window.__sent'), [[docs, true], [docs, true]], 'one more request for two presses');
