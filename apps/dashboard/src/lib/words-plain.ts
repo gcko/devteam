@@ -161,9 +161,13 @@ export function linkify(text?: Loose) {
   // left as text after it (kit-327). A ticket id only where it stands alone, never inside a path, a
   // branch or a filename (ticket/<id>, <id>/x.md, docs/<id>.md).
   const h = esc(text ?? '');
-  const ids = [...ticketMap().keys()].sort((a?: Loose, b?: Loose) => b.length - a.length);
+  // The patterns hold every ticket's id, so they are made once per read's tickets, not per call (kit-2183): made each
+  // time, a page of links froze the typing for seconds. The count is in the key for a list added to in place.
+  const tickets = shell.DATA?.tickets, pre: string[] = typeof permalinkPrefixes === 'function' ? permalinkPrefixes() : [], key = `${tickets?.length} ${pre.join(' ')}`;
+  let made = (linkify as Loose).made;
+  if (!made || made.tickets !== tickets || made.key !== key) made = (linkify as Loose).made = { tickets, key };
   const DOC = String.raw`(?<![^\s(\[\x7b,;>])(?<!&amp;|\w&#39;)(?:\.\.\/)?[A-Za-z_.][\w.-]*(?:\/[\w.-]+)*\/[\w.-]*\.[A-Za-z][A-Za-z0-9]*(?![\w\/-]|\.\w)(?: (?:on (?:(?:ticket|plan)\/[\w.-]*[A-Za-z0-9]|main)|at [0-9a-f]{40})(?![\w\/-]|\.\w))?`;
-  const parts = [
+  const parts = () => { const ids = [...ticketMap().keys()].sort((a?: Loose, b?: Loose) => b.length - a.length); return [
     String.raw`\bq-\d{8}-\d{9}-[a-z0-9-]+`,
     String.raw`\b[gkapmodt]-\d{8}-\d{9}-[a-z0-9]+(?:-[a-z0-9]+)*`,
     ...(ids.length ? [String.raw`(?<![\w./-])(?:${ids.map((x?: Loose) => x.replace(/[-.]/g, '\\$&')).join('|')})(?![\w\/-]|\.[A-Za-z0-9])`] : []),
@@ -171,15 +175,16 @@ export function linkify(text?: Loose) {
     String.raw`\bplan-[a-z0-9]+(?:-[a-z0-9]+)*\b`,
     String.raw`\b[0-9a-f]{40}\b`,
     String.raw`\bsanctuarycomputer\/devteam#\d+`,
-  ];
-  const rest = new RegExp(parts.join('|'), 'g');
+  ].join('|'); };
+  // the ids alone, for a path that turns out to be no doc: made only if one does
+  const rest = (): RegExp => (made.rest ??= new RegExp(parts(), 'g'));
   const doc = (m?: Loose) => {
     const [, p, sep, ref] = /^(\S+?)(?:( (?:on|at) )(\S+))?$/.exec(m)!;
     const repoHref = repoDocHref(p, ref);
     // a home path keeps its ref, a merged home ticket's its merge commit; any other .. is no doc
     const t = !repoHref && ref?.startsWith('ticket/') ? ticketMap().get(ref.slice('ticket/'.length)) : null;
     const at = t?.merge_sha && t.repo === 'home' ? t.merge_sha : ref;
-    if (!repoHref && (!ref || p.split('/').includes('..'))) return m.replace(rest, one);
+    if (!repoHref && (!ref || p.split('/').includes('..'))) return m.replace(rest(), one);
     const href = repoHref || fileHref({ path: p, ref: at, title: p });
     const after = sep ? `${sep}${ref}` : '';
     return /^https:/.test(href) ? `<a class="linkish" href="${esc(href)}" target="_blank" rel="noopener noreferrer">${p}</a>${after}` : `<a class="linkish" href="${esc(href)}">${p}</a>${after}`;
@@ -195,17 +200,16 @@ export function linkify(text?: Loose) {
     return `<a class="linkish" href="https://github.com/sanctuarycomputer/devteam/pull/${pr}" target="_blank" rel="noopener noreferrer">devteam #${pr}</a>`;
   };
   // This instance's own permalinks (kit-270): one alternative ahead of the others, only when there is a prefix.
-  const pre = typeof permalinkPrefixes === 'function' ? permalinkPrefixes() : [];
-  if (!pre.length) return h.replace(new RegExp(`(${DOC})|${rest.source}`, 'g'), (m?: Loose, d?: Loose) => (d !== undefined ? doc(m) : one(m)));
+  if (!pre.length) return h.replace(made.all ??= new RegExp(`(${DOC})|${parts()}`, 'g'), (m?: Loose, d?: Loose) => (d !== undefined ? doc(m) : one(m)));
   const PERMA = `(?:${pre.map((x?: Loose) => esc(x).replace(/[.*+?^${}()|[\]\\\/-]/g, '\\$&')).join('|')})(?:(?!&quot;|&#39;|&lt;|&gt;)[^\\s<])*`;
   const unesc = (x: string) => x.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
   const perma = (m: string) => {
     let url = m, tail = '';
     while (/[.,;:!?)]$/.test(url) && !/&#?\w+;$/.test(url)) { tail = url.slice(-1) + tail; url = url.slice(0, -1); }
-    if (permalinkHead(unesc(url)) === null) return m.replace(rest, one);
+    if (permalinkHead(unesc(url)) === null) return m.replace(rest(), one);
     return `<a class="linkish" data-permalink href="${esc(unesc(url))}">${url}</a>${tail}`;
   };
-  return h.replace(new RegExp(`(${PERMA})|(${DOC})|${rest.source}`, 'g'), (m?: Loose, pm?: Loose, d?: Loose) => (pm !== undefined ? perma(m) : d !== undefined ? doc(m) : one(m)));
+  return h.replace(made.all ??= new RegExp(`(${PERMA})|(${DOC})|${parts()}`, 'g'), (m?: Loose, pm?: Loose, d?: Loose) => (pm !== undefined ? perma(m) : d !== undefined ? doc(m) : one(m)));
 }
 
 export const syncTag = (x?: Loose) => x.replace(/^(v\d+)-(\d+)-(\d+)/, '$1.$2.$3');

@@ -17,12 +17,12 @@ export function wireThreadsPanelRules(w: { [k: string]: Loose }) {
 
 export const tlEl = (id: Loose) => document.getElementById(id);
 // The layer's own: #tl and the Threads panel (a press there held, its focus leaving redraws it, its clicks
-// let through the Shift-point capture, no pin over it, its fields hold no page redraw), except the panel's
+// let through the Shift-point capture, no pin over it), except the panel's
 // Inbox tab (#th-inbox), which is pointed at as a page is (kit-100 spec §2.6).
 export const inInbox = (el: Loose) => !!el?.closest?.('#th-inbox');
 export const tlOwn = (el: Loose) => !!el?.closest?.('#tl, #threads') && !inInbox(el);
-// A field of the layer's (#tl, the panel outside its Inbox tab): one holds no page redraw and render() keeps no
-// draft from it; a field in #th-inbox, which render() rebuilds, is the page's (kit-100 spec §2.7). The same split
+// A field of the layer's (#tl, the panel outside its Inbox tab): typing in one holds the page's redraw as in any
+// field (kit-2183), and render() keeps no draft from it; a field in #th-inbox, which render() rebuilds, is the page's (kit-100 spec §2.7). The same split
 // as a press's (tlOwn), so the two can't drift.
 export const layerField = tlOwn;
 // a text field in the Inbox tab: Escape there is the field's, and closes nothing (kit-100 spec §2.7)
