@@ -21,6 +21,8 @@ import { byTime } from './log-sync.mjs';
 import { calls } from './log-sync.mjs';
 import { cantStartCover } from './holds.mjs';
 import { capOf } from './holds.mjs';
+import { capacityMove } from './acks.mjs';
+import { capacityWait } from './acks.mjs';
 import { causeNow } from './orient.mjs';
 import { choreDropHolding } from './goals.mjs';
 import { choreDropNames } from './goals.mjs';
@@ -1357,7 +1359,7 @@ export function mergeLines() {
     return res;
   });
 }
-// The ticket rows, T1 to T14 (T8u before T4, T4b after it, T9c after T2, T2b after T3, T9b before T9), first match wins: one move
+// The ticket rows, T1 to T14 (T4c and T8u before T4, T4b after it, T9c after T2, T2b after T3, T9b before T9), first match wins: one move
 // per active, unmerged ticket, by id (designs/every-goal-always-has-a-next-move.md). A ticket waiting
 // on dependencies copies its line's lead root's move (T9, via; waitMove), waiting or stalled; one
 // with a dependency that doesn't exist or was closed unmerged has its own move to fix it (T9b), and
@@ -1586,6 +1588,10 @@ export function ticketMoves() {
       // its last update met a conflict and nobody is there to resolve it, a worker ended on purpose too
       const clash = phase ? clashOf(t) : null;
       const over = clash && !tmuxWindowNames()?.has(id) && sessionEndedAt(id) >= (lastLaunches().get(id)?.at ?? Infinity) ? 'it was ended' : asleep ? null : down;
+      // deferred for room (ticket wait): in the queue until a launch ends the wait, or owed past 24 h. Before T8u,
+      // whose resume is the start put off
+      const room = startingIds.includes(id) ? null : capacityWait(id);
+      if (room) return at(capacityMove(id, room, phase === 'parked' || !!clash)); // T4c
       if (clash && over) return at({ move: 'resume-worker', words: `Resume the worker (${over}): ${clash.text.slice('Update conflict: '.length).split('. Nothing was merged.')[0]}`, holder: 'supervisor', ref: { kind: 'm', id: clash.id }, since: clash.created_at, command: `worker ${id} --resume`, owedNow: true }); // T8u
       // merging and in its repo's merge line (its request standing, mergeLines): the line's move decides, a
       // hold and its place included
