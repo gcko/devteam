@@ -14,6 +14,12 @@ import { world } from './lib/kit-1206-artifact-handover-reminder.mjs';
 import { oneWorld } from './lib/kit-1206-world.mjs';
 
 
+// Every read of /api/data waits for a build that holds what was written before it (kit-2224): once a build has run over
+// 5 s, as on a loaded runner, the dashboard answers at once from its last one, up to three builds old. The reminder
+// names the drawing session only when the page's Library lists its draft (avRecipient), and a build from before the
+// drafts were made lists none, so it named the supervisor. Set before the world's dashboard starts, which inherits it.
+process.env.DEVTEAM_DATA_QUICK_MS = '600000';
+process.env.DEVTEAM_DATA_WAIT_MS = '600000';
 const SKIP = canDrive ? false : 'needs Chrome and a Node with WebSocket';
 const WORLD = oneWorld(async (t) => { const w1 = await world(t, { make: ['plan-rem', 'rem-one', 'rem-x', 'ch-01-tidy-docs', 'plan-gone', 'rem-quiet'] }, (t) => harness(t, 'artifact-handover-reminder')); return { ...w1 }; }, SKIP);
 
@@ -76,8 +82,12 @@ test('the reminder on close, and notes with a session (part 3 of 16: R2)', { ski
     fs.rmSync(path.join(F.old, '.worktrees', 'plan-gone'), { recursive: true, force: true });
     // the dashboard serves a finished data build again for 20 s unless the log moves (DATA_REUSE_MS, dataEpoch), and
     // a folder removed moves nothing: a line in the log (the harness's own thread T, which no case here reads) makes
-    // the page's next read a fresh build, not one up to 20 s old
+    // the next read a fresh build, not one up to 20 s old. That build is awaited here, for as long as the
+    // case's own limit allows, so the wait below is for the page to poll and take it in
     F.owner(['thread', 'say', T, 'The Library reads again']);
+    const r = await fetch(`${await V.p.ev('location.origin')}/api/data`);
+    const body = await r.text();
+    assert.ok(r.ok && r.headers.get('x-devteam-stale') !== 'true', `setup: the dashboard's data built: ${r.status} ${r.ok ? 'stale' : body.slice(0, 400)}`);
     await V.soon("!(DATA?.library?.artifacts ?? []).some((x) => x.at === 'plan-gone')", 'setup: the Library no longer lists plan-gone');
     await closeBy(V, 'back');
     s = await shownSoon(V, 'R2 a planner gone');
