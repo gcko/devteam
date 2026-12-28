@@ -1,0 +1,243 @@
+[
+  {
+    "name": "a 5xx",
+    "app": "dashboard",
+    "kit": "v0.132.0",
+    "line": {
+      "at": "2026-12-28T10:00:00.000Z",
+      "source": "server",
+      "by": "owner",
+      "port": 4321,
+      "repo": "x",
+      "action": "fleet-check",
+      "status": 502,
+      "error": "the origin did not answer"
+    },
+    "level": "error",
+    "fingerprint": "send:551d78f13773d06a"
+  },
+  {
+    "name": "a command that crashed",
+    "app": "dashboard",
+    "kit": "v0.132.0",
+    "line": {
+      "at": "2026-12-28T10:00:00.000Z",
+      "source": "server",
+      "by": "owner",
+      "port": 4321,
+      "repo": "x",
+      "action": "answer",
+      "status": 400,
+      "error": "file://[file other] throw new TypeError('[cut]') TypeError: boom at main (file://[file other]) Node.js v24.24.0"
+    },
+    "level": "error",
+    "fingerprint": "send:ba955ee44e52ec14"
+  },
+  {
+    "name": "a command that ran out of memory",
+    "app": "dashboard",
+    "kit": "v0.132.0",
+    "line": {
+      "at": "2026-12-28T10:00:00.000Z",
+      "source": "server",
+      "by": "owner",
+      "port": 4321,
+      "repo": "x",
+      "action": "answer",
+      "status": 400,
+      "error": "<--- Last few GCs ---> FATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory ----- Native stack trace -----"
+    },
+    "level": "error",
+    "fingerprint": "send:ba955ee44e52ec14"
+  },
+  {
+    "name": "a command stopped for taking too long",
+    "app": "dashboard",
+    "kit": "v0.132.0",
+    "line": {
+      "at": "2026-12-28T10:00:00.000Z",
+      "source": "server",
+      "by": "owner",
+      "port": 4321,
+      "repo": "x",
+      "action": "answer",
+      "status": 400,
+      "error": "answer q-1 took over 12 s and was stopped"
+    },
+    "level": "error",
+    "fingerprint": "send:ba955ee44e52ec14"
+  },
+  {
+    "name": "a command too long to start",
+    "app": "dashboard",
+    "kit": "v0.132.0",
+    "line": {
+      "at": "2026-12-28T10:00:00.000Z",
+      "source": "server",
+      "by": "owner",
+      "port": 4321,
+      "repo": "x",
+      "action": "answer",
+      "status": 400,
+      "error": "answer q-1 could not start (E2BIG); nothing was saved"
+    },
+    "level": "error",
+    "fingerprint": "send:ba955ee44e52ec14"
+  },
+  {
+    "name": "a command with no process to start in",
+    "app": "dashboard",
+    "kit": "v0.132.0",
+    "line": {
+      "at": "2026-12-28T10:00:00.000Z",
+      "source": "server",
+      "by": "owner",
+      "port": 4321,
+      "repo": "x",
+      "action": "answer",
+      "status": 400,
+      "error": "spawn [file] EAGAIN"
+    },
+    "level": "error",
+    "fingerprint": "send:ba955ee44e52ec14"
+  },
+  {
+    "name": "a command ended by a signal, on the dashboard",
+    "app": "dashboard",
+    "kit": "v0.132.0",
+    "line": {
+      "at": "2026-12-28T10:00:00.000Z",
+      "source": "server",
+      "by": "owner",
+      "port": 4321,
+      "repo": "x",
+      "action": "answer",
+      "status": 400,
+      "error": ""
+    },
+    "level": "error",
+    "fingerprint": "send:ba955ee44e52ec14"
+  },
+  {
+    "name": "a command ended by a signal, on the hub",
+    "app": "hub",
+    "kit": "v0.132.0",
+    "line": {
+      "at": "2026-12-28T10:00:00.000Z",
+      "source": "server",
+      "by": "owner",
+      "port": 4321,
+      "repo": "x",
+      "action": "answer",
+      "status": 400,
+      "error": "failed"
+    },
+    "level": "error",
+    "fingerprint": "send:c3e3ba8e271b9250"
+  },
+  {
+    "name": "a refusal between two warnings",
+    "app": "dashboard",
+    "kit": "v0.132.0",
+    "line": {
+      "at": "2026-12-28T10:00:00.000Z",
+      "source": "server",
+      "by": "owner",
+      "port": 4321,
+      "repo": "x",
+      "action": "answer",
+      "status": 400,
+      "error": "(node:1) ExperimentalWarning: SQLite is an experimental feature (Use `[cut]` to show where the warning was created) devteam: that question is already answered devteam: nothing was saved",
+      "stderr": "(node:1) ExperimentalWarning: SQLite is an experimental feature (Use `[cut]` to show where the warning was created) devteam: that question is already answered devteam: warning: the log is long devteam: nothing was saved"
+    },
+    "level": "warning",
+    "fingerprint": "send:ba955ee44e52ec14"
+  },
+  {
+    "name": "a preview that didn't start, with its own server's crash",
+    "app": "dashboard",
+    "kit": "v0.132.0",
+    "line": {
+      "at": "2026-12-28T10:00:00.000Z",
+      "source": "server",
+      "by": "owner",
+      "port": 4321,
+      "repo": "x",
+      "action": "preview-start",
+      "status": 400,
+      "error": "preview shop: the command exited before port 4400 answered; the record is kept, fix it and run devteam.mjs preview start shop Error: DATABASE_URL is not set at main (server.js:3:7) Node.js v24.24.0"
+    },
+    "level": "warning",
+    "fingerprint": "send:b71da71eb7bb3161"
+  },
+  {
+    "name": "a goal's check that crashed",
+    "app": "dashboard",
+    "kit": "v0.132.0",
+    "line": {
+      "at": "2026-12-28T10:00:00.000Z",
+      "source": "server",
+      "by": "owner",
+      "port": 4321,
+      "repo": "x",
+      "action": "goal-met",
+      "status": 400,
+      "error": "g-20261227-092917847-supervisor's check failed (exit 1): Error: no file at main (check.js:3:7) Node.js v24.24.0"
+    },
+    "level": "warning",
+    "fingerprint": "send:899443dc43151992"
+  },
+  {
+    "name": "a field the page got wrong",
+    "app": "dashboard",
+    "kit": "v0.132.0",
+    "line": {
+      "at": "2026-12-28T10:00:00.000Z",
+      "source": "server",
+      "by": "owner",
+      "port": 4321,
+      "repo": "x",
+      "action": "answer",
+      "status": 400,
+      "error": "missing or invalid fields",
+      "field": "choice"
+    },
+    "level": "error",
+    "fingerprint": "send:b3675540c87b82f7"
+  },
+  {
+    "name": "the kit refused as designed",
+    "app": "dashboard",
+    "kit": "v0.132.0",
+    "line": {
+      "at": "2026-12-28T10:00:00.000Z",
+      "source": "server",
+      "by": "owner",
+      "port": 4321,
+      "repo": "x",
+      "action": "answer",
+      "status": 400,
+      "error": "that question is already answered"
+    },
+    "level": "warning",
+    "fingerprint": "send:ba955ee44e52ec14"
+  },
+  {
+    "name": "no answer, as the page saw it",
+    "app": "dashboard",
+    "kit": "v0.132.0",
+    "line": {
+      "at": "2026-12-28T10:00:00.000Z",
+      "source": "page",
+      "by": "owner",
+      "port": 4321,
+      "repo": "x",
+      "action": "answer",
+      "status": null,
+      "error": "no answer from the server",
+      "page_at": "2026-12-28T09:58:00.000Z"
+    },
+    "level": "warning",
+    "fingerprint": "send:21ae02371aa0469e"
+  }
+]
