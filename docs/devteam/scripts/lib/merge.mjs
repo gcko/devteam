@@ -877,7 +877,7 @@ export function cmdUpdate() {
   }
   if (landedSha(id)) die(`${id} is on main already: nothing to update`);
   const same = '; nothing changed';
-  const g = (args, cwd) => recurringRegistry.git(['--no-optional-locks', '-c', 'core.hooksPath=/dev/null', ...args], { cwd });
+  const g = (args, cwd) => recurringRegistry.git(['-c', 'core.hooksPath=/dev/null', ...args], { cwd });
   // git's reason: the rejection or the error, not the "To <url>" line a refused push opens with
   const why = (r) => { const ls = String(r.err ?? '').split('\n'); return r.timedOut ? 'timed out' : redactUrl((ls.find((x) => /\[(?:remote )?rejected\]/.test(x)) ?? ls.find((x) => /^(?:error|fatal):/.test(x)) ?? firstLine(r.err)).trim()) || `exit ${r.status}`; };
   const R = repoOfTicket(t);
@@ -894,7 +894,7 @@ export function cmdUpdate() {
     const midway = [['MERGE_HEAD', 'a merge'], ['CHERRY_PICK_HEAD', 'a cherry-pick'], ['REVERT_HEAD', 'a revert'], ['rebase-merge', 'a rebase'], ['rebase-apply', 'a rebase'], ['index.lock', 'another git command']].find(([f]) => fs.existsSync(path.join(own, f)));
     if (midway) no(`${midway[1]} is under way in ${l.wt}${midway[0] === 'index.lock' ? ', or was killed there and left index.lock' : ''}: finish or abort it first`);
     if (at(['symbolic-ref', '-q', 'HEAD']) !== `refs/heads/ticket/${id}`) no(`${l.wt} is not on ticket/${id}: check it out there first`);
-    const dirt = at(['status', '--porcelain', '--untracked-files=normal', '--ignore-submodules=none']) ?? no(`git status failed in ${l.wt}`);
+    const dirt = at(['--no-optional-locks', 'status', '--porcelain', '--untracked-files=normal', '--ignore-submodules=none']) ?? no(`git status failed in ${l.wt}`);
     if (dirt) no(`${l.wt} has uncommitted changes (${dirt.split('\n').length} path(s)): commit them, or drop them if a merge that was stopped halfway left them`);
     l.before = at(['rev-parse', 'HEAD']);
     // main and the branch as origin has them now; with no remote, the local main
@@ -984,7 +984,7 @@ export function cmdUpdate() {
       const m = ran([...recurringRegistry.MERGE_FLAGS, '-c', `branch.ticket/${id}.mergeOptions=`, 'merge', '--no-autostash', '--no-edit', '--quiet', ...(l.ff ? ['--ff-only'] : ['--no-ff', '-m', `Merge branch '${mb}' into ticket/${id}`]), l.main]);
       head = read(['rev-parse', 'HEAD']);
       // nothing is undone from here on: what is there now may be the worker's, begun since the checks
-      if (!m.ok) die(`update ${id}: ${l.name}: git merge ${why(m)}; nothing committed or pushed there${read(['rev-parse', '--verify', '--quiet', 'MERGE_HEAD']) ? ', but a merge is open there now: finish it, or drop it with git merge --abort if nobody there is at work on it' : read(['status', '--porcelain']) === '' ? '' : ', but it has changes now, from a merge stopped halfway or from someone at work there: see git status before the next run'}`);
+      if (!m.ok) die(`update ${id}: ${l.name}: git merge ${why(m)}; nothing committed or pushed there${read(['rev-parse', '--verify', '--quiet', 'MERGE_HEAD']) ? ', but a merge is open there now: finish it, or drop it with git merge --abort if nobody there is at work on it' : read(['--no-optional-locks', 'status', '--porcelain']) === '' ? '' : ', but it has changes now, from a merge stopped halfway or from someone at work there: see git status before the next run'}`);
       // exactly git's merge of the two, or an approval would not outlive it (verdictHolds)
       if (l.ff ? head !== l.main : read(['rev-list', '--parents', '-n', '1', head]) !== `${head} ${l.before} ${l.main}` || read(['rev-parse', `${head}^{tree}`]) !== l.tree) die(`update ${id}: ${l.name}: the merge is not the one git makes of ${l.before.slice(0, 12)} and ${l.main.slice(0, 12)} (someone committed there meanwhile, or git's config changes how it merges): ${String(head).slice(0, 12)} is left as it is there, and not pushed`);
     }
