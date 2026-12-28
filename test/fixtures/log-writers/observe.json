@@ -1,0 +1,30 @@
+{
+  "module": "observe.mjs",
+  "functions": {
+    "cmdKnowledge": {
+      "kind": "decides",
+      "reads": "whether the same words were sent to the owner before",
+      "reason": "The same lesson noted twice is two candidates, and neither is used until it is accepted."
+    },
+    "cmdProblem": {
+      "kind": "plain",
+      "why": "It sets the fields it was given. The later one stands."
+    },
+    "cmdSignals": {
+      "kind": "decides",
+      "reads": "the signal's state, its score and the tunings that stand",
+      "reason": "It records a judgement on the figures it names. A tuning changes nothing until a merge carries it out, and that merge checks it again."
+    },
+    "outsideWrite": {
+      "kind": "decides",
+      "reads": "whether the outside line was seen before",
+      "own_lock": "Its own lock, which every outside writer takes, passes on only from a process that has gone.",
+      "reason": "It reads, checks and writes inside its own lock, so two at once leave one line."
+    },
+    "hookCommandEvents": {
+      "kind": "decides",
+      "reads": "whether the same failure was logged today",
+      "reason": "Two at once log one failure twice under one key."
+    }
+  }
+}
