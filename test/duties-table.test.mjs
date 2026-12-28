@@ -288,6 +288,7 @@ test("duties then prints main's recurring jobs, each with its last run and next 
     run('d-done', { status: 'started', slot: secs(now - 2 * DAY), ref: 'chore-recurring-d-done-20261101' }, now - DAY);
     run('d-done', { status: 'nothing', slot: secs(now - 2 * DAY), ref: 'chore-recurring-d-done-20261101' }, now - HOUR);
     const midnight = now - (now % DAY) - 8 * DAY;
+    run('f-daily', { status: 'pass', slot: secs(midnight - DAY), seconds: 0 }, midnight - DAY + 60000);
     run('f-daily', { status: 'pass', slot: secs(midnight), seconds: 0 }, midnight + 60000);
     run('g-daily', { status: 'started', slot: secs(midnight), ref: 'chore-recurring-g-daily-20261101' }, midnight + 60000);
     run('g-daily', { status: 'nothing', slot: secs(midnight), ref: 'chore-recurring-g-daily-20261101' }, midnight + 120000);
