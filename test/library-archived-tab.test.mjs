@@ -227,6 +227,10 @@ test('the arrow keys, Home and End move between the tabs', { ...CHROME, timeout:
     assert.equal(await p.ev('document.activeElement.dataset.tab'), tab, `${key}: focus on it`);
     assert.equal(await p.ev("document.getElementById('lib-pane').getAttribute('aria-labelledby')"), `tab-lib-pane-${tab}`, `${key}: the panel named by it`);
   }
+  // one restored elsewhere: the bar is drawn again with its new count, the focus still on its tab
+  await p.ev(`void (window.__fx.library.artifacts.find((a) => a.slug === ${JSON.stringify(fx.ids.docs)} && a.archived).archived = null)`);
+  await soon(tabsAre(ON('1')), 'the count follows the data');
+  assert.equal(await p.ev('document.activeElement.dataset?.tab'), 'current', 'the redraw keeps the focus on the tab');
   assert.deepEqual(await p.ev('window.__errors'), []);
 });
 

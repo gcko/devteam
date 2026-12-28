@@ -36,7 +36,7 @@ function libBar(tab: string, archived: number): void {
   }
   $('lib-pane')!.setAttribute('aria-labelledby', `tab-lib-pane-${tab}`);
 }
-// The Library (kit-92): one .cards grid of libraryItems kept by the page's Kind and Goal filters, in kind order;
+// The Library (kit-92): one .cards grid of the tab's libraryItems kept by the page's Kind and Goal filters, in kind order;
 // above it, only when there is something to say, #lib-top: where publishing happens, or one confirm for every
 // published artifact not live on this box, the notice for a box whose gateway doesn't serve previews, and,
 // when the last fetch of origin failed, that drafts from other machines may be out of date (kit-750).
