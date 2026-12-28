@@ -221,9 +221,10 @@ export function tFit(s: Loose) {
 // the page knows · how long the owner has waited · when to expect the reply, or that it is late. The time to expect is what
 // 8 in 10 of the last 20 replies took in these threads, on the route of who has it (the responder, a session, the
 // supervisor), rounded up; with fewer than 5, T_WAIT_MS. The responder has T_RESPONDER_MS at most; then the turn is the
-// supervisor's. A time to expect counts from when that one took the turn, or got it. Null when the owner is owed nothing or
-// an outcome is proposed, on an artifact note (kit-1511's), and when nobody has the turn yet: it is sending, held or not
-// delivered, no supervisor runs, or its own agent isn't running or asks the owner something.
+// supervisor's. It counts from the owner's turn, or, when the turn passed to someone else, from when they took it or got it.
+// Null when the owner is owed nothing or an outcome is proposed, on an artifact note (kit-1511's), and when nobody has the
+// turn yet: it is sending, held or not delivered, no supervisor runs, or its own agent isn't running or asks the owner
+// something.
 export function tCardState(t: Loose, now: Loose, typed: Loose, pane: Loose, sup = typeof threadsPanelState.TL !== 'undefined' ? threadsPanelState.TL.sup ?? null : null, working = typeof threadsPanelState.TL !== 'undefined' ? threadsPanelState.TL.working ?? null : null, wait: Loose = null) {
   const turns = t.turns;
   const last = turns[turns.length - 1];
