@@ -246,7 +246,21 @@ export function tlCardBody(t: Loose) {
   for (const a of turns!.querySelectorAll('[data-age]') as Loose) { const w = thAgo(a.dataset.age) || 'now'; if (a.textContent !== w) a.textContent = w; }
   // how the page's last Send here went, only while the newest turn is that Send's: one sent since from elsewhere has its own (kit-1528)
   const typed = t && t.turns?.at(-1)?.client === (threadsPanelState.TL as Loose).typedFor?.[t.id] ? threadsPanelState.TL.typed[t.id] : undefined;
-  const said = !t ? '' : t.status === 'resolved' ? `Resolved${t.outcome ? `: ${t.outcome}` : ''}. Writing reopens it.` : tCardState(t, Date.now(), typed === 'held' && !askShown() ? true : typed, threadsPanelState.TL.pane) ?? '';
+  const sent = typed === 'held' && !askShown() ? true : typed;
+  // the wait line, below the last turn and above a reply being written; kept current here, with no redraw of the chat
+  const wait = t && t.status !== 'resolved' ? tCardState(t, Date.now(), sent, threadsPanelState.TL.pane, undefined, undefined, threadsPanelState.TL.threads) : null;
+  const was = turns!.querySelector('.tl-wait');
+  if ((was?.textContent ?? null) !== wait) {
+    if (!wait) was!.remove();
+    else {
+      const el = was ?? document.createElement('div');
+      el.className = 'tl-wait small muted';
+      el.textContent = wait;
+      if (!was) turns!.insertBefore(el, turns!.querySelector('[data-tl-partial], .tl-typing, .tl-unfinished'));
+    }
+    if (TLF.follow && MARK.id === null) toEnd();
+  }
+  const said = !t ? '' : t.status === 'resolved' ? `Resolved${t.outcome ? `: ${t.outcome}` : ''}. Writing reopens it.` : tCardState(t, Date.now(), sent, threadsPanelState.TL.pane) ?? '';
   const line = said;
   // a live region: written only when the words change, so a poll with the same stage announces nothing
   const state = tlEl('tl-c-state');

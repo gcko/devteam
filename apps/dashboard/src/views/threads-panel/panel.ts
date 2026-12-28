@@ -9,6 +9,7 @@
 // round card; thButton is a global, as the page's.
 import { SHELL_ROUTES } from '../../lib/shell-routes';
 import { expose } from '../../shared/compat';
+import { askShown } from '../../lib/thread-rules';
 import { THREADS_KEY, TH_ID, TH_MARK, inInbox, settingRow, tButton, thAgo, thSeen, tlCursor, tlEl, tlHome, tlMark, tlOwn, tlVisible } from '../../lib/threads-panel-rules';
 import { escHtml, tabPanel, tabSelected, threadsTabs } from '../../shared/shell/shell';
 import { compoundBox } from '../attachments';
@@ -24,7 +25,7 @@ import { shell, viewer } from '../shell/state';
 import { isTermTab, termSync, termTabsOff } from '../terminal';
 import { askDraw, tState, thAdopt, tlCard, tlDraftPrune, tlDraw, tlHeld, tlMarkRow, tlPins, tlPinsInto, tlReplace, tsFrame, tsOn, tsPost, tsRaise } from '../thread';
 import { threadState } from '../thread/state';
-import { parseSettingView, parseSuggView, tFit, tFrameOn, tGoRoute, tKey, tLanded, tOverlay, tPendId, tPins, tSubjectAt, tWhere } from '../threads-core';
+import { parseSettingView, parseSuggView, tCardState, tFit, tFrameOn, tGoRoute, tKey, tLanded, tOverlay, tPendId, tPins, tSubjectAt, tWhere } from '../threads-core';
 import { threadsCoreState } from '../threads-core/state';
 import { NR_NONE, NR_ORDER, avShowMe, nrFocus, nrKey, nrLead, nrOf, nrOpen, nrPin, nrRow, tNoteState, tShot } from '../viewer';
 import { viewerState } from '../viewer/state';
@@ -542,7 +543,11 @@ export function thRow(t: Loose, nums: Loose, feed: { st?: ReturnType<typeof tSta
   // a note on an artifact to check (kit-145): what it waits for, its picture and Show me, beside the row's button
   const toCheck = t.subject?.kind === 'artifact' && tNoteState(t) === 'check' ? `<div class="th-check"><span class="badge">to check</span><span class="grow"></span>${tShot(t, true)}${(avShowMe as Loose).to(t) ? `<button type="button" class="ghost" data-tl-show="${esc(t.id)}">Show me</button>` : ''}</div>` : '';
   const kind = feed ? '<span class="k k-thread">Thread</span>' : '';
-  const line = feed?.line ? `<span class="th-last${feed.ask ? ' ask' : ''}">${esc(feed.line)}</span>` : '';
+  // while the owner waits for a reply, the thread's own wait line (tlCardBody's); an open ask is the owner's move first
+  const TL = threadsPanelState.TL as Loose;
+  const typed = t.turns?.at(-1)?.client === TL.typedFor?.[t.id] ? TL.typed?.[t.id] : undefined;
+  const wait = st && !feed?.ask ? tCardState(t, Date.now(), typed === 'held' && !askShown() ? true : typed, TL.pane, undefined, undefined, TL.threads) : null;
+  const line = wait ? `<span class="th-last th-wait">${esc(wait)}</span>` : feed?.line ? `<span class="th-last${feed.ask ? ' ask' : ''}">${esc(feed.line)}</span>` : '';
   const at = feed && !st ? t.resolved_at : t.activity_at;
   // the feed's chips open the subject's peek; the Threads and Resolved lists' rows open the thread (task-3 F1)
   const pk = feed && t.subject ? sjPeek(t.subject, t) : null;
