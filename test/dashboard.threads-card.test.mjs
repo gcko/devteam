@@ -246,16 +246,19 @@ test("threads on the dashboard page: Shift and point, the card, the pins and the
     await soon(`document.getElementById('tl-c-state').textContent === ${JSON.stringify(NOT_DELIVERED_37)}`, "the server's record and last check");
   });
 
-  await t.test('the page refreshes while the owner writes in the card: the layer holds no redraw', async () => {
+  await t.test('the page waits while the owner writes in the card, and is redrawn when the focus leaves', async () => {
     await p.ev("document.getElementById('tl-c-text').focus()");
     await p.type('half a thought');
     const polls = await p.ev('window.__polls');
-    // Goals draws only what changed (kit-90): its last drawing forgotten, as a change would, so the next poll redraws the card
+    // Goals draws only what changed (kit-90): its last drawing forgotten, as a change would, so the next draw redraws the card
     await p.ev(`window.__g = document.querySelector('${goalSel}'); GOALS_HTML = ''; void 0`);
-    await soon(`window.__polls >= ${polls + 2} && !window.__g.isConnected`, 'polls landing and the goal card redrawn');
+    await soon(`window.__polls >= ${polls + 2}`, 'polls landing');
+    await p.ev('new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(1))))');
+    assert.equal(await p.ev('window.__g.isConnected'), true, 'the goal card not redrawn under the typing');
     assert.equal(await p.ev(`document.activeElement.id`), 'tl-c-text');
     assert.equal(await p.ev(`document.getElementById('tl-c-text').value`), 'half a thought', 'the draft untouched');
-    await p.ev(`(() => { const ta = document.getElementById('tl-c-text'); ta.value = ''; ta.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+    await p.ev(`(() => { const ta = document.getElementById('tl-c-text'); ta.value = ''; ta.dispatchEvent(new Event('input', { bubbles: true })); ta.blur(); })()`);
+    await soon('!window.__g.isConnected', 'the goal card redrawn once the focus left');
   });
 
   await t.test("the supervisor's reply shows in the open card within two polls", async (st) => {
