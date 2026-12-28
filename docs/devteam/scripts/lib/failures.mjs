@@ -1151,7 +1151,7 @@ export function errorOldTab(app, scripts, dir = kitDir) {
   if (!Array.isArray(scripts)) return false;
   const served = new Set();
   const walk = (d) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { if (e.isDirectory()) walk(path.join(d, e.name)); else if (e.name.endsWith('.js')) served.add(e.name); } };
-  try { walk(path.join(dir, 'apps', app)); } catch {}
+  try { walk(path.join(dir, 'apps', app)); } catch { return false; } // half the names would make a current page old
   return served.size > 0 && scripts.slice(0, ERROR_SCRIPTS_MAX).some((n) => typeof n === 'string' && !served.has(n));
 }
 // a request's body, whole, or null past the limit (what still comes is let go by)

@@ -139,13 +139,14 @@ test('I2 a body over 64 KB is refused and not kept, read already or not; one of 
   try { assert.equal((await take('dashboard', crash)).status, 500, 'one that can\'t be written is not said to be kept'); } finally { fs.rmdirSync(DASH); }
 });
 
-test('I3 a report naming a script the server no longer has is an old tab\'s, and the names are not kept', async () => {
+test('I3 a report naming a script the server no longer has is an old tab\'s, and the names are not kept', async (t) => {
   fresh();
   for (const app of ['dashboard', 'hub']) {
     const at = path.join(root, 'docs/devteam/apps', app, '_next/static/chunks');
     const old = async (scripts) => { E.failureTimes.clear(); await take(app, { ...crash, scripts }); return lines(fileOf[app]).at(-1).old_tab; };
     assert.equal(await old(['gone.js']), undefined, 'no built pages here: nothing to tell by');
     fs.mkdirSync(at, { recursive: true });
+    assert.equal(await old(['gone.js']), undefined, 'nor in a folder of them with no script');
     fs.writeFileSync(path.join(at, `${app}-now.js`), '');
     assert.equal(await old([`${app}-now.js`]), undefined, 'every one is here');
     assert.equal(await old([`${app}-now.js`, 'zqgone.js']), true, 'one is gone');
@@ -154,6 +155,11 @@ test('I3 a report naming a script the server no longer has is an old tab\'s, and
     assert.doesNotMatch(fs.readFileSync(fileOf[app], 'utf8'), /zqgone|-now\.js|scripts/);
   }
   assert.equal(E.errorOldTab('hub', ['dashboard-now.js']), true, 'each server by its own pages');
+  const { readdirSync } = fs;
+  fs.mkdirSync(path.join(root, 'docs/devteam/apps/hub/_next/static/chunks/zz'));
+  t.mock.method(fs, 'readdirSync', (d, ...a) => { if (path.basename(d) === 'zz') throw Object.assign(new Error('gone'), { code: 'ENOENT' }); return readdirSync(d, ...a); });
+  assert.equal(E.errorOldTab('hub', ['hub-now.js', 'zqgone.js']), false, 'pages being replaced, a folder gone halfway: nothing to tell by');
+  t.mock.restoreAll();
   fs.rmSync(path.join(root, 'docs/devteam/apps'), { recursive: true });
 });
 
@@ -324,8 +330,9 @@ test('T5 another server\'s starts, a torn line and the file moved aside are read
   assert.equal(open, false);
 });
 
-test('W1 the dashboard\'s own server writes one start line, once it listens; a hub\'s server none', () => {
+test('W1 the dashboard\'s own server writes one start line, once it listens; a hub\'s server none', (t) => {
   fresh();
+  t.after(fresh);
   const srv = () => new EventEmitter();
   E.errorServer.name = 'dashboard';
   E.errorServer.kit = 'v0.0.1';
@@ -387,6 +394,7 @@ test('F1 a stack is read as frames of the kit\'s files, its message left out', a
 const probe = path.join(base, 'cue.mjs');
 fs.writeFileSync(probe, `if (['dashboard', 'hub'].includes(process.argv[2])) process.on('SIGUSR2', () => setTimeout(() => {
   if (process.env.ERR_CUE === 'throw') undefined.title;
+  if (process.env.ERR_CUE === 'symbol') throw Symbol('x');
   if (process.env.ERR_CUE === 'reject') Promise.reject(new RangeError('Invalid array length'));
 }));\n`);
 async function dashboard(t, extra = {}) {
@@ -445,6 +453,13 @@ test('R7 a hand-over to a new kit, its planned exit, writes one stop', { timeout
   assert.deepEqual(await D.gone, [0, null]);
   assert.deepEqual(D.kinds(), ['start', 'stop']);
   assert.match(logged(), /restarting: kit files changed/);
+});
+test('R8 a thrown value that can\'t be made text, which ends the log line and so the process, still leaves its server-error line', { timeout: 120000 }, async (t) => {
+  const D = await dashboard(t, { ERR_CUE: 'symbol' });
+  D.dash.p.kill('SIGUSR2');
+  const [code] = await D.gone;
+  assert.ok(code > 0, `exit ${code}`);
+  assert.deepEqual(D.kinds(), ['start', 'server-error']);
 });
 // ----- a started hub, by itself -----
 for (const [name, cue, message] of [['H1 a crash', 'throw', /^Cannot read properties of undefined \(reading '.*'\)$/], ['H2 an unhandled rejection', 'reject', /^Invalid array length$/]]) {

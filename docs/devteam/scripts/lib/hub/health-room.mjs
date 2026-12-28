@@ -1356,11 +1356,12 @@ export function autoStartWakeLines(ws) {
 }
 
 // Why a server stopped, in its own log: a crash with its stack, or the signal that ended it. A crash is a
-// server-error line too, on disk before the exit, and an exit with 0 a stop (errorServe).
+// server-error line too, on disk before the exit, and an exit with 0 a stop (errorServe). The error line goes first:
+// a thrown value that can't be made text (a symbol) ends the log's.
 export function processLog(log, name) {
   errorServe(name);
-  process.on('uncaughtException', (e) => { log(`crashed: ${e?.stack ?? e}`); errorThrew(name, e); process.stderr.write(`devteam ${name} crashed: ${e?.stack ?? e}\n`); process.exit(1); });
-  process.on('unhandledRejection', (e) => { log(`crashed (unhandled rejection): ${e?.stack ?? e}`); errorThrew(name, e); process.stderr.write(`devteam ${name} crashed: ${e?.stack ?? e}\n`); process.exit(1); });
+  process.on('uncaughtException', (e) => { errorThrew(name, e); log(`crashed: ${e?.stack ?? e}`); process.stderr.write(`devteam ${name} crashed: ${e?.stack ?? e}\n`); process.exit(1); });
+  process.on('unhandledRejection', (e) => { errorThrew(name, e); log(`crashed (unhandled rejection): ${e?.stack ?? e}`); process.stderr.write(`devteam ${name} crashed: ${e?.stack ?? e}\n`); process.exit(1); });
   for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(sig, () => { log(`stopped by ${sig}`); process.exit(0); });
 }
 // The hub alone has no run/ of its own: its log is the machine's, named for the hub port, and never
