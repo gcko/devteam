@@ -1,0 +1,9 @@
+{
+  "module": "engine/guard.mjs",
+  "functions": {
+    "decideAndAppend": {
+      "kind": "passes",
+      "why": "It writes the lines its caller decided, and makes the caller decide again when the log moved."
+    }
+  }
+}
