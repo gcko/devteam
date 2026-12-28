@@ -4,6 +4,7 @@ import path from 'node:path';
 import { CHORES } from './state.mjs';
 import { DAY } from './base.mjs';
 import { ENTRY } from './state.mjs';
+import { LOG_BRANCH } from './log-rules.mjs';
 import { RECURRING_ENTRY_SHAPE } from './host.mjs';
 import { SCHEMA } from './state.mjs';
 import { SCRUB_MAX } from './probes.mjs';
@@ -17,6 +18,7 @@ import { componentsOf } from './graph.mjs';
 import { die } from './base.mjs';
 import { dropLogCache } from './log-sync.mjs';
 import { flags } from './state.mjs';
+import { fleetMode } from './holds.mjs';
 import { freedAt } from './graph.mjs';
 import { git } from './base.mjs';
 import { goalMode } from './holds.mjs';
@@ -64,6 +66,7 @@ import { shq } from './scores.mjs';
 import { slug } from './base.mjs';
 import { spawn } from 'node:child_process';
 import { spawnSync } from 'node:child_process';
+import { tickEveryMs } from './accounts.mjs';
 import { timedOut } from './box-pins.mjs';
 import { upkeepHeldStretches } from './log.mjs';
 import { upkeepOrVirtual } from './holds.mjs';
@@ -1017,11 +1020,63 @@ export const overdueDuties = (() => {
 })();
 // them in one short line for the hub's card: "Overdue: retro 7 days, research 12 days", or null
 export const overdueLine = (ds) => (ds.length ? `Overdue: ${ds.map((d) => `${d.name} ${plural(d.overdue_days, 'day')}`).join(', ')}` : null);
-// duties [--json]: the built-in duties with their state, for any role (the operator's included)
+// The scheduled duties builtinDuties doesn't hold (kit-2164), then main's recurring jobs, for `duties`
+// alone: builtinDuties is also the Jobs page's, hello's and the hub card's, which stay as they are.
+// { rows: [{ name, kind: duty | check | chore, every, last_at, next_due, state, overdue_days }], problem },
+// problem why main's jobs don't read, else null. A duty never run is due from the log's first line. The
+// last observe-metrics is the newest line only it writes (a spend line, a metrics observation), and the last
+// log-sync is the stamp on origin's chore-log as last fetched, else its last landing: observeMetricsOverdue
+// and logUnsynced read them so. While a fleet move holds Upkeep a late landing or chore is held; observe-metrics is held
+// while the fleet is parked, as its finding is quiet then; log-sync and the checks go on.
+function repeatedDuties(nowMs = Date.now()) {
+  const sec = (t) => (t > 0 ? recurringFailures.isoSec(t) : null);
+  const mode = goalMode(upkeepOrVirtual());
+  const row = (name, kind, every, last, due) => {
+    const next = sec(due);
+    return { name, kind, every, last_at: sec(last), next_due: next, ...dutyState(next, nowMs) };
+  };
+  const hold = (r, by = mode !== 'run') => (by && ['due', 'overdue'].includes(r.state) ? { ...r, state: 'held' } : r);
+  const newest = (type, ok) => { const o = logObjects(type).findLast((x) => x.created_by === 'supervisor' && ok(x)); return Date.parse(o?.created_at) || 0; };
+  const began = Date.parse(readLog().span?.first ?? '');
+  const tick = tickEveryMs();
+  const metricsAt = Math.max(newest('spend', () => true), newest('observation', (o) => o.detector === 'metrics'));
+  const landedLog = newest('act', (a) => a.class === 'merge-chore' && String(a.what ?? '').startsWith(`merged ${LOG_BRANCH} at `));
+  const [ct, subject] = (projectInRepo && git(['log', '-1', '--format=%ct%x00%s', `refs/remotes/origin/${LOG_BRANCH}`]) || '').split('\0');
+  const syncedAt = Date.parse(/^chore-log: log through (\S+)$/.exec(subject ?? '')?.[1] ?? '') || Number(ct) * 1000 || landedLog;
+  const since = (t, ms) => (t || began) + ms;
+  const rows = [
+    hold(row('observe-metrics', 'duty', 'tick', metricsAt, since(metricsAt, tick)), fleetMode() === 'park'),
+    row('log-sync', 'duty', 'tick', syncedAt, since(syncedAt, tick)),
+    hold(row('log-landing', 'duty', '1d', landedLog, since(landedLog, DAY))),
+    // no due rule: it writes nothing when there is nothing to tell
+    row('news', 'duty', 'tick', newest('turn', (u) => u.news === true), NaN),
+  ];
+  const { chores, problem } = recurringChores.list();
+  const jobs = projectInRepo && mainRef() ? recurringRunDue.checks(nowMs).checks.map(({ name, entry }) => {
+    // due from the slot after its last run: checks() gives an anchored one its latest slot, so days missed never showed
+    const runs = recurringRunDue.results(name);
+    const { slot } = recurringNextSlot(recurringRunDue.landings(name, entry, mainRef()), runs, Math.max(0, ...runs.map((r) => Date.parse(r.at))));
+    return row(name, 'check', entry.every, Date.parse(recurringFailures.state(name, entry).results.at(-1)?.at ?? ''), Date.parse(slot));
+  }) : [];
+  for (const { name, entry } of chores) {
+    const st = recurringChores.state(name, entry, { nowMs, mode });
+    if (!st) continue;
+    const r = row(name, 'chore', entry.every, Date.parse(st.runs.at(-1)?.start ?? ''), Date.parse(st.due ? st.due_since : st.next));
+    // late as the job's own finding has it: started and not finished is not due, and overdue is past its grace
+    jobs.push(hold({ ...r, state: st.open ? 'started' : st.due && !st.overdue ? 'due' : r.state }));
+  }
+  return { rows: [...rows, ...jobs.sort((a, b) => (a.name < b.name ? -1 : 1))], problem };
+}
+// duties [--json]: the built-in duties with their state, then the other scheduled ones and the recurring
+// jobs (repeatedDuties), for any role (the operator's included)
 export function cmdDuties() {
   const rows = builtinDuties();
-  if (flags.json) return json({ duties: rows, upkeep: goalMode(upkeepOrVirtual()) });
+  const { rows: repeated, problem } = repeatedDuties();
+  if (flags.json) return json({ duties: rows, upkeep: goalMode(upkeepOrVirtual()), repeated, ...(problem ? { jobs_problem: problem } : {}) });
   for (const d of rows) out(`${d.name.padEnd(9)} every ${d.every.padEnd(10)} last ${d.last_at ?? 'never'}  ${d.state ? `due ${d.next_due}  ${d.state === 'overdue' ? `overdue ${plural(d.overdue_days, 'day')}` : d.state}` : 'no due rule'}`);
+  const wide = Math.max(...repeated.map((d) => d.name.length));
+  for (const d of repeated) out(`${d.name.padEnd(wide)} every ${d.every.padEnd(10)} last ${d.last_at ?? 'never'}  ${d.next_due ? `due ${d.next_due}  ${d.state === 'overdue' ? `overdue ${plural(d.overdue_days, 'day')}` : d.state}` : 'no due rule'}`);
+  if (problem) out(`recurring jobs: none shown, ${problem}`);
 }
 
 // The dashboard's upkeep.recurring (kit-168), in test/fixtures/recurring/dashboard.json's shape: main's
