@@ -4,7 +4,7 @@
 // where only their time or their refs are. The tick runs as the dashboard runs it.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { hasTmux, json, multiFixture, review, write } from './lib/kit.mjs';
@@ -461,5 +461,38 @@ test('A10 what a killed tick was sending is delivered again only while it is sti
     assert.ok(next.includes(`${later.m} recorded`), 'which delivers it');
     assert.ok(!next.includes(`${wrong.m} recorded`), 'and not the corrected one');
     assert.ok(next.includes(`${early.m} recorded`), 'and the one it had not read yet');
+  } finally { F.done(); }
+});
+
+test('A11 how long the lock is kept: while its holder lives, however old it is; not once its holder is gone; for 120 s when its holder can\'t be read', () => {
+  const F = project('after-lock');
+  try {
+    const lock = path.join(F.root, RUN, 'after-acts.lock'), holder = path.join(lock, 'holder');
+    let n = 0;
+    // a tick beside a lock that many minutes old, with that in its holder file (null: no file): the
+    // messages it sent a worker who is owed one
+    const beside = (minutes, text) => {
+      const t = F.ticket(`demo-0${++n}-a`);
+      F.approve(t, 5);
+      fs.mkdirSync(lock, { recursive: true });
+      if (text !== null) write(holder, text);
+      const at = new Date(Date.now() - minutes * MIN);
+      fs.utimesSync(lock, at, at);
+      F.tick();
+      return F.told(t).length;
+    };
+    const gone = spawnSync('true').pid;
+    assert.equal(beside(1, JSON.stringify({ pid: gone, start: '1' })), 1, 'a holder that is gone: broken at once');
+    assert.equal(beside(1, '{"pid":'), 0, "a holder that can't be read: kept for its 120 s");
+    fs.rmSync(lock, { recursive: true });
+    assert.equal(beside(3, '{"pid":'), 1, "a holder that can't be read: broken past 120 s");
+    assert.equal(beside(3, null), 1, 'a lock with no holder in it: broken past 120 s');
+    // held by a process that lives: this one
+    const start = fs.existsSync('/proc/self/stat') ? fs.readFileSync('/proc/self/stat', 'utf8').split(') ').pop().split(' ')[19] : null;
+    const live = JSON.stringify({ pid: process.pid, start });
+    for (const minutes of [3, 24 * 60]) {
+      assert.equal(beside(minutes, live), 0, `a holder that lives: kept ${minutes} minutes on`);
+      assert.equal(fs.readFileSync(holder, 'utf8'), live, 'and still its own');
+    }
   } finally { F.done(); }
 });
