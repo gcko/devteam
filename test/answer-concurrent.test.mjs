@@ -371,17 +371,21 @@ test('a step that fails after an answer given on the page is said in the reply, 
   assert.equal(r.reply, `answered ${q2}\n`);
   await typed(new RegExp(`answer ${q2} from owner\\] read it with: devteam\\.mjs questions --id ${q2} ?[\\r\\n]`));
   // a planner at work is typed its answer, and the supervisor what is missing
-  F.pane(P);
+  const planner = F.pane(P);
   try {
     const q3 = first(F.pask('How are seats priced?').out);
     saved(await command(['answer', q3, 'monthly', '--rule', 'Always per seat'], role, { page: true, fail: '"type":"knowledge"' }).end);
     await typed(new RegExp(`answer ${q3} from owner, typed to ${P}\\] not done after it: rule \\(its standing rule\\)`));
+    await until(() => planner.typed().includes(`[devteam answer ${q3} from owner]`), 'the answer typed to the planner');
+    assert.doesNotMatch(planner.typed(), /not done after it/);
   } finally { F.kill(P); }
 });
 
 test('a standing rule the log would refuse is said before the answer is saved', async () => {
   const q = ask(), t = about(q);
   refused(await command(['answer', q, 'Yes', '--rule', 'Always ask first', '--rule-scope', 'not a scope']).end, new RegExp(`${q} could not be answered with that standing rule \\(.*knowledge\\.scope "not a scope".*\\); nothing was saved`));
+  // and one that fits beside the answer, but not on a line of its own
+  refused(await command(['answer', q, 'Yes', '--rule', 'x'.repeat(3860)]).end, new RegExp(`${q} could not be answered with that standing rule \\(it is too long to keep: shorten it\\); nothing was saved`));
   assert.deepEqual([view(q).status, sets(q).length, sets(t).length], ['open', 0, 0]);
 });
 

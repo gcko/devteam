@@ -860,6 +860,7 @@ export function cmdAnswer() {
     // one the log would refuse is said now, while nothing is saved, and never after the answer
     if (rule) {
       const errs = checkLine(JSON.parse(JSON.stringify(logLineFor(redactClaimLinks(rule), by, `${SCHEMA['x-id'].prefix.knowledge}-00000000-000000000-${by}`))), logFileFor(by, 'knowledge'));
+      if (!lineFits(redactClaimLinks(rule), by)) errs.push('it is too long to keep: shorten it');
       if (errs.length) die(`${id} could not be answered with that standing rule (${errs.join('; ')}); nothing was saved`);
     }
     // the owner's own answer resolves the question's thread; the supervisor's record of the owner's
