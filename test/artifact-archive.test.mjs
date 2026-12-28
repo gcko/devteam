@@ -1,7 +1,7 @@
 // Archived artifacts (kit-934, DCL-S15): archived is a plain attribute of a landed artifact, kept in
 // the log as an object of type artifact (id artifact:<slug>) that the supervisor or the owner writes
 // with 'artifact archive|restore <slug> [--reason] [--owner]'; never in artifact.json, never an act.
-// allArtifacts() (so 'artifacts' and /api/data's library.artifacts) carries archived: {at, by, goal}
+// allArtifacts() (so 'artifacts' and /api/data's library.artifacts) carries archived: {at, by, goal, via}
 // on a landed entry that is archived. archivableArtifacts(g, at) ('artifact archivable <g> [--at]')
 // is the one rule of which artifacts a met goal's items are (kit-935, kit-936).
 import { test } from 'node:test';
@@ -50,7 +50,7 @@ function foldFixture(t, name) {
   return { F, wt };
 }
 
-test('C1: artifact archive (the supervisor) writes one artifact line; allArtifacts, artifacts and /api/data carry archived {at, by, goal} on that landed entry only', (t) => {
+test('C1: artifact archive (the supervisor) writes one artifact line; allArtifacts, artifacts and /api/data carry archived {at, by, goal, via} on that landed entry only', (t) => {
   const { F } = foldFixture(t, 'archive-attr');
   const out = F.sup(['artifact', 'archive', 'a-one', '--reason', 'its goal is met']);
   assert.match(out, /archived a-one/);
@@ -58,7 +58,7 @@ test('C1: artifact archive (the supervisor) writes one artifact line; allArtifac
   assert.equal(l.length, 1, 'one artifact line');
   assert.deepEqual({ id: l[0].id, op: l[0].op, by: l[0].by, archived: l[0].archived, goal: l[0].goal, reason: l[0].reason }, { id: 'artifact:a-one', op: 'new', by: 'supervisor', archived: true, goal: null, reason: 'its goal is met' });
   assert.equal(logLines(F).filter((o) => o.type === 'act' && /artifact-(archive|restore)/.test(o.class ?? '')).length, 0, 'no act is written');
-  const want = { at: l[0].at, by: 'supervisor', goal: null };
+  const want = { at: l[0].at, by: 'supervisor', goal: null, via: 'supervisor' };
   const cli = rows(F);
   assert.deepEqual(bySlug(cli)['a-one'].archived, want);
   for (const s of ['a-two', 'a-three']) assert.equal('archived' in bySlug(cli)[s], false, `${s} has no archived key`);
@@ -85,7 +85,7 @@ test('C2: artifact restore sets archived false with a set line, and the entry lo
   assert.equal(l[1].reason, 'still in use');
   assert.equal('archived' in bySlug(rows(F))['a-one'], false, 'a-one is back');
   F.sup(['artifact', 'archive', 'a-one']);
-  assert.deepEqual(bySlug(rows(F))['a-one'].archived, { at: artLines(F).pop().at, by: 'supervisor', goal: null }, 'archived again: newest set wins, with its time');
+  assert.deepEqual(bySlug(rows(F))['a-one'].archived, { at: artLines(F).pop().at, by: 'supervisor', goal: null, via: 'supervisor' }, 'archived again: newest set wins, with its time');
   // the owner, outside any session, with --owner
   F.owner(['artifact', 'archive', 'a-two', ...OWN]);
   l = artLines(F).filter((x) => x.id === 'artifact:a-two');
@@ -99,6 +99,38 @@ test('C2: artifact restore sets archived false with a set line, and the entry lo
   assert.match(F.sup(['history']), /^\S+ +artifact +owner\b/m, 'history lists the lines');
   assert.equal(treeOf(F.old), before.main, 'nothing under project/artifacts/ on main\'s checkout changed');
   assert.equal(treeOf(wt), before.wt, 'nor in the draft\'s worktree');
+});
+
+// each via of the contract, by its own example's line, and the lines that nearly are another's: an
+// artifact each, all read at once
+test('V1: via says how it was archived: owner, goal, cleanup or supervisor, by the line that archived it', (t) => {
+  const onEnd = cleanup(t);
+  const md = cliRead(fs.readFileSync, fs, path.join(kit, '../../test/contracts/artifact-archive.md'), 'utf8');
+  const ex = [...md.matchAll(/^Example `via-([a-z]+)`:\n\n```json\n([\s\S]*?)\n```$/gm)].map(([, name, text]) => [name, JSON.parse(text)]);
+  assert.deepEqual(ex.map(([n]) => n), ['owner', 'goal', 'cleanup', 'supervisor']);
+  const { owner, goal, cleanup: job, supervisor } = Object.fromEntries(ex.map(([n, x]) => [n, x.line]));
+  const cases = [
+    ...ex.map(([name, x]) => [name, [x.line], x.archived]),
+    ['the cleanup job, after a restore', [supervisor, { ...supervisor, archived: false }, job], { via: 'cleanup' }],
+    ['by hand, after the cleanup job\'s was undone', [job, { ...job, archived: false, reason: null }, supervisor], { via: 'supervisor' }],
+    ['the owner, over the cleanup job', [job, { ...owner, archived: false }, owner], { via: 'owner' }],
+    ['the owner, with a goal the supervisor added', [{ by: 'owner', archived: true }, { by: 'supervisor', goal: goal.goal }], { by: 'owner', goal: goal.goal, via: 'owner' }],
+    ['a goal, whatever its reason', [{ ...goal, reason: job.reason }], { via: 'goal' }],
+    ['a reason that only starts as the job\'s', [{ ...supervisor, reason: 'cleanup of old mocks' }], { via: 'supervisor' }],
+    ['the job\'s, with more after it', [{ ...supervisor, reason: `${job.reason} and more` }], { via: 'supervisor' }],
+    ['no reason at all', [{ by: 'supervisor', archived: true }], { via: 'supervisor' }],
+  ];
+  const F = threadsFixture('archive-attr-via');
+  onEnd(() => F.done());
+  cases.forEach((c, i) => drawn(F.old, `v-${i}`, []));
+  landAt(F, '2026-01-01T00:00:00Z');
+  cases.forEach(([, lines], i) => lines.forEach(({ by, ...l }, k) => F.hand(by, { type: 'artifact', op: k ? 'set' : 'new', id: `artifact:v-${i}`, ...l }, 9000 - k * 1000)));
+  const got = bySlug(rows(F)), lib = bySlug(libRows(F));
+  cases.forEach(([what, , want], i) => {
+    const { at, ...said } = got[`v-${i}`].archived;
+    assert.deepEqual(Object.fromEntries(Object.keys(want).map((k) => [k, said[k]])), want, what);
+    assert.deepEqual(lib[`v-${i}`].archived, { at, ...said }, `/api/data: ${what}`);
+  });
 });
 
 test('C3: archive and restore refuse a no-op, a draft, an unknown or malformed slug and a long reason, writing nothing', (t) => {
