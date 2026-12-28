@@ -1,0 +1,10 @@
+{
+  "module": "state.mjs",
+  "functions": {
+    "choreIdle": {
+      "kind": "decides",
+      "reads": "whether the idle chore was asked about, and what was answered",
+      "reason": "It asks what to do with an idle chore. Two askings at once leave two open questions, and the supervisor withdraws one. Nothing is approved by it."
+    }
+  }
+}

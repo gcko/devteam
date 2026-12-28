@@ -1,0 +1,13 @@
+{
+  "module": "threads/command.mjs",
+  "functions": {
+    "cmdThread": {
+      "kind": "decides",
+      "reads": "whether a thread is open on the subject, its status and turns, and whether this Send was taken",
+      "lock": "thread-subject",
+      "tickets": [
+        "kit-1561"
+      ]
+    }
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "module": "package.mjs",
+  "functions": {
+    "packagePin": {
+      "kind": "plain",
+      "why": "It records something this command has just done or seen, and that stays true."
+    }
+  }
+}

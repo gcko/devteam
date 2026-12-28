@@ -1,0 +1,10 @@
+{
+  "module": "acks.mjs",
+  "functions": {
+    "ackFromAnswer": {
+      "kind": "decides",
+      "reads": "the answer to the question, and whether each finding it names still stands as asked",
+      "reason": "It runs after the answer's own line, as one of its later steps, and only sets a finding aside. An answer replaced meanwhile leaves a finding quiet that metrics raises again when it changes. A retry checks that the answer still stands (§8)."
+    }
+  }
+}

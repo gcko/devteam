@@ -1,0 +1,17 @@
+{
+  "module": "recurring.mjs",
+  "functions": {
+    "cmdRecurring": {
+      "kind": "decides",
+      "reads": "the job's runs and open ticket, and the answer an edit cites",
+      "tickets": [
+        "kit-2087"
+      ]
+    },
+    "cmdRecurringReopen": {
+      "kind": "decides",
+      "reads": "the refusals that name the job",
+      "reason": "The owner's own word that it may be asked again. Said twice, it means the same."
+    }
+  }
+}

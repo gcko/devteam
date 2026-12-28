@@ -1,0 +1,13 @@
+{
+  "module": "move-findings.mjs",
+  "functions": {
+    "closeStuckQuestions": {
+      "kind": "decides",
+      "reads": "which stuck-question digests are open",
+      "lock": "stuck-digest",
+      "tickets": [
+        "kit-2087"
+      ]
+    }
+  }
+}
