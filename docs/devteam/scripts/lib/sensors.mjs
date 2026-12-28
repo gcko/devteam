@@ -17,7 +17,6 @@ import { coverage } from './graph.mjs';
 import { covered } from './observe.mjs';
 import { dateOnly } from './base.mjs';
 import { dayStats } from './probes.mjs';
-import { declinedSensors } from './probes.mjs';
 import { die } from './base.mjs';
 import { drainStream } from './probes.mjs';
 import { dropLogCache } from './log-sync.mjs';
@@ -33,6 +32,7 @@ import { jsonOr } from './probes.mjs';
 import { listenedFile } from './probes.mjs';
 import { loadSettings } from './settings.mjs';
 import { logGet } from './log-sync.mjs';
+import { logLinesWith } from './log-sync.mjs';
 import { logObjects } from './log-sync.mjs';
 import { mainRef } from './log.mjs';
 import { mainRoot } from './state.mjs';
@@ -56,6 +56,7 @@ import { redactUrl } from './links.mjs';
 import { rest } from './state.mjs';
 import { runDir } from './state.mjs';
 import { runSensorProbe } from './probes.mjs';
+import { sensorCredentialState } from './probes.mjs';
 import { sensorKeys } from './probes.mjs';
 import { sensorObserveOnce } from './probes.mjs';
 import { setFP_OBS } from './probes.mjs';
@@ -183,7 +184,8 @@ export function sensorProblems(s) {
     if (Object.hasOwn(defs, 'name')) errors.push('settings sensor_defaults: no "name" field (a sensor\'s name is its key)');
     if (Object.hasOwn(defs, 'url')) errors.push('settings sensor_defaults: no "url" field (each sensor names its own)');
   }
-  const declined = declinedSensors();
+  // only these sensors' own questions are asked about: the thread fold answers it (kit-1385)
+  const declined = new Set(Object.keys(ms).filter((n) => sensorCredentialState(n).status === 'declined'));
   for (const [name, m] of Object.entries(ms)) {
     const at = `settings sensors.${name}`;
     if (declined.has(name)) errors.push(`${at}: the owner said not to use this sensor (sensor reconsider ${name} to lift it)`);
@@ -1070,10 +1072,18 @@ export function detectorPass(m, st) {
   // from its last line, one it has no open for is dropped, and one it tells more of takes its count and day,
   // and starts its clear and no-data times over: the rule fired since they began
   const inLog = Object.create(null);
+  // a sensor with no rule and no episode in its state reads the log's lines of its own episodes alone, and
+  // folds the log only for one with no close: there is an episode to carry on, or to close (kit-1385)
+  const idle = (() => {
+    if (names.length || Object.keys(st.episodes).length) return false;
+    const mine = logLinesWith(`"source_key":"watch:${m.name}:`)?.filter((l) => fromSensor({ ...l, created_by: l.by }));
+    const closed = new Set(mine?.filter((l) => l.episode?.state === 'close').map((l) => l.source_key));
+    return !!mine && mine.every((l) => closed.has(l.source_key));
+  })();
   // a log read before another process's poll saved this state is older than it
-  try { if (fs.statSync(path.join(sensorDir(m.name), 'state.json')).mtimeMs > performance.timeOrigin - 50) dropLogCache(); } catch {}
+  try { if (!idle && fs.statSync(path.join(sensorDir(m.name), 'state.json')).mtimeMs > performance.timeOrigin - 50) dropLogCache(); } catch {}
   const pre = `watch:${m.name}:`;
-  const told = logObjects('observation').filter((o) => fromSensor(o) && o.kind === 'metric-anomaly' && String(o.source_key).startsWith(pre)).map((o) => o.source_key.slice(pre.length).split(':')[0]);
+  const told = idle ? [] : logObjects('observation').filter((o) => fromSensor(o) && o.kind === 'metric-anomaly' && String(o.source_key).startsWith(pre)).map((o) => o.source_key.slice(pre.length).split(':')[0]);
   for (const rn of new Set([...names, ...Object.keys(st.episodes), ...told])) {
     const found = inLog[rn] = episodeOpenInLog(m.name, rn, today);
     const { open, last } = found, ep = st.episodes[rn];
