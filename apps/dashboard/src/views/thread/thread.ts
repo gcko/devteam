@@ -230,7 +230,7 @@ export function tlCardBody(t: Loose) {
     look(); // a scroll's event comes with the next frame: this redraw may be before it
     // this page's own Send shows itself, once; sent again after a refusal, it is a new entry and shows again
     const own = threadsPanelState.TL.pend.at(-1);
-    if (t && own?.turn && own !== TLF.sentShown && [own.thread, own.real].includes(t.id)) { TLF.sentShown = own; TLF.follow = true; }
+    if (t && own?.turn && !own.shown && [own.thread, own.real].includes(t.id)) { own.shown = true; TLF.follow = true; }
     const at = turns!.scrollTop;
     turns!.innerHTML = t ? tlTurns(t, !qv) + (qv && live ? `<div class="tl-turn supervisor qv-prop"><div class="tl-text">Proposed: ${esc(tlProposal(t).outcome)}</div><div class="meta">Supervisor</div></div>` : '') : '';
     const box = tlEl('tl-c-text');

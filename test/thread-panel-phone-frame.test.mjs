@@ -6,7 +6,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { canDrive } from './lib/chrome.mjs';
-import { FRAMES } from './lib/dashboard-page.mjs';
+import { FRAMES, soonIn } from './lib/dashboard-page.mjs';
 import { fixture, open, BAR, J, MIN, SIDE } from './lib/kit-1209-thread-bar.mjs';
 
 const TURNS = 40;
@@ -60,6 +60,8 @@ test('a thread in the panel on a phone: a fixed header and bar, the chat scrolli
   F.sup(['ask', '--question', 'Which way?', '--context', Array.from({ length: 40 }, (_, i) => `Context line ${i + 1} of 40.`).join('\n'), '--choices', '[{"label":"Left"},{"label":"Right"}]', '--goal', F.goal, '--stake', '3', '--urgency', '3']);
   const P = await open(t, F, { width: 390, height: 844 });
   const { p, soon, go } = P;
+  // what was just written to the log: on a slow machine the server holds a data read 20 s, then gives its last build
+  const landed = soonIn(p, 90000);
   const size = async (width, height) => { await p.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false }); await p.ev(FRAMES); };
 
   await t.test('opened, it shows its newest turn', async () => {
@@ -129,17 +131,17 @@ test('a thread in the panel on a phone: a fixed header and bar, the chat scrolli
     await P.type('#tl-c-text', 'one\ntwo\nthree\nfour\nfive\nsix');
     await soon(`${SCROLLER}.clientHeight < ${tall} - 24 && ${ended}`, 'the box grown, the chat still at its end');
     F.handAfter('supervisor', { type: 'turn', thread: E, text: 'A reply while you type.' });
-    await soon(`/A reply while you type/.test(document.getElementById('tl-c-turns').textContent) && ${ended}`, 'the reply shown');
+    await landed(`/A reply while you type/.test(document.getElementById('tl-c-turns').textContent) && ${ended}`, 'the reply shown');
     await p.ev(`document.activeElement?.blur()`);
     F.sup(['thread', 'ask', E, '--question', 'Which one now?', '--choices', '[{"label":"Left"},{"label":"Right"}]', '--goal', F.goal, '--stake', '1', '--urgency', '1', '--off-subject', 'the thread settles it']);
-    await soon(`document.getElementById('tl-c-bar').classList.contains('asks') && ${ended}`, 'the question in the bar, the chat at its end');
+    await landed(`document.getElementById('tl-c-bar').classList.contains('asks') && ${ended}`, 'the question in the bar, the chat at its end');
   });
 
   await t.test('reading back, a reply landing leaves the chat where it is', async () => {
     await go(W);
     await p.ev(`${SCROLLER}.scrollTop = 200; void 0`);
     F.handAfter('supervisor', { type: 'turn', thread: W, text: 'A reply while you read back.' });
-    await soon(`/A reply while you read back/.test(document.getElementById('tl-c-turns').textContent)`, 'the reply drawn');
+    await landed(`/A reply while you read back/.test(document.getElementById('tl-c-turns').textContent)`, 'the reply drawn');
     const [at, ...knew] = await p.ev(`[${SCROLLER}.scrollTop, TL.follow, TL.followAt, TL.followBox]`);
     assert.equal(at, 200, `the chat at ${at}, not 200 (follow, followAt, followBox: ${J(knew)})`);
     // back at its end, then the same with no frame between the scroll and the draw: the scroll's own event comes with the next
@@ -181,7 +183,7 @@ test('a thread in the panel on a phone: a fixed header and bar, the chat scrolli
   });
 
   await t.test('scrolled back, a press on Send shows the sent turn, and so does a second press after a refusal', async () => {
-    const back = async () => { await p.ev(`${SCROLLER}.scrollTop = 200; void 0`); await p.ev(FRAMES); assert.deepEqual(await p.ev(`[${SCROLLER}.scrollTop, TL.follow]`), [200, false], 'scrolled back'); };
+    const back = async () => { await p.ev(FRAMES); await p.ev(`${SCROLLER}.scrollTop = 200; void 0`); await p.ev(FRAMES); assert.deepEqual(await p.ev(`[${SCROLLER}.scrollTop, TL.follow]`), [200, false], 'scrolled back'); };
     const shown = (words) => `(() => { const s = ${SCROLLER}, u = [...document.querySelectorAll('#tl-c-turns .tl-turn.owner')].at(-1); return !!u && u.textContent.includes(${J(words)}) && s.scrollHeight - s.scrollTop - s.clientHeight <= 1; })()`;
     const SEND = `${BAR} [data-tl-send]`;
     await size(390, 844);
@@ -191,13 +193,23 @@ test('a thread in the panel on a phone: a fixed header and bar, the chat scrolli
     await p.click(SEND);
     await soon(shown('Sent from further back.'), 'the sent turn, at the end');
     await soon(`!TL.pend.length`, 'the send taken');
-    // the server refuses the next one once: its words come back to the box
-    await p.ev(`(() => { const f = window.fetch; window.fetch = async (u, o) => { if (!window.__refused && o?.method === 'POST' && String(o.body).includes('Said twice.')) { window.__refused = true; return new Response(JSON.stringify({ error: 'refused by the test' }), { status: 400, headers: { 'content-type': 'application/json' } }); } return f(u, o); }; })()`);
+    // the server refuses the next one once: its words come back to the box; sent again, it is held on its way
+    await p.ev(`(() => { const f = window.fetch; window.fetch = async (u, o) => { if (!window.__refused && o?.method === 'POST' && String(o.body).includes('Said twice.')) { window.__refused = true; return new Response(JSON.stringify({ error: 'refused by the test' }), { status: 400, headers: { 'content-type': 'application/json' } }); } if (o?.method === 'POST' && String(o.body).includes('Said twice.')) await new Promise((r) => { window.__letGo = r; }); return f(u, o); }; })()`);
     await P.type('#tl-c-text', 'Said twice.');
     await p.click(SEND);
     await soon(`window.__refused === true && !TL.pend.length && document.getElementById('tl-c-text').value === 'Said twice.'`, 'refused, the words back in the box');
     await back();
     await p.click(SEND);
     await soon(shown('Said twice.'), 'the turn sent again, at the end');
+    // once: while it is on its way, a redraw leaves a reader who went back alone, and so does a later Send that is gone again
+    // (the chat is drawn only when something in it changed: no signature kept makes it draw)
+    const redrawn = `(() => { const was = ${SCROLLER}.firstElementChild; TL.sig = null; tlDraw(); return [TL.pend.length, was.isConnected, ${SCROLLER}.scrollTop]; })()`;
+    await back();
+    assert.deepEqual(await p.ev(redrawn), [1, false, 200], 'a redraw with the Send on its way');
+    await p.ev(`(() => { const a = TL.pend[0]; TL.pend.push({ ...a, shown: false, turn: { ...a.turn, text: 'A later one.' } }); TL.sig = null; tlDraw(); TL.pend.pop(); })()`);
+    await back();
+    assert.deepEqual(await p.ev(redrawn), [1, false, 200], 'a redraw with the older Send last again');
+    await p.ev('window.__letGo(); void 0');
+    await soon(`!TL.pend.length`, 'the send taken');
   });
 });
