@@ -12,14 +12,6 @@ import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const df = fs.readFileSync(path.join(here, '..', 'cloud', 'Dockerfile'), 'utf8');
-const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'image-harnesses-')));
-after(() => {
-  spawnSync('chmod', ['-R', 'u+w', tmp]); // B1 makes folders nobody can write
-  fs.rmSync(tmp, { recursive: true, force: true });
-});
-let n = 0;
-const scratch = () => { const d = path.join(tmp, String(++n)); fs.mkdirSync(d); return d; };
-const script = (file, body) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, `#!/bin/sh\n${body}\n`, { mode: 0o755 }); return file; };
 // the body of the heredoc the Dockerfile writes to dest
 const heredoc = (dest) => {
   const lines = df.split('\n');
@@ -28,6 +20,14 @@ const heredoc = (dest) => {
   return `${lines.slice(from + 1, lines.indexOf('EOF', from)).join('\n')}\n`;
 };
 const LAUNCHER = heredoc('/usr/local/bin/cswap');
+const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'image-harnesses-')));
+after(() => {
+  spawnSync('chmod', ['-R', 'u+w', tmp]); // B1 makes folders nobody can write
+  fs.rmSync(tmp, { recursive: true, force: true });
+});
+let n = 0;
+const scratch = () => { const d = path.join(tmp, String(++n)); fs.mkdirSync(d); return d; };
+const script = (file, body) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, `#!/bin/sh\n${body}\n`, { mode: 0o755 }); return file; };
 const REAL = { ccswap: '/opt/ccswap/bin/ccswap', 'claude-swap': '/opt/claude-swap/bin/cswap' };
 // the launcher with the image's two tools replaced
 function launcherAt(file, tools) {
@@ -231,6 +231,7 @@ test('B1 the build stops unless dev gets each tool at its pin, the launcher, not
     ['a tool not at its pin', ({ bin }) => { fs.rmSync(path.join(bin, 'uv')); script(path.join(bin, 'uv'), 'echo "uv 0.0.1"'); }, /uv is '0\.0\.1', not /],
     ['a tool that prints no version', ({ bin }) => { fs.rmSync(path.join(bin, 'uv')); script(path.join(bin, 'uv'), ':'); }, /uv is '', not /],
     ['claude-swap\'s program missing', ({ at }) => { fs.rmSync(at('opt/claude-swap/bin/cswap')); }, /cswap does not run/],
+    ['claude-swap\'s own program on the PATH as cswap', ({ at, bin }) => { fs.rmSync(path.join(bin, 'cswap')); fs.symlinkSync(at('opt/claude-swap/bin/cswap'), path.join(bin, 'cswap')); }, /^box: cswap on the PATH is not the launcher$/m],
     ['claude-swap\'s own program on the PATH', ({ at, bin }) => { fs.rmSync(path.join(bin, 'claude-swap')); fs.symlinkSync(at('opt/claude-swap/bin/cswap'), path.join(bin, 'claude-swap')); }, /claude-swap on the PATH is not the launcher/],
     ['the launcher starting ccswap with no switch file', ({ at, bin }) => { launcherAt(path.join(bin, 'cswap'), { ccswap: at('opt/ccswap/bin/ccswap'), 'claude-swap': at('opt/ccswap/bin/ccswap') }); }, /cswap is '.*', not /],
     ['a program dev can write', late(({ bin }) => fs.chmodSync(path.join(bin, 'codex'), 0o755)), /dev can write \S+\/bin\/codex$/m],

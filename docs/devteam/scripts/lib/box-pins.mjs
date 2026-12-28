@@ -38,6 +38,7 @@ export const BOX_TOOLS = [
   { name: 'claude-code', prefix: 'CLAUDE_CODE', source: 'npm', pkg: '@anthropic-ai/claude-code', run: ['claude', '--version'], parse: firstVersion },
   // the image installs claude-swap with UV_TOOL_DIR set only inside its RUN, so `uv tool list` finds it only there
   { name: 'claude-swap', prefix: 'CLAUDE_SWAP', source: 'pypi', pkg: 'claude-swap', run: ['uv', 'tool', 'list'], env: { UV_TOOL_DIR: '/opt/uv/tools' }, parse: (o) => /^claude-swap\s+v?(\d+(?:\.\d+)+)/m.exec(o)?.[1] ?? null },
+  // the image installs ccswap from a list of every package it comes with, each at a version and sha256
   { name: 'ccswap', prefix: 'CCSWAP', source: 'pypi', pkg: 'ccswap', run: ['ccswap', '--version'], parse: firstVersion },
   { name: 'codex', prefix: 'CODEX', source: 'npm', pkg: '@openai/codex', run: ['codex', '--version'], parse: firstVersion },
   { name: 'opencode', prefix: 'OPENCODE', source: 'npm', pkg: '@opencode/cli', run: ['opencode', '--version'], parse: firstVersion },
