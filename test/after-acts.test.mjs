@@ -117,6 +117,9 @@ test('A2 which request it answers: the one named, unless it has a reply; else th
     { const t = T('07-both'); const m = F.ask(t, 31); const b = F.ask(t, 30, 'design-change'); F.approve(t, 10, { refs: [b, m] }); want[t] = m; }
     // named by its decision alone, with another open: neither the only one nor the newest
     { const t = T('08-decision-names'); const m = F.ask(t, 31); F.ask(t, 30); const d = F.put('supervisor', 'd', { type: 'decision', class: 'approve-spec', what: 'approve', refs: [t, m], rung: 1, reversible: true }, 11); F.approve(t, 10, { decision: d }); want[t] = m; }
+    // of those named, one still open before one with a reply, whatever its kind; and the newest of several open
+    { const t = T('09-other-kind'); const m = F.ask(t, 31); const b = F.ask(t, 30, 'design-change'); F.say(t, 20, 'looking', { re: m }); F.approve(t, 10, { refs: [m, b] }); want[t] = b; }
+    { const t = T('10-two-named'); const m = F.ask(t, 31); const n = F.ask(t, 30); F.approve(t, 10, { refs: [n, m] }); want[t] = n; }
     F.tick();
     assert.deepEqual(Object.fromEntries(F.told().map((m) => [m.to, m.re ?? null])), want);
   } finally { F.done(); }
@@ -236,7 +239,7 @@ test('A6 a merge\'s message: one, answering its merge request; none for an old m
   const F = project('after-merge');
   try {
     const T = (n) => F.ticket(`demo-${n}`);
-    const a = T('01-a'); const asked = F.ask(a, 30, 'merge-request'); F.say(a, 20, 'queued', { re: asked }); const act = F.merged(a, 10);
+    const a = T('01-a'); F.ask(a, 40, 'merge-request'); const asked = F.ask(a, 30, 'merge-request'); F.say(a, 20, 'queued', { re: asked }); const act = F.merged(a, 10); F.ask(a, 5, 'merge-request');
     const b = T('02-no-request'); F.merged(b, 10);
     F.merged(T('03-old'), 121);
     { const t = T('04-written-to'); F.merged(t, 10); F.say(t, 9, 'thanks'); }
@@ -411,6 +414,21 @@ test('A10 what a killed tick was sending is delivered again only while it is sti
     assert.equal(again('05-merged', 5, () => {}, (t) => F.merged(t, 5)), true, 'a merge, still owed');
     assert.equal(again('06-done', 5, (t) => F.put(t, 'h', { type: 'phase', from: 'awaiting-word', to: 'done' }, 1), (t) => F.merged(t, 5)), false, 'done since its merge');
     assert.deepEqual(json(fs.readFileSync(begun, 'utf8')), [], 'and nothing is left begun');
+    // the supervisor's own message is never delivered again as the kit's
+    const hand = F.ticket('demo-09-by-hand');
+    const told = F.approve(hand, 5);
+    const own = F.say(hand, 4, `Go (${told}).`);
+    write(begun, JSON.stringify([{ ticket: hand, act: told }]));
+    assert.ok(!F.tick().stderr.includes(own), "the supervisor's own message");
+    // merged since: the approval first, so that the merge is the last word the worker reads
+    const since = F.ticket('demo-10-merged-since');
+    const approval = F.approve(since, 5);
+    const unread = F.say(since, 4, `Approved by act ${approval}: go`, { kind: 'ruling', kit: true });
+    F.merged(since, 3);
+    write(begun, JSON.stringify([{ ticket: since, act: approval }]));
+    const order = F.tick().stderr;
+    const merge = F.told(since).find((m) => m.kind === 'info')?.id;
+    assert.ok(merge && order.includes(`${unread} recorded`) && order.indexOf(`${unread} recorded`) < order.indexOf(`${merge} recorded`), `the approval, then the merge: ${order}`);
     // an older kit's act can approve two tickets: the first one's message is not the second's
     const two = ['demo-07-first', 'demo-08-second'].map(F.ticket);
     const both = F.approve(two[0], 5, { refs: [two[1]], selfcheck: undefined });

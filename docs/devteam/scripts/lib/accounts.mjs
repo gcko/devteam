@@ -914,9 +914,10 @@ export function workerWordsOwed(now = Date.now(), unsaid = []) {
     // before any other; when they name none, the ticket's one open review request, and none if several
     const refs = [...(act.refs ?? []), ...(decision?.refs ?? [])];
     const review = asked(id, ['review-request']);
-    const named = [review, asked(id, ['merge-request', 'blocked', 'design-change'])].map((ms) => ms.filter((m) => refs.includes(m.id))).find((ms) => ms.length);
-    const open = (named ?? review.filter((m) => m.created_at < act.created_at)).filter((m) => !answered.has(m.id));
-    const re = named || open.length === 1 ? open.pop()?.id ?? null : null;
+    const unanswered = (ms) => ms.filter((m) => !answered.has(m.id));
+    const named = [review, asked(id, ['merge-request', 'blocked', 'design-change'])].map((ms) => ms.filter((m) => refs.includes(m.id)));
+    const open = unanswered(review.filter((m) => m.created_at < act.created_at));
+    const re = named.some((ms) => ms.length) ? named.map(unanswered).find((ms) => ms.length)?.pop().id ?? null : open.length === 1 ? open[0].id : null;
     const head = `Approved by act ${act.id} (${act.class}${act.selfcheck?.draft ? `, draft ${act.selfcheck.draft}` : ''}): `;
     // a message is at most 600 characters: the act's own words are what is cut, never its id or the draft
     const words = flat(act.what);
@@ -987,7 +988,9 @@ export function afterActsTick() {
       const last = messages.filter((m) => m.to === ticket).pop();
       if (last?.kit && String(last.text).includes(act)) cut.set(`${ticket} ${act}`, last);
     }
-    const owed = workerWordsOwed(Date.now(), [...cut.values()].map((m) => m.id));
+    // the cut ones first: they are older than anything this tick sends, and a worker reads the last one last
+    const isCut = (o) => cut.has(`${o.ticket} ${o.act.id}`);
+    const owed = workerWordsOwed(Date.now(), [...cut.values()].map((m) => m.id)).sort((a, b) => isCut(b) - isCut(a));
     const keep = (list) => { begun = list; writeJson(begunFile, begun); };
     const others = (o) => begun.filter((b) => b.act !== o.act.id || b.ticket !== o.ticket);
     // one no longer owed is let go; one whose act this reading of the log is too old to have is not
