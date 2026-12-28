@@ -284,6 +284,20 @@ test('S12: a file on main that no line owns is a real wait of kind repo on each 
   assert.deepEqual([...(await Y.waits()).values()].flatMap(short), ['real dependency w-50-ready']);
 });
 
+test('S11: waits --artificial --count prints what stands beside the number, then the bare number last; the finding says the same', async () => {
+  const out = (await X.kit(['waits', '--artificial', '--count'])).split('\n');
+  const artificial = [...R.values()].filter((t) => t.artificial), old = (w) => w.class === 'artificial' && Date.now() - Date.parse(w.since) >= 6 * 3600000;
+  const kinds = (ts) => ts.reduce((n, t) => n + new Set(t.waits.filter(old).map((w) => w.kind)).size, 0);
+  const behind = kinds([...R.values()].filter((t) => !t.artificial));
+  const withheld = [...R.values()].filter((t) => t.waits.some((w) => w.ref === t.id && ['stale-path', 'wide-claim'].includes(w.kind))).length;
+  assert.ok(withheld > 2 && behind > 0, `${withheld} withheld, ${behind} behind`);
+  assert.equal(out.at(-1), String(kinds(artificial)));
+  assert.equal(out.length, 2);
+  assert.match(out[0], new RegExp(`^${behind} more artificial waits? .*behind a real one; ${withheld} tickets withheld `));
+  const f = JSON.parse(await X.kit(['metrics', '--json'])).findings.find((x) => x.kind === 'artificial-waits');
+  assert.match(f.detail, new RegExp(`; ${behind} more behind a real wait, and ${withheld} tickets withheld because of claims that don't fit main$`));
+});
+
 test('edges: an entry judged again starts a new search; a saved commit main no longer has is not used; empty and doubled touches; a planned dependency\'s new place', async () => {
   const Y = project('stale-waits-edges'), M = Y.M, day = (d) => sec(M.iso(d));
   const since = (W, id) => W.get(id).waits.find((w) => w.kind === 'stale-path')?.since;
@@ -331,3 +345,16 @@ test('edges: an entry judged again starts a new search; a saved commit main no l
   assert.deepEqual(['w-01-judged', 'w-02-lost', 'w-09-edited', 'w-10-early'].map((id) => since(N, id)), [day(8), day(3), back, day(8)]);
 });
 
+test('grace: an artificial wait behind a real one is counted once it is 6 h old, as the count\'s own are', async () => {
+  const Y = project('stale-waits-grace'), M = Y.M;
+  M.commit(0, { 'web/o.mjs': fn('o'), 'web/a.mjs': fn('a') });
+  M.commit(1, { 'web/a.mjs': null });
+  Y.ticket(2, 'w-01-dep', 'one', ['web/o.mjs']);
+  const ago = (minutes) => (Date.now() - minutes * 60000 - Date.parse(M.iso(0))) / 86400000;
+  Y.ticket(ago(10), 'w-02-young', 'one', ['web/a.mjs'], { depends_on: ['w-01-dep'] });
+  assert.deepEqual(short((await Y.waits()).get('w-02-young')), ['artificial stale-path w-02-young', 'real dependency w-01-dep']);
+  const count = () => Y.kit(['waits', '--artificial', '--count']);
+  assert.match(await count(), /^0 more artificial waits past the grace behind a real one; 1 ticket withheld because its claims don't fit main\n0$/);
+  Y.ticket(3, 'w-03-old', 'one', ['web/a.mjs'], { depends_on: ['w-01-dep'] });
+  assert.match(await count(), /^1 more artificial wait past the grace behind a real one; 2 tickets withheld because their claims don't fit main\n0$/);
+});

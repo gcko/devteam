@@ -1109,20 +1109,28 @@ export function endClaim(id, cause, of = null) {
 // An artificial wait counts once it has lasted this long from its since (kit-1685): a resolved hold
 // has a few ticks to be released, and ordinary work reads 0 while the supervisor and the kit keep up.
 export const ARTIFICIAL_GRACE_HOURS = 6;
-// The tickets that wait artificially (every wait artificial, wait-class@1) with at least one wait past
-// the grace, oldest first: [{ id, kinds, waits, since }], kinds and waits being those past it. What the
+// past: the tickets that wait artificially (every wait artificial, wait-class@1) with at least one wait past
+// the grace, oldest first: [{ id, kinds, waits, since }], kinds and waits being those past it. behind: how many
+// (ticket, kind) artificial waits past the grace sit behind a real one, so aren't in past. withheld: how many
+// tickets' own claims don't fit main. What the
 // findings (collectMetrics) and the count (waits --artificial --count) both read, so they agree.
 export function artificialPast(now = Date.now()) {
+  let behind = 0, withheld = 0;
+  const pastGrace = (w) => w.class === 'artificial' && now - Date.parse(w.since) >= ARTIFICIAL_GRACE_HOURS * 3600000;
+  const kindsOf = (ws) => [...new Set(ws.map((w) => w.kind))].sort();
   const ts = tickets();
   const ctx = { ts, why: edgeWhy(ts), qs: logObjects('question').filter((q) => (q.status ?? 'open') === 'open' && !q.detail) };
   const rows = [];
   for (const t of ts.values()) {
     const all = waitsOf(t, ctx) ?? [];
-    if (!all.every((w) => w.class === 'artificial')) continue;
-    const waits = all.filter((w) => now - Date.parse(w.since) >= ARTIFICIAL_GRACE_HOURS * 3600000).sort((a, b) => a.since.localeCompare(b.since));
-    if (waits.length) rows.push({ id: t.id, kinds: [...new Set(waits.map((w) => w.kind))].sort(), waits, since: waits[0].since });
+    if (all.some((w) => w.kind === 'stale-path' || (w.kind === 'wide-claim' && w.ref === t.id))) withheld++;
+    const waits = all.filter(pastGrace).sort((a, b) => a.since.localeCompare(b.since));
+    if (!waits.length) continue;
+    if (all.some((w) => w.class === 'real')) behind += kindsOf(waits).length;
+    else rows.push({ id: t.id, kinds: kindsOf(waits), waits, since: waits[0].since });
   }
-  return rows.sort((a, b) => a.since.localeCompare(b.since) || a.id.localeCompare(b.id));
+  const past = rows.sort((a, b) => a.since.localeCompare(b.since) || a.id.localeCompare(b.id));
+  return { past, behind, withheld };
 }
 // waits --artificial --count --box: the sum of every fleet's own count on this machine, each asked of its
 // own kit (which may be older), read-only, with none of this session's DEVTEAM_* or pane, nor the GIT_* a
@@ -1180,11 +1188,14 @@ export function cmdWaits() {
     if (!Number.isInteger(days) || days < 1 || days > 365) die('--days is a whole number of days, 1 to 365');
     if (flags.box) return out(String(boxWaitCount(days)));
     const now = Date.now();
-    const seen = new Set(artificialPast(now).flatMap((r) => r.kinds.map((k) => `${r.id} ${k}`)));
+    const { past, behind, withheld } = artificialPast(now);
+    const seen = new Set(past.flatMap((r) => r.kinds.map((k) => `${r.id} ${k}`)));
     for (const o of logObjects('observation')) {
       if (o.kind !== 'artificial-wait' || o.detector !== 'metrics' || o.created_by !== 'supervisor' || now - Date.parse(o.created_at) > days * DAY) continue;
       for (const k of String(o.source_key ?? '').split(':').slice(3).join(':').split('+').filter(Boolean)) seen.add(`${o.subject} ${k}`);
     }
+    // beside the number, never in it; the last line stays the bare number (boxWaitCount and a goal's check read it)
+    out(`${plural(behind, 'more artificial wait')} past the grace behind a real one; ${plural(withheld, 'ticket')} withheld because ${withheld === 1 ? 'its claims don\'t' : 'their claims don\'t'} fit main`);
     return out(String(seen.size));
   }
   const ts = tickets();

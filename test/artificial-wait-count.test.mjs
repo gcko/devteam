@@ -73,7 +73,7 @@ test('C2: one medium artificial-waits for the fleet names the count and the olde
   const all = findings(stale + 6 * H).filter((x) => x.kind === 'artificial-waits');
   assert.deepEqual(all.map((x) => [x.subject, x.severity]), [['graph', 'medium']]);
   assert.match(all[0].detail, /^2 artificial waits past the grace on 2 tickets; the oldest: web-11-order on web-10-lodep \(order-edge\) since /);
-  assert.ok(all[0].detail.endsWith(new Date(order).toISOString()), all[0].detail);
+  assert.ok(all[0].detail.endsWith(` since ${new Date(order).toISOString()}; 1 more behind a real wait, and 0 tickets withheld because of claims that don't fit main`), all[0].detail);
   assert.match(all[0].suggestion, /devteam\.mjs waits --artificial /);
   assert.match(all[0].suggestion, /the supervisor rules on each/);
 });
