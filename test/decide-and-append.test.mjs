@@ -97,7 +97,7 @@ const CASES = `
     deadline: () => { const by = Date.now() + 60000; return decide(once((t) => { t.now = 61000; }), { lines: (d, now) => { if (now >= by) die('its deadline has passed'); return [note('decided')]; } }); },
     busy3: () => decide((n) => { if (n <= 3) landed('watched'); }),
     busy4: () => decide(() => landed('watched')),
-    long89: () => decide((n, t) => { if (n <= 3) landed('watched'); else t.up += 88; }),
+    long80: () => decide((n, t) => { if (n <= 3) landed('watched'); else t.up += 80; }), // the read itself takes time too
     long90: () => decide((n, t) => { if (n <= 3) landed('watched'); else t.up += 90.001; }),
     moving: () => decide((n) => { landed('watched'); fs.writeFileSync(artifact, String(n)); }),
     acted: () => decide((n) => { landed('watched'); fs.writeFileSync(artifact, 'a' + n); }, { keepWaiting: true }),
@@ -222,7 +222,7 @@ test('after three rounds the fourth reads under a long hold and saves', () => {
 });
 
 test('a fourth read past 90 s, or one main or the settings moved under, stops with nothing written', () => {
-  assert.deepEqual([got('long89').written, got('long89').reads], [['decided'], 4]);
+  assert.deepEqual([got('long80').written, got('long80').reads], [['decided'], 4]);
   const r = got('long90');
   assert.deepEqual([r.code, r.added, r.reads, r.calls, r.inside], ['busy', 3, 4, [], false], 'only the three that landed meanwhile');
   assert.match(r.threw, /nothing was saved, try again/);

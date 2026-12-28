@@ -70,7 +70,8 @@ const JOBS = `
   else if (job === 'try') { guardMachine.wait = () => { out('waited'); process.exit(0); }; out(String(tryLock(path.join(runDir, arg), () => 'ran'))); }
 `;
 // Loaded before the kit. FAST: the time since boot runs 60 times as fast, so a wait of 20 s takes a third of a
-// second. STOP=torn|whole: the first line saying "victim" is written half, or whole, and the process stops there.
+// second; FAST=<a mark>: only once that mark is there.
+// STOP=torn|whole: the first line saying "victim" is written half, or whole, and the process stops there.
 // STOP=full: it is written half, and then the disk is full.
 // WHOLE: each write of a whole file under run/log, and each rename there, in order.
 // FRESH: the lock folders under run/log always look as if just made.
@@ -84,7 +85,7 @@ const HOOK = `
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
 const { FAST, STOP, LOOKS, SYNCS, RACE, WHOLE, FRESH, MARKS, SLOW, CUT, PAUSES, BETWEEN } = process.env;
 const mark = (n) => fs.appendFileSync(path.join(MARKS, n), '');
-if (FAST) { const up = os.uptime(), t = Date.now(); os.uptime = () => up + ((Date.now() - t) / 1000) * 60; }
+if (FAST) { const up = os.uptime; let from = FAST === '1' ? [up(), Date.now()] : null; os.uptime = () => { if (!from && fs.existsSync(path.join(MARKS, FAST))) from = [up(), Date.now()]; return from ? from[0] + ((Date.now() - from[1]) / 1000) * 60 : up(); }; }
 if (STOP) { const w = fs.writeFileSync; fs.writeFileSync = function (f, text, ...a) {
   if (typeof f !== 'number' || !String(text).includes('victim')) return w.call(this, f, text, ...a);
   w.call(this, f, STOP === 'whole' ? text : String(text).slice(0, 40)); if (STOP === 'full') throw Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' }); mark('stopped-' + process.env.ARG);
@@ -178,7 +179,7 @@ test('a waiter that times out exits non-zero, says so, and has written nothing',
 });
 
 test('a second line that times out says nothing of the first, which is saved', async () => {
-  const j = job('twice', 'one of two', { FAST: '1' });
+  const j = job('twice', 'one of two', { FAST: 'second' }); // the first has its hold's whole time to be saved in
   await until(() => j.has('first'), 'the first line saved');
   const free = heldHere(GUARD);
   try {
@@ -467,6 +468,8 @@ test('an outer lock whose holder was killed is passed at once, with the folder i
   assert.equal(t.out.trim(), 'ran');
   // a folder an older kit made has no mark: it keeps its own limits
   fs.mkdirSync(path.join(RUN, 'claims.lock'));
+  const later = new Date(Date.now() + 8e3); // stale at 10 s either way: a process slow to start has 18
+  fs.utimesSync(path.join(RUN, 'claims.lock'), later, later);
   const old = job('try', 'claims');
   await old.closed;
   assert.equal(old.out.trim(), 'undefined');
