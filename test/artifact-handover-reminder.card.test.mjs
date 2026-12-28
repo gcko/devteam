@@ -12,6 +12,12 @@ import { world, REMIND } from './lib/kit-1206-artifact-handover-reminder.mjs';
 import { oneWorld } from './lib/kit-1206-world.mjs';
 
 
+// Every read of /api/data waits for a build that holds what was logged before it, as kit-2224 did in
+// test/artifact-handover-reminder.test.mjs: once a build has run over 5 s, as on a loaded runner, the dashboard answers
+// at once from its last one, up to three builds old, and one from before the drafts were made lists none. Set before
+// the world's dashboard starts, which inherits it.
+process.env.DEVTEAM_DATA_QUICK_MS = '600000';
+process.env.DEVTEAM_DATA_WAIT_MS = '600000';
 const SKIP = canDrive ? false : 'needs Chrome and a Node with WebSocket';
 const WORLD = oneWorld(async (t) => { const w1 = await world(t, { make: ['plan-rem', 'rem-x', 'rem-res', 'rem-card'] }, (t) => harness(t, 'artifact-handover-reminder')); return { ...w1 }; }, SKIP);
 
