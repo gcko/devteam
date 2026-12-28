@@ -554,19 +554,23 @@ export function thRow(t: Loose, nums: Loose, feed: { st?: ReturnType<typeof tSta
   const pk = feed && t.subject ? sjPeek(t.subject, t) : null;
   return `<li><button type="button" class="th-row${st ? ` st-${st}` : ''}${feed && !st ? ' done' : ''}${on ? ' on' : ''}"${feed ? ` data-feed="thread:${esc(t.id)}"` : ''} data-tl-open="${esc(t.id)}"${on ? ' aria-current="true"' : ''}>${mark}<span class="th-s">${n ? `<span class="pinchip">${n}</span>` : ''}${kind}<span class="th-where${feed ? ' sj-chip' : ''}"${pk ? ` data-sj-peek="${esc(pk)}"` : ''}>${esc(where)}</span></span><span class="th-tm">${esc(thAgo(at))}</span><span class="th-w">${esc(t.title)}</span>${line}</button>${toCheck}</li>`;
 }
-// The wait lines of a list kept as it was while a row has the focus (after Back) or is pressed: written in place, so what
-// they say stays true; the rest of the row waits for the list's own draw. The line goes as the reply lands.
+// The wait lines of a list kept as it was while the focus is in it (on a row after Back) or, in a viewer tab, in the pane
+// it is part of (on the filter): written in place, so what they say stays true, and gone as the reply lands. The rest of
+// the row waits for the list's own draw, which a line written here makes sure of. Nothing moves while anything is pressed:
+// a row above could grow, and the click land on another.
 function thWaitDraw() {
   const ul = $('tl-list');
-  if (!ul || !(tlHeld(ul) || (FEED.pressed && ul.contains(FEED.pressed)))) return;
+  if (!ul || FEED.pressed || threadsPanelState.TL.pressed || !(ul.closest('#th-pane') ?? ul).contains(document.activeElement)) return;
   for (const b of ul.querySelectorAll('button[data-tl-open]') as Loose) {
     const t = threadsPanelState.TL.threads.find((x: Loose) => x.id === b.dataset.tlOpen), box = document.createElement('template');
     if (t?.status === 'open') box.innerHTML = b.dataset.feed ? feedThread(t, new Map()).html : thRow(t, new Map());
     const was = b.querySelector('.th-last'), now = box.content.querySelector('.th-last');
     if (!was?.matches('.th-wait') && !now?.matches('.th-wait')) continue;
-    if (!now) was.remove();
-    else if (!was) b.append(now);
-    else if (was.textContent !== now.textContent || was.className !== now.className) { was.className = now.className; was.textContent = now.textContent; }
+    if (was && was.textContent === now?.textContent && was.className === now.className) continue;
+    if (b.dataset.feed) FEED.html = null;
+    else threadState.TH.pane = null;
+    was?.remove();
+    if (now) b.append(now);
   }
 }
 // The threads list, under the Inbox filter's Threads or Resolved (kit-712): what the terminal asks (#ask-threads,
