@@ -6,9 +6,11 @@
 // Run: env -u TMUX node --test --test-concurrency=2 test/signal-state.test.mjs
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fleetFixture, line, write } from './lib/kit.mjs';
+import { pathToFileURL } from 'node:url';
+import { fleetFixture, line, testDir, write } from './lib/kit.mjs';
 import { cliRead } from './lib/cli-source.mjs';
 
 const SUP = { DEVTEAM_ROLE: 'supervisor' };
@@ -26,13 +28,13 @@ const withSettings = (o, fn) => {
 };
 
 const T = Date.parse('2026-03-02T12:00:00.000Z'); // noon, so an hour either way is the same UTC day
-const HOUR = 3600000, DAY = 24 * HOUR;
+const MIN = 60000, HOUR = 60 * MIN, DAY = 24 * HOUR;
 const iso = (t) => new Date(t).toISOString();
 const two = (x) => Number(x.toFixed(2));
 // a log of its own (DEVTEAM_RUN): put writes a line as its writer's file holds it, and state reads the keys
 let nth = 0;
-function world(name) {
-  const run = path.join(F.old, '.runs', name); // a run folder must sit in the kit's home
+function world(name, P = F) {
+  const run = path.join(P.old, '.runs', name); // a run folder must sit in the kit's home
   const W = {
     run,
     env: { ...SUP, DEVTEAM_RUN: run },
@@ -51,7 +53,7 @@ function world(name) {
     note: (by, key, o = {}, t = T) => W.put(by, 'observation', { source: 'worker', subject: 'app', kind: 'note', detail: 'the page looks odd', source_key: key, ...o }, t),
     sensor: (key, o = {}, t = T) => W.put('supervisor', 'observation', { source: 'web', subject: 'sensor:web', kind: 'down', detector: 'sensor', detail: 'web is down', severity: 4, source_key: key, trust: 'production', confirmed: true, ...o }, t),
     finding: (key, o = {}, t = T) => W.put('supervisor', 'observation', { source: 'metrics', subject: 'x', kind: 'slow-gate', detector: 'metrics', detail: 'a gate is slow', severity: 2, source_key: key, ...o }, t),
-    all: (t = T, ...flags) => JSON.parse(F.ok(F.old, ['signals', '--json', '--at', iso(t), ...flags], W.env)),
+    all: (t = T, ...flags) => JSON.parse(P.ok(P.old, ['signals', '--json', '--at', iso(t), ...flags], W.env)),
     // every key's entry at a time, those under the bar too
     state: (t = T) => new Map(W.all(t, '--all').signals.map((k) => [k.key, k])),
   };
@@ -675,4 +677,111 @@ test('salience O8: a record that closed nothing moves no bar, and keeps the leve
   const l = m.latch.answer;
   assert.deepEqual([l.owed, l.since, l.answered_by], [true, iso(T + 2 * HOUR), act2], 'owed from the finding: no record that closed nothing raised its bar');
   assert.equal(two(l.level), two(at1), 'level is S at the first record that named it, since none closed the answer latch');
+});
+
+// ---- where the rule begins (kit-1845) ----
+// A project whose main got the kit, and so the rule, at R: init's commit is dated there, the only one in it
+const R = Date.parse('2026-02-10T12:00:00.000Z');
+const G = fleetFixture('signal-start');
+after(() => G.done());
+const dated = (args) => execFileSync('git', args, { cwd: G.old, stdio: 'pipe', env: { ...process.env, GIT_AUTHOR_DATE: iso(R), GIT_COMMITTER_DATE: iso(R) } });
+dated(['commit', '-q', '--amend', '--no-edit', '--date', iso(R)]);
+dated(['push', '-qf', 'origin', 'main']);
+// the two owed findings metrics raises at a time, its clock held there: [kind, how many keys]
+const owedAt = (W, t) => {
+  const env = { ...G.env(W.env), NODE_OPTIONS: `--import=${pathToFileURL(path.join(testDir, 'lib', 'freeze-clock.mjs'))}`, DEVTEAM_TEST_FREEZE_AT: iso(t) };
+  // a process of its own: G.run's is already started, so it reads no NODE_OPTIONS
+  const said = execFileSync(process.execPath, [path.join(G.old, 'docs/devteam/scripts/devteam.mjs'), 'metrics', '--json'], { cwd: G.old, env, encoding: 'utf8', stdio: 'pipe', maxBuffer: 1 << 26 });
+  return JSON.parse(said).findings.filter((f) => /^salient-/.test(f.kind)).map((f) => `${f.kind} ${f.detail.match(/^\d+/)[0]}`).sort();
+};
+const high = { severity: 3 }; // 0.30, an explanation owed; two days of it 0.49, an answer too
+const twice = (W, key, t) => { W.finding(key, high, t - DAY); W.finding(key, high, t); };
+
+test('salience Q1: 99 keys that fell due before the rule raise neither finding at the first tick; one that falls due after it raises one', () => {
+  const W = world('q1', G);
+  for (let i = 0; i < 99; i++) (i % 2 ? twice : (w, k, t) => w.finding(k, high, t))(W, `old-${i}`, R - (3 + i) * DAY);
+  assert.deepEqual(owedAt(W, R + MIN), []);
+  // opened before the rule, its hour up after it
+  twice(W, 'late', R - 30 * MIN);
+  assert.deepEqual(owedAt(W, R + 29 * MIN), [], 'its hour is not up');
+  assert.deepEqual(owedAt(W, R + 31 * MIN), ['salient-unanswered 1']);
+  // the same for an explanation's day, and for a key that first came after the rule
+  W.finding('slow', high, R - DAY + HOUR);
+  assert.deepEqual(owedAt(W, R + HOUR + MIN), ['salient-unanswered 1', 'salient-unexplained 1']);
+  twice(W, 'new', R + 2 * DAY);
+  assert.deepEqual(owedAt(W, R + 2 * DAY + 61 * MIN), ['salient-unanswered 2', 'salient-unexplained 1']);
+  // read at a time before the rule, the log says what it said then
+  assert.equal(W.state(R - MIN).get('old-1').owes, 'answer');
+});
+
+test('salience Q2: the owner\'s line still waiting and a production sensor still down stay owed whatever their date', () => {
+  const W = world('q2', G);
+  const t = R - 30 * DAY;
+  W.note('owner', 'ask', { kind: 'ask', source: 'owner' }, t);
+  W.note('supervisor', 'relayed', { kind: 'relayed-ask', source: 'supervisor' }, t); // the owner's words, 0.44: an explanation
+  W.sensor('web-down', {}, t);
+  W.sensor('api-down', { subject: 'sensor:api' }, t);
+  W.sensor('api-up', { subject: 'sensor:api', kind: 'up', severity: 0 }, t + HOUR);
+  W.sensor('crash', { kind: 'exception' }, t);
+  // an ask answered, then two days of a finding on its key: the owner is not waiting on that
+  W.note('owner', 'met', { kind: 'ask', source: 'owner' }, t);
+  W.put('supervisor', 'decision', { class: 'signal-explain', scope: 'no-action', what: 'x', authority: 'constitution', rationale: 'done', signals: ['met'] }, t + HOUR);
+  for (let d = 1; d < 4; d++) for (const s of ['metrics', 'spend']) W.finding('met', { severity: 4, source: s, detector: s }, t + d * DAY);
+  const s = W.state(R + MIN);
+  assert.deepEqual(['ask', 'relayed', 'web-down', 'api-down', 'crash', 'met'].map((k) => [k, s.get(k).owes]), [['ask', 'answer'], ['relayed', 'explanation'], ['web-down', 'explanation'], ['api-down', null], ['crash', null], ['met', null]]);
+  assert.equal(s.get('ask').latch.answer.since, iso(t));
+  assert.ok(s.get('met').latch.answer.before_rule, 'met was owed again before the rule');
+  assert.deepEqual(owedAt(W, R + MIN), ['salient-unanswered 1', 'salient-unexplained 2']);
+  // the sensor back up, its old down is owed nothing
+  W.sensor('web-up', { kind: 'up', severity: 0 }, R + 2 * MIN);
+  assert.equal(W.state(R + 3 * MIN).get('web-down').owes, null);
+});
+
+test('salience Q3: signals lists a key from before the rule and says so; its next line is owed as a new one, and an answer takes the mark away', () => {
+  const W = world('q3', G);
+  const t = R - HOUR * 25;
+  for (const k of ['again', 'same-day', 'answered', 'left']) twice(W, k, t);
+  W.finding('same-day', high, R - 2 * HOUR); // that day's own item, before the rule
+  const at = (x, k) => { const e = W.state(x).get(k); return [e.owes, e.latch.answer.since, e.latch.answer.before_rule ?? null]; };
+  for (const k of ['again', 'same-day', 'left']) assert.deepEqual(at(R + MIN, k), [null, null, iso(t)], k);
+  // due at the rule's very start: owed still
+  twice(W, 'edge', R - HOUR);
+  assert.deepEqual(at(R + MIN, 'edge'), ['answer', iso(R - HOUR), null], 'due at the start itself');
+  const later = R + 60 * DAY; // faded far under the bar, and listed still
+  const say = (x) => G.ok(G.old, ['signals', '--at', iso(x)], W.env).split('\n').find((l) => l.includes('left'));
+  assert.ok(W.all(later).signals.some((k) => k.key === 'left'), 'listed, long faded');
+  assert.match(say(later), new RegExp(`^0\\.00 .*nothing owed, an answer since ${iso(t)} and an explanation since ${iso(t - DAY)} from before the rule`));
+  W.put('supervisor', 'decision', { class: 'signal-explain', scope: 'no-action', what: 'x', authority: 'constitution', rationale: 'seen', signals: ['answered'] }, R + HOUR);
+  assert.deepEqual(at(R + 2 * HOUR, 'answered'), [null, null, null]);
+  // one answered before, and owed again before the rule: its new answer's level is S at that answer
+  twice(W, 'level', R - 20 * DAY);
+  const no = (x) => W.put('supervisor', 'decision', { class: 'signal-explain', scope: 'no-action', what: 'x', authority: 'constitution', rationale: 'seen', signals: ['level'] }, x);
+  no(R - 19 * DAY);
+  for (let d = 5; d > 2; d--) for (const s of ['metrics', 'spend']) W.finding('level', { severity: 4, source: s, detector: s }, R - d * DAY);
+  assert.ok(at(R + MIN, 'level')[2], 'owed again, and set aside');
+  no(R + HOUR);
+  const level = W.state(R + HOUR).get('level');
+  assert.equal(level.latch.answer.level, level.s, 'the level at the new answer');
+  for (const k of ['again', 'same-day', 'answered']) W.finding(k, high, R + 3 * HOUR);
+  for (const k of ['again', 'same-day']) assert.deepEqual(at(R + 4 * HOUR, k), ['answer', iso(R + 3 * HOUR), null], k);
+  assert.equal(at(R + 4 * HOUR, 'answered')[0], null, 'an answered key waits for its rise');
+});
+
+test('salience Q4: the rule\'s start is searched for once, not for each commit that lands on main, and again once history is rewritten', () => {
+  const W = world('q4', G);
+  twice(W, 'old', R - 3 * DAY);
+  const searched = (name) => { const f = path.join(W.run, name); assert.equal(JSON.parse(G.ok(G.old, ['signals', '--json', '--at', iso(R + MIN)], { ...W.env, GIT_TRACE: f })).signals[0].owes, null); return fs.readFileSync(f, 'utf8').split('\n').filter((l) => l.includes('-Ssalient-unanswered')).length; };
+  const land = (...a) => { G.g(['commit', '-q', '--allow-empty', '-m', 'more', ...a], G.old); G.g(['push', '-qf', 'origin', 'main'], G.old); };
+  // a shallow clone's oldest commit is not the rule's start: nothing is set aside there
+  const cut = path.join(G.old, '.git/shallow');
+  fs.writeFileSync(cut, `${G.g(['rev-parse', 'HEAD'], G.old)}\n`);
+  try { assert.equal(W.state(R + MIN).get('old').owes, 'answer', 'a shallow clone'); } finally { fs.rmSync(cut); }
+  land();
+  searched('t0');
+  land();
+  assert.equal(searched('t1'), 0);
+  dated(['reset', '-q', '--soft', 'HEAD~2']);
+  dated(['commit', '-q', '--amend', '--allow-empty', '-m', 'rewritten', '--date', iso(R)]);
+  dated(['push', '-qf', 'origin', 'main']);
+  assert.ok(searched('t2') >= 1);
 });
