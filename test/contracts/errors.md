@@ -20,7 +20,7 @@ One JSON object a line, its keys in this order. "Absent" means the key isn't the
 | `at` | when the server wrote the line, in UTC with milliseconds | the time now |
 | `kind` | `page-error`, `unhandled-rejection`, `server-error`, `failed-read`, `gateway`, `start`, `stop` | no line |
 | `app` | `dashboard` or `hub`, the server that writes; `gateway` for a gateway error, whichever page met it | no line |
-| `kit` | the version of the server that writes: `v1.2.3`, `unreleased`, either with `+local` | `other` |
+| `kit` | the version of the server that writes: `v1.2.3` (the `v` may be missing, and `-alpha.1`, `-beta.1` or `-rc.1` may follow), `unreleased`, either with `+local` | `other` |
 | `image` | on a hub's `start`: the box image's version, when it runs from one | absent |
 | `old_tab` | `true`: the page runs code this server no longer serves | absent |
 | `view` | a name from §5 | `other` |
@@ -49,6 +49,8 @@ Which kind has which:
 
 `errorLine(o)` builds a line from what the server itself knows. `errorReport(body, ctx)` builds one from a page's report. Both rebuild every field and leave out every other key.
 
+`ctx` is what the server knows: `app` and `kit`, as above; `now`, its clock in milliseconds; `oldTab`, exactly `true` for an old tab; `mapFrames` and `confirmed`, below; and `known`, for tests, in place of the names and files of §3. Without `mapFrames` the page's own frames are held to the rule as they came, so a built file's is `other`.
+
 **A page's report** is `{ kind, view, class, message, frames, route, status, why, for_s, count, age }`, each as above, at most 64 KB. `kind` is one of `page-error`, `unhandled-rejection`, `failed-read`, `gateway`. `age` is how long ago it happened, in whole milliseconds. `route` is the name from the page's copy of §4, never a path. `frames` are the built files' (`{ file, line, col, fn }`): `ctx.mapFrames(frames)` gives the kit's own for them, as `[{ file, line, fn }]`, at once: what a promise would give is lost. If it throws, there are no frames. A failed read has a `status` or a `why`; with both, the `why` is kept. The report also names the kit scripts the page loaded, which the server uses to tell an old tab and doesn't keep.
 
 **No line is written** for a kind a page can't report; a failed read with neither a status nor a why; a 401 or a 403 (a sign-in that lapsed); a status its route gives on purpose; or `not-json` from a route that doesn't answer JSON, or that isn't on the list.
@@ -65,7 +67,7 @@ A page can't know which words are the owner's, so no message is kept as it came.
 - No template fits, or the message is over 2000 characters: `message` is absent and `withheld` is `true`. The frames still say which line threw it.
 - No message at all: neither key.
 
-**The kit's own names** are the names its scripts and its pages' built files read, call or declare, 2 to 60 characters. Comments and strings are cut out first, by pattern, so a few words of the kit's own published text can be among them; nothing of the owner's can. **Its own files** are its scripts. A server reads both once, at its start and in the background (`errorKnownLoad`); until that is done (under a second on a quiet machine) no name and no file is known, so none is kept. A server that crashes in that time has only `other` frames, and a fingerprint without them, unlike the same crash later. The step that maps the pages' frames adds their sources with `errorKnownAdd`. A name the owner used that is also a name in the kit's code (`title`) is kept: it says nothing the code doesn't.
+**The kit's own names** are the names its scripts and its pages' built files read, call or declare, 2 to 60 characters. Folders named `vendor` are left out. Comments and strings are cut out first, by pattern, so a few words of the kit's own published text can be among them; nothing of the owner's can. **Its own files** are its scripts. A server reads both once, at its start and in the background (`errorKnownLoad`); until that is done (1 to 2 seconds with the pages' built files, one file at a time; the largest can hold the server for about a tenth of a second) no name and no file is known, so none is kept. A server that crashes in that time has only `other` frames, and a fingerprint without them, unlike the same crash later. The step that maps the pages' frames adds their sources with `errorKnownAdd`. A name the owner used that is also a name in the kit's code (`title`) is kept: it says nothing the code doesn't.
 
 ## 4. The routes
 
@@ -199,8 +201,8 @@ The template is its id, so its names don't count and the browsers' words for one
 
 A dashboard's is `run/sensors/.errors.jsonl` (`errorsFile()`), the hub's `~/.devteam/hub-<port>-errors.jsonl` (`hubErrorsFile()`). Both stay on the machine, readable by its user alone.
 
-- **Writing.** `appendError(file, line)` writes at once, so a server about to exit has the line on disk. A file over 5 MB is moved to `.1` first, over the `.1` before it. After a line that was cut off, it starts a new one. It never throws; `false` means nothing was written. Two processes moving one file at the same moment can lose the older half; a project has one dashboard and a machine one hub.
-- **Reading.** `readErrors(file)` gives the lines of `.1` and then of the file. `parseError(text)` gives one line, or null for one that is cut off, over 16 KB, of another version, or with any field outside its rule, but for the well-formed names of §1. Names are held to their shape alone here, since the kit that wrote the line knew its own.
+- **Writing.** `appendError(file, line)` writes at once, so a server about to exit has the line on disk. A file over 5 MB is moved to `.1` first, over the `.1` before it. After a line that was cut off, it starts a new one. It never throws; `false` means the line is not whole on disk. Two processes moving one file at the same moment can lose the older half; a project has one dashboard and a machine one hub.
+- **Reading.** `readErrors(file)` gives the lines of `.1` and then of the file. It reads them in one go, about 1.5 seconds for 5 MB, so it is for a command (the sensor's poll) and not for a server. `parseError(text)` gives one line, or null for one that is cut off, over 16 KB, of another version, or with any field outside its rule, but for the well-formed names of §1. Names are held to their shape alone here, since the kit that wrote the line knew its own.
 - **`start`** is written as a server begins to listen: `v`, `at`, `kind`, `app`, `kit`, and on a hub `image`.
 - **`stop`** is written as it exits cleanly, by its own choice or by SIGTERM, SIGINT or SIGHUP: `v`, `at`, `kind`, `app`, `kit`. A `start` with no `stop` since the `start` before it means that process died or hung.
 - **A deploy** is no line of the file. The sensor makes it from a `start` whose version differs from that app's last: `{ "kind": "deploy", "release": "<app>@<kit>", "commit": "<sha>", "at": "<the start's at>" }`, the commit the version's tag has in the linked repo's checkout. A hub's `image` that changed is the gateway's deploy in the same way. A version with no tag there gives none until the tag arrives, and one that is `unreleased`, `+local` or `other` never does.

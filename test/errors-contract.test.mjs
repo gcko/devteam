@@ -1,7 +1,7 @@
 // errors@1 (test/contracts/errors.md): the document, the code (the errors-contract region of lib/failures.mjs) and the
 // fixtures (test/fixtures/errors/) say the same.
 //   S1 to S6  the shape: a word of the owner's put in any field, or beside it, is not in the line
-//   M1 to M5  messages: templates, the kit's own names, and what is withheld
+//   M1 to M6  messages: templates, the kit's own names, and what is withheld
 //   P1 to P5  fingerprints: what a rebuild changes, and what it must not; and the events the sensor will make
 //   L1 to L3  levels, routes and views against the document and the code they describe
 //   F1 to F4  the files: written at once, moved past 5 MB, read past a bad line
@@ -110,6 +110,7 @@ test('S5 the fixture reports become the fixture lines, and what is on purpose ha
     assert.deepEqual(line, r.line, r.name);
   }
   for (const kind of ['server-error', 'start', 'stop', 'failed-send']) assert.equal(E.errorReport({ ...good['failed-read'], kind }, ctx()), null, `a page can't report ${kind}`);
+  assert.equal(E.errorReport({ kind: 'failed-read', route: '/api/zqname', why: 'not-json' }, ctx()), null, 'not JSON from a route that is not on the list');
   assert.equal(E.errorReport({ kind: 'failed-read', route: '/api/data' }, ctx()), null, 'a failed read with neither a status nor a why');
   for (const [app, list] of Object.entries(E.ERROR_ROUTES)) for (const [route, json, purpose] of list) {
     for (const status of [400, 404, 409, 413, 500, 503]) assert.equal(E.errorReport({ kind: 'failed-read', route, status }, ctx({ app })) === null, purpose.includes(status), `${app} ${route} ${status}`);
@@ -122,6 +123,10 @@ test('S6 a mapper or a check that throws costs its own part, never the line', ()
   assert.equal(E.errorReport(good['page-error'], ctx({ mapFrames: boom })).frames, undefined);
   assert.equal(E.errorReport({ kind: 'failed-read', route: '/api/data', why: 'timeout' }, ctx({ confirmed: boom })).why, 'net');
   assert.equal(E.errorReport({ kind: 'failed-read', route: '/api/data', why: 'timeout' }, ctx()).why, 'net', 'no one to confirm it');
+  let given;
+  E.errorReport({ ...good['page-error'], frames: Array(50).fill({ file: 'a.js' }) }, ctx({ mapFrames: (f) => { given = f.length; return []; } }));
+  assert.equal(given, 20, 'a mapper is given the first 20');
+  assert.equal(E.errorReport(good['page-error'], ctx({ oldTab: 'yes' })).old_tab, undefined, 'only true is an old tab');
   const asked = [];
   E.errorReport({ kind: 'failed-read', route: '/api/data', why: 'timeout', age: 5000 }, ctx({ confirmed: (...a) => { asked.push(a); return 'yes'; } }));
   assert.deepEqual(asked, [['/api/data', NOW - 5000]], 'it is asked by the route and the time it happened');
@@ -174,7 +179,7 @@ test('M4 the kit\'s names are its code\'s: never a comment\'s or a string\'s; it
 
 test('M5 what a server keeps: the names and files errorKnownLoad reads, from the scripts and the built pages, in the background', (t) => {
   const kitDir = scratch(t);
-  for (const [f, text] of [['scripts/lib/serve.mjs', 'export function serveZed(q) { return q.zedPart; }\n'], ['apps/hub/_next/static/a.js', 'x.builtZed();\n'], ['apps/hub/notes.txt', 'x.textZed();\n']]) { fs.mkdirSync(path.dirname(path.join(kitDir, f)), { recursive: true }); fs.writeFileSync(path.join(kitDir, f), text); }
+  for (const [f, text] of [['scripts/lib/serve.mjs', 'export function serveZed(q) { return q.zedPart; }\n'], ['apps/hub/_next/static/a.js', 'x.builtZed();\n'], ['apps/hub/notes.txt', 'x.textZed();\n'], ['apps/dashboard/vendor/lib.js', 'x.vendorZed();\n']]) { fs.mkdirSync(path.dirname(path.join(kitDir, f)), { recursive: true }); fs.writeFileSync(path.join(kitDir, f), text); }
   const code = `const E = await import(${JSON.stringify(pathToFileURL(path.join(root, 'docs/devteam/scripts/lib/failures.mjs')).href)});
     const line = (message, file) => { const l = E.errorLine({ kind: 'server-error', app: 'hub', message, frames: [{ file, line: 3, fn: 'Object.serveZed [as zq]' }] }); return [l.message, l.frames[0]]; };
     const of = (n) => line(n + ' is not a function', 'docs/devteam/scripts/lib/serve.mjs');
@@ -182,11 +187,23 @@ test('M5 what a server keeps: the names and files errorKnownLoad reads, from the
     const [a, b] = [E.errorKnownLoad(${JSON.stringify(kitDir)}), E.errorKnownLoad()];
     await a;
     E.errorKnownAdd({ names: ['addedZed', 'not a name'], files: ['apps/hub/src/added.ts', '../up/../x y.ts'] });
-    console.log(JSON.stringify([before, a === b, of('zedPart'), of('builtZed')[0], of('textZed')[0], line('addedZed is not a function', 'apps/hub/src/added.ts'), E.errorKnown.names.has('not a name'), E.errorKnown.files.size]));`;
+    console.log(JSON.stringify([before, a === b, of('zedPart'), of('builtZed')[0], of('textZed')[0], of('vendorZed')[0], line('addedZed is not a function', 'apps/hub/src/added.ts'), E.errorKnown.names.has('not a name'), E.errorKnown.files.size]));`;
   const r = spawnSync(process.execPath, ['--input-type=module', '-e', code], { encoding: 'utf8', input: '', timeout: 60000, env: { ...process.env, HOME: kitDir, NODE_TEST_CONTEXT: undefined } });
   assert.equal(r.status, 0, r.stderr);
   const frame = { file: 'docs/devteam/scripts/lib/serve.mjs', line: 3, fn: 'serveZed' };
-  assert.deepEqual(JSON.parse(r.stdout), [['… is not a function', { file: 'other' }], true, ['zedPart is not a function', frame], 'builtZed is not a function', '… is not a function', ['addedZed is not a function', { ...frame, file: 'apps/hub/src/added.ts' }], false, 2]);
+  assert.deepEqual(JSON.parse(r.stdout), [['… is not a function', { file: 'other' }], true, ['zedPart is not a function', frame], 'builtZed is not a function', '… is not a function', '… is not a function', ['addedZed is not a function', { ...frame, file: 'apps/hub/src/added.ts' }], false, 2]);
+});
+
+test('M6 no message a sender makes up holds the server: each is refused or matched in well under a second', () => {
+  const said = [`a is not a function. (In '${"a is not a function. (In '".repeat(6)}${"', '".repeat(250)}'${"' is ".repeat(200)}x`];
+  // the fixed parts of each template, each many times over, and an end that doesn't fit
+  for (const [, text] of E.ERROR_TEMPLATES) { const parts = text.split(/\{(?:\*|n)?\}/); if (parts.length > 2) said.push(`${parts.map((p) => (p || 'x').repeat(Math.floor(1900 / parts.length / (p.length || 1)))).join('x')}\n`, `${parts[0]}${parts.slice(1).join('x').repeat(Math.floor(1800 / text.length))}\n`); }
+  for (const message of said) {
+    const t = performance.now();
+    E.errorReport({ ...good['page-error'], message: message.slice(0, E.ERROR_MESSAGE_MAX) }, ctx());
+    const ms = performance.now() - t;
+    assert.ok(ms < 300, `${Math.round(ms)} ms for ${message.slice(0, 60)}`);
+  }
 });
 
 // ---- fingerprints ----
@@ -308,7 +325,7 @@ test('L2 the route list is the document\'s; a path has its route\'s name, and ev
   const said = rows(section(4), 'App').map(([app, route, json, on]) => [app, bare(route), json === 'yes', on === 'none' ? [] : on.split(', ').map(Number)]);
   assert.deepEqual(said, Object.entries(E.ERROR_ROUTES).flatMap(([app, l]) => l.map((r) => [app, ...r])));
   for (const [app, p, want] of [
-    ['dashboard', '/upload/2026-01-01-ab/taxes.pdf', '/upload/*'], ['dashboard', '/api/peek?id=zq', '/api/peek'], ['dashboard', '/api/term/session:t-1/screen', '/api/term/*/screen'], ['dashboard', '/api/answer', '/api/*'], ['dashboard', '/', '/'],
+    ['dashboard', '/upload/2026-01-01-ab/taxes.pdf', '/upload/*'], ['dashboard', '/api/peek?id=zq', '/api/peek'], ['dashboard', '/api/term/session:t-1/screen', '/api/term/*/screen'], ['dashboard', '/api/answer', '/api/*'], ['dashboard', '/api/term/a/b/screen', '/api/*'], ['dashboard', '/', '/'],
     ['dashboard', '/divorce', 'other'], ['dashboard', '/apixpeek', 'other'], ['dashboard', '/upload/', 'other'], ['hub', '/instances.json', '/instances.json'], ['hub', '/instancesxjson', 'other'], ['hub', '/api/data', 'other'], ['elsewhere', '/', 'other'], ['hub', undefined, 'other'],
   ]) assert.equal(E.errorRouteOf(app, p), want, `${app} ${p}`);
   // each fetch in the pages' sources whose address is written there: '/path' or `/path/${…}`
@@ -376,6 +393,9 @@ test('F2 reading skips a torn and a foreign line and gives the good ones, withou
   assert.equal(parsed({ ...gate, why: ['hub-down'] }), null);
   assert.equal(parsed({ ...crash, route: '/newer.json' }), null, 'a field its kind doesn\'t have');
   assert.equal(parsed({ ...crash, message: 'words no template has', withheld: true }), null, 'a message kept and withheld at once');
+  const deep = JSON.stringify(all[0]).replace('"board"', `${'['.repeat(7500)}${']'.repeat(7500)}`);
+  assert.ok(deep.length < E.ERROR_LINE_MAX && deep.includes('[['));
+  assert.equal(E.parseError(deep), null, 'nested too deep');
   assert.equal(E.parseError(JSON.stringify({ ...all[0], pad: 'x'.repeat(E.ERROR_LINE_MAX) })), null, 'a line too long');
   assert.deepEqual(E.readErrors(path.join(root, 'no-such-file')), []);
 });
@@ -395,6 +415,18 @@ test('F4 a write that can\'t be made says false and never throws; the two files 
   assert.equal(E.appendError(d, { v: 1 }), false, 'the file is a folder');
   assert.equal(E.appendError(path.join(d, 'e.jsonl'), null), false);
   assert.ok(!fs.existsSync(path.join(d, 'e.jsonl')), 'no line, no file');
+  // a disk that fills part way through a line, and every file it opens closed again
+  const real = { writeSync: fs.writeSync, openSync: fs.openSync, closeSync: fs.closeSync };
+  let open = 0;
+  t.after(() => Object.assign(fs, real));
+  fs.openSync = (...a) => { const fd = real.openSync(...a); open++; return fd; };
+  fs.closeSync = (...a) => { open--; return real.closeSync(...a); };
+  const line = fixture('lines.json')[0].line;
+  assert.equal(E.appendError(path.join(d, 'e.jsonl'), line), true);
+  fs.writeSync = (fd, text) => real.writeSync(fd, text.slice(0, 40));
+  assert.equal(E.appendError(path.join(d, 'e.jsonl'), line), false, 'a line cut short');
+  Object.assign(fs, real);
+  assert.equal(open, 0, 'each file is closed');
   assert.match(E.hubErrorsFile(), /[\\/]\.devteam[\\/]hub-\d+-errors\.jsonl$/);
   assert.match(E.errorsFile.toString(), /path\.join\(runDir, 'sensors', '\.errors\.jsonl'\)/);
 });

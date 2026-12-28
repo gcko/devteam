@@ -662,7 +662,8 @@ export const ERROR_GATEWAY = {
 export const ERROR_READ_WHY = ['net', 'timeout', 'not-json'];
 // The browsers' and Node's own messages: [id, text]. In a text, {} is a name (kept only when the kit's code has
 // it), {n} a number up to 999, {*} anything at all (never kept). The browsers' words for one mistake share an id,
-// since the id is what the fingerprint holds. The first text that fits the whole message is the one.
+// since the id is what the fingerprint holds. A text with several free parts before a fixed end can take very long to
+// refuse a message, so it ends in one. The first text that fits the whole message is the one.
 export const ERROR_TEMPLATES = [
   ['read-undefined', "Cannot read properties of undefined (reading '{}')"],
   ['read-null', "Cannot read properties of null (reading '{}')"],
@@ -681,7 +682,7 @@ export const ERROR_TEMPLATES = [
   ['before-init', "Cannot access '{}' before initialization"],
   ['before-init', "Cannot access uninitialized variable."],
   ['before-init', "can't access lexical declaration '{}' before initialization"],
-  ['not-function', "{} is not a function. (In '{*}', '{*}' is {*})"],
+  ['not-function', "{} is not a function. (In '{*})"],
   ['not-function', '{} is not a function'],
   ['not-iterable', '{} is not a function or its return value is not iterable'],
   ['not-iterable', '{} is not iterable'],
@@ -793,7 +794,7 @@ export async function errorKnownRead(dir) {
     try { entries = await fs.promises.readdir(d, { withFileTypes: true }); } catch {}
     for (const e of entries) {
       const f = path.join(d, e.name);
-      if (e.isDirectory()) { await walk(f, scripts); continue; }
+      if (e.isDirectory()) { if (e.name !== 'vendor') await walk(f, scripts); continue; } // vendor: not the kit's code
       if (!e.isFile() || !/\.m?js$/.test(e.name)) continue;
       if (scripts) files.add(`docs/devteam/${path.relative(dir, f).split(path.sep).join('/')}`);
       try { for (const n of errorCodeNames(await fs.promises.readFile(f, 'utf8'))) names.add(n); } catch {}
@@ -897,7 +898,7 @@ export function errorReport(b, { app, kit, now = Date.now(), oldTab = false, map
   return errorLine(o, { known });
 }
 // Adds a line, moving the file to .1 past 5 MB. Written at once, so a server about to exit has it on disk; a line
-// cut off before it (a crash, a full disk) keeps its own line. Never throws: false when nothing was written.
+// cut off before it (a crash, a full disk) keeps its own line. Never throws: false when the line is not whole on disk.
 export function appendError(file, rec) {
   let fd;
   try {
@@ -908,8 +909,8 @@ export function appendError(file, rec) {
     const { size } = fs.fstatSync(fd);
     const last = Buffer.alloc(1);
     if (size) fs.readSync(fd, last, 0, 1, size - 1);
-    fs.writeSync(fd, `${size && last[0] !== 10 ? '\n' : ''}${JSON.stringify(rec)}\n`);
-    return true;
+    const text = `${size && last[0] !== 10 ? '\n' : ''}${JSON.stringify(rec)}\n`;
+    return fs.writeSync(fd, text) === Buffer.byteLength(text); // less: the disk filled part way
   } catch { return false; } finally { if (fd !== undefined) try { fs.closeSync(fd); } catch {} }
 }
 // One line of the file as errorLine made it, or null: one cut off, another version's, or one any field of which
@@ -923,9 +924,12 @@ export function parseError(text) {
   let o;
   try { o = JSON.parse(text); } catch { return null; }
   if (!isObj(o) || o.v !== ERRORS_V) return null;
-  const rec = errorLine(o, { known: ERROR_ANY });
+  let rec;
   const unlisted = (k) => (k === 'message' || k === 'withheld' ? rec.withheld === true && typeof o.message === 'string' && o.withheld === undefined : typeof o[k] === 'string' && ERROR_SHAPES[k]?.test(o[k]));
-  return rec && ['v', 'at', 'kind', 'app', 'kit', ...Object.keys(ERROR_RULES)].every((k) => JSON.stringify(rec[k]) === JSON.stringify(o[k]) || (rec[k] !== undefined || k === 'message') && unlisted(k)) ? rec : null;
+  try {
+    rec = errorLine(o, { known: ERROR_ANY });
+    return rec && ['v', 'at', 'kind', 'app', 'kit', ...Object.keys(ERROR_RULES)].every((k) => JSON.stringify(rec[k]) === JSON.stringify(o[k]) || (rec[k] !== undefined || k === 'message') && unlisted(k)) ? rec : null;
+  } catch { return null; } // nested too deep to compare
 }
 // The lines of a file, the one moved aside first, oldest first. [] when there is none.
 export function readErrors(file) {
