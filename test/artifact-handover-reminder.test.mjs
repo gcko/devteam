@@ -14,7 +14,7 @@ import { world } from './lib/kit-1206-artifact-handover-reminder.mjs';
 import { oneWorld } from './lib/kit-1206-world.mjs';
 
 
-// Every read of /api/data waits for a build that holds what was written before it (kit-2224): once a build has run over
+// Every read of /api/data waits for a build that holds what was logged before it (kit-2224): once a build has run over
 // 5 s, as on a loaded runner, the dashboard answers at once from its last one, up to three builds old. The reminder
 // names the drawing session only when the page's Library lists its draft (avRecipient), and a build from before the
 // drafts were made lists none, so it named the supervisor. Set before the world's dashboard starts, which inherits it.
