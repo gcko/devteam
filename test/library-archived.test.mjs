@@ -1,5 +1,5 @@
 // The Library hides archived items (kit-936): an archived landed artifact (/api/data's library.artifacts[i].archived,
-// kit-934) leaves the grid; the Kind filter's Archived (kind=archived) shows only archived items, each badged,
+// kit-934) leaves the grid; the Archived tab (#library/archived, kit-2185) shows only archived items, each badged,
 // still narrowed by Goal; one with a draft of its own still shows as its draft card; a goal's or feature's peek
 // still lists them, badged. The library-items and peek-artifacts blocks run alone in vm over libraryFixture()'s
 // /api/data parts with archived set on some rows; then the page in real headless Chrome over a real dashboard
@@ -11,7 +11,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dataPatchInit, libraryFixture } from './lib/kit.mjs';
 import './lib/chrome.mjs';
-import { INDEX, block, itemsOf, FILE, libraryOn, CHROME, ctl, pick, HEAD, IDS, idsAre, card } from './lib/dashboard-library-fixture.mjs';
+import { INDEX, block, itemsOf, FILE, libraryOn, CHROME, ctl, pick, IDS, idsAre, card } from './lib/dashboard-library-fixture.mjs';
 
 // The Library's code is the app's now (apps/dashboard), not one page (apps-tests, kit-1002). Its four blocks
 // (preview-cards, public-states, library-items, peek-artifacts) are lib-dist/lib/library-items.js, built from
@@ -68,13 +68,12 @@ function loadBlocks() {
   return vctx;
 }
 
-test('library-items: Archived is a kind no item has; libraryKeep keeps an archived item only under it', () => {
+test('library-items: Archived is no kind; libraryKeep keeps an archived item only on the Archived tab', () => {
   const { LIB_KINDS, libraryItems, libraryKeep, ctx } = loadBlocks();
   const { patch, ids, arch } = archivedFixture();
-  assert.deepEqual(plain(LIB_KINDS).at(-1), ['archived', 'Archived', 'archive'], 'Archived last, the archive icon');
+  assert.ok(!plain(LIB_KINDS).some(([k]) => k === 'archived'), 'no kind Archived');
   const items = plain(libraryItems(patch, NOW, ctx));
   const byId = new Map(items.map((x) => [x.id, x]));
-  assert.ok(!items.some((x) => x.kind === 'archived'), 'no item has the pseudo-kind');
   // archived: the landed row's, on an item with no draft; null on every other item
   assert.deepEqual(byId.get(arch[1]).archived, ARCH(ids.goal1), 'pay-guide: archived, as the row has it');
   assert.equal(byId.get(arch[1]).kind, 'docs', 'its own kind kept');
@@ -87,18 +86,20 @@ test('library-items: Archived is a kind no item has; libraryKeep keeps an archiv
   const keep = (f) => items.filter((x) => libraryKeep(x, f)).map((x) => x.id);
   const active = items.filter((x) => !arch.includes(x.id)).map((x) => x.id);
   assert.deepEqual(keep({}), active, 'no filter: every item but the archived');
-  for (const [k] of LIB_KINDS.filter(([k]) => k !== 'archived')) {
+  for (const [k] of LIB_KINDS) {
     assert.deepEqual(keep({ kind: k }), items.filter((x) => x.kind === k && !x.archived).map((x) => x.id), `${k}: its unarchived items`);
     for (const id of arch) assert.equal(libraryKeep(byId.get(id), { kind: k }), false, `${k} leaves ${id} out`);
   }
   assert.ok(keep({ kind: 'docs' }).length < items.filter((x) => x.kind === 'docs').length, 'Docs left an archived one out');
-  assert.deepEqual(keep({ kind: 'archived' }), arch, 'Archived: only the archived, of any kind');
-  assert.deepEqual(keep({ kind: 'archived', goal: ids.goal1 }), [arch[1]], 'Archived and goal1: pay-guide');
-  assert.deepEqual(keep({ kind: 'archived', goal: ids.goal2 }), [arch[0]], 'Archived and goal2: receipt-flow');
+  assert.deepEqual(keep({ lb: 'archived' }), arch, 'the Archived tab: only the archived, of any kind');
+  assert.deepEqual(keep({ lb: 'archived', kind: 'docs' }), [arch[1]], 'its docs: pay-guide');
+  assert.deepEqual(keep({ lb: 'archived', kind: 'mock' }), [], 'its mocks: none');
+  assert.deepEqual(keep({ lb: 'archived', goal: ids.goal1 }), [arch[1]], 'Archived and goal1: pay-guide');
+  assert.deepEqual(keep({ lb: 'archived', goal: ids.goal2 }), [arch[0]], 'Archived and goal2: receipt-flow');
   assert.deepEqual(keep({ goal: ids.goal1 }), items.filter((x) => x.goals.includes(ids.goal1) && !x.archived).map((x) => x.id), 'goal1 alone: no archived');
   // a null or missing archived is not archived
-  assert.equal(libraryKeep({ kind: 'mock', goals: [], archived: null }, { kind: 'archived' }), false);
-  assert.equal(libraryKeep({ kind: 'mock', goals: [] }, { kind: 'archived' }), false, 'no field: not archived');
+  assert.equal(libraryKeep({ kind: 'mock', goals: [], archived: null }, { lb: 'archived' }), false);
+  assert.equal(libraryKeep({ kind: 'mock', goals: [] }, { lb: 'archived' }), false, 'no field: not archived');
   assert.equal(libraryKeep({ kind: 'mock', goals: [] }, {}), true, 'no field: shown');
 });
 
@@ -121,9 +122,9 @@ test('peek-artifacts: a goal\'s and a feature\'s peek list their archived artifa
 // the grid's cards that carry the Archived badge
 const BADGED = "[...document.querySelectorAll('#lib-grid > .lib-card')].filter((c) => [...c.querySelectorAll('.card-head .badge')].some((b) => b.textContent.trim() === 'Archived')).map((c) => c.dataset.libId)";
 
-test('the Library hides archived items; Kind Archived shows them badged, narrowed by Goal, and is remembered', { ...CHROME, timeout: 300000 }, async (t) => {
+test('the Library hides archived items; its Archived tab shows them badged, narrowed by Goal', { ...CHROME, timeout: 300000 }, async (t) => {
   const { patch, ids, arch } = archivedFixture();
-  const { items, keep } = itemsOf(patch, NOW);
+  const { items } = itemsOf(patch, NOW);
   // what the grid should show, by the fixture alone (not by the block under test): every item but the two archived
   const active = items.map((x) => x.id).filter((id) => !arch.includes(id));
   assert.equal(active.length, items.length - 2);
@@ -136,32 +137,24 @@ test('the Library hides archived items; Kind Archived shows them badged, narrowe
   // the drafted one still shows, as its draft card
   assert.equal(await p.ev(`${card(`artifact:${ids.drafted}`)}.querySelector('.card-head .badge.amber')?.textContent`), 'draft', 'refund-screen: its draft card');
   assert.equal(await p.ev("document.getElementById('n-library').textContent"), String(items.filter((x) => (x.art || x.preview) && !arch.includes(x.id)).length), 'the nav count leaves the archived out');
-  // the Kind select gains Archived, last
-  assert.deepEqual(await p.ev(`[...${ctl('kind')}.options].map((o) => [o.value, o.textContent])`), [['', 'All kinds'], ['mock', 'Mock'], ['diagram', 'Diagram'], ['docs', 'Docs'], ['review', 'Review page'], ['preview', 'Preview'], ['link', 'Link'], ['archived', 'Archived']]);
-  await pick(p, 'kind', 'archived');
-  await soon("location.hash === '#library?kind=archived'", 'kind=archived in the hash');
+  await p.click('#lib-tabs [data-tab="archived"]');
+  await soon("location.hash === '#library/archived'", 'the Archived tab in the hash');
   await soon(idsAre(arch), 'only the archived cards');
   assert.deepEqual(await p.ev(BADGED), arch, 'each with the Archived badge');
   // still narrowed by Goal
   await pick(p, 'goal', ids.goal1);
-  await soon(`location.hash.includes(${JSON.stringify(`goal=${ids.goal1}`)})`, 'the goal in the hash');
-  assert.deepEqual(await p.ev(HEAD), { page: 'library', q: { kind: 'archived', goal: ids.goal1 } });
-  await soon(idsAre(keep({ kind: 'archived', goal: ids.goal1 })), "goal1's archived");
-  assert.deepEqual(keep({ kind: 'archived', goal: ids.goal1 }), [arch[1]]);
+  await soon(`location.hash === ${JSON.stringify(`#library/archived?goal=${ids.goal1}`)}`, 'the goal in the hash, on the same tab');
+  await soon(idsAre([arch[1]]), "goal1's archived");
   await pick(p, 'goal', '');
-  await soon("location.hash === '#library?kind=archived'", 'the goal cleared');
-  // remembered like any kind: away and back on Library
+  await soon("location.hash === '#library/archived'", 'the goal cleared');
+  // not remembered, as no page's tab is: away and back on Library, its first tab
   for (const page of ['board', 'overview']) {
     await p.click(`.side a[href="#${page}"]`);
     await soon(`PAGE_NOW === ${JSON.stringify(page)}`, page);
   }
   await p.click('.side a[href="#library"]');
-  await soon("location.hash === '#library?kind=archived'", 'back on Library: Archived remembered');
-  await soon(idsAre(arch), 'the archived cards again');
-  // a URL with kind=archived, and one with an unknown kind (All kinds, as today: the archived hidden)
-  await go('#library?kind=archived');
-  await soon(idsAre(arch), 'kind=archived from the URL');
-  assert.equal(await p.ev(`${ctl('kind')}.value`), 'archived', 'the select shows Archived');
+  await soon(`location.hash === '#library' && ${idsAre(active)}`, 'back on Library: the Library tab');
+  // an unknown kind (All kinds: the archived hidden)
   await go('#library?kind=zzz');
   await soon(idsAre(active), 'an unknown kind: every unarchived card');
   assert.equal(await p.ev(`${ctl('kind')}.value`), '', 'All kinds');
