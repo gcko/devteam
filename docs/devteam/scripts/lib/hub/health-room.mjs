@@ -42,6 +42,8 @@ import { die } from '../base.mjs';
 import { draining } from '../fleet.mjs';
 import { dropLiftedParkRulings } from '../accounts.mjs';
 import { endPastResume } from '../accounts.mjs';
+import { errorServe } from '../failures.mjs';
+import { errorThrew } from '../failures.mjs';
 import { failedSendsCount } from '../failures.mjs';
 import { findCswap } from '../accounts.mjs';
 import { flagStr } from '../state.mjs';
@@ -1353,10 +1355,12 @@ export function autoStartWakeLines(ws) {
   return lines;
 }
 
-// Why a server stopped, in its own log: a crash with its stack, or the signal that ended it.
+// Why a server stopped, in its own log: a crash with its stack, or the signal that ended it. A crash is a
+// server-error line too, on disk before the exit, and an exit with 0 a stop (errorServe).
 export function processLog(log, name) {
-  process.on('uncaughtException', (e) => { log(`crashed: ${e?.stack ?? e}`); process.stderr.write(`devteam ${name} crashed: ${e?.stack ?? e}\n`); process.exit(1); });
-  process.on('unhandledRejection', (e) => { log(`crashed (unhandled rejection): ${e?.stack ?? e}`); process.stderr.write(`devteam ${name} crashed: ${e?.stack ?? e}\n`); process.exit(1); });
+  errorServe(name);
+  process.on('uncaughtException', (e) => { log(`crashed: ${e?.stack ?? e}`); errorThrew(name, e); process.stderr.write(`devteam ${name} crashed: ${e?.stack ?? e}\n`); process.exit(1); });
+  process.on('unhandledRejection', (e) => { log(`crashed (unhandled rejection): ${e?.stack ?? e}`); errorThrew(name, e); process.stderr.write(`devteam ${name} crashed: ${e?.stack ?? e}\n`); process.exit(1); });
   for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(sig, () => { log(`stopped by ${sig}`); process.exit(0); });
 }
 // The hub alone has no run/ of its own: its log is the machine's, named for the hub port, and never

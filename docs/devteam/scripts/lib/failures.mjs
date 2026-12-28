@@ -8,12 +8,17 @@ import { SCRUB_RULES } from './probes.mjs';
 import { UNSAFE_TEXT_ALL } from './links.mjs';
 import { dashboardActions } from './dashboard/routes.mjs';
 import { die } from './base.mjs';
+import { fileURLToPath } from 'node:url';
 import { flagStr } from './state.mjs';
 import { flags } from './state.mjs';
+import { git } from './base.mjs';
 import { here } from './state.mjs';
 import { isObj } from './canvas-command.mjs';
 import { kitDir } from './state.mjs';
+import { loadSettings } from './settings.mjs';
 import { logGet } from './log-sync.mjs';
+import { mainRef } from './log.mjs';
+import { mainRoot } from './state.mjs';
 import { nowIso } from './base.mjs';
 import { out } from './base.mjs';
 import { repo } from './repos.mjs';
@@ -981,3 +986,203 @@ export function errorFingerprint(r) {
 // app: whose file the line is in; kit: the version of the server that refused it
 export const failedSendFingerprint = (r, app, kit) => errorPrint('send', [app, r.action ?? 'other', r.status ?? 'none', ...(typeof r.field === 'string' ? [r.field, errorVersion(kit) ?? 'other'] : [])]);
 /* errors-contract end */
+/* errors-server start */
+// ===== errors@1 in a server: what the dashboard and the hub do with it =====
+// Both servers call these. processLog begins (errorServe) and writes a crash (errorThrew); trackRequests times the
+// requests (errorWatch), and writes the dashboard's start line once it listens. errorTake is a page's report, from
+// either server's route. The hub writes its own start and stop with errorStarted and errorStopped (startHub).
+// Nothing here throws into its caller: a server is never worse off for keeping its errors.
+export const ERROR_SLOW_MS = 4500; // the shortest wait for which a page calls a read a timeout
+export const ERROR_SLOW_MAX = 120000; // a longer one can't be told from a laptop's sleep
+export const ERROR_LATE_MS = 5000; // how much later than the wait it is about a report's time may be
+export const ERROR_NEAR_MS = 10 * 60000; // how long a wait is remembered, and how far before a bad start one counts
+export const ERROR_SAME_MS = 5 * 60000; // a page's 5xx within this of the server's own line says nothing new
+export const ERROR_TICK_MS = 500;
+export const ERROR_SCRIPTS_MAX = 100;
+export const ERROR_WAITS_MAX = 500;
+// name: processLog's; tracked: the dashboard's own server is known; apps: what each app served here has met
+export const errorServer = { name: null, kit: undefined, tracked: false, timer: null, tick: 0, stalls: [], apps: {} };
+export const errorApp = (app) => (errorServer.apps[app] ??= { up: false, kit: undefined, slow: [], open: new Set(), threw: new Map(), died: [] });
+export const errorFileOf = (app) => (app === 'hub' ? hubErrorsFile() : errorsFile());
+// The version of the kit that runs, for its lines: an installed package's own (kitVersion has every one down as
+// +local, since main holds none of its files, and a +local version is never a deploy); a kit the project keeps in
+// its repo has the release of settings.md, +local when a file of it isn't main's. null for a kit of no project.
+export function errorKit(dir = kitDir, root = mainRoot) {
+  try {
+    if (dir.split(path.sep).includes('node_modules')) return errorVersion(`v${JSON.parse(fs.readFileSync(path.join(dir, '..', '..', 'package.json'), 'utf8')).version}`) ?? null;
+    const rel = path.relative(root, dir).split(path.sep).join('/');
+    if (!rel || rel.startsWith('..')) return null;
+    const tag = loadSettings().upstream_base ?? 'unreleased';
+    const main = mainRef();
+    if (!main) return tag;
+    const own = ['--', rel, `:(exclude)${rel}/project`, `:(exclude)${rel}/run`];
+    const same = git(['ls-tree', main, '--', `${rel}/scripts`], root) && git(['diff', '--name-only', main, ...own], root) === '' && git(['ls-files', '--others', '--exclude-standard', ...own], root) === '';
+    return same ? tag : `${tag}+local`;
+  } catch { return null; }
+}
+export const errorKitOf = (app) => errorApp(app).kit ?? errorServer.kit;
+// A server's process begins. Its exit with 0, by its own choice or from a signal's handler, writes a stop for each
+// server that wrote a start; one that crashed, or ended with another code, writes none.
+export function errorServe(name) {
+  errorServer.name = name;
+  process.on('exit', (code) => { if (code === 0) for (const app of Object.keys(errorServer.apps)) errorStopped(app); });
+  errorKnownLoad();
+  errorServer.kit = errorKit();
+  errorServer.tick = Date.now();
+  errorServer.timer = setInterval(errorTick, ERROR_TICK_MS);
+  errorServer.timer.unref();
+}
+// ----- its starts and stops -----
+// The starts that say the process before them died or hung: each with no stop since the start before it. open: the
+// last start has none yet.
+export function errorDeaths(file, app) {
+  const died = [];
+  let open = false;
+  for (const f of [`${file}.1`, file]) {
+    let text = '';
+    try { text = fs.readFileSync(f, 'utf8'); } catch {}
+    for (const l of text.split('\n')) {
+      const r = l.includes('"kind":"st') ? parseError(l) : null;
+      if (r?.app !== app || !['start', 'stop'].includes(r.kind)) continue;
+      if (r.kind === 'start' && open) died.push(Date.parse(r.at));
+      open = r.kind === 'start';
+    }
+  }
+  return { died, open };
+}
+// app's server listens: one start line, until it stops. kit and image are the hub's to say.
+export function errorStarted(app, { kit, image } = {}) {
+  try {
+    const s = errorApp(app);
+    if (s.up) return;
+    if (kit) s.kit = kit;
+    const line = errorLine({ kind: 'start', app, kit: errorKitOf(app), image });
+    const { died, open } = errorDeaths(errorFileOf(app), app);
+    s.died = open ? [...died, Date.parse(line.at)] : died;
+    s.up = appendError(errorFileOf(app), line);
+  } catch {}
+}
+export function errorStopped(app) {
+  const s = errorApp(app);
+  if (!s.up) return;
+  s.up = false;
+  appendError(errorFileOf(app), errorLine({ kind: 'stop', app, kit: errorKitOf(app) }));
+}
+// ----- what it threw -----
+// a stack's frames, after its message (which could read like one)
+export function errorStack(stack, said = '') {
+  if (typeof stack !== 'string') return undefined;
+  const i = typeof said === 'string' && said ? stack.indexOf(said) : -1;
+  const frames = [];
+  let base = kitDir;
+  try { base = fs.realpathSync(kitDir); } catch {}
+  for (const l of stack.slice(i < 0 ? 0 : i + said.length).split('\n')) {
+    const m = l.length < 1000 && /^\s+at (?:async )?(?:(.*) \()?(.+?):(\d+):\d+\)?$/.exec(l);
+    if (!m) continue;
+    let file = m[2];
+    try { if (file.startsWith('file:')) file = fileURLToPath(file.split('?')[0]); } catch {}
+    frames.push({ file: path.isAbsolute(file) ? `docs/devteam/${path.relative(base, file).split(path.sep).join('/')}` : 'other', line: Number(m[3]), fn: m[1] });
+    if (frames.length === 20) break;
+  }
+  return frames;
+}
+// A server-error line, written before this returns: a crash (no url), or a request that failed (its url). A route
+// that fails at every poll is kept 30 times a minute; a crash always. true when the line is on disk.
+export function errorThrew(app, e, url = null) {
+  try {
+    const of = (f) => { try { return f(); } catch { return undefined; } };
+    const file = errorFileOf(app);
+    const route = url === null ? undefined : errorRouteOf(app, url);
+    if (route && !failureRateOk(`${file}|threw|${route}`, FAILURE_SENDER_RATE)) return false;
+    const message = typeof e === 'string' ? e : of(() => e.message);
+    const name = [of(() => e.name), of(() => e.constructor.name)].find((n) => ERROR_CLASSES.has(n) && n !== 'Error');
+    const ok = appendError(file, errorLine({ kind: 'server-error', app, kit: errorKitOf(app), class: name, message, frames: errorStack(of(() => e.stack), message), route }));
+    if (ok && route) errorApp(app).threw.set(route, Date.now());
+    return ok;
+  } catch { return false; }
+}
+// ----- how long it made pages wait -----
+export const errorLong = (ms) => ms >= ERROR_SLOW_MS && ms <= ERROR_SLOW_MAX;
+// a wait, kept for 10 minutes
+export const errorWaited = (list, from, to, more = {}) => {
+  if (errorLong(to - from)) list.push({ ...more, from, to });
+  while (list.length && (list.length > ERROR_WAITS_MAX || to - list[0].to > ERROR_NEAR_MS)) list.shift();
+};
+// the event loop: a tick that comes late was held up
+export function errorTick() {
+  const now = Date.now();
+  errorWaited(errorServer.stalls, errorServer.tick, now);
+  errorServer.tick = now;
+}
+// A server's requests, timed. In a dashboard's process its own server is the first; any other is a hub's.
+export function errorWatch(srv) {
+  const app = errorServer.name === 'dashboard' && !errorServer.tracked ? 'dashboard' : 'hub';
+  if (app === 'dashboard') {
+    errorServer.tracked = true;
+    srv.once('listening', () => errorStarted(app));
+  }
+  srv.prependListener('request', (req, res) => errorTimed(app, req, res));
+}
+// A read is answered as its head is written (a slow line can hold up the rest); one that closes before was not.
+export function errorTimed(app, req, res) {
+  if (req.method !== 'GET') return;
+  const s = errorApp(app);
+  const r = { url: String(req.url).split('?')[0].slice(0, 300), from: Date.now() };
+  s.open.add(r);
+  const done = () => { if (s.open.delete(r)) errorWaited(s.slow, r.from, Date.now(), { url: r.url }); };
+  const head = res.writeHead;
+  res.writeHead = function (...a) { done(); return head.apply(this, a); };
+  res.once('close', done);
+}
+// Whether a read of route that got no answer at when (ms) was this server's doing: it made one wait then, or was
+// itself held up, or was started again within 10 minutes with no stop before
+export function errorConfirmed(app, route, when) {
+  if (errorServer.timer) errorTick();
+  const s = errorApp(app);
+  const now = Date.now();
+  const then = (w) => when >= w.from && when <= w.to + ERROR_LATE_MS;
+  const open = [...s.open].map((r) => ({ ...r, to: now })).filter((r) => errorLong(r.to - r.from));
+  return errorServer.stalls.some(then) || [...s.slow, ...open].some((w) => then(w) && errorRouteOf(app, w.url) === route) || s.died.some((at) => when <= at && when >= at - ERROR_NEAR_MS);
+}
+// ----- a page's report -----
+// Whether a page that loaded these scripts (their file names) runs code this server no longer serves. With no
+// built pages here at all there is nothing to tell by.
+export function errorOldTab(app, scripts, dir = kitDir) {
+  if (!Array.isArray(scripts)) return false;
+  const served = new Set();
+  const walk = (d) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { if (e.isDirectory()) walk(path.join(d, e.name)); else if (e.name.endsWith('.js')) served.add(e.name); } };
+  try { walk(path.join(dir, 'apps', app)); } catch {}
+  return served.size > 0 && scripts.slice(0, ERROR_SCRIPTS_MAX).some((n) => typeof n === 'string' && !served.has(n));
+}
+// a request's body, whole, or null past the limit (what still comes is let go by)
+export const errorBody = (req) => new Promise((resolve) => {
+  const chunks = [];
+  let size = 0;
+  req.on('data', (c) => {
+    size += c.length;
+    if (size <= ERROR_BODY_MAX) return void chunks.push(c);
+    chunks.length = 0;
+    resolve(null);
+    if (size > 4 * ERROR_BODY_MAX) req.destroy();
+  });
+  req.on('end', () => resolve(Buffer.concat(chunks)));
+  for (const ev of ['error', 'close']) req.on(ev, () => resolve(Buffer.alloc(0)));
+});
+// POST page-error, on either server, after its own guards: { status, error? } for its answer. raw: the body, where
+// the route has read it already. At most 30 reports a minute from one sender and 120 in all (failureAllowed), a bad
+// one counted too. 204 for a report that makes no line (errors@1 §2) as for one kept.
+export async function errorTake(app, req, raw = null) {
+  const body = raw ?? await errorBody(req);
+  if (body === null || Buffer.byteLength(body) > ERROR_BODY_MAX) return { status: 413, error: `a report is at most ${ERROR_BODY_MAX} bytes` };
+  const file = errorFileOf(app);
+  if (!failureAllowed(`${file}|report`, req)) return { status: 429, error: 'too many reports this minute; this one was not kept' };
+  let b = null;
+  try { b = JSON.parse(String(body)); } catch {}
+  if (!isObj(b) || !ERROR_PAGE_KINDS.includes(b.kind)) return { status: 400, error: 'not a report of an error' };
+  const line = errorReport(b, { app, kit: errorKitOf(app), oldTab: errorOldTab(app, b.scripts), confirmed: (route, when) => errorConfirmed(app, route, when) });
+  // the server's own line has the stack
+  const told = line?.kind === 'failed-read' && line.status >= 500 && Date.now() - (errorApp(app).threw.get(line.route) ?? -Infinity) <= ERROR_SAME_MS;
+  if (!line || told || appendError(file, line)) return { status: 204 };
+  return { status: 500, error: 'the report could not be kept' };
+}
+/* errors-server end */
