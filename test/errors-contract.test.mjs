@@ -15,7 +15,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import * as E from '../docs/devteam/scripts/lib/failures.mjs';
 import { eventInvalid } from '../docs/devteam/scripts/lib/probes.mjs';
-import { BROWSER_TESTS, KINDS, kept, lacks, made, reached, testNames, told } from './errors-measure.mjs';
+import { BROWSER_TESTS, KINDS, kept, lacks, made, reached, runsTypeScript, testNames, told } from './errors-measure.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (...p) => fs.readFileSync(path.join(root, ...p), 'utf8');
@@ -394,6 +394,12 @@ test('F2 reading skips a torn and a foreign line and gives the good ones, withou
   assert.deepEqual(parsed({ ...gate, why: 'newer-code' }), { ...gate, why: 'other' });
   const { message, ...rest } = crash;
   assert.deepEqual(parsed({ ...crash, message: 'words no template has' }), { ...rest, withheld: true });
+  // one that a looser template of this version fits too, and names it doesn't have
+  for (const m of ['JSON Parse error: Unexpected EOF', "JSON Parse error: Unrecognized token 'title'", "Cannot find module 'ADDED'"]) {
+    assert.notEqual(E.errorMessage(m, known), null, `a template fits ${m}`);
+    assert.deepEqual(parsed({ ...crash, message: m }), { ...rest, withheld: true }, m);
+    assert.deepEqual(Object.keys(parsed({ ...crash, message: m })), Object.keys(parsed({ ...crash, message: 'words no template has' })), 'in the order of the fields');
+  }
   assert.equal(parsed({ ...gate, why: ['hub-down'] }), null);
   assert.equal(parsed({ ...crash, route: '/newer.json' }), null, 'a field its kind doesn\'t have');
   assert.equal(parsed({ ...crash, message: 'words no template has', withheld: true }), null, 'a message kept and withheld at once');
@@ -454,8 +460,8 @@ test('N2 a kind counts only with its test there, not skipped, and its observatio
   for (const k of first) {
     assert.equal(count(text, new Set([...all].filter((x) => x !== k.kind))), 5, `${k.kind} made no observation`);
     for (const [was, is] of [[`test('${k.test}'`, `test('another name'`], [`test('${k.test}'`, `// test('${k.test}'`], [`test('${k.test}'`, `test.skip('${k.test}'`], [`${k.test}', { `, `${k.test}', { skip: 'later', `], [`${k.test}', { `, `${k.test}', { todo: true, `],
-      [`${k.test}', { `, `${k.test}', { env: {}, skip: true, `], [`${k.test}', { `, `${k.test}', { skip: 'the function is not built', `], [`${k.test}', { `, `${k.test}',\n{\n  skip: true,\n  `]]) assert.equal(count(text.replace(was, is), all), 5, is);
-    for (const is of ["{ skip: canDrive ? false : 'needs Chrome', ", '{ skip: false, ']) assert.equal(count(text.replace(`${k.test}', { `, `${k.test}', ${is}`), all), 6, is);
+      [`${k.test}', { `, `${k.test}', { env: {}, skip: true, `], [`${k.test}', { `, `${k.test}', { skip: 'the function is not built', `], [`${k.test}', { `, `${k.test}', { skip: true // isn't built => later\n, `], [`${k.test}', { `, `${k.test}', { skip: true /* later */, `], [`${k.test}', { `, `${k.test}', { 'skip': true, `], [`${k.test}', { `, `${k.test}',\n{\n  skip: true,\n  `]]) assert.equal(count(text.replace(was, is), all), 5, is);
+    for (const is of ["{ skip: canDrive ? false : 'needs Chrome', ", '{ skip: false, ', '{ /* skip: true, */ ', "{ // it isn't { skip: true }\n ", '{ noskip: true, ']) assert.equal(count(text.replace(`${k.test}', { `, `${k.test}', ${is}`), all), 6, is);
   }
   assert.equal(count(text.replaceAll('=> {}', "=> { run({ skip: true }); }"), all), 6, 'only the options skip a test');
 });
@@ -466,6 +472,8 @@ test('N3 the script prints one whole number, 0 until the browser tests exist, an
   const no = run(['--all'], { TMPDIR: path.join(root, 'test', 'errors-measure.mjs', 'x') });
   assert.deepEqual([no.status, no.stdout], [1, ''], no.stderr);
   assert.match(no.stderr, /^errors-measure: /m);
+  // the pages' module is TypeScript: a Node that can't run it gives no number
+  for (const [v, can] of [['18.20.4', false], ['20.19.0', false], ['22.17.1', false], ['22.18.0', true], ['23.5.0', false], ['23.6.0', true], ['24.24.0', true], ['26.0.0', true]]) assert.equal(runsTypeScript(v), can, `Node ${v}`);
   const r = run([]);
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /^(?:\d|10)\n$/);
@@ -476,7 +484,8 @@ test('N4 its errors are real: a started dashboard fails the send and the request
   const said = [];
   // the sensor asks a port nothing listens on: its poll exits 0 and says what went wrong
   const sensor = { kind: 'http', url: 'http://127.0.0.1:1/', for: 'the measure\'s own test' };
-  await assert.rejects(made(KINDS.filter((k) => k.by === 'server'), { say: (l) => said.push(l), deadline: Date.now() + 40000, sensor }), /^Error: the poll /);
+  await assert.rejects(made(KINDS.filter((k) => k.by === 'server'), { say: (l) => said.push(l), deadline: Date.now() + 180000, sensor }), /^Error: the poll /);
+  await assert.rejects(made(KINDS.filter((k) => k.by === 'server'), { deadline: Date.now() }), /^Error: the dashboard did not start in time$/, 'past its time it throws');
   const all = said.join('\n');
   assert.match(all, /^failed-send: the dashboard answered 5\d\d$/m);
   assert.match(all, /^server-error: the dashboard answered 500$/m);

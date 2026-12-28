@@ -35,14 +35,17 @@ export const KINDS = [
   { kind: 'kit-load', milestone: 3, by: null },
 ];
 // The names of the tests a file runs: each test('…') at the start of a line, but one whose options, all that stands
-// before its function, say skip or todo outright: true, or a text. A condition counts, since it holds in CI. A text is
-// stepped over whole, so one that says => or function doesn't end the options.
-const OPTIONS = /^(?:(['"`])(?:\\.|(?!\1)[^\\])*\1|(?!=>|\bfunction\b)[\s\S])*/;
+// before its function, say skip or todo outright: true, or a text. A condition counts, since it holds in CI. A text and
+// a comment are stepped over whole, so one that says => or function doesn't end the options.
+const COMMENT = String.raw`\/\/[^\n]*|\/\*[\s\S]*?\*\/`;
+const OPTIONS = new RegExp(String.raw`^(?:(['"\x60])(?:\\.|(?!\1)[^\\])*\1|${COMMENT}|(?!=>|\bfunction\b)[\s\S])*`);
+const TEXT_OR_COMMENT = new RegExp(String.raw`(['"\x60])(?:\\.|(?!\1)[^\\])*\1|${COMMENT}`, 'g');
+const SKIPPED = /(?<![\w$'"])(['"]?)(?:skip|todo)\1\s*:\s*(?:true|(['"`])(?:\\.|(?!\2)[^\\])+\2)\s*[,}]/;
 export function testNames(text) {
   const names = new Set();
   for (const part of text.split(/^(?=test\()/m)) {
     const m = /^test\((['"`])((?:(?!\1)[^\\\n])+)\1\s*,/.exec(part);
-    if (m && !/\b(?:skip|todo)\s*:\s*(?:true|(['"`])(?:\\.|(?!\1)[^\\])+\1)\s*[,}]/.test(OPTIONS.exec(part.slice(m[0].length))[0])) names.add(m[2]);
+    if (m && !SKIPPED.test(OPTIONS.exec(part.slice(m[0].length))[0].replace(TEXT_OR_COMMENT, (x, quote) => (quote ? x : ' ')))) names.add(m[2]);
   }
   return names;
 }
@@ -73,9 +76,16 @@ export function told(found, { code, signal, said }) {
   throw new Error(`the poll ${signal ? `was stopped (${signal})` : code === null ? 'did not start' : `failed (exit ${code})`}: ${said.slice(-300)}`);
 }
 
+// the versions of Node that run TypeScript as it is
+export function runsTypeScript(version) {
+  const [major, minor] = version.split('.').map(Number);
+  return major > 23 || (major === 23 && minor >= 6) || (major === 22 && minor >= 18);
+}
+
 const LIMIT_MS = 50000;
 // Each kind's error made for real on one started dashboard, then the sensor's poll: the kinds that became observations.
-// sensor: its entry in the settings (a test gives one that can't work)
+// sensor: its entry in the settings (a test gives one that can't work). By the deadline it has its answer or throws;
+// what it started is stopped first.
 export async function made(kinds, { say = () => {}, deadline = Date.now() + LIMIT_MS, sensor = { kind: 'errors', hub: true, link: 'devteam-kit' } } = {}) {
   const K = await import('./lib/kit.mjs');
   const E = await import(pathToFileURL(path.join(root, 'docs/devteam/scripts/lib/failures.mjs')).href);
@@ -95,18 +105,28 @@ export async function made(kinds, { say = () => {}, deadline = Date.now() + LIMI
     // an origin that isn't there, for the send whose command fails
     execFileSync('git', ['remote', 'add', 'origin', path.join(base, 'gone.git')], { cwd: project });
     const env = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^DEVTEAM_/.test(k) || k === 'DEVTEAM_TEST_SHARED_TMP')), HOME: home, DEVTEAM_BOX: 'off', DEVTEAM_MEMORY_RECORD: 'off', DEVTEAM_HUB_PORT: String(K.PORTS + 50) };
+    const left = () => Math.max(1000, deadline - Date.now());
     let port;
-    ({ dash, port } = await K.dashboardOnFreePort(project, env));
+    for (let tries = 1; ; tries++) {
+      port = await K.freePort();
+      dash = K.startDashboard(project, env, ['--port', String(port)]);
+      const ended = () => dash.p.exitCode !== null || dash.p.signalCode !== null;
+      while (!/dashboard on http/.test(dash.out()) && !ended() && Date.now() < deadline) await new Promise((r) => setTimeout(r, 100));
+      if (/dashboard on http/.test(dash.out())) break;
+      if (!ended()) throw new Error('the dashboard did not start in time');
+      await dash.stop();
+      if (!/EADDRINUSE/.test(dash.out()) || tries >= 5) throw new Error(`the dashboard ended: ${dash.out().slice(-300)}`);
+    }
     const at = `http://127.0.0.1:${port}`;
     const own = { origin: at, 'content-type': 'application/json' };
-    if (kinds.some((k) => k.by === 'page')) await pageErrors(at, own, say);
+    if (kinds.some((k) => k.by === 'page')) await pageErrors(at, own, say, left);
     // a real send whose command fails: a check of an origin that isn't there
-    await fetch(`${at}/api/fleet-check`, { method: 'POST', headers: own, body: '{}' }).then((r) => say(`failed-send: the dashboard answered ${r.status}`));
+    await fetch(`${at}/api/fleet-check`, { method: 'POST', headers: own, body: '{}', signal: AbortSignal.timeout(left()) }).then((r) => say(`failed-send: the dashboard answered ${r.status}`));
     // a request to a route that throws: git refuses a NUL in a path
-    await fetch(`${at}/api/file?path=a%00b`).then((r) => say(`server-error: the dashboard answered ${r.status}`));
+    await fetch(`${at}/api/file?path=a%00b`, { signal: AbortSignal.timeout(left()) }).then((r) => say(`server-error: the dashboard answered ${r.status}`));
     const run = path.join(project, 'docs/devteam/run');
     const poll = () => new Promise((resolve) => {
-      const p = spawn(process.execPath, [path.join(project, 'docs/devteam/scripts/devteam.mjs'), 'sensor', 'poll', '--name', 'kit-errors'], { cwd: project, env, stdio: ['ignore', 'pipe', 'pipe'], timeout: Math.max(1000, deadline - Date.now()) });
+      const p = spawn(process.execPath, [path.join(project, 'docs/devteam/scripts/devteam.mjs'), 'sensor', 'poll', '--name', 'kit-errors'], { cwd: project, env, stdio: ['ignore', 'pipe', 'pipe'], timeout: left() });
       let o = '';
       p.stdout.on('data', (b) => { o += b; });
       p.stderr.on('data', (b) => { o += b; });
@@ -116,10 +136,11 @@ export async function made(kinds, { say = () => {}, deadline = Date.now() + LIMI
     const logs = path.join(run, 'log');
     const log = () => (fs.existsSync(logs) ? fs.readdirSync(logs) : []).filter((f) => f.endsWith('.jsonl')).map((f) => fs.readFileSync(path.join(logs, f), 'utf8')).join('\n');
     const sends = path.join(run, 'action-failures.jsonl');
+    // no poll before each kind asked for has its line, but for a last look (a kind may never get one)
+    const look = Math.min(Date.now() + 10000, deadline - 30000);
     for (let polls = 0; ;) {
       const by = kept(E, E.readErrors(path.join(run, 'sensors/.errors.jsonl')), fs.existsSync(sends) ? fs.readFileSync(sends, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
-      // no poll before each kind asked for has its line, but for a last look (a kind may never get one)
-      if (kinds.every((k) => by.has(k.kind)) || polls || Date.now() > deadline - 30000) {
+      if (kinds.every((k) => by.has(k.kind)) || polls || Date.now() > look) {
         const p = await poll();
         polls++;
         const found = reached(by, log());
@@ -138,11 +159,10 @@ export async function made(kinds, { say = () => {}, deadline = Date.now() + LIMI
   }
 }
 // The page's module, run as the dashboard's page runs it, in a stand-in window whose reads fail as each kind needs
-async function pageErrors(at, own, say) {
+async function pageErrors(at, own, say, left) {
   const file = path.join(root, PAGE_MODULE);
   if (!fs.existsSync(file)) return say(`the page's kinds: no ${PAGE_MODULE}`);
-  const [major, minor] = process.versions.node.split('.').map(Number);
-  if (major < 22 || (major === 22 && minor < 18)) throw new Error(`Node ${process.versions.node} can't run ${PAGE_MODULE}: run this with Node 22.18 or later`);
+  if (!runsTypeScript(process.versions.node)) throw new Error(`Node ${process.versions.node} can't run ${PAGE_MODULE}: run this with Node 22.18 or later (of 23, 23.6)`);
   const win = new EventTarget();
   const store = new Map();
   const answers = {
@@ -150,7 +170,7 @@ async function pageErrors(at, own, say) {
     '/api/threads': () => new Response('made by the measure', { status: 503, headers: { 'x-devteam-why': 'state-unreadable' } }),
   };
   Object.assign(win, {
-    fetch: async (to, init = {}) => { const u = new URL(to, `${at}/`); return answers[u.pathname]?.() ?? fetch(u, { ...init, headers: { ...init.headers, ...own } }); },
+    fetch: async (to, init = {}) => { const u = new URL(to, `${at}/`); return answers[u.pathname]?.() ?? fetch(u, { signal: AbortSignal.timeout(left()), ...init, headers: { ...init.headers, ...own } }); },
     location: new URL(`${at}/#overview`), navigator: { onLine: true },
     sessionStorage: { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => { store.set(k, String(v)); }, removeItem: (k) => { store.delete(k); } },
     document: Object.assign(new EventTarget(), { visibilityState: 'visible', scripts: [], querySelectorAll: () => [] }), console,

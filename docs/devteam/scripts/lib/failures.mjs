@@ -928,6 +928,8 @@ export function parseError(text) {
   const unlisted = (k) => (k === 'message' || k === 'withheld' ? rec.withheld === true && typeof o.message === 'string' && o.withheld === undefined : typeof o[k] === 'string' && ERROR_SHAPES[k]?.test(o[k]));
   try {
     rec = errorLine(o, { known: ERROR_ANY });
+    // a newer kit's template that a looser one of this version's fits too: withheld, like one that fits none
+    if (typeof rec?.message === 'string' && o.withheld === undefined && rec.message !== o.message) rec = errorLine({ ...o, message: undefined, withheld: true }, { known: ERROR_ANY });
     return rec && ['v', 'at', 'kind', 'app', 'kit', ...Object.keys(ERROR_RULES)].every((k) => JSON.stringify(rec[k]) === JSON.stringify(o[k]) || (rec[k] !== undefined || k === 'message') && unlisted(k)) ? rec : null;
   } catch { return null; } // nested too deep to compare
 }
