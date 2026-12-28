@@ -345,7 +345,7 @@ function addedSince(was) {
 // made again would rest on the main it first saw. What it keeps of a linked repo's main is read()'s to see to.
 const forgetMain = () => { repo('home').resetCaches(); linkChangedCache.clear(); setSettingsCache(undefined); setLadderCache(undefined); };
 // What read and check return is used at once: a promise would be taken for an answer, whatever it came to.
-const notLater = (v, who) => { if (typeof v?.then !== 'function') return v; v.then(() => {}, () => {}); throw guardError('failed', `nothing was saved: ${who} returned a promise`); };
+const notLater = (v, who) => { if (typeof v?.then !== 'function') return v; v.then(() => {}, () => {}); throw new TypeError(`${who} returned a promise`); };
 // Reads, checks, and saves what was decided only if nothing it rests on has moved since; otherwise reads and
 // checks again. The parts are the contract's (§4); lines gives each line as its fields, or as [fields, by]. The
 // first is the deciding one. It returns { written, missing, path, reason, rounds }, or throws with nothing saved.
@@ -364,7 +364,9 @@ export function decideAndAppend({ read, watch, outside, check, lines, keepWaitin
     const r = notLater(clocked('read', read), 'read');
     ({ state, path: path_, reason } = r);
     decided = notLater(clocked('check', () => check(state)), 'check');
-    view = readLog(); // the read's own fold, or one made now when it kept none, so none is made under the guard
+    // the read's own fold, or one made now, and timed as the read's, when it kept none: none is made under the guard.
+    // A read from an index will need a view of its own to hand on here, or each round pays for a full replay
+    view = clocked('read', readLog);
   };
   const moved = () => { forgetMain(); return outside() !== before; };
   // what was decided, one line at a time; a hold lost, or a line that fails once one is on disk, leaves the rest

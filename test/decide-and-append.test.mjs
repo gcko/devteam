@@ -120,8 +120,8 @@ const CASES = `
     nested: () => underGuard(() => decide(null, { keepWaiting: true })),
     checkLater: () => decide(null, { check: () => ({ then: () => {} }) }),
     readLater: () => decide(null, { read: () => ({ state: {}, path: 'full', reason: 'no-index-yet', then: () => {} }) }),
-    // a read that keeps no fold: one is made before the guard, and none under it
-    foldsNone: () => { const f = path.join(base, 'folds-none'), count = () => text(f).split('\\n').length - 1, at = []; process.env.DEVTEAM_TEST_FOLD_TRACE = f; try { const r = decide(null, { read: () => ({ state: {}, path: 'full', reason: 'no-index-yet' }), lines: () => { at.push(count()); return [{ ...note('first'), get subject() { logObjects('observation'); at.push(count()); return 'project'; } }]; } }); return { ...r, at }; } finally { delete process.env.DEVTEAM_TEST_FOLD_TRACE; } },
+    // a read that keeps no fold: one is made before the guard, and none under it; it takes 1.5 s here, the read's time
+    foldsNone: () => { const f = path.join(base, 'folds-none'), count = () => text(f).split('\\n').length - 1, at = []; process.env.DEVTEAM_TEST_FOLD_TRACE = f; const add = fs.appendFileSync; fs.appendFileSync = (p, ...a) => { if (p === f) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1500); return add(p, ...a); }; try { const r = decide(null, { read: () => ({ state: {}, path: 'full', reason: 'no-index-yet' }), lines: () => { at.push(count()); return [{ ...note('first'), get subject() { logObjects('observation'); at.push(count()); return 'project'; } }]; } }); const took = text(path.join(runDir, 'cache', 'saves.jsonl')).trim().split('\\n').map((l) => JSON.parse(l)).filter((l) => l.part === 'decision').pop().read_ms; return { ...r, at, took }; } finally { fs.appendFileSync = add; delete process.env.DEVTEAM_TEST_FOLD_TRACE; } },
     broken: () => decide(null, { read: () => { throw Object.assign(new Error('no space left'), { code: 'ENOSPC' }); } }),
   };
   const all = {};
@@ -185,6 +185,7 @@ test('the log is folded for each read and never again under the guard', () => {
   const none = got('foldsNone');
   assert.deepEqual(none.written, ['first']);
   assert.ok(none.at.length >= 2 && none.at.every((n) => n === 1), `after a read that kept none: ${JSON.stringify(none.at)}`);
+  assert.ok(none.took >= 1400, `its time is the read's: ${none.took} ms`);
 });
 
 test('one that has acted waits for the guard however long it is held; any other gives up at 20 s', () => {
@@ -265,7 +266,7 @@ test('it leaves nothing behind: no fold of before, no refusal that throws, and e
 });
 
 test('made inside the guard, or with a read or a check that answers later, it saves nothing and says why', () => {
-  for (const [name, why] of [['nested', /never inside it$/], ['checkLater', /check returned a promise$/], ['readLater', /read returned a promise$/]]) assert.deepEqual([got(name).code, got(name).added, got(name).reads, why.test(got(name).threw)], ['failed', 0, name === 'checkLater' ? 1 : 0, true], `${name}: ${got(name).threw}`);
+  for (const [name, why] of [['nested', /^nothing was saved: a decision is made before .*never inside it$/], ['checkLater', /^nothing was saved: check returned a promise$/], ['readLater', /^nothing was saved: read returned a promise$/]]) assert.deepEqual([got(name).code, got(name).added, got(name).reads, why.test(got(name).threw)], ['failed', 0, name === 'checkLater' ? 1 : 0, true], `${name}: ${got(name).threw}`);
 });
 
 test('a hold that was lost, or whose later line failed, is timed as failed, and a lone save that lost it is not told to try again', () => {
