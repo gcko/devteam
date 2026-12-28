@@ -136,3 +136,84 @@ test('the wait line: none while nobody has the turn, and none on an artifact not
   assert.equal(card(T, now, true, true, null, null), 'Sent.', 'without the threads, the state words are as they were');
 });
 
+test('the wait line in the list row and below the last turn: the same words, current with no new threads read', { skip: canDrive ? false : 'needs Chrome and a Node with WebSocket', timeout: 180000 }, async (t) => {
+  const later = cleanup(t);
+  const F = threadsFixture('wait-line');
+  later(() => F.done());
+  const T = F.hand('owner', { type: 'thread', title: 'Checkout copy' }, 3 * MIN);
+  F.hand('owner', { type: 'turn', thread: T, text: 'Can you look at the checkout copy?' }, 3 * MIN - 1);
+  const asked = Date.parse(JSON.parse(F.owner(['thread', 'show', T, '--json'])).turns[0].at);
+  F.sup(['thread', 'show', T]);
+  // the kit's own notice after the owner's turn is no reply: the line stays, timed from the owner's
+  F.hand('supervisor', { type: 'turn', thread: T, text: "This thread's agent started; it reads this thread and replies here.", no_ask: 'a notice' }, 2.9 * MIN);
+  const served = JSON.parse(F.owner(['thread', 'show', T, '--json']));
+  assert.deepEqual(served.turns.map((x) => [x.owed, x.no_reply]), [[true, undefined], [undefined, true]], "the server's word: the owner's turn is owed, the notice is no reply");
+  const { dash, port } = await dashboardOnFreePort(F.old, F.env({ DEVTEAM_MEMORY_RECORD: 'off' }));
+  later(() => dash.stop());
+  const chrome = await openChrome();
+  later(() => chrome.close());
+  const p = await chrome.newPage();
+  later(() => p.close());
+  await p.send('Page.enable');
+  await p.send('Runtime.enable');
+  await p.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: false });
+  // the page's 10 s data poll every 300 ms; its clock set by __at, a number of
+  // minutes after the owner's turn, so a slow run reads the same minutes; threads reads refused, and counted, once __cut
+  await p.send('Page.addScriptToEvaluateOnNewDocument', { source: `(() => {
+    const si = window.setInterval; window.setInterval = (f, ms, ...a) => si(f, ms === 10000 ? 300 : ms, ...a);
+    const real = Date.now.bind(Date); let ahead = 0; window.__at = (min) => { ahead = ${asked} + min * 60000 - real(); }; window.__at(3.1); Date.now = () => real() + ahead;
+    const get = window.fetch; window.__cut = false; window.__landed = 0; window.__out = 0;
+    window.fetch = async (u, o) => { const on = String(u?.url ?? u).startsWith('/api/threads'); if (!on) return get(u, o); if (window.__cut) throw new Error('cut'); window.__out++; try { const r = await get(u, o); window.__landed++; return r; } finally { window.__out--; } };
+  })()` });
+  const ev = async (x) => { try { return await p.ev(x); } catch { return undefined; } };
+  const reads = async (x, want, what, ms = 20000) => {
+    let v;
+    for (const end = Date.now() + ms; Date.now() < end; await new Promise((r) => setTimeout(r, 50))) if ((v = await ev(x)) === want) return;
+    assert.fail(`${what}: ${JSON.stringify(want)}; it read ${JSON.stringify(v)}`);
+  };
+  const ROW = `document.querySelector('#tl-list [data-feed="thread:${T}"] .th-last')`, LINE = `document.querySelector('#tl-c-turns > .tl-wait')`;
+  const words = (e) => `${e}?.textContent ?? null`;
+  const at = (m, end) => `The supervisor is on it · ${m} min so far · ${end} within 10 min`;
+  // shown whole, once the panel has slid in: nothing cut off its box, and its box inside the window
+  const whole = (e) => `(() => { const e = ${e}, b = e.getBoundingClientRect(); return e.scrollWidth <= e.clientWidth && e.scrollHeight <= e.clientHeight && b.width > 0 && b.left >= 0 && b.right <= innerWidth; })()`;
+  // the clock moved with reads cut off: the words follow it, and no threads read landed
+  const moves = async (e, what) => {
+    await p.ev('window.__cut = true');
+    await reads('window.__out', 0, 'the last threads read done');
+    const n = await p.ev('window.__landed');
+    await p.ev('window.__at(5.1)');
+    await reads(words(e), at(5, 'expect a reply'), `${what}, two minutes on`);
+    await p.ev('window.__at(11.1)');
+    await reads(words(e), at(11, 'late, expected'), `${what}, past the expected time`);
+    assert.equal(await p.ev('window.__landed'), n, `${what}: no threads read landed meanwhile`);
+    await p.ev('window.__cut = false, window.__at(3.1)');
+  };
+
+  // a viewer tab makes no data read, nor a threads read while presence is live: its own beat moves the time on
+  await p.send('Page.navigate', { url: `http://127.0.0.1:${port}/view/artifact/none#talk/${T}` });
+  await reads(words(LINE), at(3, 'expect a reply'), 'the thread in a viewer tab', 60000);
+  await p.ev('void (presence.live = () => true)');
+  await moves(LINE, 'the thread in a viewer tab');
+
+  await p.send('Page.navigate', { url: `http://127.0.0.1:${port}/#overview?th=inbox` });
+  await reads(words(ROW), at(3, 'expect a reply'), 'the row', 60000);
+  await p.ev('window.__at(3.1)');
+  await reads(whole(ROW), true, 'the row shows the line whole');
+  await moves(ROW, 'the row');
+
+  await p.ev(`${ROW}.closest('button').click()`);
+  await reads(words(LINE), at(3, 'expect a reply'), 'the thread');
+  await reads(whole(LINE), true, 'the thread shows the line whole');
+  assert.equal(await p.ev(`${LINE}.previousElementSibling === [...document.querySelectorAll('#tl-c-turns > .tl-turn')].at(-1)`), true, 'right below the last turn');
+  // the bar's words: still the live region's, no longer drawn above the field
+  assert.deepEqual(await p.ev(`(() => { const e = document.getElementById('tl-c-state'), b = e.parentElement.getBoundingClientRect(); return [e.textContent, b.width <= 1 && b.height <= 1]; })()`), ['The supervisor picked it up.', true]);
+  await moves(LINE, 'the thread');
+  F.sup(['thread', 'working', T]);
+  await p.ev('window.__at(3.1)');
+  await reads(`${LINE}?.nextElementSibling?.classList.contains('tl-typing') && (${words(LINE)})`, 'The supervisor is replying · 3 min so far · expect a reply within 10 min', 'replying, above the dots');
+
+  F.sup(['thread', 'reply', T, 'done']);
+  await reads(`${LINE} === null && /done/.test([...document.querySelectorAll('#tl-c-turns > .tl-turn')].at(-1).textContent)`, true, 'the reply in, the line gone');
+  await p.ev(`document.querySelector('[data-tl-back]').click()`);
+  await reads(words(ROW), 'Supervisor: done', "the row's last words again");
+});
