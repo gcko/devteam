@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { canDrive } from './lib/chrome.mjs';
 import { FRAMES } from './lib/dashboard-page.mjs';
-import { fixture, open, J, MIN, SIDE } from './lib/kit-1209-thread-bar.mjs';
+import { fixture, open, BAR, J, MIN, SIDE } from './lib/kit-1209-thread-bar.mjs';
 
 const TURNS = 40;
 // a thread as the log has it, each a second older than the one before (an id is a time and a hand: two written in one
@@ -178,5 +178,26 @@ test('a thread in the panel on a phone: a fixed header and bar, the chat scrolli
         assert.ok(Math.abs(bar.b - body.b) <= 2, `${w}px, scrolled ${top}: the bar's foot ${bar.b}, the panel's ${body.b}`);
       }
     }
+  });
+
+  await t.test('scrolled back, a press on Send shows the sent turn, and so does a second press after a refusal', async () => {
+    const back = async () => { await p.ev(`${SCROLLER}.scrollTop = 200; void 0`); await p.ev(FRAMES); assert.deepEqual(await p.ev(`[${SCROLLER}.scrollTop, TL.follow]`), [200, false], 'scrolled back'); };
+    const shown = (words) => `(() => { const s = ${SCROLLER}, u = [...document.querySelectorAll('#tl-c-turns .tl-turn.owner')].at(-1); return !!u && u.textContent.includes(${J(words)}) && s.scrollHeight - s.scrollTop - s.clientHeight <= 1; })()`;
+    const SEND = `${BAR} [data-tl-send]`;
+    await size(390, 844);
+    await go(W);
+    await P.type('#tl-c-text', 'Sent from further back.');
+    await back();
+    await p.click(SEND);
+    await soon(shown('Sent from further back.'), 'the sent turn, at the end');
+    await soon(`!TL.pend.length`, 'the send taken');
+    // the server refuses the next one once: its words come back to the box
+    await p.ev(`(() => { const f = window.fetch; window.fetch = async (u, o) => { if (!window.__refused && o?.method === 'POST' && String(o.body).includes('Said twice.')) { window.__refused = true; return new Response(JSON.stringify({ error: 'refused by the test' }), { status: 400, headers: { 'content-type': 'application/json' } }); } return f(u, o); }; })()`);
+    await P.type('#tl-c-text', 'Said twice.');
+    await p.click(SEND);
+    await soon(`window.__refused === true && !TL.pend.length && document.getElementById('tl-c-text').value === 'Said twice.'`, 'refused, the words back in the box');
+    await back();
+    await p.click(SEND);
+    await soon(shown('Said twice.'), 'the turn sent again, at the end');
   });
 });
