@@ -218,7 +218,7 @@ test('places: a folder that lost some of what it held, a part its dependency add
   M.commit(0, {
     'web/dir/x.mjs': fn('held') + fn('kept') + fn('more'), 'web/dir/o.mjs': fn('o'), 'web/in/x.mjs': fn('inner') + fn('stay'), 'web/in/o.mjs': fn('io'),
     'web/tw/x.mjs': fn('render') + fn('x1'), 'web/tw/y.mjs': fn('render') + fn('y1'), 'web/tw/o.mjs': fn('to'), 'web/mk/m.mjs': `/* reg start */\n${plain}/* reg end */\n`, 'web/mk/o.mjs': '// nothing\n',
-    'web/ml/m.mjs': `/* reg start */\n${plain}/* reg end */\n`, 'web/ml/o.mjs': '// nothing\n', 'web/mx/s.css': css('six') + css('seven'), 'web/mx/o.mjs': fn('mo'),
+    'web/ml/m.mjs': `/* reg start */\n${plain}/* reg end */\n`, 'web/ml/o.mjs': '// nothing\n', 'web/my/s.mjs': "import './polyfill-runtime.mjs';\n", 'web/my/x.mjs': `import './polyfill-runtime.mjs';\n${fn('yy')}`, 'web/my/o.mjs': fn('myo'), 'web/mx/s.css': css('six') + css('seven'), 'web/mx/o.mjs': fn('mo'),
     'web/st/a.css': css('one'), 'web/st/b.css': css('two') + css('three') + css('four'), 'web/st/o.mjs': fn('so'), 'web/a.mjs': fn('a'), 'web/h.mjs': fn('hh') + fn('hrest'), 'web/n.mjs': fn('n'), 'web/t.mjs': fn('tt') + fn('trest'),
   });
   const build = (id, touches) => { Y.ticket(1, id, 'two', touches); Y.phases(2, id, 'starting', 'spec', 'plan', 'build'); };
@@ -226,7 +226,7 @@ test('places: a folder that lost some of what it held, a part its dependency add
   build('w-20-in', ['web/in']);
   build('w-30-st', ['web/st']);
   build('w-40-judged', ['web/dir']);
-  for (const d of ['tw', 'mk', 'ml', 'mx']) { build(`w-60-${d}`, [`web/${d}`]); Y.ticket(2, `w-70-${d}`, 'one', [`web/${d}/o.mjs`]); }
+  for (const d of ['tw', 'mk', 'ml', 'mx', 'my']) { build(`w-60-${d}`, [`web/${d}`]); Y.ticket(2, `w-70-${d}`, 'one', [`web/${d}/o.mjs`]); }
   M.judge(1.5, 'w-40-judged', 'entry:web/dir', M.F.g(['rev-parse', 'HEAD'], M.root));
   build('w-50-h', ['web/h.mjs#hh']);
   build('w-54-two', ['web/t.mjs#tt']);
@@ -245,6 +245,7 @@ test('places: a folder that lost some of what it held, a part its dependency add
   M.land(4, 'w-01-adds', { 'web/a.mjs': fn('a') + fn('extra') });
   M.commit(4.5, { 'web/dir/x.mjs': fn('kept') + fn('more'), 'web/out.mjs': fn('held'), 'web/in/x.mjs': fn('stay'), 'web/in/new.mjs': fn('inner'), 'web/st/a.css': null, 'web/moved.css': css('one') });
   M.commit(4.6, {
+    'web/my/s.mjs': null, 'web/my/x.mjs': `import './polyfill-runtime.mjs';\n${fn('yy')}// edited\n`,
     'web/tw/x.mjs': fn('x1'), 'web/tw/y.mjs': `${fn('render')}${fn('y1')}// edited\n`, 'web/twout.mjs': fn('render'), 'web/mk/m.mjs': plain, 'web/ml/m.mjs': plain.split('\n').slice(1).join('\n'),
     'web/mx/s.css': css('six'), 'web/mx/o.mjs': `${fn('mo')}/*\n${css('seven')}*/\n`,
   });
@@ -266,6 +267,7 @@ test('places: a folder that lost some of what it held, a part its dependency add
   assert.equal(one(W, 'w-70-mk', 'w-60-mk').kind, 'wide-claim', 'only the marks of a region went');
   assert.equal(one(W, 'w-70-ml', 'w-60-ml').kind, 'claim', 'some of its lines went with them');
   assert.equal(one(W, 'w-70-mx', 'w-60-mx').kind, 'wide-claim', 'lines that moved to a file with parts are still in it');
+  assert.equal(one(W, 'w-70-my', 'w-60-my').kind, 'claim', 'a line another file had all along is not the one that left');
   assert.equal(one(W, 'w-31-both', 'w-30-st').kind, 'claim', 'a file with no parts left it');
   const rows = Object.entries(JSON.parse(fs.readFileSync(path.join(M.F.old, 'docs/devteam/run/cache/claim-fit/home-states.json'), 'utf8')).rows), share = (e) => rows.find(([k]) => JSON.parse(k)[0] === e)[1].lost;
   assert.deepEqual(['web/tw', 'web/st', 'web/mk', 'web/mx', 'web/in'].map(share), [1 / 5, 2 / 8, null, null, null], 'the share of all the folder held');

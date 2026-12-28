@@ -984,13 +984,15 @@ function fitOne(S, H, { entry, base, judged, pending, creates, lands, own }, sam
     if (!took.to.length && now.n * 2 >= was.n) return { lost };
     return { lost, split: say('split', took.to.length ? `${gone.length} of the ${was.n} lines ${p} had are not in it now, and most are in another file` : `most of ${p} has gone`, { lost, ...foundIn(took) }) };
   };
-  // the lines that files of a folder or a glob held at place i and it doesn't now: gone, a list a file. to: its
-  // files that may have taken them, beside the new ones
+  // the lines that files of a folder or a glob held at place i and it doesn't now: gone, a list a file. took:
+  // other files of it that may have taken them, by the lines they gained; a new file may have too
   const lined = (fs, sha) => S.digests(fs.map((f) => [sha, f]), true);
-  const unlined = (moved, i, to = moved) => {
+  const unlined = (moved, i, took = []) => {
     const old = lined(moved, commit(i)), left = new Map();
-    const present = [...lined(to.filter((f) => S.tree.has(f)), main), ...lined(now.filter((f) => !S.at(i).has(f)), main)];
+    const present = [...lined(moved.filter((f) => S.tree.has(f)), main), ...lined(now.filter((f) => !S.at(i).has(f)), main)];
     for (const x of present) for (const l of x?.lines ?? []) left.set(l, (left.get(l) ?? 0) + 1);
+    const then = lined(took, commit(i));
+    lined(took, main).forEach((x, k) => { const had = [...then[k]?.lines ?? []]; for (const l of x?.lines ?? []) { const j = had.indexOf(l); if (j < 0) left.set(l, (left.get(l) ?? 0) + 1); else had.splice(j, 1); } });
     return { old, present, gone: old.map((x) => (x?.lines ?? []).filter((l) => { const k = left.get(l) ?? 0; if (k) left.set(l, k - 1); return !k; })) };
   };
   // a folder or a glob that had no parts at place i, or only marks and has none now: what it lost by its lines, all
@@ -1062,9 +1064,13 @@ function fitOne(S, H, { entry, base, judged, pending, creates, lands, own }, sam
       if (less()) tally(S.digests(now.filter((f) => !S.at(at).has(f)).map((f) => [main, f])), -1);
       const names = moved.map(([f]) => f), same = were.filter((f) => !names.includes(f));
       const bare = fromLines === null ? names : names.filter((f, i) => !d[i]?.parts.size);
-      const lines = !less() && bare.length ? unlined(bare, at, names) : null, n2 = lines ? lines.gone.flat().length : 0;
+      const lines = !less() && bare.length ? unlined(bare, at, names.filter((f) => !bare.includes(f) && S.tree.has(f))) : null, linesGone = lines ? lines.gone.flat().length : 0;
       if (less()) lost = less() / (changed + sum(S.digests(same.map((f) => [main, f])), (x) => x.parts.size));
-      else if (n2) { const still = S.digests(same.map((f) => [main, f])); lost = n2 / (sum(lines.old, (x) => x.n) + sum(lined(same.filter((f, i) => [...still[i]?.parts.keys() ?? []].every((k) => fromLines === null && still[i].parts.marks.has(k))), main), (x) => x.n)); }
+      else if (linesGone) {
+        // of the unchanged files, those that count by lines too: with no parts, or only marks where marks don't count
+        const kept = S.digests(same.map((f) => [main, f])), byLines = same.filter((f, i) => [...kept[i]?.parts.keys() ?? []].every((k) => fromLines === null && kept[i].parts.marks.has(k)));
+        lost = linesGone / (sum(lines.old, (x) => x.n) + sum(lined(byLines, main), (x) => x.n));
+      }
     }
     if (own || judged) return fits({ lost });
     const dir = root ? '' : wild ? staticPrefix(whole).replace(/[^/]*$/, '') : `${whole}/`;
