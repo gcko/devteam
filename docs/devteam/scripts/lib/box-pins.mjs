@@ -38,6 +38,9 @@ export const BOX_TOOLS = [
   { name: 'claude-code', prefix: 'CLAUDE_CODE', source: 'npm', pkg: '@anthropic-ai/claude-code', run: ['claude', '--version'], parse: firstVersion },
   // the image installs claude-swap with UV_TOOL_DIR set only inside its RUN, so `uv tool list` finds it only there
   { name: 'claude-swap', prefix: 'CLAUDE_SWAP', source: 'pypi', pkg: 'claude-swap', run: ['uv', 'tool', 'list'], env: { UV_TOOL_DIR: '/opt/uv/tools' }, parse: (o) => /^claude-swap\s+v?(\d+(?:\.\d+)+)/m.exec(o)?.[1] ?? null },
+  { name: 'ccswap', prefix: 'CCSWAP', source: 'pypi', pkg: 'ccswap', run: ['ccswap', '--version'], parse: firstVersion },
+  { name: 'codex', prefix: 'CODEX', source: 'npm', pkg: '@openai/codex', run: ['codex', '--version'], parse: firstVersion },
+  { name: 'opencode', prefix: 'OPENCODE', source: 'npm', pkg: '@opencode/cli', run: ['opencode', '--version'], parse: firstVersion },
   // asset names as each tool's RUN downloads them, from the pin as the ARG holds it
   { name: 'gh', prefix: 'GH', source: 'github', repo: 'cli/cli', assets: { x86_64: (v) => `gh_${bareVersion(v)}_linux_amd64.tar.gz`, aarch64: (v) => `gh_${bareVersion(v)}_linux_arm64.tar.gz` }, run: ['gh', '--version'], parse: firstVersion },
   { name: 'ttyd', prefix: 'TTYD', source: 'github', repo: 'tsl0922/ttyd', assets: { x86_64: () => 'ttyd.x86_64', aarch64: () => 'ttyd.aarch64' }, run: ['ttyd', '--version'], parse: firstVersion },
