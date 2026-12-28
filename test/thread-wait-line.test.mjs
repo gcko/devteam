@@ -237,7 +237,7 @@ test('the wait line in the list row and below the last turn: the same words, cur
   asks('And the button?');
   await reads(`/ so far · /.test(${words(ROW)}) && ${ROW}.matches('.th-wait')`, true, 'a new message, the row with the focus: the line comes');
   F.sup(['thread', 'reply', T, 'the button too']);
-  await reads(`${words(ROW)} + ' ' + ${ROW}.matches('.th-wait')`, 'Supervisor: the button too false', 'the reply in, the row with the focus: the line gone');
+  await reads(`(${words(ROW)}) + ' ' + ${ROW}.matches('.th-wait')`, 'Supervisor: the button too false', 'the reply in, the row with the focus: the line gone');
   assert.equal(await p.ev(held), true, 'the focus still on the row');
   // a row with nothing under its title gets the line, and a thread resolved meanwhile loses it
   const button = "document.activeElement.closest('#tl-list button')";
