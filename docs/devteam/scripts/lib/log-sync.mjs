@@ -22,6 +22,7 @@ import { TURN_ID } from './threads.mjs';
 import { TYPES } from './state.mjs';
 import { UNSAFE_TEXT_ALL } from './links.mjs';
 import { acksList } from './acks.mjs';
+import { appendSynced } from './engine/guard.mjs';
 import { artifactSource } from './artifacts.mjs';
 import { asList } from './state.mjs';
 import { atCommit } from './base.mjs';
@@ -57,6 +58,7 @@ import { gitSpent } from './base.mjs';
 import { gitTimed } from './base.mjs';
 import { gitTreeIds } from './base.mjs';
 import { goalOrderText } from './decide.mjs';
+import { guardedWrite } from './engine/guard.mjs';
 import { here } from './state.mjs';
 import { hours } from './base.mjs';
 import { inResponderWorktree } from './responder.mjs';
@@ -74,6 +76,7 @@ import { memo } from './graph.mjs';
 import { mergeShaCache } from './repos.mjs';
 import { nearlySameQuestion } from './ask.mjs';
 import { nowIso } from './base.mjs';
+import { onLogFile } from './engine/guard.mjs';
 import { out } from './base.mjs';
 import { outsideDirs } from './log.mjs';
 import { ownEntry } from './canvas-command.mjs';
@@ -98,6 +101,7 @@ import { reviewMemo } from './reviews.mjs';
 import { reviewStatus } from './review-pages.mjs';
 import { runDir } from './state.mjs';
 import { sameAnswer } from './questions.mjs';
+import { sayRefusal } from './engine/guard.mjs';
 import { seedOwnerCursor } from './sessions.mjs';
 import { sessionBranch } from './log.mjs';
 import { setMainLogCache } from './repos.mjs';
@@ -111,11 +115,12 @@ import { sourceWords } from './secrets.mjs';
 import { spawnSync } from 'node:child_process';
 import { supervisorOnly } from './log.mjs';
 import { supervisorWayOut } from './log.mjs';
+import { syncFile } from './engine/guard.mjs';
 import { threadQuestion } from './threads.mjs';
 import { tickets } from './graph.mjs';
 import { tryLock } from './log.mjs';
 import { turnUses } from './threads.mjs';
-import { withLock } from './log.mjs';
+import { underGuard } from './engine/guard.mjs';
 import { writeJsonAtomic } from './probes.mjs';
 import { writerClass } from './log.mjs';
 /* imports end */
@@ -511,18 +516,22 @@ export function appendLog(fields, by = logWriter(), { unless = null } = {}) {
   fs.mkdirSync(path.dirname(target), { recursive: true });
   let result;
   let held = null;
-  withLock(target, () => {
+  // log-engine@1: the project's guard, then this file's own lock, which keeps out a kit before the guard. What
+  // refuses the line in here is thrown, and said once both are let go. No write rewrites the file: one killed in
+  // the middle would leave less than was there.
+  const save = () => {
     let cur = readText(target) ?? '';
+    const made = !fs.existsSync(target);
     if (!planner) {
       const durable = durableText(file);
       if (durable && durable.length > cur.length && durable.startsWith(cur)) {
-        fs.writeFileSync(target, durable);
+        guardedWrite(() => appendSynced(target, durable.slice(cur.length)));
         cur = durable;
       }
     }
     if (cur && !cur.endsWith('\n')) {
       cur = cur.slice(0, cur.lastIndexOf('\n') + 1);
-      fs.writeFileSync(target, cur);
+      guardedWrite(() => fs.truncateSync(target, fs.readFileSync(target).lastIndexOf(10) + 1));
     }
     if (unless) { held = unless(cur) ?? null; if (held) return; }
     let lastAt = '';
@@ -535,8 +544,13 @@ export function appendLog(fields, by = logWriter(), { unless = null } = {}) {
     let t = Date.now();
     if (lastAt && Date.parse(lastAt) >= t) t = Date.parse(lastAt) + 1;
     result = build(new Date(t).toISOString());
-    fs.appendFileSync(target, result.text);
-  });
+    // a new file is made, and its folder synced, before its line: once the line is synced nothing is left to fail
+    if (made) guardedWrite(() => { fs.closeSync(fs.openSync(target, 'a')); syncFile(path.dirname(target)); });
+    guardedWrite(() => appendSynced(target, result.text), 1);
+  };
+  try {
+    underGuard(() => onLogFile(target, save));
+  } catch (e) { sayRefusal(e); }
   dropLogCache();
   if (held) return { held };
   return result.parsed;

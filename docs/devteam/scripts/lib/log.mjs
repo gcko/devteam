@@ -49,6 +49,7 @@ import { sh } from './base.mjs';
 import { shWord } from './log-sync.mjs';
 import { spawnSync } from 'node:child_process';
 import { subjectKey } from './threads.mjs';
+import { takeOuter } from './engine/guard.mjs';
 import { threadLineProblems } from './threads.mjs';
 import { tmuxAsync } from './previews.mjs';
 import { upkeepGoal } from './log-sync.mjs';
@@ -1219,8 +1220,17 @@ export function rememberSupervisorPane() {
   recordSupervisorPane(runDir, pane);
 }
 
-export function withLock(file, fn, { staleMs = 10000, waitMs = 15000 } = {}) {
+// An outer lock of log-engine@1 (takeOuter) is held by a numbered hold first, passed on only when its holder is
+// gone; its folder is still made inside that, with these limits, for a kit before that contract.
+// outer: that hold, for the folder's own turn.
+export function withLock(file, fn, { staleMs = 10000, waitMs = 15000, outer = undefined } = {}) {
   const lock = `${file}.lock`;
+  if (outer === undefined) {
+    const h = takeOuter(file, { staleMs, waitMs });
+    if (h === null) die(`timed out waiting for ${lock}`);
+    if (h?.again) return fn();
+    if (h) try { return withLock(file, fn, { staleMs, waitMs, outer: h }); } finally { h.free(); }
+  }
   const start = Date.now();
   for (;;) {
     try {
@@ -1239,6 +1249,7 @@ export function withLock(file, fn, { staleMs = 10000, waitMs = 15000 } = {}) {
     }
   }
   try {
+    outer?.mark();
     return fn();
   } finally {
     fs.rmSync(lock, { recursive: true, force: true });
@@ -1246,8 +1257,14 @@ export function withLock(file, fn, { staleMs = 10000, waitMs = 15000 } = {}) {
 }
 // withLock's lock, for a caller that must never wait (the dashboard's tick): a lock held and fresh
 // is undefined back, and fn never runs; a stale one (either way) is taken, once.
-export function tryLock(file, fn, { staleMs = 10000 } = {}) {
+export function tryLock(file, fn, { staleMs = 10000, outer = undefined } = {}) {
   const lock = `${file}.lock`;
+  if (outer === undefined) {
+    const h = takeOuter(file, { staleMs, once: true });
+    if (h === null) return undefined;
+    if (h?.again) return fn();
+    if (h) try { return tryLock(file, fn, { staleMs, outer: h }); } finally { h.free(); }
+  }
   for (let tries = 0; ; tries++) {
     try {
       fs.mkdirSync(lock, { recursive: false });
@@ -1260,6 +1277,7 @@ export function tryLock(file, fn, { staleMs = 10000 } = {}) {
     }
   }
   try {
+    outer?.mark();
     return fn();
   } finally {
     fs.rmSync(lock, { recursive: true, force: true });

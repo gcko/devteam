@@ -67,6 +67,7 @@ import { gitRun } from './reviews.mjs';
 import { gitTreeIds } from './base.mjs';
 import { goalMode } from './holds.mjs';
 import { goalMoveCounts } from './move-findings.mjs';
+import { guardedWrite } from './engine/guard.mjs';
 import { here } from './state.mjs';
 import { holdWords } from './holds.mjs';
 import { holdableGoals } from './holds.mjs';
@@ -94,6 +95,7 @@ import { linksBlock } from './observe.mjs';
 import { liveLogDir } from './log.mjs';
 import { liveSessions } from './holds.mjs';
 import { loadSettings } from './settings.mjs';
+import { lockOrder } from './engine/guard.mjs';
 import { logFileFor } from './log.mjs';
 import { logGet } from './log-sync.mjs';
 import { logObjects } from './log-sync.mjs';
@@ -113,6 +115,7 @@ import { newFleetId } from './holds.mjs';
 import { newer } from './box-pins.mjs';
 import { nowIso } from './base.mjs';
 import { nudgeSupervisor } from './sessions.mjs';
+import { onLogFile } from './engine/guard.mjs';
 import { otherAccountDialog } from './panes.mjs';
 import { out } from './base.mjs';
 import { outsideDirs } from './log.mjs';
@@ -163,6 +166,7 @@ import { restartTimes } from './accounts.mjs';
 import { reviewResultRel } from './lens.mjs';
 import { runDir } from './state.mjs';
 import { runPath } from './state.mjs';
+import { sayRefusal } from './engine/guard.mjs';
 import { seedWorktree } from './check-ticket.mjs';
 import { sendParkRulings } from './holds.mjs';
 import { sessionEndedAt } from './sessions.mjs';
@@ -184,6 +188,7 @@ import { supervisorOnly } from './log.mjs';
 import { supervisorRecovery } from './accounts.mjs';
 import { supervisorSessionId } from './accounts.mjs';
 import { sweepDeadTempWorktrees } from './pr-checks.mjs';
+import { syncFile } from './engine/guard.mjs';
 import { ticketMode } from './holds.mjs';
 import { tickets } from './graph.mjs';
 import { tmux } from './sessions.mjs';
@@ -192,6 +197,7 @@ import { tmuxSession } from './base.mjs';
 import { tmuxWindowList } from './sessions.mjs';
 import { trustWorktree } from './responder.mjs';
 import { typeNow } from './sessions.mjs';
+import { underGuard } from './engine/guard.mjs';
 import { upkeepGoal } from './log-sync.mjs';
 import { upkeepOrVirtual } from './holds.mjs';
 import { warn } from './base.mjs';
@@ -491,14 +497,15 @@ export function tidyFinishedWorktrees() {
     // after. A tidy that dies in between leaves a tmp-…-<pid>, which the temp sweep takes.
     const away = path.join(root, `tmp-tidy-${name}-${process.pid}`);
     // A records- worktree's session is its ticket's: that launch lock (the one a relaunch, a resume
-    // or accounts-tick takes) outside, its own inside.
-    const move = () => withLock(path.join(runDir, `launch-${name}`), () => {
+    // or accounts-tick takes) is held too, the two taken in the order of their names (log-engine@1, §3).
+    const [first, second] = lockOrder([sid, name].map((s) => path.join(runDir, `launch-${s}`)));
+    const move = () => withLock(second ?? first, () => {
       // tmux again, as it is now (a process scan is the slow part, so that one is the tick's)
       const wins = windowNames();
       if ([...new Set([name, unclosed ? sid : name])].some((n) => wins?.has(n) !== false) || within(busyDirs({ processes: false }), wt)) return false;
       return R.git(['worktree', 'move', wt, away], R.root) !== null;
     });
-    const moved = sid === name ? move() : withLock(path.join(runDir, `launch-${sid}`), move);
+    const moved = second ? withLock(first, move) : move();
     if (!moved) continue;
     // without --force: git refuses a worktree with anything uncommitted or untracked in it; it goes back then
     if (R.git(['worktree', 'remove', away], R.root) === null) {
@@ -1723,14 +1730,23 @@ export function fleetUndo(mode) {
     const tree = gitTreeIds(main, [`${projectRel}/log`, `${projectRel}/log/outside`]) ?? die(`git can't list ${projectRel}/log on ${main}: nothing is rebuilt`);
     const files = [...tree].filter(([, e]) => e.type === 'blob').map(([p]) => p.slice(`${projectRel}/log/`.length)).filter((f) => f.endsWith('.jsonl') && !isPlanFile(f));
     const texts = files.map((f) => `${git(['show', `${main}:${projectRel}/log/${f}`]) ?? die(`git can't read ${projectRel}/log/${f} on ${main}: nothing is rebuilt`)}\n`);
-    fs.mkdirSync(live, { recursive: true });
-    for (const [i, f] of files.entries()) {
-      const target = path.join(live, f), text = texts[i];
-      if (!f.startsWith('outside/')) { fs.writeFileSync(target, text); continue; }
-      // a job may have written here before this ran: its whole lines that main lacks are kept
-      fs.mkdirSync(path.dirname(target), { recursive: true });
-      withLock(target, () => { const cur = readText(target) ?? ''; fs.writeFileSync(target, mergeLogText(cur.slice(0, cur.lastIndexOf('\n') + 1), text)); });
-    }
+    // log-engine@1: under the log's guard, as every write to it. A save may have landed since the look above, and
+    // a job may have written outside/ before this ran: a file's whole lines that main lacks are kept
+    try {
+      underGuard(() => {
+        for (const [i, f] of files.entries()) {
+          const target = path.join(live, f);
+          fs.mkdirSync(path.dirname(target), { recursive: true });
+          onLogFile(target, () => {
+            const cur = readText(target) ?? '';
+            const text = mergeLogText(cur.slice(0, cur.lastIndexOf('\n') + 1), texts[i]);
+            // whole or not at all: killed in the middle, what was there is still there
+            guardedWrite(() => { fs.writeFileSync(`${target}.new`, text); syncFile(`${target}.new`); fs.renameSync(`${target}.new`, target); }, text.split('\n').length - 1);
+          });
+        }
+        for (const d of new Set(files.map((f) => path.dirname(path.join(live, f))))) syncFile(d);
+      });
+    } catch (e) { sayRefusal(e); }
     dropLogCache();
     out(`run/log was empty: rebuilt ${files.length} file(s) from ${projectRel}/log on ${main}`);
   }
