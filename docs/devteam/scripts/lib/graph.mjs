@@ -16,8 +16,10 @@ import { fullShaOf } from './base.mjs';
 import { gitBatch } from './base.mjs';
 import { gitCommonDirOf } from './base.mjs';
 import { gitStatus } from './base.mjs';
+import { goalMode } from './holds.mjs';
 import { heldSessionEnded } from './panes.mjs';
 import { isObj } from './canvas-command.mjs';
+import { isoOf } from './next-moves.mjs';
 import { lastPhaseOf } from './fleet.mjs';
 import { linesDeclared } from './links.mjs';
 import { loadSettings } from './settings.mjs';
@@ -41,6 +43,7 @@ import { shallowOf } from './base.mjs';
 import { slug } from './base.mjs';
 import { spawnSync } from 'node:child_process';
 import { spendByWho } from './spend.mjs';
+import { ticketGoals } from './holds.mjs';
 import { tmuxTarget } from './base.mjs';
 import { writeJsonAtomic } from './probes.mjs';
 /* imports end */
@@ -1427,7 +1430,38 @@ export function entryWrittenAt(t, entry) {
   for (const l of touchLines(t)) at = l.touches.includes(entry) ? at ?? l.at : null;
   return at ?? new Date(t.created_at).toISOString();
 }
+// A ticket's entries, and where they went: every place for one that is built (all), else where the kit will rewrite it to
+export const claimPlaces = (x, all, line = null) => [...((line ?? x).touches ?? []), ...(line ? line.fits() : openFits().get(x.id) ?? []).flatMap((r) => (all || r.certain ? r.to : []))];
+// When two tickets that shared a file as their edge was added (by path) came to share none: the last line after
+// which their code, where main has it now (claimPlaces), no longer met; the edge's own when it never did. null when
+// they shared no file then
+export function apartSince(t, x, edge, held) {
+  const mine = touchLines(t), theirs = touchLines(x), rn = repoOfTicketLink(t);
+  const then = (ls, at) => ls.filter((l) => l.at <= at).at(-1) ?? ls[0];
+  if (!then(mine, edge).touches.some((a) => then(theirs, edge).touches.some((b) => globsOverlap(touchPath(a), touchPath(b))))) return null;
+  const met = (at) => { const a = then(mine, at), b = claimPlaces(x, held, then(theirs, at)); return claimPlaces(t, false, a).some((m) => b.some((y) => touchesOverlap(m, y, rn))); };
+  let on = met(edge), last = edge;
+  for (const at of [...new Set([...mine, ...theirs].map((l) => l.at))].filter((x) => x > edge).sort()) { const m = met(at); if (on && !m) last = at; on = m; }
+  return last;
+}
 /* claim-fit end */
+// When the work a ticket serves last began to run again after a hold: of its running goals (all of them when
+// none runs), the first to; null when one of those was never held.
+export function resumedAt(t) {
+  const gs = ticketGoals(t), running = gs.filter((g) => goalMode(g) === 'run' && g.status !== 'met');
+  const starts = (running.length ? running : gs).map((g) => {
+    let on = true, status = null, hold = null, at = null;
+    for (const u of g.updates ?? []) {
+      if (u.status !== undefined) status = u.status;
+      if (u.hold !== undefined) hold = u.hold;
+      const now = status !== 'abandoned' && (hold?.mode ?? 'run') === 'run';
+      if (now && !on) at = u.at;
+      on = now;
+    }
+    return at;
+  });
+  return starts.length && starts.every(Boolean) ? isoOf(Math.min(...starts.map((x) => Date.parse(x)))) : null;
+}
 // generated_regions (kit-889, cli-modules@1): regions a tool writes, such as a module's imports, named
 // with the files they are in: [{ glob, region, check }], at most 20. Top level for home's paths, a repo
 // link's own entry for that repo's, never inherited. Its shape, as validate words it; unset has no
