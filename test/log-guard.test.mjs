@@ -59,10 +59,19 @@ const JOBS = `
     let said = null; try { withLock(f, () => 'ran'); } catch (e) { said = e.code; } finally { fs.rmSync = rm; }
     const before = holds(); out(JSON.stringify([said, withLock(f, () => holds() - before)]));
   }
+  else if (job === 'late') {
+    // the line is on disk, and then its file can't be closed, or the lock folder can't be taken away
+    let fd = null, once = true; const w = fs.writeFileSync, c = fs.closeSync, rm = fs.rmSync, fail = () => { once = false; throw Object.assign(new Error('not now'), { code: 'EIO' }); };
+    fs.writeFileSync = (f, text, ...a) => { if (typeof f === 'number' && String(text).includes('late ' + arg)) fd = f; return w(f, text, ...a); };
+    fs.closeSync = (f) => { c(f); if (once && arg === 'close' && f === fd) fail(); };
+    fs.rmSync = (p, ...a) => { if (once && arg === 'folder' && fd !== null && String(p).endsWith('.jsonl.lock')) fail(); return rm(p, ...a); };
+    appendLog(note('late ' + arg), 'supervisor'); out(String(once)); appendLog(note('after ' + arg), 'supervisor');
+  }
   else if (job === 'try') { guardMachine.wait = () => { out('waited'); process.exit(0); }; out(String(tryLock(path.join(runDir, arg), () => 'ran'))); }
 `;
 // Loaded before the kit. FAST: the time since boot runs 60 times as fast, so a wait of 20 s takes a third of a
 // second. STOP=torn|whole: the first line saying "victim" is written half, or whole, and the process stops there.
+// STOP=full: it is written half, and then the disk is full.
 // WHOLE: each write of a whole file under run/log, and each rename there, in order.
 // FRESH: the lock folders under run/log always look as if just made.
 // LOOKS=<n>: a mark once it has read a hold n times. SYNCS: each sync of a file, and its size then, in order.
@@ -73,7 +82,7 @@ const mark = (n) => fs.appendFileSync(path.join(MARKS, n), '');
 if (FAST) { const up = os.uptime(), t = Date.now(); os.uptime = () => up + ((Date.now() - t) / 1000) * 60; }
 if (STOP) { const w = fs.writeFileSync; fs.writeFileSync = function (f, text, ...a) {
   if (typeof f !== 'number' || !String(text).includes('victim')) return w.call(this, f, text, ...a);
-  w.call(this, f, STOP === 'torn' ? String(text).slice(0, 40) : text); mark('stopped-' + process.env.ARG);
+  w.call(this, f, STOP === 'whole' ? text : String(text).slice(0, 40)); if (STOP === 'full') throw Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' }); mark('stopped-' + process.env.ARG);
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 120000);
 }; }
 if (LOOKS) { let n = 0; const r = fs.readFileSync; fs.readFileSync = function (f, ...a) { if (typeof f === 'string' && /log-(guard|holds).*[/][0-9]+$/.test(f) && ++n === Number(LOOKS)) mark('looked'); return r.call(this, f, ...a); }; }
@@ -235,6 +244,19 @@ test('a line refused under the guard: the guard is let go before anything is sai
   assert.match(p.out, /returned a promise/);
 });
 
+test('a line the disk had no room for leaves nothing of itself, and a failure after a line is on disk is none', async () => {
+  const file = supFile(), was = read(file);
+  const full = job('one', 'victim of a full disk', { STOP: 'full' });
+  assert.notEqual(await full.closed, 0);
+  assert.match(full.said, /ENOSPC/);
+  assert.equal(read(file), was, 'the half that was written is taken back');
+  for (const at of ['close', 'folder']) {
+    const j = job('late', at);
+    assert.equal(await j.closed, 0, j.said);
+    assert.equal(j.out.trim(), 'false', 'it did fail');
+    assert.deepEqual(logLines().map((l) => l.detail).filter((d) => d === `late ${at}` || d === `after ${at}`), [`late ${at}`, `after ${at}`]);
+  }
+});
 test('a line is on disk before appendLog returns, and so is the folder of a new file', { skip: process.platform === 'linux' ? false : 'it reads /proc to name what was synced' }, async () => {
   const file = supFile(), kept = read(file);
   fs.rmSync(file);
@@ -265,39 +287,76 @@ function declared(text) {
 // The writes under the log's folder in one declaration: each call that writes, whose path is made from the folder,
 // itself or by way of the names it is given on the way. at: which arguments are a path it writes.
 const CALLS = { writeFileSync: [0], appendFileSync: [0], writeFile: [0], appendFile: [0], createWriteStream: [0], openSync: [0], renameSync: [0, 1], rename: [0, 1], rmSync: [0], rm: [0], unlinkSync: [0], unlink: [0], truncateSync: [0], copyFileSync: [1], copyFile: [1], cpSync: [1], linkSync: [1], symlinkSync: [1], writeJsonAtomic: [0], appendSynced: [0] };
-const FOLDER = /\bliveLogDir\b|\boutsideDirs\b|runDir,\s*'log'|runPath\('log'|run\/log\//;
-function logWrites(code, text) {
+const FOLDER = /\bliveLogDir\b|\boutsideDirs\b|runDir,\s*'log'|'run',\s*'log'|runPath\('log'|run\/log\b|\$\{runDir\}\/log\b/;
+// They are given a log file and touch only the lock folder beside it.
+const LOCKS = new Set(['withLock', 'tryLock', 'onLogFile', 'clearLeftFolder', 'markLockFolder']);
+// The end of what starts at i: the first of ends outside any bracket.
+function endOf(said, i, ends) {
+  for (let depth = 0; i < said.length; i++) { const c = said[i]; if ('([{'.includes(c)) depth++; else if (')]}'.includes(c)) { if (!depth--) break; } else if (!depth && ends.includes(c)) break; }
+  return i;
+}
+const named = (names, s) => [...names].some((n) => new RegExp(`(?<![\\w$.])${n.replaceAll('$', '\\$')}(?![\\w$])`).test(s));
+// What comes of these is what the log says, or the names in it, and not a path in it.
+const reads = (s) => /\breaddirSync\(/.test(s) ? !/path\.(?:join|resolve)\(|`/.test(s) : /^\s*(?:readText|mergeLogText|fs\.\w+|\w*\.?slice)\(/.test(s);
+// tree: { makers: the functions that return a path in the log, writers: name -> which arguments one writes to }.
+// given: a function's own parameter taken for such a path. Then only it counts, and what is plainly a path made of it.
+const plainly = (n) => new RegExp(`^\\s*(?:path\\.(?:join|resolve)\\(\\s*)?(?:${n.replaceAll('$', '\\$')})(?![\\w$])\\s*(?:,|$)`);
+function logWrites(code, text, tree = { makers: new Set(), writers: {} }, given = null) {
+  if (!given && !FOLDER.test(text) && !named(tree.makers, code)) return [];
   const said = code; // no comments, no words of a string
   const quoted = text.replace(/\/\/[^\n]*/g, (c) => (/['"`]/.test(c) ? c : ' '.repeat(c.length)));
-  const known = new Set();
-  const isLog = (a, b) => FOLDER.test(quoted.slice(a, b)) || [...known].some((n) => new RegExp(`(?<![\\w$.])${n.replaceAll('$', '\\$')}(?![\\w$])`).test(said.slice(a, b)));
+  const known = new Set(given);
+  const isLog = given ? (a, b) => { const s = said.slice(a, b), q = quoted.slice(a, b); return [...known].some((n) => plainly(n).test(s) || q.trim().startsWith('`${' + n + '}')); }
+    : (a, b) => FOLDER.test(quoted.slice(a, b)) || named(tree.makers, said.slice(a, b)) || named(known, said.slice(a, b));
+  const from = (a, b) => !reads(said.slice(a, b)) && isLog(a, b);
   for (let was = -1; was !== known.size;) {
     was = known.size;
-    for (const m of said.matchAll(/(?<![\w$.])([A-Za-z_$][\w$]*)\s*=(?![=>])/g)) {
-      const at = m.index + m[0].length;
-      let depth = 0, end = at;
-      for (; end < said.length; end++) { const c = said[end]; if ('([{'.includes(c)) depth++; else if (')]}'.includes(c)) { if (!depth--) break; } else if (!depth && (c === ';' || c === ',')) break; }
-      // what is read from the log is not a path in it
-      if (!/^\s*(?:readText|mergeLogText|fs\.\w+|\w*\.?slice)\(/.test(said.slice(at, end)) && isLog(at, end)) known.add(m[1]);
-    }
+    for (const m of said.matchAll(/(?<![\w$.])([A-Za-z_$][\w$]*)\s*=(?![=>])/g)) { const at = m.index + m[0].length; if (from(at, endOf(said, at, ';,'))) known.add(m[1]); }
+    for (const m of said.matchAll(/\bfor\s*\(\s*(?:const|let)\s+([^;=]*?)\s+of\b/g)) { const at = m.index + m[0].length; if (from(at, endOf(said, at, ''))) for (const n of m[1].match(/[A-Za-z_$][\w$]*/g)) known.add(n); }
   }
-  const found = [];
-  for (const m of said.matchAll(new RegExp(`(?<![\\w$])(${Object.keys(CALLS).join('|')})\\(`, 'g'))) {
+  const found = [], calls = { ...tree.writers, ...CALLS };
+  for (const m of said.matchAll(/(?<![\w$])(\.?)([A-Za-z_$][\w$]*)\(/g)) {
+    if (!Object.hasOwn(calls, m[2]) || (m[1] && !Object.hasOwn(CALLS, m[2])) || /\bfunction\*?\s*$/.test(said.slice(0, m.index))) continue;
     const args = [];
-    let depth = 0, from = m.index + m[0].length;
-    for (let i = from; i < said.length; i++) {
-      const c = said[i];
-      if ('([{'.includes(c)) depth++; else if (')]}'.includes(c)) { if (!depth) { args.push([from, i]); break; } depth--; } else if (c === ',' && !depth) { args.push([from, i]); from = i + 1; }
-    }
-    if (m[1] === 'openSync' && (!args[1] || /^\s*'r'\s*$/.test(quoted.slice(...args[1])))) continue;
-    if (CALLS[m[1]].some((i) => args[i] && isLog(...args[i]))) found.push(m);
+    for (let i = m.index + m[0].length; i <= said.length; i++) { const end = endOf(said, i, ','); args.push([i, end]); i = end; if (said[end] !== ',') break; }
+    if (m[2] === 'openSync' && (!args[1] || /^\s*'r'\s*$/.test(quoted.slice(...args[1])))) continue;
+    if (calls[m[2]].some((i) => args[i] && isLog(...args[i]))) found.push(Object.assign(m, { index: m.index + m[1].length }));
   }
   return found;
 }
+// What the modules' own functions hand on, however many calls away: declarations -> tree.
+function treeOf(all) {
+  const tree = { makers: new Set(), writers: {} };
+  const functions = all.flatMap(([name, code, text]) => {
+    const m = /^(?:export )?(?:async )?(?:function\*? [\w$]+\s*\(|const [\w$]+ = (?:async )?(?:\(|(?=[\w$]+ =>)))/.exec(code);
+    if (!m || LOCKS.has(name) || Object.hasOwn(CALLS, name)) return [];
+    const params = [];
+    let i = m[0].length;
+    if (m[0].endsWith('(')) for (; i <= code.length; i++) { const end = endOf(code, i, ','); params.push(/[A-Za-z_$][\w$]*/.exec(code.slice(i, end))?.[0]); i = end; if (code[end] !== ',') break; }
+    else { params.push(/^[\w$]+/.exec(code.slice(i))[0]); i += params[0].length; }
+    return [{ name, code, text, params, body: i }];
+  });
+  for (let was = -1, size = 0; was !== size;) {
+    was = size;
+    for (const f of functions) {
+      // it returns a path made from the folder: by an arrow's one expression, or a return
+      if (!tree.makers.has(f.name)) for (const m of f.code.slice(f.body).matchAll(/(?:^\)?\s*=>|\breturn\b)\s*(?=path\.(?:join|resolve)\(|`|[A-Za-z_$][\w$]*\()/g)) {
+        const at = f.body + m.index + m[0].length, end = endOf(f.code, at, ';,\n'), said = f.code.slice(at, end);
+        if (/^(?:path\.|`)/.test(said) ? FOLDER.test(f.text.slice(at, end)) || named(tree.makers, said) : tree.makers.has(/^[\w$]+/.exec(said)[0])) tree.makers.add(f.name);
+      }
+      const calls = new Set([...Object.keys(CALLS), ...Object.keys(tree.writers)]);
+      if (![...f.code.matchAll(/[A-Za-z_$][\w$]*(?=\()/g)].some(([n]) => calls.has(n) && n !== f.name)) continue;
+      const at = f.params.flatMap((p, i) => (p && logWrites(f.code, f.text, tree, [p]).length ? [i] : []));
+      if (at.length) tree.writers[f.name] = at;
+    }
+    size = tree.makers.size + Object.values(tree.writers).flat().length;
+  }
+  return tree;
+}
 test('nothing writes under run/log but appendLog and fleetUndo, and every write of theirs is under the guard', () => {
   const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(d, e.name)) : e.name.endsWith('.mjs') ? [path.join(d, e.name)] : []));
-  const found = new Map();
-  for (const f of walk(LIB)) for (const [name, code, text] of declared(fs.readFileSync(f, 'utf8'))) { const w = logWrites(code, text); if (w.length) found.set(`${path.relative(LIB, f)} ${name}`, [code, w]); }
+  const found = new Map(), all = walk(LIB).flatMap((f) => declared(fs.readFileSync(f, 'utf8')).map((d) => [...d, path.relative(LIB, f)])), tree = treeOf(all);
+  for (const [name, code, text, file] of all) { const w = logWrites(code, text, tree); if (w.length) found.set(`${file} ${name}`, [code, w]); }
   // the outside commands' own lock is a file beside the log's: no line, and nothing but the lock
   const lock = found.get('observe.mjs outsideLock');
   assert.match(lock[0], /\n  const file = path\.join\(dir, ' *'\);\n/);
@@ -309,8 +368,13 @@ test('nothing writes under run/log but appendLog and fleetUndo, and every write 
     for (const m of w) assert.match(code.slice(code.lastIndexOf('\n', m.index), m.index), /guardedWrite\(\(\) =>/, `${who}: ${code.slice(m.index, m.index + 60)}`);
   }
   // the check itself: each of these is found, and each of those is not
-  const count = (t) => declared(t).map(([, c, x]) => logWrites(c, x).length).reduce((a, b) => a + b, 0);
-  for (const bad of ["export function a() {\n  fs.appendFileSync(path.join(liveLogDir(), 'x.jsonl'), 'y');\n}\n", "const b = () => fs.writeFileSync(path.join(runDir, 'log', 'x.jsonl'), '');\n", "function c(f) {\n  const dir = liveLogDir();\n  const to = path.join(dir, f);\n  fs.renameSync('x', to);\n}\n", "function d() {\n  const fd = fs.openSync(path.join(liveLogDir(), 'x'), 'a');\n}\n"]) assert.equal(count(bad), 1, bad);
+  const count = (t) => { const all = declared(t), own = treeOf(all); return all.map(([, c, x]) => logWrites(c, x, own).length).reduce((a, b) => a + b, 0); };
+  for (const bad of ["export function a() {\n  fs.appendFileSync(path.join(liveLogDir(), 'x.jsonl'), 'y');\n}\n", "const b = () => fs.writeFileSync(path.join(runDir, 'log', 'x.jsonl'), '');\n", "function c(f) {\n  const dir = liveLogDir();\n  const to = path.join(dir, f);\n  fs.renameSync('x', to);\n}\n", "function d() {\n  const fd = fs.openSync(path.join(liveLogDir(), 'x'), 'a');\n}\n",
+    "export function e(f) {\n  for (const d of [liveLogDir(), durableLogDir()]) fs.appendFileSync(path.join(d, f), 'x');\n}\n",
+    "const at = (f) => path.join(liveLogDir(), f);\nexport function g(f) {\n  fs.appendFileSync(at(f), 'x');\n}\n",
+    "function at(f) {\n  return path.join(liveLogDir(), f);\n}\nconst there = (f) => at(f);\nexport function g(f) {\n  fs.appendFileSync(there(f), 'x');\n}\n",
+    "function put(file, t) {\n  fs.appendFileSync(file, t);\n}\nconst putOn = (t, file) => put(file, t);\nexport function h(f) {\n  putOn('x', path.join(liveLogDir(), f));\n}\n",
+    "export function i(f) {\n  fs.appendFileSync(`${runDir}/log/${f}`, 'x');\n}\n"]) assert.equal(count(bad), 1, bad);
   for (const good of ["function a() {\n  const t = readText(path.join(liveLogDir(), 'x'));\n  fs.writeFileSync(path.join(runDir, 'cache', 'x'), t);\n}\n", "function b() {\n  return fs.openSync(path.join(liveLogDir(), 'x'), 'r');\n}\n"]) assert.equal(count(good), 0, good);
 });
 
@@ -355,6 +419,21 @@ test('an outer lock whose holder was killed is passed at once, with the folder i
   await old.closed;
   assert.equal(old.out.trim(), 'undefined');
   fs.rmdirSync(path.join(RUN, 'claims.lock'));
+});
+
+test('a waiter on an outer lock whose holder lives gives up, and never goes in by the age of the old folder', async () => {
+  const lock = path.join(RUN, 'claims.lock'), free = heldHere(path.join(RUN, 'log-holds', 'claims'));
+  fs.mkdirSync(lock, { recursive: true });
+  const hourAgo = new Date(Date.now() - 3600e3);
+  fs.utimesSync(lock, hourAgo, hourAgo);
+  try {
+    const late = job('lock', 'claims|late', { FAST: '1' }), tried = job('try', 'claims');
+    late.mark('leave-late'); // one that went in comes out at once
+    assert.deepEqual([await late.closed, await tried.closed], [1, 0], late.said + tried.said);
+    assert.match(late.said, /^devteam: timed out waiting for .*claims\.lock$/m);
+    assert.ok(!late.has('in-late'), 'it went in beside the holder');
+    assert.equal(tried.out.trim(), 'undefined', 'and tryLock says it is held');
+  } finally { free(); fs.rmSync(lock, { recursive: true, force: true }); }
 });
 
 test('an outer lock taken again inside itself runs what it is given, and stays held', async () => {
@@ -403,7 +482,8 @@ test('fleetUndo rebuilds an empty log under the guard, and keeps a line saved wh
   try {
     const r = cli(['fleet', 'unpark'], { FAST: '1' });
     assert.equal(r.status, 1, r.stdout);
-    assert.match(r.stderr, /the log is busy: .*log-guard/);
+    assert.match(r.stderr, /^devteam: the log is busy: .*log-guard/m);
+    assert.doesNotMatch(r.stderr, /\n {4}at /, 'said, not thrown at the reader');
     assert.ok(!fs.existsSync(file), 'nothing rebuilt while another holds the guard');
   } finally { free(); }
   const late = `${JSON.stringify({ ...JSON.parse(kept.trim().split('\n').at(-1)), id: 'o-20991231-000000000-supervisor', detail: 'landed meanwhile' })}\n`;
@@ -420,5 +500,9 @@ test('fleetUndo rebuilds an empty log under the guard, and keeps a line saved wh
   assert.deepEqual(steps.filter((l) => l !== `write ${name}` && l !== `open ${name}`), steps.filter((l) => /\.new/.test(l)));
   // the one write in place is this test's own, the line that landed meanwhile
   assert.ok(steps.filter((l) => l === `write ${name}`).length <= 1, steps.join());
-  if (process.platform === 'linux') assert.ok(read(path.join(F.base, 'syncs-rebuild')).includes(`${name}.new `), 'and synced');
+  if (process.platform === 'linux') {
+    const synced = read(path.join(F.base, 'syncs-rebuild')).split('\n').map((l) => l.split(' ')[0]), written = synced.findLastIndex((f) => f.endsWith('.jsonl.new'));
+    assert.ok(synced.some((f) => f.endsWith(`${name}.new`)), 'and synced');
+    assert.ok(synced.lastIndexOf(fs.realpathSync(LOG)) > written, 'and then the folder they were renamed in');
+  }
 });

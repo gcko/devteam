@@ -192,13 +192,14 @@ export function guardedWrite(write, lines = 0) {
   guardHeld.first ??= performance.now();
   try { return write(); } catch (e) { guardHeld.failed = true; throw e; } finally { guardHeld.last = performance.now(); if (!guardHeld.failed) guardHeld.lines += lines; }
 }
-// text at the end of file, on disk before it returns; a write that fails part way takes back what it added.
+// text at the end of file, on disk before it returns; a write that fails part way takes back what it added, and
+// once it is on disk no failure is one.
 export function appendSynced(file, text) {
   const fd = fs.openSync(file, 'a');
   try {
     const size = fs.fstatSync(fd).size;
     try { fs.writeFileSync(fd, text); fs.fsyncSync(fd); } catch (e) { try { fs.ftruncateSync(fd, size); } catch {} throw e; }
-  } finally { fs.closeSync(fd); }
+  } finally { try { fs.closeSync(fd); } catch {} }
 }
 export const syncFile = (p) => { const fd = fs.openSync(p, 'r'); try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); } };
 // Runs fn, which is synchronous, with the project's guard held; inside it already, just runs it. A die in fn
@@ -249,11 +250,13 @@ export function clearLeftFolder(lock, h) {
   try { m = JSON.parse(fs.readFileSync(path.join(lock, 'hold'), 'utf8')); } catch { return; }
   if (isObj(m) && m.folder === path.basename(h.dir) && Number.isSafeInteger(m.n) && m.n < h.n) fs.rmSync(lock, { recursive: true, force: true });
 }
-// fn with the lock on one log file held, inside the guard, its folder cleared and marked the same way.
+// fn with the lock on one log file held, inside the guard, its folder cleared and marked the same way. Once fn has
+// saved, a folder that can't be taken away is no failure: its mark lets the next save clear it.
 export function onLogFile(file, fn) {
   const h = guardHeld;
   clearLeftFolder(`${file}.lock`, h);
-  return withLock(file, () => { markLockFolder(`${file}.lock`, h); return fn(); });
+  let done = false, r;
+  try { return withLock(file, () => { markLockFolder(`${file}.lock`, h); r = fn(); done = true; return r; }); } catch (e) { if (done) return r; throw e; }
 }
 
 // ---- the outer locks (§3) ----
