@@ -619,7 +619,9 @@ export function sessionsToRelaunch(launchOf, held) {
   const windows = new Set(listed);
   const found = [];
   for (const [name, { role, at }] of lastLaunches()) {
-    if (sessionEndedAt(name) >= at) continue; // ended since its last launch: it stays down until started again (kit-1081)
+    // ended since its last launch: it stays down until started again (kit-1081). From sessionMarks, one
+    // pass for all: sessionEndedAt reads every act again for each session ever launched (kit-2162)
+    if ((sessionMarks().get(name)?.ended ?? -Infinity) >= at) continue;
     if (sessionSuspended(name)) continue; // suspended: a line held for it brings it back (wakeSuspended), not a restart of the machine
     const launch = launchOf(name);
     if (!launch || launch[0] !== role || windows.has(name) || !(age.missing || age.created > at)) continue;
