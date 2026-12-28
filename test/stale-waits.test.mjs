@@ -347,14 +347,14 @@ test('edges: an entry judged again starts a new search; a saved commit main no l
 
 test('grace: an artificial wait behind a real one is counted once it is 6 h old, as the count\'s own are', async () => {
   const Y = project('stale-waits-grace'), M = Y.M;
-  M.commit(0, { 'web/o.mjs': fn('o'), 'web/a.mjs': fn('a') });
-  M.commit(1, { 'web/a.mjs': null });
+  M.commit(0, { 'web/o.mjs': fn('o'), 'web/a.mjs': fn('a'), 'web/b.mjs': fn('b') });
+  M.commit(1, { 'web/a.mjs': null, 'web/b.mjs': null });
   Y.ticket(2, 'w-01-dep', 'one', ['web/o.mjs']);
   const ago = (minutes) => (Date.now() - minutes * 60000 - Date.parse(M.iso(0))) / 86400000;
   Y.ticket(ago(10), 'w-02-young', 'one', ['web/a.mjs'], { depends_on: ['w-01-dep'] });
   assert.deepEqual(short((await Y.waits()).get('w-02-young')), ['artificial stale-path w-02-young', 'real dependency w-01-dep']);
   const count = () => Y.kit(['waits', '--artificial', '--count']);
   assert.match(await count(), /^0 more artificial waits past the grace behind a real one; 1 ticket withheld because its claims don't fit main\n0$/);
-  Y.ticket(3, 'w-03-old', 'one', ['web/a.mjs'], { depends_on: ['w-01-dep'] });
+  Y.ticket(3, 'w-03-old', 'one', ['web/a.mjs', 'web/b.mjs'], { depends_on: ['w-01-dep'] }); // two waits of one kind: one, as the count has them
   assert.match(await count(), /^1 more artificial wait past the grace behind a real one; 2 tickets withheld because their claims don't fit main\n0$/);
 });

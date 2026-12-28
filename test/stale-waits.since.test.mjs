@@ -219,7 +219,7 @@ test('places: a folder that lost some of what it held, a part its dependency add
     'web/dir/x.mjs': fn('held') + fn('kept') + fn('more'), 'web/dir/o.mjs': fn('o'), 'web/in/x.mjs': fn('inner') + fn('stay'), 'web/in/o.mjs': fn('io'),
     'web/tw/x.mjs': fn('render') + fn('x1'), 'web/tw/y.mjs': fn('render') + fn('y1'), 'web/tw/o.mjs': fn('to'), 'web/mk/m.mjs': `/* reg start */\n${plain}/* reg end */\n`, 'web/mk/o.mjs': '// nothing\n',
     'web/ml/m.mjs': `/* reg start */\n${plain}/* reg end */\n`, 'web/ml/o.mjs': '// nothing\n', 'web/my/s.mjs': "import './polyfill-runtime.mjs';\n", 'web/my/x.mjs': `import './polyfill-runtime.mjs';\n${fn('yy')}`, 'web/my/o.mjs': fn('myo'), 'web/mx/s.css': css('six') + css('seven'), 'web/mx/o.mjs': fn('mo'),
-    'web/st/a.css': css('one'), 'web/st/b.css': css('two') + css('three') + css('four'), 'web/st/o.mjs': fn('so'), 'web/a.mjs': fn('a'), 'web/h.mjs': fn('hh') + fn('hrest'), 'web/n.mjs': fn('n'), 'web/t.mjs': fn('tt') + fn('trest'),
+    'web/st/a.css': css('one'), 'web/st/b.css': css('two') + css('three') + css('four'), 'web/st/o.mjs': fn('so'), 'web/a.mjs': fn('a'), 'web/h.mjs': fn('hh') + fn('hrest'), 'web/n.mjs': fn('n'), ...Object.fromEntries(['81', '82'].map((n) => [`web/v${n}.mjs`, fn(`v${n}`) + fn(`r${n}`)])), 'web/t.mjs': fn('tt') + fn('trest'),
   });
   const build = (id, touches) => { Y.ticket(1, id, 'two', touches); Y.phases(2, id, 'starting', 'spec', 'plan', 'build'); };
   build('w-10-dir', ['web/dir']);
@@ -239,6 +239,12 @@ test('places: a folder that lost some of what it held, a part its dependency add
   Y.ticket(2, 'w-55-t', 'one', ['web/t.mjs#tt'], { depends_on: ['w-54-two'] });
   Y.ticket(2, 'w-52-t', 'one', ['web/h.mjs#hh'], { depends_on: ['w-53-dep'] });
   Y.ticket(1, 'w-53-dep', 'two', ['web/h.mjs#hh']);
+  // two that both dropped a part before today: only their earlier lines name it, each from a commit of its own
+  M.commit(1.7, { 'web/later.mjs': fn('later') });
+  for (const n of ['81', '82']) {
+    Y.ticket(1, `w-${n}-dep`, 'two', [`web/v${n}.mjs#v${n}`]);
+    Y.ticket(2, `w-${n}-t`, 'one', [`web/v${n}.mjs#v${n}`], { depends_on: [`w-${n}-dep`] });
+  }
   Y.ticket(1, 'w-01-adds', 'one', ['web/a.mjs#+extra']);
   Y.ticket(1, 'w-02-edits', 'one', ['web/a.mjs#extra']);
   Y.ticket(2, 'w-03-t', 'one', ['web/a.mjs#+extra'], { depends_on: ['w-01-adds', 'w-02-edits'] });
@@ -249,12 +255,13 @@ test('places: a folder that lost some of what it held, a part its dependency add
     'web/tw/x.mjs': fn('x1'), 'web/tw/y.mjs': `${fn('render')}${fn('y1')}// edited\n`, 'web/twout.mjs': fn('render'), 'web/mk/m.mjs': plain, 'web/ml/m.mjs': plain.split('\n').slice(1).join('\n'),
     'web/mx/s.css': css('six'), 'web/mx/o.mjs': `${fn('mo')}/*\n${css('seven')}*/\n`,
   });
-  M.commit(5, { 'web/h.mjs': fn('hrest'), 'web/h2.mjs': fn('hh'), 'web/t.mjs': fn('trest'), 'web/t1.mjs': fn('tt'), 'web/t2.mjs': fn('tt') });
+  M.commit(5, { ...Object.fromEntries(['81', '82'].flatMap((n) => [[`web/v${n}.mjs`, fn(`r${n}`)], [`web/u${n}.mjs`, fn(`v${n}`)]])), 'web/h.mjs': fn('hrest'), 'web/h2.mjs': fn('hh'), 'web/t.mjs': fn('trest'), 'web/t1.mjs': fn('tt'), 'web/t2.mjs': fn('tt') });
   for (const id of ['w-12-follows', 'w-42-follows']) Y.set(6, id, { touches: ['web/out.mjs#held'] });
   Y.set(6, 'w-51-t', { touches: ['web/h2.mjs#hh'] });
   Y.set(6, 'w-55-t', { touches: ['web/t1.mjs#tt'] }); // one of the two places the builder's part is in
   const both = Y.set(12, 'w-55-t', { touches: ['web/n.mjs'] });
   const left = Y.set(12, 'w-51-t', { touches: ['web/n.mjs'] });
+  const parted = Object.fromEntries(['81', '82'].map((n) => { const at = Y.set(7, `w-${n}-dep`, { touches: ['web/n.mjs'] }); Y.set(9, `w-${n}-t`, { touches: ['web/later.mjs'] }); return [n, at]; }));
   // the dependency is rewritten first; the waiter still claims the old place until day 12
   Y.set(6, 'w-53-dep', { touches: ['web/h2.mjs#hh'] });
   const went = Y.set(12, 'w-52-t', { touches: ['web/n.mjs'] });
@@ -275,4 +282,11 @@ test('places: a folder that lost some of what it held, a part its dependency add
   assert.deepEqual([one(W, 'w-51-t', 'w-50-h').kind, one(W, 'w-51-t', 'w-50-h').since], ['stale-edge', left], 'they shared the code until it left it');
   assert.deepEqual([one(W, 'w-55-t', 'w-54-two').kind, one(W, 'w-55-t', 'w-54-two').since], ['stale-edge', both], 'a builder is at each place its part went');
   assert.deepEqual([one(W, 'w-52-t', 'w-53-dep').kind, one(W, 'w-52-t', 'w-53-dep').since], ['stale-edge', went], 'at the old place too');
+  for (const n of ['81', '82']) assert.deepEqual([one(W, `w-${n}-t`, `w-${n}-dep`).kind, one(W, `w-${n}-t`, `w-${n}-dep`).since], ['stale-edge', parted[n]]);
+  // the claims of every line are judged with the present ones: the repo is searched as often as for one judging
+  fs.rmSync(path.join(M.F.old, 'docs/devteam/run/cache/claim-fit/home-states.json'));
+  const s = M.shim();
+  assert.deepEqual([...await Y.waits({ env: s.env })], [...W]);
+  const searches = s.calls().filter((l) => /(^| )grep /.test(l)).length;
+  assert.equal(searches, 1);
 });

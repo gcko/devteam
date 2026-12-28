@@ -1194,7 +1194,7 @@ export function cmdWaits() {
       if (o.kind !== 'artificial-wait' || o.detector !== 'metrics' || o.created_by !== 'supervisor' || now - Date.parse(o.created_at) > days * DAY) continue;
       for (const k of String(o.source_key ?? '').split(':').slice(3).join(':').split('+').filter(Boolean)) seen.add(`${o.subject} ${k}`);
     }
-    // beside the number, never in it; the last line stays the bare number (boxWaitCount and a goal's check read it)
+    // beside the number, which may have one of these from an earlier day; the last line stays the bare number (boxWaitCount and a goal's check read it)
     out(`${plural(behind, 'more artificial wait')} past the grace behind a real one; ${plural(withheld, 'ticket')} withheld because ${withheld === 1 ? 'its claims don\'t' : 'their claims don\'t'} fit main`);
     return out(String(seen.size));
   }

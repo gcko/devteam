@@ -992,7 +992,11 @@ function fitOne(S, H, { entry, base, judged, pending, creates, lands, own }, sam
     const present = [...lined(moved.filter((f) => S.tree.has(f)), main), ...lined(now.filter((f) => !S.at(i).has(f)), main)];
     for (const x of present) for (const l of x?.lines ?? []) left.set(l, (left.get(l) ?? 0) + 1);
     const then = lined(took, commit(i));
-    lined(took, main).forEach((x, k) => { const had = [...then[k]?.lines ?? []]; for (const l of x?.lines ?? []) { const j = had.indexOf(l); if (j < 0) left.set(l, (left.get(l) ?? 0) + 1); else had.splice(j, 1); } });
+    lined(took, main).forEach((x, k) => {
+      const had = new Map();
+      for (const l of then[k]?.lines ?? []) had.set(l, (had.get(l) ?? 0) + 1);
+      for (const l of x?.lines ?? []) { const h = had.get(l) ?? 0; if (h) had.set(l, h - 1); else left.set(l, (left.get(l) ?? 0) + 1); }
+    });
     return { old, present, gone: old.map((x) => (x?.lines ?? []).filter((l) => { const k = left.get(l) ?? 0; if (k) left.set(l, k - 1); return !k; })) };
   };
   // a folder or a glob that had no parts at place i, or only marks and has none now: what it lost by its lines, all
@@ -1236,22 +1240,29 @@ function judgeNames(M, name, asks, then = null) {
   }
   return asked.map((a) => ({ ...rows.get(a.k), entry: a.q.entry, at: a.at, warning: null }));
 }
-// Every entry of these tickets against main now: Map id -> a row each, in the order of touches.
+// Every entry of these tickets against main now: Map id -> a row each, in the order of touches. One given as it
+// stood at an earlier line (touchLines) is under its line instead.
 export function claimFits(list) {
-  const res = new Map(list.map((t) => [t.id, []])), byRepo = new Map();
+  const under = (t) => t.line ?? t.id, res = new Map(list.map((t) => [under(t), []])), byRepo = new Map();
   for (const t of list) { const n = repoOfTicketLink(t); (byRepo.get(n) ?? byRepo.set(n, []).get(n)).push(t); }
   for (const [name, mine] of byRepo) {
-    const M = fitLog(name), pos = new Map((M?.log ?? []).map((c, i) => [c.sha, -i])), asks = [];
+    const M = fitLog(name), pos = new Map((M?.log ?? []).map((c, i) => [c.sha, -i])), asks = [], places = new Map(), same = new Map(), of = [];
     for (const t of mine) {
       const spans = entrySpans(t);
       for (const e of t.touches ?? []) {
-        const { since, judged } = spans.get(e), was = placeAt(M, since);
+        const { since, judged } = spans.get(e);
+        if (!places.has(since)) places.set(since, placeAt(M, since));
+        const was = places.get(since);
         // the later of the two; a judgement that can't be read leaves nothing to compare with
         const at = judged === null ? was : !pos.has(judged) ? null : was === null || was === 'start' || pos.get(judged) > pos.get(was) ? judged : was;
-        asks.push({ name: e, at, judged: judged !== null, ticket: t });
+        // an entry that stood at many lines is asked once
+        const k = JSON.stringify([t.id, e, at, judged !== null]);
+        if (!same.has(k)) same.set(k, asks.push({ name: e, at, judged: judged !== null, ticket: t }) - 1);
+        of.push([t, same.get(k)]);
       }
     }
-    judgeNames(M, name, asks).forEach((row, i) => res.get(asks[i].ticket.id).push(row));
+    const rows = judgeNames(M, name, asks);
+    for (const [t, i] of of) res.get(under(t)).push({ ...rows[i] });
   }
   return res;
 }
@@ -1262,6 +1273,7 @@ export const claimFit = (t) => claimFits([t]).get(t.id);
 // it, found by halving main since its judged commit; or the line that wrote (or judged) it, when it didn't fit
 // then either. A part that a dependency was to add stopped fitting no earlier than when that came to an end.
 // null when git can't say. What is found is kept in run/cache/claim-fit/ while the entry stays unfit.
+// The Map has the rows of earlier lines too, under the line (touchLines).
 export function openFits() {
   // When a part a ticket claims was last no longer to come, ms; 0 for never. It is to come, as judgeNames has it,
   // while a dependency still to land, direct or not, adds it or is to make its file. Asked again as the log and
@@ -1299,7 +1311,14 @@ export function openFits() {
   };
   return memo('open-fits', () => {
     const open = [...tickets().values()].filter((t) => isActive(t) && !landedSha(t.id));
-    const fits = claimFits(open), byRepo = new Map();
+    // with them, as they stood at each line, those that an edge joins and that once claimed a file both, though their
+    // claims don't overlap as written now: a stale-edge's since asks about them, and one judging reads the repo once
+    const ever = new Map(), paths = (t) => ever.get(t.id) ?? ever.set(t.id, [...new Set(touchLines(t).flatMap((l) => l.touches.map(touchPath)))]).get(t.id);
+    const shared = (a, b) => paths(a).some((p) => paths(b).some((q) => globsOverlap(p, q)));
+    const meet = (a, b, name) => (a.touches ?? []).some((e) => (b.touches ?? []).some((f) => touchesOverlap(e, f, name)));
+    const byId = new Map(open.map((t) => [t.id, t])), ends = new Set();
+    for (const t of open) for (const d of t.depends_on ?? []) { const x = byId.get(d); if (x && !t.depends_why?.[d] && repoOfTicketLink(x) === repoOfTicketLink(t) && shared(t, x) && !meet(t, x, repoOfTicketLink(t))) ends.add(t).add(x); }
+    const fits = claimFits([...open, ...[...ends].flatMap((t) => touchLines(t).map((l) => l.as))]), byRepo = new Map();
     for (const t of open) for (const row of fits.get(t.id)) {
       row.unsure = !!row.warning || row.short || (row.lost > 0 && !row.to.length);
       if (row.warning) continue;
@@ -1392,11 +1411,15 @@ export function openFits() {
 // The states of claim-fit@1 that make a stale-path wait; wide makes a wide-claim, and fits and new none.
 const FIT_PROBES = 16; // the commits one read compares with to find when entries stopped fitting
 export const STALE_STATES = ['added', 'moved', 'split', 'unclear', 'gone'];
-// A ticket's touches line by line, oldest first, from the lines that counted: [{ at, touches, fits }]. fits():
-// those entries' rows against main now, as the ticket stood at that line.
+// A ticket's touches line by line, oldest first, from the lines that counted: [{ at, touches, as, fits }]. as: the
+// ticket as it stood at that line; fits(): its entries' rows against main now.
 export function touchLines(t) {
-  const ups = t.updates ?? [], line = ({ at, touches }, n) => ({ at: new Date(at).toISOString(), touches, fits: () => memo(`fits ${t.id} ${n}`, () => claimFits([{ ...t, touches, updates: ups.slice(0, n) }]).get(t.id)) });
-  return [line({ at: t.created_at, touches: ticketMade(t)?.touches ?? t.touches ?? [] }, 0), ...ups.flatMap((u, i) => (Array.isArray(u.touches) ? [line(u, i + 1)] : []))];
+  const ups = t.updates ?? [], first = { at: t.created_at, touches: ticketMade(t)?.touches ?? t.touches ?? [] };
+  return [first, ...ups].flatMap((u, n) => {
+    if (!Array.isArray(u.touches)) return [];
+    const as = { ...t, touches: u.touches, updates: ups.slice(0, n), line: `${t.id} ${n}` };
+    return [{ at: new Date(u.at).toISOString(), touches: u.touches, as, fits: () => openFits().get(as.line) ?? claimFits([as]).get(as.line) }];
+  });
 }
 // The line at which an entry's present unbroken run in touches began.
 export function entryWrittenAt(t, entry) {
