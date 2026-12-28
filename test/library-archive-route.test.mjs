@@ -98,3 +98,124 @@ test('K2: the contract\'s cleanup question is a line the log takes, with no defa
   }
 });
 
+test('P1: archiving a landed artifact answers as the contract says, logs one line by the owner and shows in the next /api/data; restoring it undoes it', async () => {
+  const n = lines().length;
+  assert.equal((await inData('a-one')).archived, undefined, 'control: not archived');
+  const up = await press('a-one', EX.request.archived);
+  assert.equal(up.status, 200, up.text);
+  assert.deepEqual(up.json, EX.done);
+  let l = lines().slice(n);
+  assert.deepEqual(l.map((x) => [x.id, x.by, x.channel, x.archived, x.goal]), [['artifact:a-one', 'owner', 'dashboard', true, null]], 'one line, the owner\'s');
+  assert.deepEqual((await inData('a-one')).archived, { at: l[0].at, by: 'owner', goal: null, via: 'owner' }, 'the next /api/data shows it');
+  const down = await press('a-one', false);
+  assert.equal(down.status, 200, down.text);
+  assert.deepEqual(down.json, { ok: true, archived: false });
+  l = lines().slice(n);
+  assert.deepEqual(l.map((x) => [x.by, x.archived]), [['owner', true], ['owner', false]], 'one more line');
+  assert.equal((await inData('a-one')).archived, undefined, 'the next /api/data shows it back');
+});
+
+test('P2: a person\'s press is the owner\'s line, and the dashboard\'s own log says who pressed', async () => {
+  const headers = { 'x-devteam-person': 'p-ana;name=Ana', 'x-devteam-level': 'full' };
+  assert.equal((await press('a-one', true, { headers })).status, 200);
+  assert.equal(lines().at(-1).by, 'owner');
+  const said = cliRead(fs.readFileSync, fs, path.join(F.old, 'docs/devteam/run/dashboard.log'), 'utf8');
+  assert.match(said, /artifact archive a-one \(p-ana\): done$/m);
+  assert.equal((await press('a-one', false)).status, 200);
+});
+
+test('P3: after the owner\'s press, the supervisor\'s restore is refused, and a line of theirs changes nothing', async () => {
+  assert.equal((await press('a-two', true)).status, 200);
+  const was = (await inData('a-two')).archived;
+  const n = lines().length;
+  assert.match(F.fails(['artifact', 'restore', 'a-two'], F.SUP), /the owner archived it/);
+  assert.equal(lines().length, n, 'the refusal wrote nothing');
+  F.hand('supervisor', { type: 'artifact', op: 'set', id: 'artifact:a-two', archived: false, goal: null, reason: null }, 0);
+  const row = JSON.parse(F.sup(['artifacts', '--json'])).find((a) => a.slug === 'a-two' && a.at === 'main');
+  assert.deepEqual(row.archived, was, 'the owner\'s word stands');
+  assert.equal((await press('a-two', false)).status, 200);
+});
+
+// each sends a body that would be refused too (400 or 413), so its status shows the guard ran first
+for (const [name, status, headers] of [
+  ['G1 another origin', 403, { Origin: 'http://127.0.0.1:1' }],
+  ['G2 no origin', 403, { Origin: null }],
+  ['G3 a view-only person', 403, { 'x-devteam-person': 'p-vic;name=Vic', 'x-devteam-level': 'view' }],
+  ['G4 a bad person header', 403, { 'x-devteam-person': 'not a person' }],
+  ['G5 a computer\'s sign-in, which posts to threads only', 403, { 'x-devteam-grant': 'g-1;owner-act=1;label=laptop' }],
+  ['G6 a wrong content type', 415, { 'Content-Type': 'text/plain' }],
+]) {
+  test(`${name} is ${status} before the body is read, and logs no line`, async () => {
+    const n = lines().length;
+    for (const body of ['{"archived":true}', 'not json', JSON.stringify({ archived: true, pad: 'x'.repeat(2048) })]) {
+      const r = await press('a-one', true, { headers, body });
+      assert.equal(r.status, status, `${name}: ${body.slice(0, 20)}`);
+    }
+    assert.equal(lines().length, n, `${name}: no line`);
+  });
+}
+
+test('B1: a body over 1,024 bytes is 413, one of 1,024 is read', async () => {
+  const n = lines().length;
+  const sized = (bytes) => { const b = JSON.stringify({ archived: true, pad: '' }); return b.replace('""', `"${'x'.repeat(bytes - b.length)}"`); };
+  assert.equal(sized(1024).length, 1024);
+  assert.equal((await press('a-one', true, { body: sized(1025) })).status, 413);
+  // the same with no length given, and never finished: answered at once, not when the client ends
+  const status = await new Promise((resolve, reject) => {
+    const r = http.request({ host: '127.0.0.1', port: d.port, method: 'POST', path: '/api/artifact/archive?slug=a-one', headers: { Origin: base, 'Content-Type': 'application/json', 'Transfer-Encoding': 'chunked' } }, (res) => { res.resume(); resolve(res.statusCode); r.destroy(); });
+    const t = setTimeout(() => { r.destroy(); resolve('no answer in 20 s'); }, 20000);
+    r.on('close', () => clearTimeout(t));
+    r.on('error', (e) => (e.code === 'ECONNRESET' ? null : reject(e)));
+    r.write(sized(1025).slice(0, -2) + 'xx');
+  });
+  assert.equal(status, 413, 'with no length');
+  assert.equal(lines().length, n, 'no line');
+  assert.equal((await press('no-such', true, { body: sized(1024) })).status, 404, '1,024 bytes pass the cap');
+});
+
+test('B2: a body that isn\'t JSON, or has no boolean archived, is 400', async () => {
+  const n = lines().length;
+  for (const body of ['', 'not json', 'null', '[]', '"x"', '{}', '{"archived":"true"}', '{"archived":1}', '{"archived":null}']) assert.equal((await press('a-one', true, { body })).status, 400, body);
+  assert.equal(lines().length, n, 'no line');
+});
+
+test('B3: any method but POST is 404', async () => {
+  for (const method of ['GET', 'PUT', 'PATCH']) assert.equal((await press('a-one', true, { method, body: method === 'GET' ? null : '{"archived":true}' })).status, 404, method);
+});
+
+test('N1: a slug that isn\'t on main is 404 none, a draft\'s and a malformed one too', async () => {
+  const n = lines().length;
+  for (const slug of ['no-such', 'd-new', 'Bad_slug', '', '..', '--owner', 'a%2Fb']) {
+    const r = await press(slug, true);
+    assert.equal(r.status, 404, `${slug}: ${r.text}`);
+    assert.deepEqual(r.json, EX.none, slug);
+  }
+  assert.deepEqual((await ask('/api/artifact/archive', { body: '{"archived":true}' })).json, EX.none, 'no slug');
+  assert.equal(lines().length, n, 'no line');
+});
+
+test('N2: a press while one on that slug runs is 409 busy, and another slug\'s isn\'t', async () => {
+  const n = lines().length;
+  fs.writeFileSync(gate, '');
+  let one, two;
+  try {
+    one = press('a-one', true);
+    await until(() => fs.readdirSync(F.base).some((f) => f.startsWith('gate.')), 'the first press to be running');
+    const r = await press('a-one', false);
+    assert.equal(r.status, 409, r.text);
+    assert.deepEqual(r.json, EX.busy);
+    two = press('a-two', true);
+  } finally { fs.rmSync(gate, { force: true }); }
+  assert.deepEqual([(await one).status, (await two).status], [200, 200], 'both slugs\' own presses go through');
+  assert.equal(lines().length, n + 2, 'the busy press wrote nothing');
+  for (const s of ['a-one', 'a-two']) assert.equal((await press(s, false)).status, 200, `${s}: no longer busy`);
+});
+
+test('N3: a press the command refuses is 409 failed, in plain words, and logs no line', async () => {
+  const n = lines().length;
+  const r = await press('a-one', false);
+  assert.equal(r.status, 409, r.text);
+  assert.deepEqual(r.json, EX.failed);
+  for (const why of ['none', 'busy', 'failed']) assert.doesNotMatch(EX[why].words, /devteam|--|\bslug\b|artifact (archive|restore)|exit|a-one/, why);
+  assert.equal(lines().length, n, 'no line');
+});
