@@ -1,0 +1,13 @@
+{"v":1,"at":"2026-12-28T10:00:00.000Z","kind":"page-error","app":"dashboard","kit":"v0.132.0","view":"board","class":"TypeError","message":"Cannot read properties of undefined (reading 'title')","frames":[{"file":"apps/dashboard/src/views/board/rows.ts","line":41,"fn":"paintRow"},{"file":"other"}],"count":3,"seen_at":"2026-12-28T09:59:58.500Z"}
+{"v":1,"at":"2026-12-28T10:00:00.000Z","kind":"page-error","
+{"v":1,"at":"2026-12-28T10:00:00.000Z","kind":"failed-read","app":"dashboard","kit":"v0.132.0","view":"overview","route":"/api/recent","status":500,"count":1,"seen_at":"2026-12-28T10:00:00.000Z"}
+not json
+{"v":2,"at":"2026-12-28T10:00:00.000Z","kind":"page-error"}
+{"v":1,"at":"2026-12-28T10:00:00.000Z","kind":"failed-read","app":"dashboard","kit":"v0.132.0","view":"overview","route":"/upload/divorce-papers.pdf","status":500,"count":1,"seen_at":"2026-12-28T10:00:00.000Z"}
+{"v":1,"at":"2026-12-28T10:00:00.000Z","kind":"gossip","app":"dashboard","kit":"v0.132.0","view":"overview","route":"/api/recent","status":500,"count":1,"seen_at":"2026-12-28T10:00:00.000Z"}
+[]
+
+null
+{"v":1,"at":"2026-12-28T10:00:00.000Z","kind":"page-error","app":"dashboard","kit":"v0.132.0","view":"board","class":"TypeError","message":"Cannot read properties of undefined (reading 'title')","frames":[{"file":"apps/dashboard/src/views/board/rows.ts","line":41,"fn":"paintRow"},{"file":"other"}],"count":3,"seen_at":"2026-12-28T09:59:58.500Z","by":"Ada"}
+{"v":1,"at":"2026-12-28T10:00:00.000Z","kind":"stop","app":"dashboard","kit":"v0.132.0"}
+{"v":1,"at":"2026-12-28T10:00:00.000Z","

@@ -65,7 +65,8 @@ export function tlTurns(t: Loose, fold: Loose = false) {
   // a turn a computer posted names it too (kit-74): "<name> via <computer>", the label flattened as the
   // pane line has it (a control, format or separator character a space) and escaped
   const viaLabel = (s: Loose) => String(s).replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' ').replace(/\s+/g, ' ').trim() || 'a computer';
-  const name = (u: Loose) => (u.by === 'owner' ? `${u.person ? esc(u.person.name) : 'You'}${typeof u.via_label === 'string' ? ` via ${esc(viaLabel(u.via_label))}` : ''}` : typeof u.writer === 'string' && (ticketMap().has(u.writer) || /^plan-[a-z0-9]/.test(u.writer)) ? label(u.writer) : 'Supervisor');
+  // the thread's own agent (session-t-<thread>) and the responder, in tCardState's and tlTyping's words (kit-2182)
+  const name = (u: Loose) => (u.by === 'owner' ? `${u.person ? esc(u.person.name) : 'You'}${typeof u.via_label === 'string' ? ` via ${esc(viaLabel(u.via_label))}` : ''}` : /^session-t-/.test(u.writer ?? '') ? "This thread's agent" : u.writer === 'responder' ? 'Responder' : typeof u.writer === 'string' && (ticketMap().has(u.writer) || /^plan-[a-z0-9]/.test(u.writer)) ? label(u.writer) : 'Supervisor');
   // a turn's Copy link (kit-271), for a turn with an id in a thread that has one (not a pending send's)
   const link = (u: Loose) => (u.id && !String(t.id ?? '').startsWith('pending-') ? ` ${copyLinkButton('turn', { data: { u: u.id } })}` : '');
   // who and when under each bubble (kit-714, D8): the age, kept current by tlCardBody, the time in its title; then,
@@ -193,6 +194,25 @@ export function tlCardBody(t: Loose) {
   // seen only when the owner can see it: a reply landing in a hidden tab still gets its dot
   if (t && document.visibilityState === 'visible') tlSeen(t);
   const turns = tlEl('tl-c-turns');
+  // the chat follows its newest turn until the owner scrolls back from the end, and again once they return to it
+  // (kit-2178). Only a scroll changes that: the bar growing, a window resized or the panel showing the card changes the
+  // chat's height, and it is then put at its end again, unless a turn is marked. A scroll event that finds the chat
+  // where it was last put, or in a box of a new size, is the page's own, not the owner's
+  const TLF = threadsPanelState.TL as Loose;
+  const sized = () => `${turns!.clientWidth}x${turns!.clientHeight}`;
+  const toEnd = () => { turns!.scrollTop = turns!.scrollHeight; TLF.followAt = turns!.scrollTop; };
+  const look = () => {
+    if (TLF.followEl !== turns || !turns!.clientHeight || sized() !== TLF.followBox || (TLF.follow && turns!.scrollTop === TLF.followAt)) return;
+    TLF.follow = turns!.scrollHeight - turns!.scrollTop - turns!.clientHeight <= 24;
+  };
+  if (TLF.followEl !== turns) {
+    TLF.followEl = turns;
+    TLF.follow = true;
+    turns!.addEventListener('scroll', look, { passive: true });
+    TLF.followSize?.disconnect();
+    TLF.followSize = typeof ResizeObserver === 'function' ? new ResizeObserver(() => { TLF.followBox = sized(); if (TLF.follow && MARK.id === null) toEnd(); }) : null;
+    TLF.followSize?.observe(turns);
+  }
   const sig = JSON.stringify([t, s, title, qv, qa?.id ?? null, !!t && tlTyping(t), (t?.questions || []).map((q: Loose) => [q.id, ((shell.DATA as Loose)?.questions || []).some((x: Loose) => x.id === q.id), !!dataAnswered(q.id), attachmentsState.ANSWERED.has(q.id), attachmentsState.REFUSED.get(q.id)?.n ?? null, ((shell.DATA as Loose)?.questions || []).find((x: Loose) => x.id === q.id)?.links_moved ?? null, oaSig(((shell.DATA as Loose)?.questions || []).find((x: Loose) => x.id === q.id))])]);
   if (sig !== threadsPanelState.TL.sig && !turns!.contains(document.activeElement)) {
     threadsPanelState.TL.sig = sig;
@@ -208,12 +228,18 @@ export function tlCardBody(t: Loose) {
     // (a live proposal on a question's thread: its last turn, the supervisor's)
     // a marked turn keeps its place in the box through a redraw (kit-270): no jump to the newest
     const mk = MARK.el && turns!.contains(MARK.el) && headU() === MARK.id ? MARK.el.getBoundingClientRect().top - turns!.getBoundingClientRect().top : null;
+    look(); // a scroll's event comes with the next frame: this redraw may be before it
+    // this page's own Send shows itself, once; sent again after a refusal, it is a new entry and shows again
+    const own = threadsPanelState.TL.pend.at(-1);
+    if (t && own?.turn && !own.shown && [own.thread, own.real].includes(t.id)) { own.shown = true; TLF.follow = true; }
+    const at = turns!.scrollTop;
     turns!.innerHTML = t ? tlTurns(t, !qv) + (qv && live ? `<div class="tl-turn supervisor qv-prop"><div class="tl-text">Proposed: ${esc(tlProposal(t).outcome)}</div><div class="meta">Supervisor</div></div>` : '') : '';
     const box = tlEl('tl-c-text');
     if (box) (box as Loose).placeholder = qv ? 'Ask the supervisor about this question…' : check ? 'Not yet? Say what is still wrong' : live ? 'Not yet? Tell the supervisor what’s missing…' : t?.turns?.length ? 'Reply' : 'Message';
     const back = mk !== null ? turns!.querySelector(`.tl-turn[data-u="${CSS.escape(MARK.id)}"]`) : null;
     if (back) turns!.scrollTop += back.getBoundingClientRect().top - turns!.getBoundingClientRect().top - mk!;
-    else turns!.scrollTop = turns!.scrollHeight;
+    else if (TLF.follow) toEnd();
+    else turns!.scrollTop = at;
   }
   tlMarkU();
   // each bubble's age, as of now, with no redraw of the chat
