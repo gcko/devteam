@@ -137,12 +137,16 @@ test('a thread in the panel on a phone: a fixed header and bar, the chat scrolli
 
   await t.test('reading back, a reply landing leaves the chat where it is', async () => {
     await go(W);
-    // a reply drawn before the scroll's own event, which comes with the next frame
-    assert.equal(await p.ev(`(() => { const s = ${SCROLLER}, x = TL.threads.find((e) => e.id === ${J(W)}); s.scrollTop = 200; x.turns.push({ ...x.turns.at(-1), id: 'u-same-frame', text: 'A reply in the same frame.' }); tlDraw(); return /in the same frame/.test(s.textContent) && s.scrollTop; })()`), 200, 'drawn in the same frame');
+    await p.ev(`${SCROLLER}.scrollTop = 200; void 0`);
     F.handAfter('supervisor', { type: 'turn', thread: W, text: 'A reply while you read back.' });
     await soon(`/A reply while you read back/.test(document.getElementById('tl-c-turns').textContent)`, 'the reply drawn');
     const [at, ...knew] = await p.ev(`[${SCROLLER}.scrollTop, TL.follow, TL.followAt, TL.followBox]`);
     assert.equal(at, 200, `the chat at ${at}, not 200 (follow, followAt, followBox: ${J(knew)})`);
+    // back at its end, then the same with no frame between the scroll and the draw: the scroll's own event comes with the next
+    await p.ev(END);
+    await p.ev(FRAMES);
+    assert.equal(await p.ev('TL.follow'), true, 'following again at its end');
+    assert.equal(await p.ev(`(() => { const s = ${SCROLLER}, x = TL.threads.find((e) => e.id === ${J(W)}); s.scrollTop = 200; x.turns.push({ ...x.turns.at(-1), id: 'u-same-frame', text: 'A reply in the same frame.' }); tlDraw(); return /in the same frame/.test(s.textContent) && s.scrollTop; })()`), 200, 'drawn in the same frame');
   });
 
   await t.test('320 and 1200 px: the same frame, nothing sideways', async () => {
