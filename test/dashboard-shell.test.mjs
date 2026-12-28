@@ -1007,7 +1007,7 @@ test('shell.md says @7 (Progress\'s Changelog tab): Progress keeps pt and maint,
   assert.deepEqual([...S.STATE_KEYS.progress], ['goal', 'narrow', 'show', 'pt', 'maint']);
   assert.deepEqual(plain2(S.parseHead('#progress?pt=changelog&maint=1&x=1', R)), { page: 'progress', state: { pt: 'changelog', maint: '1' }, redirected: true });
   assert.equal(S.PRESENCE_TABS.progress, 'pt', "PRESENCE_TABS names Progress's pt");
-  assert.ok(SHELL_MD.includes("`{ goals: 'gt', loop: 'lt', sensors: 'st', progress: 'pt' }`"), 'and §11 says so');
+  assert.ok(SHELL_MD.includes("`{ goals: 'gt', loop: 'lt', sensors: 'st', progress: 'pt', library: 'lb' }`"), 'and §11 says so');
 });
 
 test('shell.md says @9 (kit-636): the cursors, send, drawCursors and the record marks', () => {
@@ -1131,12 +1131,12 @@ test('@11 S1 shell.md is headed dashboard-shell@11, with the grammar and an @11 
 
 test('@11 S1b §6 gives each page its subpage key, default and values, and what is rewritten', () => {
   const s6 = SHELL_MD.slice(SHELL_MD.indexOf('## 6. The URL'), SHELL_MD.indexOf('## 7. History'));
-  for (const row of ['| `progress` | `pt` | `overview` | `changelog` |', '| `goals` | `gt` | `active` | `met`, `letgo` |', '| `sensors` | `st` | `production` | `fleet` |', '| `loop` | `lt` | `observe` | `orient`, `decide`, `act` |']) assert.ok(s6.includes(row), `§6 has the row ${row}`);
+  for (const row of ['| `progress` | `pt` | `overview` | `changelog` |', '| `goals` | `gt` | `active` | `met`, `letgo` |', '| `sensors` | `st` | `production` | `fleet` |', '| `loop` | `lt` | `observe` | `orient`, `decide`, `act` |', '| `library` | `lb` | `current` | `archived` |']) assert.ok(s6.includes(row), `§6 has the row ${row}`);
   for (const w of ['#progress?pt=changelog', '#goals/active', '#goals/nope', '#loop/orient/x', '#progress/`', 'the segment wins']) assert.ok(s6.includes(w), `§6 says what is rewritten: ${w}`);
 });
 
 test('@11 S2 the canonical heads are page heads, not redirected, and round-trip', () => {
-  for (const h of ['#progress/changelog?goal=g-1&maint=1&p=ticket%2Fkit-88', '#goals/met', '#goals/letgo', '#sensors/fleet', '#loop/orient?kind=lesson', '#loop/act', '#progress']) {
+  for (const h of ['#progress/changelog?goal=g-1&maint=1&p=ticket%2Fkit-88', '#goals/met', '#goals/letgo', '#sensors/fleet', '#loop/orient?kind=lesson', '#loop/act', '#progress', '#library/archived', '#library/archived?kind=docs&goal=g-1']) {
     const p = S.parseHead(h, R);
     assert.equal(p.page, h.slice(1).split(/[/?]/)[0], `${h} is a page head`);
     assert.equal(p.redirected, undefined, `${h} is canonical`);
@@ -1151,7 +1151,7 @@ test('@11 S3 the @10 form is redirected to its path form', () => {
 });
 
 test('@11 S4a a default or an unknown segment gives the page alone', () => {
-  rewritten([['#goals/active', '#goals'], ['#goals/nope', '#goals'], ['#goals?gt=nope', '#goals'], ['#goals?gt=active', '#goals'], ['#progress?pt=', '#progress'], ['#progress/', '#progress'], ['#progress/?pt=changelog', '#progress/changelog'], ['#sensors/%', '#sensors'], ['#goals/%zz', '#goals'], ['#goals/Met', '#goals'], ['#goals/active?gt=met', '#goals'], ['#goals/nope?gt=met', '#goals']]);
+  rewritten([['#library/current', '#library'], ['#library?lb=archived', '#library/archived'], ['#goals/active', '#goals'], ['#goals/nope', '#goals'], ['#goals?gt=nope', '#goals'], ['#goals?gt=active', '#goals'], ['#progress?pt=', '#progress'], ['#progress/', '#progress'], ['#progress/?pt=changelog', '#progress/changelog'], ['#sensors/%', '#sensors'], ['#goals/%zz', '#goals'], ['#goals/Met', '#goals'], ['#goals/active?gt=met', '#goals'], ['#goals/nope?gt=met', '#goals']]);
   assert.deepEqual(plain2(S.parseHead('#goals?gt=nope', R).state), {}, 'an unknown value is not kept');
   for (const gt of ['active', 'nope', '', null, undefined]) assert.equal(S.headFor({ page: 'goals', state: { gt } }), '#goals', `headFor writes no ${gt}`);
 });
@@ -1170,5 +1170,7 @@ test('@11 S5b #ticket/kit-88 is still a legacy head over board', () => {
 test('@11 S7 presence: presenceGo gives the path form, presenceAt reads the segment, PRESENCE_TABS keeps its shape', () => {
   assert.equal(S.presenceGo({ page: 'progress', tab: 'changelog' }, R), '#progress/changelog', 'presenceGo');
   assert.equal(S.presenceAt('#goals/met', R).tab, 'met', 'presenceAt');
-  assert.deepEqual(plain2(S.PRESENCE_TABS), { progress: 'pt', goals: 'gt', sensors: 'st', loop: 'lt' });
+  assert.equal(S.presenceAt('#library/archived?kind=docs', R).tab, 'archived', "the Library's tab (kit-2185), its Kind no part of it");
+  assert.equal(S.presenceGo({ page: 'library', tab: 'archived' }, R), '#library/archived', 'and Go there opens it');
+  assert.deepEqual(plain2(S.PRESENCE_TABS), { progress: 'pt', goals: 'gt', sensors: 'st', loop: 'lt', library: 'lb' });
 });

@@ -167,7 +167,7 @@ check('C1 u: a cold #board?th=open&t=<t>&u=<third turn> opens the panel on that 
 check('C1s the third turn of the thread opened without u is out of view in the panel: what C1\'s in-view half tells apart', async (visit) => {
   const p = await visit(`#board?th=open&t=${W.S}`);
   await p.soon(`${OPEN_ON(W.S)} && document.querySelectorAll('#tl-c-turns .tl-turn').length >= 5`, 'the thread is open');
-  await p.soon(SEEN(nth(1)), 'the panel shows the thread\'s turns');
+  await p.soon(SEEN(nth(5)), 'the panel shows the thread\'s newest turn');
   assert.equal(await p.ev(SEEN(nth(3))), false, 'the third turn is out of view');
 });
 
@@ -271,7 +271,7 @@ check('C35 u: under a talk/ head, scrolling the marked turn away drops u to #tal
 check('C36 u: on a thread already open, a head that adds u marks that turn and scrolls to it', async (visit) => {
   const p = await visit(`#board?th=open&t=${W.S}`);
   await p.soon(`${OPEN_ON(W.S)} && document.querySelectorAll('#tl-c-turns .tl-turn').length >= 5`, 'the thread is open');
-  await p.soon(SEEN(nth(1)), 'the panel shows the thread\'s first turns');
+  await p.soon(SEEN(nth(5)), 'the panel shows the thread\'s newest turn');
   await p.ev(`(location.hash = ${JSON.stringify(`#board?th=open&t=${W.S}&u=${W.uS[2]}`)}, true)`);
   await p.soon(`!!document.querySelector(${JSON.stringify(`${turn(W.uS[2])}[data-marked]`)})`, 'the third turn is marked');
   await p.soon(SEEN(turn(W.uS[2])), 'the third turn is in view');

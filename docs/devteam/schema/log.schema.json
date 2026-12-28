@@ -3065,6 +3065,19 @@
             "minimum": 100000,
             "x-tip": "The compact window its agent started with; empty is none (outside the trial's share)."
           },
+          "harness": {
+            "description": "On a worker-slots act that started or resumed a worker: the agent harness it was launched on, a fact of that launch. name is its entry in the kit's harness table (claude-code, codex), or other when agent_command is none of them; version is the one its program printed, cut to 64 characters, or unknown when none could be read; image is the box's release when the program was the box image's own and the release has the form vX.Y.Z, else null; named is true when the harness was asked for by name, which a resume follows. All four are there or the line is refused. Such an act without it was written before the kit recorded it; an act that ended, suspended or removed a session never has one.",
+            "type": "object",
+            "required": ["name", "version", "image", "named"],
+            "additionalProperties": false,
+            "properties": {
+              "name": { "type": "string", "minLength": 1, "maxLength": 64, "x-tip": "The harness it ran on." },
+              "version": { "type": "string", "minLength": 1, "maxLength": 64, "x-tip": "The harness's version." },
+              "image": { "type": ["string", "null"], "pattern": "^v\\d+\\.\\d+\\.\\d+$", "maxLength": 64, "x-tip": "The box release whose own copy ran; empty is any other copy." },
+              "named": { "type": "boolean", "x-tip": "Whether the harness was asked for by name." }
+            },
+            "x-tip": "The agent harness it was launched on."
+          },
           "merge_hold": {
             "description": "On a merge-hold act (devteam.mjs merge hold|release): the supervisor holding a repo's ticket merges on purpose, such as a freeze of main for a scheduled run. reason says why; until is when it ends, at most 48 h after the act (a later one is a bad line, and read as 48 h). Holds set back to back count as one run (one set within 3 h of the last one's release or end, with no ticket merge landed in the repo between, carries it on), and metrics raises merge-hold-long once a run passes 48 h. null is the hold's release. The repo's newest merge-hold act stands: while it holds and has not ended, the repo's merge line reads HELD, not STALLED, and merge refuses its tickets; once it ends the line reads as it would with no hold.",
             "type": ["object", "null"],

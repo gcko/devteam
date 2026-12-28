@@ -1,5 +1,8 @@
 /* css-library start */
-  /* the Library: one .cards grid of every item in kind order; above it, only when there is something to say, #lib-top */
+  /* the Library's tabs, Library and Archived: the bar is the page's first content, as Progress's; its panel as .pg-panel */
+  #library > #lib-tabs:first-child > .tabbar { margin-top: -8px; }
+  #lib-pane { margin-top: 12px; }
+  /* the Library: one .cards grid of the tab's items in kind order; above it, only when there is something to say, #lib-top */
   #lib-top { display: flex; flex-direction: column; gap: 4px; margin-bottom: var(--gap); }
   #lib-top[hidden] { display: none; }
   #lib-top p { margin: 0; }
