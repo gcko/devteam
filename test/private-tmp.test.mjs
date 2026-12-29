@@ -219,8 +219,10 @@ test("the sweep ends only a tmux server whose socket is really in the folder, ne
     const log = path.join(shared, 'log'), bin = path.join(shared, 'bin');
     fs.mkdirSync(bin);
     fs.writeFileSync(path.join(bin, 'tmux'), `#!/bin/sh\necho "$1 $2 $3" >> '${log}'\n`, { mode: 0o755 });
-    // someone else's server, outside the killed run's folder
+    // other servers, outside the killed run's folder: the hard link has one to itself, since a second name on
+    // the symlinks' socket would have the hard-link check pass them over too
     const theirs = await listen(path.join(shared, 'dt-tmux-Theirs', uid, 'default'));
+    const linked = await listen(path.join(shared, 'dt-tmux-Linked', uid, 'default'));
     const d = path.join(shared, 'dtr-Links1');
     const own = await listen(path.join(d, 'dt-tmux-Owned1', uid, 'default'));
     fs.writeFileSync(path.join(path.dirname(own), 'notes'), 'x');
@@ -228,7 +230,7 @@ test("the sweep ends only a tmux server whose socket is really in the folder, ne
     fs.symlinkSync(path.dirname(path.dirname(theirs)), at('dt-tmux-LinkA1'));
     fs.symlinkSync(path.dirname(theirs), at('dt-tmux-LinkB1', uid));
     fs.symlinkSync(theirs, at('dt-tmux-LinkC1', uid, 'default'));
-    if (process.platform === 'linux') fs.linkSync(theirs, at('dt-tmux-LinkD1', uid, 'default'));
+    if (process.platform === 'linux') fs.linkSync(linked, at('dt-tmux-LinkD1', uid, 'default'));
     const gone = spawnSync(process.execPath, ['-e', '']).pid;
     fs.writeFileSync(path.join(d, '.dtr-owner'), String(gone));
     fs.utimesSync(d, Date.now() / 1000 - 7200, Date.now() / 1000 - 7200);
@@ -237,7 +239,7 @@ test("the sweep ends only a tmux server whose socket is really in the folder, ne
     const asked = [...new Set(fs.readFileSync(log, 'utf8').trim().split('\n'))];
     assert.deepEqual(asked, [`-S ${own} kill-server`], 'only its own socket');
     assert.equal(fs.existsSync(d), false, 'the folder is removed');
-    assert.equal(fs.lstatSync(theirs).isSocket(), true, 'what the links led to is still there');
+    assert.deepEqual([theirs, linked].map((f) => fs.lstatSync(f).isSocket()), [true, true], 'what the links led to is still there');
   } finally {
     process.env.PATH = PATH;
     await Promise.all(servers.map((v) => new Promise((resolve) => v.close(resolve))));
