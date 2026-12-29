@@ -76,7 +76,8 @@ test("P2: every other help line is main's", (t) => {
   const M = mainKit();
   if (M.skip) return t.skip(M.skip);
   const was = help(M.script);
-  if (was.includes(PKG[0])) return t.skip('main already lists the package group');
+  // by its command, not its words, which a later ticket may change (kit-2284)
+  if (was.some((l) => l.startsWith('  package pin <tag> '))) return t.skip('main already lists the package group');
   const now = help(HEAD_SCRIPT).filter((l) => !PKG.includes(l));
   assert.deepEqual(now, was, "help without the package lines is main's help");
 });
