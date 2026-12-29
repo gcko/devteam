@@ -708,9 +708,9 @@ export function salienceOf(o, w = salienceSettings(), demoted = loadSettings().t
 //   both      an act, question or problem whose signals name the key or one of its items; an incident's
 //             fingerprints and refs, from the line that wrote them; a signal-judgment routed covered or
 //             wait; signal explain --no-action; on a thread's key, a reply there that leaves none of
-//             the owner's turns owed by the kit's own route (answersTurn, as owedIn reads it: a session
-//             notice and the supervisor's news are no reply), or the owner's resolve of it (a resolve
-//             anyone else wrote answers nothing)
+//             the owner's turns owed by the kit's own route (as owedIn reads it: answersTurn, and the
+//             thread's own agent once written to; a session notice and the supervisor's news are no
+//             reply), or the owner's resolve of it (a resolve anyone else wrote answers nothing)
 //   the explanation alone   any other decision naming it, knowledge whose evidence names an item, a
 //             ticket whose from does
 // A corrected act or decision, and a decision whose authority doesn't hold, answers nothing. A record
@@ -1085,8 +1085,8 @@ export function cmdSignals() {
   //   1 asks      each line the owner wrote that is no housekeeping (a turn, an observation), with its key's
   //               S as the line came and what met it: a judgment of the key; a record whose signals (a
   //               ticket's from) name it, or one that covered it already, as signalRoute reads cover; for a
-  //               turn, a reply in its thread that answers it (answersTurn, as owedIn reads one), or the
-  //               owner's own resolve of the thread, counted apart. An explanation meets nothing. It
+  //               turn, a reply in its thread that answers it (as owedIn reads one), or the owner's own
+  //               resolve of the thread, counted apart. An explanation meets nothing. It
   //               fails on an ask under 0.45, the goal's own bar, or unmet
   //   2 throttle  past a limit: the limits main's settings had at the time, over the acts and questions
   //               that name a signal and the acts on a judged target that name none. And the tuned settings
@@ -1162,7 +1162,9 @@ export function cmdSignals() {
     const aside = ['finding-ack', 'sensor-ignored', 'sensor-unignored', 'sensor-reconsidered', 'thread-resolved', 'reading'];
     const turns = all('turn'), acts = all('act'), questions = all('question'), problems = all('problem'), work = all('ticket');
     // the thread's own agent's reply, once the owner has written to it since (owedIn, kit-2282)
-    const agentAnswers = (o, u) => u.created_by === `session-${o.thread}` && turns.some((x) => x.thread === o.thread && x.created_by === 'owner' && x.routed_session === u.created_by && ms(x) >= ms(o) && ms(x) <= ms(u));
+    const agentAsked = new Map();
+    for (const x of turns) if (x.created_by === 'owner' && x.routed_session === `session-${x.thread}`) (agentAsked.get(x.thread) ?? agentAsked.set(x.thread, []).get(x.thread)).push(ms(x));
+    const agentAnswers = (o, u) => u.created_by === `session-${o.thread}` && (agentAsked.get(o.thread) ?? []).some((t) => t >= ms(o) && t <= ms(u));
     const asks = [...turns, ...all('observation')].filter((o) => inside(o) && o.created_by === 'owner' && keyOf.has(o.id) && !(o.type === 'observation' && (aside.includes(o.kind) || fromSensor(o)))).sort(byTime).map((o) => {
       const t = ms(o), k = keyOf.get(o.id), s = S(k, t);
       const open = (q) => { const v = read(() => questionView(q)); return !!v && (v.status === 'open' || Date.parse(v.answered_at) > t); };

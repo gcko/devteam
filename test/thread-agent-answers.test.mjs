@@ -24,6 +24,7 @@ const CASES = {
   'nobody replied': [['owner', 'supervisor'], ['owner', 'agent']],
   'only the kit\'s notice came': [['owner', 'supervisor'], ['owner', 'agent'], ['supervisor', NOTICE]],
   'the agent spoke again, not written to since': [['owner', 'agent'], ['agent'], ['owner', 'supervisor'], ['agent']],
+  'the agent spoke after the owner wrote to a ticket\'s worker': [['owner', 'supervisor'], ['owner', WORKER], [WORKER], ['agent']],
   'the agent spoke before the owner wrote to it': [['owner', 'supervisor'], ['agent'], ['owner', 'agent']],
   'the agent\'s first reply came after a later turn to the supervisor': [['owner', 'agent'], ['owner', 'supervisor'], ['agent']],
   'the owner wrote to the supervisor after the reply': [['owner', 'agent'], ['agent'], ['owner', 'supervisor']],

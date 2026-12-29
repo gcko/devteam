@@ -446,7 +446,8 @@ export const logTurns = (threadId, objects = readLog().objects) => [...objects.v
 // a turn routed to the supervisor only by the supervisor; one routed to the responder by the
 // responder or the supervisor; one routed to a session (kit-109) by that session (routed_session) or
 // the supervisor; one with no route (an older kit's) by any non-owner but a session, which answers
-// only what was routed to it (contract-1 F3).
+// only what was routed to it (contract-1 F3). It sees one turn alone: what the thread's own agent also
+// answers, by what came between, is owedIn's.
 // Every "the owner said it" here is a line's writer (created_by), never its text.
 export const answersTurn = (u, by) => by !== 'owner' && (by === 'supervisor' || (u.routed_to === 'session' ? by === u.routed_session : !u.routed_to ? !['ticket', 'planner'].includes(writerClass(by)) : by === u.routed_to));
 // A kit notice about a thread's session (threadSessionNotice: a start, a wait, a failed start). It is
@@ -463,11 +464,14 @@ export const isSessionNotice = (u) => u?.created_by === 'supervisor' && u?.no_as
 // their earlier turns there too, whoever those were routed to (kit-2282). It must have been written to
 // since: while the supervisor's question is open the owner's turns go to the supervisor, so an agent
 // speaking unasked never makes an answer to that question look handled. signalState and the signals
-// replay (observe.mjs) read it the same way.
+// replay (observe.mjs) read it the same way. So the agent's newest reply answers every turn up to the
+// owner's newest one to it by then (asked); an Inbox answer pendingOpen adds has no thread, and isn't its.
 export function owedIn(ts, thread) {
-  const agentAnswers = (u, w) => w.created_by === threadSessionName(u.thread) && ts.some((x) => x.created_by === 'owner' && x.routed_session === w.created_by && x.created_at >= u.created_at && x.created_at <= w.created_at);
+  const agent = threadSessionName(ts[0]?.thread);
+  const replied = ts.filter((w) => w.created_by === agent).pop()?.created_at ?? '';
+  const asked = ts.filter((x) => x.created_by === 'owner' && x.routed_session === agent && x.created_at <= replied).pop()?.created_at ?? '';
   const resolvedAt = (thread?.updates ?? []).filter((u) => u.status === 'resolved').map((u) => String(u.at)).sort().pop() ?? '';
-  return ts.filter((u) => u.created_by === 'owner' && String(u.created_at) > resolvedAt && !ts.some((w) => !isSessionNotice(w) && w.created_at >= u.created_at && (answersTurn(u, w.created_by) || agentAnswers(u, w))));
+  return ts.filter((u) => u.created_by === 'owner' && String(u.created_at) > resolvedAt && !(u.thread && u.created_at <= asked) && !ts.some((w) => !isSessionNotice(w) && w.created_at >= u.created_at && answersTurn(u, w.created_by)));
 }
 // The owner's turns in a thread still owed an answer (owedIn on the log's own lines).
 export const owedTurns = (threadId, objects = readLog().objects) => owedIn(logTurns(threadId, objects), objects.get(threadId));
