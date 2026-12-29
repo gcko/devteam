@@ -94,7 +94,7 @@ test('A3 the cap: one waits while any of its components is full', () => {
 
 test('A3b the tickets that can start now leave it out too', () => {
   const c = piece(COMPONENTS_OF, '\n', {}, 'componentsOf');
-  const scope = { componentsOf: c, effectivePriorities: () => new Map(), overlapsActive: () => [], capOf: Number, readyOrderBy: () => () => 0 };
+  const scope = { componentsOf: c, capacityWait: () => null, effectivePriorities: () => new Map(), overlapsActive: () => [], capOf: Number, readyOrderBy: () => () => 0 };
   const startable = piece('function startableNow(', '\n}\n', scope, 'startableNow');
   const several = { id: MULTI, component: 'api', components: ALL, kind: 'chore' }, web = { id: 'web-02-label', component: 'web', kind: 'chore' };
   const ts = new Map([several, web].map((t) => [t.id, t]));
