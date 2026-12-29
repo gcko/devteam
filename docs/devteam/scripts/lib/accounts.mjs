@@ -25,6 +25,7 @@ import { approvedBy } from './panes.mjs';
 import { byTime } from './log-sync.mjs';
 import { correctionOf } from './log-sync.mjs';
 import { currentCause } from './holds.mjs';
+import { die } from './base.mjs';
 import { draining } from './fleet.mjs';
 import { dropHeld } from './panes.mjs';
 import { dropLogCache } from './log-sync.mjs';
@@ -59,10 +60,12 @@ import { mergeShaFor } from './repos.mjs';
 import { movingFleet } from './holds.mjs';
 import { notSupervisorPane } from './panes.mjs';
 import { nowIso } from './base.mjs';
+import { onBox } from './hub/operator.mjs';
 import { otherAccountDialog } from './panes.mjs';
 import { ourWindows } from './base.mjs';
 import { out } from './base.mjs';
 import { ownerLineOpen } from './recover.mjs';
+import { ownerSaysYes } from './acks.mjs';
 import { paneDraftIn } from './panes.mjs';
 import { paneKey } from './panes.mjs';
 import { paneReadyIn } from './panes.mjs';
@@ -1611,3 +1614,223 @@ export function recoverNudge() {
   out(`nudged the supervisor: typed "${line}"`);
 }
 /* watchdog end */
+// machine accounts [--use ccswap|claude-swap [--approved <question>]]: which tool holds this box's Claude
+// logins, and the one move between them. Both tools keep one folder, so a move writes one word, the
+// launcher's (~/.devteam/accounts-tool), and only once the other tool is seen to hold every account.
+// While it runs that word is `moving`: the launcher turns every other caller away, and this command
+// alone reaches either tool, by its own path. A stop at any step puts the stored readings and the word
+// back as they were, a Ctrl-C included. No login is read or copied.
+export function accountsMove(to, { approved = null } = {}) {
+  // The ccswap releases that may hold logins: each was read and run first, and seen to read a login
+  // again before writing it, to refuse a redirect to another host, to set aside a login whose owner it
+  // can't confirm, and to save a renewed login when it is stopped. 1.14.0 does none of these.
+  const ACCEPTED = [];
+  const TOOLS = { 'claude-swap': '/opt/claude-swap/bin/cswap', ccswap: '/opt/ccswap/bin/ccswap' };
+  const LAUNCHER = '/usr/local/bin/cswap';
+  const usage = 'usage: machine accounts | machine accounts --use ccswap [--approved <question>] | machine accounts --use claude-swap';
+  const home = path.join(os.homedir(), '.devteam');
+  const word = path.join(home, 'accounts-tool');
+  const root = cswapBackupRoot();
+  const stored = path.join(root, 'cache', 'usage.json');
+  const aside = `${stored}.devteam-move`;
+  const copy = path.join(home, 'ccswap-move');
+  const COPIED = ['sequence.json', 'settings.json', 'autoswitch_state.json'];
+  const stop = (why) => { throw new Error(why); };
+  const nap = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+  const jsonAt = (file) => { try { return JSON.parse(readText(file)); } catch (e) { if (e.code === 'ENOENT') return null; return stop(`${file} can't be read (${e.message})`); } };
+  const wordNow = () => { try { return fs.readFileSync(word, 'utf8').split('\n')[0].trim(); } catch { return ''; } };
+  const inUse = () => (wordNow() === 'ccswap' ? 'ccswap' : 'claude-swap');
+  const name = (a) => `account ${a.number}${a.alias ? ` (${a.alias})` : ''}`;
+
+  if (to === undefined) {
+    const age = wordNow() === 'moving' ? Date.now() - fs.statSync(word).mtimeMs : -1;
+    out(age >= 0 && age < 300000 ? 'A move between the two tools is under way.' : `This machine's Claude accounts are held by ${inUse()}.`);
+    return out(usage);
+  }
+  if (!Object.hasOwn(TOOLS, to)) die(usage, 2);
+  const role = process.env.DEVTEAM_ROLE;
+  if (role && !['supervisor', 'operator'].includes(role)) die(`machine accounts --use: the supervisor's, the operator's or the owner's, not a ${role}'s`);
+  if (!onBox()) die('machine accounts --use: only on a box, whose image has both tools and the launcher; this machine stays on claude-swap');
+
+  // the launcher itself, not an image's older link to claude-swap under the same name
+  const isLauncher = (f) => { try { return fs.realpathSync(f) === fs.realpathSync(LAUNCHER) && fs.readFileSync(f, 'utf8').includes('accounts-tool'); } catch { return false; } };
+  const inTheWay = () => {
+    const v = process.env.DEVTEAM_CSWAP;
+    const names = ['cswap', 'claude-swap', ...(v && v !== 'off' && !v.includes('/') ? [v] : [])];
+    const found = [...(process.env.PATH ?? '').split(path.delimiter).filter(Boolean), path.join(os.homedir(), '.local', 'bin')].flatMap((d) => names.map((n) => path.join(d, n))).filter((f) => { try { fs.accessSync(f, fs.constants.X_OK); return fs.statSync(f).isFile(); } catch { return false; } });
+    return [...new Set([LAUNCHER, ...found, ...(v?.includes('/') ? [v] : [])])].filter((f) => !isLauncher(f));
+  };
+  const version = (tool) => {
+    const r = runCswap(TOOLS[tool], ['--version']);
+    return (r.status === 0 && /\d+(?:\.\d+)+\S*/.exec(r.stdout)?.[0]) || die(`${tool} doesn't run (${TOOLS[tool]}: ${r.error?.code ?? `exit ${r.status}`}); nothing was changed`);
+  };
+  version('claude-swap');
+  if (to === 'ccswap') {
+    const bad = inTheWay();
+    if (bad.length) die(`not the launcher, so it would go on using claude-swap beside ccswap: ${bad.join(', ')}. Remove it first; nothing was changed`);
+    const old = [path.join(os.homedir(), '.claude-swap-backup'), path.join(path.dirname(root), `.${path.basename(root)}.migrating`)].filter((f) => fs.lstatSync(f, { throwIfNoEntry: false }));
+    if (old.length) die(`left by an older claude-swap: ${old.join(', ')}. With it there, ccswap can delete the accounts' folder; nothing was changed`);
+    // ccswap's other accounts, in folders of their own: how it renews those logins hasn't been checked
+    const others = [['Codex', 'codex/sequence.json'], ['Antigravity', 'agy/accounts.json']].filter(([, f]) => { try { return Object.keys(JSON.parse(readText(path.join(root, f)))?.accounts ?? {}).length > 0; } catch { return true; } }).map(([n]) => n);
+    if (others.length) die(`ccswap holds ${others.join(' and ')} accounts, and how it renews those logins hasn't been checked. Remove them from ccswap first; nothing was changed`);
+    const v = version('ccswap');
+    if (!ACCEPTED.includes(v)) die(`ccswap ${v} may not hold logins: it isn't a release that was checked and seen not to lose or send away a login (${ACCEPTED.length ? `these are: ${ACCEPTED.join(', ')}` : 'none is yet'}). Nothing was changed`);
+  }
+
+  // The owner's own plain yes to this very question, whose context lists each setting given up. No other yes
+  // will do: not one typed for them from chat or a thread, not one with words after it, which may be a
+  // condition, not an agreed answer to stay, and none once they have answered the same question otherwise.
+  const approves = (ask, givenUp) => {
+    const yes = (s) => /^yes$/i.test(String(s ?? '').trim());
+    const isYes = (v) => ownerSaysYes(v) && yes(v.answer) && yes(v.recommendation);
+    const same = (v) => (v.question ?? '').trim() === ask && (v.context ?? '').trim() === givenUp;
+    // a no is the owner's decision, never a reason to ask again; only a yes that doesn't count is
+    const why = (v) => `answered "${String(v.answer ?? '').slice(0, 100)}", ${/^yes\b/i.test(String(v.answer ?? '').trim())
+      ? "and that yes doesn't count: it must be the owner's own, picked on the question's card or typed at their own terminal, with no words after it, to a question that recommends yes. One typed as words on the card, or passed on from chat or a thread, isn't. Ask it again, with --new-because"
+      : "which isn't a yes, so the accounts stay with claude-swap"}`;
+    const all = questions(), v = all.find((x) => x.id === approved);
+    if (!v) stop(`--approved ${approved}: no such question in this project`);
+    if (!same(v)) stop(`--approved ${approved}: that question isn't this one:\n--question: ${ask}\n--context:\n${givenUp}`);
+    if (v.status === 'open') stop(`--approved ${approved}: the owner hasn't answered it yet; wait for their answer`);
+    if (v.status !== 'answered') stop(`--approved ${approved}: that question was ${v.status}, not answered`);
+    if (!isYes(v)) stop(`--approved ${approved}: it was ${why(v)}`);
+    const last = all.filter((x) => x.status === 'answered' && same(x)).sort((x, y) => String(x.answered_at).localeCompare(String(y.answered_at))).at(-1);
+    if (!isYes(last)) stop(`--approved ${approved}: the same question was answered later (${last.id}): it was ${why(last)}`);
+  };
+
+  // The claim first: with it no dashboard rotates. They look every minute without it, so the word comes next.
+  for (const until = Date.now() + 120000; !claimRotation();) {
+    if (Date.now() >= until) die('a dashboard has held the account rotation for two minutes; try again later. Nothing was changed');
+    nap(1000);
+  }
+  const before = (() => { try { return { text: fs.readFileSync(word), at: fs.statSync(word) }; } catch (e) { return e.code === 'ENOENT' ? null : die(`${word} can't be read (${e.code}); nothing was changed`); } })();
+  if (before && wordNow() === 'moving' && Date.now() - before.at.mtimeMs < 300000 && Date.now() >= before.at.mtimeMs) die('another move is under way, or stopped less than five minutes ago; try again in a few minutes');
+  // an old `moving` is a move that was killed: it is finished here, whichever way, and never "already" done
+  if (inUse() === to && wordNow() !== 'moving') return out(`This machine's Claude accounts are already held by ${to}.`);
+  const write = (text, at) => { const t = `${word}.${process.pid}`; fs.writeFileSync(t, text); if (at) fs.utimesSync(t, at.atimeMs / 1000, at.mtimeMs / 1000); fs.renameSync(t, word); };
+  // still ours, and still moving, before every call: a claim lasts 54 s, a call at most 45
+  const hold = () => { if (!renewRotation()) stop('another dashboard took the account rotation'); write('moving\n'); };
+  const call = (tool, args) => { hold(); return runCswap(TOOLS[tool], args); };
+  const list = (tool) => {
+    const r = call(tool, ['list', '--json', ...(tool === 'ccswap' ? ['--provider', 'claude'] : [])]);
+    let rows = null;
+    try { rows = JSON.parse(r.stdout).accounts; } catch {}
+    if (r.error?.code === 'ETIMEDOUT') stop(`${tool} didn't answer in 45 seconds; try again later`);
+    return Array.isArray(rows) ? rows : stop(`${tool} didn't list the accounts (${r.error?.code ?? `exit ${r.status}`})`);
+  };
+  // a call begun before the word was written: the tools and the names on the PATH, by their full paths,
+  // so nothing else that happens to be called cswap is waited for
+  const OURS = new Set([...Object.values(TOOLS), ...['cswap', 'claude-swap', 'ccswap'].map((n) => path.join(path.dirname(LAUNCHER), n))]);
+  const running = () => fs.readdirSync('/proc').filter((p) => /^\d+$/.test(p) && Number(p) !== process.pid).flatMap((p) => {
+    try {
+      if (fs.statSync(`/proc/${p}`).uid !== process.getuid()) return [];
+      const args = fs.readFileSync(`/proc/${p}/cmdline`, 'utf8').split('\0').filter(Boolean);
+      const i = args.slice(0, 2).findIndex((a) => OURS.has(a)); // 1 when an interpreter runs it
+      return i < 0 ? [] : [`${[path.basename(args[i]), ...args.slice(i + 1)].join(' ').slice(0, 120)} (process ${p})`];
+    } catch { return []; }
+  });
+  const quiet = () => {
+    for (const until = Date.now() + 60000; ;) {
+      hold();
+      if (!running().length) { nap(250); if (!running().length) return; }
+      if (Date.now() >= until) stop(`still running after 60 seconds: ${running().join('; ')}`);
+      nap(1000);
+    }
+  };
+  const later = (a) => a.usageStatus === 'unavailable' && /^(http-429|timeout)$/.test(a.usageError ?? '');
+  // the kinds with no reading to compare; a setup token shows only in the error's name
+  const noReading = (a) => ({ relogin_required: 'already needs a new login', api_key: 'is an API key, which has no usage reading' }[a.usageStatus] ?? (a.usageStatus === 'unavailable' && a.usageError === 'setup-token' ? 'is a setup token, which has no usage reading' : null));
+  const policies = (seq) => Object.entries(seq?.accounts ?? {}).flatMap(([n, a]) => ['threshold', 'priority'].filter((k) => a?.[k]).map((k) => ({ who: JSON.stringify([a.email ?? '', a.organizationUuid ?? '']), k, v: a[k], say: `account ${n}'s ${k}, ${a[k]}` })));
+  // what the copy has and the roster lost, by login: ccswap can give an account another number
+  const lostSettings = (seq) => {
+    const has = policies(seq);
+    return policies(jsonAt(path.join(copy, 'sequence.json'))).filter((p) => !has.some((h) => h.who === p.who && h.k === p.k && h.v === p.v)).flatMap((p) => {
+      const n = Object.entries(seq.accounts ?? {}).find(([, x]) => JSON.stringify([x.email ?? '', x.organizationUuid ?? '']) === p.who)?.[0];
+      return n ? [`account ${n}'s ${p.k}, ${p.v}`] : []; // none: the account itself is gone
+    });
+  };
+
+  const said = [];
+  let done = false, set = false, had = false, lost = '';
+  // a signal ends node at once, cleaning up nothing, unless it has a handler: held, it does nothing here. A
+  // Ctrl-C reaches the tool too, whose failed answer then stops the move; a signal to this process alone doesn't.
+  const signals = ['SIGINT', 'SIGTERM', 'SIGHUP'], held = () => {};
+  for (const s of signals) process.on(s, held);
+  setDieThrows(true);
+  try {
+    quiet();
+    // left aside by a move that was killed: back, unless a tool has stored newer ones since
+    if (fs.existsSync(aside)) { if (fs.existsSync(stored)) fs.rmSync(aside); else fs.renameSync(aside, stored); }
+    const seq = jsonAt(path.join(root, 'sequence.json')) ?? stop(`${root} holds no accounts`);
+    const roster = Object.keys(seq.accounts ?? {});
+    if (to === 'ccswap' && !roster.length) stop(`${root} holds no accounts`);
+    const old = list('claude-swap');
+    const gone = roster.filter((n) => !old.some((a) => String(a.number) === n));
+    if (gone.length) stop(`claude-swap doesn't list ${gone.map((n) => `account ${n}`).join(', ')}`);
+    if (to === 'claude-swap') {
+      // the copy only says what to set again: one that can't be read doesn't stop the way back
+      if (before?.text.toString().trim() === 'ccswap' && !fs.existsSync(path.join(copy, 'sequence.json'))) said.push("What to set again can't be listed: the copy from before the move is gone.");
+      try { said.push(...lostSettings(seq).map((x) => `Set again: ${x}.`)); } catch (e) { said.push(`What to set again can't be listed: ${e.message}.`); }
+    } else {
+      // the copy is about to be replaced: after a killed way back it alone may still have what ccswap dropped
+      let owed = [];
+      if (before?.text.toString().trim() === 'moving') try { owed = lostSettings(seq); } catch (e) { stop(`a move was killed halfway, and ${e.message}. Go back first: machine accounts --use claude-swap`); }
+      if (owed.length) stop(`a move was killed halfway, and only its copy still has ${owed.join('; ')}, which this one would replace. List them first: machine accounts --use claude-swap`);
+      const wait = old.filter(later);
+      if (wait.length) stop(`claude-swap couldn't read ${wait.map(name).join(', ')} just now (rate limited or timed out); try again later`);
+      const none = old.filter(noReading);
+      const unread = old.filter((a) => a.usageStatus !== 'ok' && !none.includes(a));
+      if (unread.length) stop(`claude-swap couldn't read ${unread.map((a) => `${name(a)}: ${a.usageError ?? a.usageStatus}`).join(', ')}`);
+      const ignored = [...policies(seq).map((p) => p.say), ...(jsonAt(path.join(root, 'settings.json'))?.autoswitch?.strategy === 'priority-consume-first' ? ['the priority-consume-first strategy'] : [])];
+      // short whatever the settings are: a question may have 300 characters, its context as much as a log line holds
+      const ask = "Move this box's Claude accounts to ccswap? It ignores the settings listed below, so it would choose accounts differently.";
+      const givenUp = ignored.map((x) => `- ${x}`).join('\n');
+      if (ignored.length && approved === null) stop(`ccswap ignores ${ignored.join('; ')}. Ask the owner with exactly this question and context, recommending yes (with --new-because only if it was asked before about other settings; one about these very settings, open or answered, stands). Once they have picked yes on its card, or typed it at their own terminal, add --approved <question>:\n--question: ${ask}\n--context:\n${givenUp}`);
+      if (ignored.length) approves(ask, givenUp);
+      fs.mkdirSync(copy, { recursive: true, mode: 0o700 });
+      fs.chmodSync(copy, 0o700);
+      for (const f of COPIED) { fs.rmSync(path.join(copy, f), { force: true }); if (fs.existsSync(path.join(root, f))) { fs.copyFileSync(path.join(root, f), path.join(copy, f)); fs.chmodSync(path.join(copy, f), 0o600); } }
+      hold();
+      had = fs.existsSync(stored);
+      try { if (had) fs.renameSync(stored, aside); } catch (e) { stop(`the stored readings can't be set aside (${e.code})`); }
+      set = true;
+      // the tools date a reading to the second: from a whole second on, an equal one is a new one
+      nap(1000 - (Date.now() % 1000));
+      const from = Math.floor(Date.now() / 1000) * 1000;
+      const now = new Map(list('ccswap').map((a) => [a.number, a]));
+      const wrong = [], slow = [];
+      for (const a of old) {
+        const b = now.get(a.number);
+        now.delete(a.number);
+        if (!b) { wrong.push(`${name(a)} is missing`); continue; }
+        if ((a.email ?? '') !== (b.email ?? '')) wrong.push(`${name(a)} is another login`);
+        if ((a.alias ?? '') !== (b.alias ?? '')) wrong.push(`${name(a)} has the alias "${b.alias ?? ''}"`);
+        if (!!a.active !== !!b.active) wrong.push(`${name(a)} is ${b.active ? '' : 'not '}the active one`);
+        if (!!a.disabled !== !!b.disabled) wrong.push(`${name(a)} is ${b.disabled ? 'disabled' : 'enabled'}`);
+        if (none.includes(a)) continue;
+        if (later(b)) slow.push(name(a));
+        else if (b.usageStatus !== 'ok') wrong.push(`${name(a)} can't be read: ${b.usageError ?? b.usageStatus}`);
+        else if (!(Date.parse(b.usageFetchedAt) >= from)) wrong.push(`${name(a)} has no new reading, only a stored one`);
+      }
+      for (const b of now.values()) wrong.push(`${name(b)} is one claude-swap doesn't have`);
+      if (wrong.length) stop(`with ccswap, ${wrong.join('; ')}`);
+      if (slow.length) stop(`ccswap couldn't read ${slow.join(', ')} just now (rate limited or timed out); try again later`);
+      said.push(...none.map((a) => `Not checked: ${name(a)} ${noReading(a)}.`), ...ignored.map((x) => `No longer used: ${x}.`));
+    }
+    hold();
+    write(`${to}\n`);
+    done = true;
+  } catch (e) {
+    said.splice(0, said.length, e.message);
+  } finally {
+    try {
+      if (set && !done) { if (had) fs.renameSync(aside, stored); else fs.rmSync(stored, { force: true }); }
+      else if (set) fs.rmSync(aside, { force: true });
+    } catch (e) { lost = `the stored readings couldn't be put back (${e.code}); they are in ${aside}`; }
+    try { if (!done) { if (before) write(before.text, before.at); else fs.rmSync(word, { force: true }); } } catch (e) { lost = [lost, `${word} couldn't be put back (${e.code}): it says moving, and the launcher runs claude-swap once that is five minutes old`].filter(Boolean).join('; '); }
+    setDieThrows(false);
+    for (const s of signals) process.off(s, held);
+  }
+  if (!done) die(`the accounts stay with ${inUse()}, ${lost ? `but ${lost}` : 'and nothing was changed'}: ${said.join(' ')}`);
+  out([`This machine's Claude accounts are now held by ${to}.`, ...said].join('\n'));
+}
