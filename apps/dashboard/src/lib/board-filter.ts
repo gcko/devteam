@@ -40,3 +40,4 @@ export function progressShown(done: Loose, show: Loose) {
   return !done;
 }
 /* board-filter end */
+// kit-2297: a comment, to show an app change misses the cache
