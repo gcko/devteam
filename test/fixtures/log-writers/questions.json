@@ -8,10 +8,7 @@
     },
     "cmdAct": {
       "kind": "decides",
-      "reads": "the answer or decision it cites and what that approved before, and the holds and throttle on its class",
-      "tickets": [
-        "kit-2087"
-      ]
+      "reads": "the answer or decision it cites and what that approved before, and the holds and throttle on its class"
     },
     "cmdSelfcheck": {
       "kind": "decides",

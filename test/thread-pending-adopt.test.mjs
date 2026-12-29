@@ -53,7 +53,7 @@ const RF = `(() => {
 })();`;
 const gate = (name) => `(() => { window.__rf.${name} = new Promise((r) => { window.__rf.${name}Go = r; }); return true; })()`;
 const open = (name) => `(() => { const g = window.__rf.${name}Go; window.__rf.${name} = null; window.__rf.${name}Go = null; g?.(); return true; })()`;
-const NOTE = "(() => { const m = /^Still sending: (\\d+) s so far/.exec(document.getElementById('e-tl')?.textContent ?? ''); return m ? Number(m[1]) : false; })()";
+const NOTE = "(() => { const m = /^Still sending: (\\d+) s so far/.exec(document.querySelector('#tl-c-turns > .tl-wait')?.textContent ?? ''); return m ? Number(m[1]) : false; })()";
 const OTHER = `c-${'0'.repeat(32)}`;
 
 test('a new thread the server shows before its Send is answered: taken by its Send id', { skip: canDrive ? false : 'needs Chrome and a Node with WebSocket', timeout: 600000 }, async (t) => {
@@ -99,7 +99,7 @@ test('a new thread the server shows before its Send is answered: taken by its Se
   };
   const send = (words) => p.ev(`(() => { const f = document.getElementById('tl-c-text'); f.value = ${J(words)}; f.dispatchEvent(new Event('input', { bubbles: true })); tlSend(); return true; })()`);
   // the page as the owner sees it: the threads with these words as title, any pending one, the card's key, the note
-  const shown = (title) => p.ev(`({ rows: TL.threads.filter((x) => x.title === ${J(title)}).map((x) => x.id), pending: TL.threads.filter((x) => x.pending).length, sending: TL.threads.filter((x) => x.title === ${J(title)}).flatMap((x) => x.turns).filter((u) => u.pending).length, open: TL.open, key: document.getElementById('tl-card').dataset.key, note: /Still sending/.test(document.getElementById('e-tl')?.textContent ?? ''), ticks: window.__ticks.size })`);
+  const shown = (title) => p.ev(`({ rows: TL.threads.filter((x) => x.title === ${J(title)}).map((x) => x.id), pending: TL.threads.filter((x) => x.pending).length, sending: TL.threads.filter((x) => x.title === ${J(title)}).flatMap((x) => x.turns).filter((u) => u.pending).length, open: TL.open, key: document.getElementById('tl-card').dataset.key, note: /Still sending/.test(document.querySelector('#tl-c-turns > .tl-wait')?.textContent ?? ''), ticks: window.__ticks.size })`);
 
   await t.test("the threads read shows the new thread before its Send is answered: taken at once, and the answer changes nothing", async () => {
     await fresh();

@@ -46,6 +46,7 @@ import { command } from './state.mjs';
 import { correctionOf } from './log-sync.mjs';
 import { criticalPath } from './graph.mjs';
 import { currentTicketId } from './log.mjs';
+import { decideAndAppend } from './engine/guard.mjs';
 import { die } from './base.mjs';
 import { doorAgreed } from './log-sync.mjs';
 import { doorCovers } from './log-sync.mjs';
@@ -104,6 +105,7 @@ import { logObjects } from './log-sync.mjs';
 import { logWriter } from './log.mjs';
 import { mainRef } from './log.mjs';
 import { mainRoot } from './state.mjs';
+import { mainSha } from './log.mjs';
 import { memo } from './graph.mjs';
 import { nameThere } from './log-sync.mjs';
 import { nextMoves } from './next-moves.mjs';
@@ -150,6 +152,7 @@ import { runProbe } from './observe.mjs';
 import { rungFor } from './trust.mjs';
 import { rungHistory } from './trust.mjs';
 import { sameFacts } from './acks.mjs';
+import { sayRefusal } from './engine/guard.mjs';
 import { saysRun } from './remediation.mjs';
 import { scopeValid } from './links.mjs';
 import { selfCheckEvidence } from './reviews.mjs';
@@ -641,13 +644,34 @@ export function cmdDecide() {
 }
 
 export function cmdAct() {
+  supervisorOnly('act'); // before main or the settings are read, which may warn
+  // what an act rests on in the log: what was approved, corrected or judged before, the records it names, and, for a
+  // draft, its self-checks
+  const settles = (l) => ['act', 'decision', 'question', 'knowledge', 'ticket', 'feature', 'goal'].includes(l.type) || (l.type === 'phase' && !!l.selfcheck) || (l.type === 'observation' && flags.signal !== undefined);
+  try {
+    const { written } = decideAndAppend({
+      // main, the settings, and for an approval the commit its draft is read from
+      outside: () => {
+        const d = flagStr('decision') ? logGet(flagStr('decision')) : null;
+        const id = asList(flags.refs)[0] ?? d?.refs?.[0];
+        const R = ['approve-spec', 'approve-plan'].includes(d?.class ?? flagStr('class')) && tickets().has(id) ? recordsRepo(id) : null;
+        const ref = R ? ticketDraftRef(R, id) : null;
+        return JSON.stringify([mainSha(), loadSettings(), ref ? R.git(['rev-parse', '--verify', '-q', ref]) : null]);
+      },
+      read: () => { draftIds.clear(); return { state: null, path: 'full', reason: 'no-index-yet' }; },
+      check: draftedAct, watch: settles, lines: (line) => [line], by: 'supervisor',
+    });
+    out(written[0].id);
+  } catch (e) { sayRefusal(e); }
+}
+// The act's line, once every check on it passes; it refuses by die, and saves nothing.
+export function draftedAct() {
   const what = rest ? rest.join(' ') : flagStr('what');
   const decision = flagStr('decision') ? decisionFor(flagStr('decision')) : null;
   if (decision && flagStr('class') && flagStr('class') !== decision.class) die(`${decision.id} is in class ${decision.class}; an act carrying it out takes its class`);
   if (decision && (flagStr('approved') || flagStr('scope'))) die(`an act carrying out ${decision.id} takes its scope and approval from it; pass no --scope or --approved`);
   const cls = decision?.class ?? flagStr('class');
   if (!cls || !what) die('usage: act --decision d-… [--signal <key|o-id>…] -- "<what you did>"   |   act --class c [--scope s] [--approved qid|kid] [--refs ids] [--signal <key|o-id>…] [--irreversible] [--no-selfcheck "<why>" (approve-spec|plan)] -- "<what you did>"   (without --decision the act is its own decision)');
-  supervisorOnly('act');
   const signals = signalsFlag();
   if (flags['no-selfcheck'] !== undefined && !['approve-spec', 'approve-plan'].includes(cls)) die('--no-selfcheck goes with approve-spec and approve-plan only');
   // --repo: the repo link the act was about (a release, staging, production), when not home
@@ -765,8 +789,7 @@ export function cmdAct() {
   // the throttle on acts naming a signal, and on acts on a judged target (throttleFails): it only refuses
   const held = throttleFails({ kind: 'act', cls, refs, signals });
   if (held.length) die(`act refused by the throttle (salience.throttle):\n  - ${held.join('\n  - ')}${signals?.length ? '\nThe signal stays owed: signal explain <key> --deferred records the deferral' : ''}`);
-  const line = appendLog({ type: 'act', class: cls, scope: scope ?? undefined, what, rung: auth.rung, refs, reversible: decision ? decision.reversible !== false && !flags.irreversible : !flags.irreversible, approved_by: decision ? undefined : approved ?? undefined, decision: decision?.id, repo: rid && rid !== 'home' ? rid : undefined, selfcheck, signals }, 'supervisor');
-  out(line.id);
+  return { type: 'act', class: cls, scope: scope ?? undefined, what, rung: auth.rung, refs, reversible: decision ? decision.reversible !== false && !flags.irreversible : !flags.irreversible, approved_by: decision ? undefined : approved ?? undefined, decision: decision?.id, repo: rid && rid !== 'home' ? rid : undefined, selfcheck, signals };
 }
 // A plan or design opens with '## TL;DR' and a few bullets: the approach, skimmable (quality.md §6).
 // Header fields written as bullets (Goal, Architecture, Tech stack, Spec, then a colon; bold,
