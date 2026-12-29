@@ -15,11 +15,14 @@ import { cliRead } from './lib/cli-source.mjs';
 // verify, check and bump run a copy of the kit in a repo that is the kit's own (so they run as KIT_VIEWS
 // do, on a fork's CI too), against a copy of the Dockerfile whose pins are set to the values below: a
 // real bump or hold in cloud/Dockerfile never changes what these tests expect.
-const FIXED = { CLAUDE_CODE: '2.1.307', CLAUDE_SWAP: '1.0.0', GH: '2.104.0', TTYD: '1.7.7', MISE: 'v2026.10.17', UV: '0.13.7' };
+const FIXED = { CLAUDE_CODE: '2.1.307', CLAUDE_SWAP: '1.0.0', CCSWAP: '1.14.0', CODEX: '0.180.0', OPENCODE: '2.6.7', GH: '2.104.0', TTYD: '1.7.7', MISE: 'v2026.10.17', UV: '0.13.7' };
 
 const FIXED_RELEASE = 'v0.52.0';
 
 const fixedSum = (arg) => crypto.createHash('sha256').update(arg).digest('hex');
+
+// an npm integrity, made from words: a pinned one's from its ARG's name, upstream's from <package>@<version>
+const sha512 = (words) => `sha512-${crypto.createHash('sha512').update(words).digest('base64')}`;
 
 const pinsRepo = path.join(tmp, 'pins-kit');
 fs.mkdirSync(pinsRepo);
@@ -33,6 +36,7 @@ function pinsCopy(edit = (t) => t) {
   let t = cliRead(fs.readFileSync, fs, path.join(REPO, 'cloud', 'Dockerfile'), 'utf8')
     .replace(/^ARG ([A-Z_]+?)_VERSION=.*$/gm, (l, p) => (p in FIXED ? `ARG ${p}_VERSION=${FIXED[p]}` : l))
     .replace(/^ARG ([A-Z_]+_SHA256_(?:X86_64|AARCH64))=.*$/gm, (l, a) => `ARG ${a}=${fixedSum(a)}`)
+    .replace(/^ARG ([A-Z_]+_SHA512(?:_X86_64|_AARCH64)?)=.*$/gm, (l, a) => `ARG ${a}=${sha512(a)}`)
     .replace(/^ARG DEVTEAM_RELEASE=.*$/m, `ARG DEVTEAM_RELEASE=${FIXED_RELEASE}`)
     .split('\n').filter((l) => !/^\s*#\s*hold\b/i.test(l)).join('\n');
   t = edit(t);
@@ -49,7 +53,7 @@ const pinsAsync = (args, env = {}) => new Promise((resolve) => execFile(process.
 
 // npm, PyPI and GitHub in one in-process server; downloads redirect to the bytes, as GitHub's do.
 // Every tool's default latest is one release past FIXED; each asset's bytes are its own.
-const LATEST = { 'claude-code': '2.1.308', 'claude-swap': '1.0.1', gh: 'v2.105.0', ttyd: '1.7.8', mise: 'v2026.11.8', uv: '0.13.8' };
+const LATEST = { 'claude-code': '2.1.308', 'claude-swap': '1.0.1', ccswap: '1.15.0', codex: '0.181.0', opencode: '2.6.8', gh: 'v2.105.0', ttyd: '1.7.8', mise: 'v2026.11.8', uv: '0.13.8' };
 
 const REPOS = { gh: 'cli/cli', ttyd: 'tsl0922/ttyd', mise: 'jdx/mise', uv: 'astral-sh/uv' };
 
@@ -63,7 +67,7 @@ const assetNames = (tool, tag) => ({
 const sha256 = (b) => crypto.createHash('sha256').update(b).digest('hex');
 
 async function upstream(t) {
-  const state = { npm: { '@anthropic-ai/claude-code': LATEST['claude-code'] }, pypi: { 'claude-swap': LATEST['claude-swap'] }, releases: {}, assets: {}, hits: [] };
+  const state = { npm: { '@anthropic-ai/claude-code': LATEST['claude-code'], '@openai/codex': LATEST.codex, '@opencode/cli': LATEST.opencode }, pypi: { 'claude-swap': LATEST['claude-swap'], ccswap: LATEST.ccswap }, packages: {}, releases: {}, assets: {}, hits: [] };
   const srv = http.createServer((req, res) => {
     const u = new URL(req.url, 'http://x');
     state.hits.push({ path: u.pathname, headers: req.headers });
@@ -74,6 +78,8 @@ async function upstream(t) {
     if (state.hang?.(u.pathname)) return;
     if (state.stall?.(u.pathname)) { res.writeHead(200, { 'content-length': '1000' }); return res.write('part of a body'); }
     if ((m = /^\/npm\/(.+)\/latest$/.exec(u.pathname))) { const v = state.npm[decodeURIComponent(m[1])]; return v === undefined ? json({}, 404) : v.status ? json({}, v.status) : json({ version: v }); }
+    // one version of a package, with its integrity, unless the test has it answer otherwise
+    if ((m = /^\/npm\/(.+)\/([^/]+)$/.exec(u.pathname))) { const pkg = decodeURIComponent(m[1]); const at = `${pkg}@${m[2]}`; return json(state.packages[at] ?? { name: pkg, version: m[2], dist: { integrity: sha512(at) } }, state.packages[at]?.status); }
     if ((m = /^\/pypi\/pypi\/([^/]+)\/json$/.exec(u.pathname))) { const v = state.pypi[m[1]]; return v === undefined ? json({}, 404) : v.status ? json({}, v.status) : json({ info: { version: v } }); }
     if ((m = /^\/gh\/repos\/([^/]+\/[^/]+)\/releases$/.exec(u.pathname))) { const v = state.releases[m[1]]; return v === undefined ? json([], 404) : v.status ? json({}, v.status) : v.raw !== undefined ? json(v.raw) : json(v); }
     if ((m = /^\/dl\/(.+)$/.exec(u.pathname))) { res.writeHead(302, { location: `/assets/${m[1]}` }); return res.end(); }
@@ -111,12 +117,15 @@ const assetBody = (tool, tag, i) => `${REPOS[tool]}/${assetNames(tool, tag)[i]}/
 const imageKit = path.join(tmp, 'image-kit');
 fs.cpSync(kit, imageKit, { recursive: true, filter: (p) => !/[\\/](project|run)([\\/]|$)/.test(p.slice(kit.length)) });
 
-const TOOLS_ENV = 'claude-code=2.1.307 claude-swap=1.0.0 gh=2.104.0 ttyd=1.7.7 mise=v2026.10.17 uv=0.13.7';
+const TOOLS_ENV = 'claude-code=2.1.307 claude-swap=1.0.0 ccswap=1.14.0 codex=0.180.0 opencode=2.6.7 gh=2.104.0 ttyd=1.7.7 mise=v2026.10.17 uv=0.13.7';
 
 const say = (s) => `printf '%s\\n' ${s.split('\n').map((l) => `'${l}'`).join(' ')}`;
 
 const boxBin = fakeBins('box-bin', {
   claude: say('2.1.307 (Claude Code)'),
+  ccswap: say('ccswap 1.14.0'),
+  codex: say('codex-cli 0.180.0'),
+  opencode: say('opencode v2.6.7'),
   gh: say('gh version 2.104.0 (2026-10-01)\nhttps://github.com/cli/cli/releases/tag/v2.104.0'),
   ttyd: say('ttyd version 1.7.7-40e79c7'),
   mise: say('2026.10.17 linux-x64 (2026-10-21)'),
@@ -127,13 +136,13 @@ const boxBin = fakeBins('box-bin', {
 esac`,
 });
 
-const shimBin = fakeBins('shim-bin', { claude: say('9.9.9 (Claude Code)'), gh: say('gh version 9.9.9'), ttyd: say('ttyd version 9.9.9'), mise: say('9.9.9 linux-x64'), uv: `[ "$1" = tool ] && ${say('claude-swap v9.9.9')} || ${say('uv 0.9.0 (mise shim)')}` });
+const shimBin = fakeBins('shim-bin', { claude: say('9.9.9 (Claude Code)'), ccswap: say('ccswap 9.9.9'), codex: say('codex-cli 9.9.9'), opencode: say('opencode v9.9.9'), gh: say('gh version 9.9.9'), ttyd: say('ttyd version 9.9.9'), mise: say('9.9.9 linux-x64'), uv: `[ "$1" = tool ] && ${say('claude-swap v9.9.9')} || ${say('uv 0.9.0 (mise shim)')}` });
 
 const installed = (env) => spawnSync(process.execPath, [path.join(imageKit, 'scripts', 'devteam.mjs'), 'box-pins', 'installed'], { cwd: nowhere, encoding: 'utf8', env: pinsEnv({ PATH: `${shimBin}${path.delimiter}${baseEnv.PATH}`, ...env }) });
 test('box-pins verify: ok on the kit\'s own Dockerfile; exit 2 with none', () => {
   const ok = pins(['verify', '--dockerfile', path.join(REPO, 'cloud/Dockerfile')]);
   assert.equal(ok.status, 0, ok.stderr + ok.stdout);
-  assert.match(ok.stdout, /^box-pins verify: ok, 6 tools, release v\d+\.\d+\.\d+$/m);
+  assert.match(ok.stdout, /^box-pins verify: ok, 9 tools, release v\d+\.\d+\.\d+$/m);
   assert.equal(pins(['verify', '--dockerfile', pinsCopy()]).status, 0, 'the fixed copy is a good file');
   const none = pins(['verify']);
   assert.equal(none.status, 2, none.stderr + none.stdout);
@@ -144,6 +153,10 @@ test('box-pins verify names each problem and exits 1', () => {
   const cases = [
     [(t) => t.replace(/^(ARG TTYD_SHA256_X86_64=)\w+$/m, '$1ABC'), /TTYD_SHA256_X86_64 is not 64 lowercase hex/],
     [(t) => t.replace(/^ARG GH_SHA256_AARCH64=\w+\n/m, ''), /gh has no GH_SHA256_AARCH64/],
+    [(t) => t.replace(/^(ARG CODEX_SHA512=).*$/m, `$1${fixedSum('x')}`), /CODEX_SHA512 is not an npm sha512 integrity/],
+    [(t) => t.replace(/^(ARG OPENCODE_SHA512_X86_64=.*)==$/m, '$1'), /OPENCODE_SHA512_X86_64 is not an npm sha512 integrity/],
+    [(t) => t.replace(/^ARG CLAUDE_CODE_SHA512_AARCH64=.*\n/m, ''), /claude-code has no CLAUDE_CODE_SHA512_AARCH64/],
+    [(t) => t.replace('"$CODEX_SHA512" ', `"${sha512('CODEX_SHA512')}" `), /codex's CODEX_SHA512 sum is written outside its ARG/],
     [(t) => t.replace(/^ARG DEVTEAM_RELEASE=.*$/m, 'ARG DEVTEAM_RELEASE=0.52'), /DEVTEAM_RELEASE 0\.52 is not vX\.Y\.Z/],
   ];
   for (const [edit, re] of cases) { const r = pins(['verify', '--dockerfile', pinsCopy(edit)]); assert.equal(r.status, 1, String(re)); assert.match(r.stdout, re); }
@@ -193,7 +206,7 @@ test('verify names what it found, where (task-1 review)', () => {
   assert.match(run((t) => t.replace(/^ARG UV_VERSION=.*$/m, '$&\n$&')).r.stdout, /uv's UV_VERSION is given 2 times/);
   assert.match(run((t) => t.replace(/^ARG UV_VERSION=.*$/m, 'ARG UV_VERSION=')).r.stdout, /uv's UV_VERSION is empty/);
   assert.match(run((t) => t.replace(/^ARG DEVTEAM_RELEASE=.*$/m, '')).r.stdout, /no DEVTEAM_RELEASE/);
-  // DEVTEAM_BOX_TOOLS names exactly the six pins
+  // DEVTEAM_BOX_TOOLS names exactly the nine pins
   assert.match(run((t) => t.replace(' uv=$UV_VERSION', '')).r.stdout, /DEVTEAM_BOX_TOOLS does not name uv=\$UV_VERSION/);
   assert.match(run((t) => t.replace(' uv=$UV_VERSION', ' uv=$UV_VERSION node=$NODE_VERSION')).r.stdout, /DEVTEAM_BOX_TOOLS names node=\$NODE_VERSION, which is no tool's/);
   assert.match(run((t) => t.replace(/^\s*DEVTEAM_BOX_TOOLS=.*$/m, '    DEVTEAM_X=1')).r.stdout, /no DEVTEAM_BOX_TOOLS/);
@@ -212,25 +225,28 @@ test('box-pins check: one line per tool; stale exits 1; held, current; --json th
   const r = await pinsAsync(['check', '--dockerfile', f], upEnv(u));
   assert.equal(r.status, 1, r.stderr + r.stdout);
   assert.deepEqual(r.stdout.trim().split('\n'), [
-    'claude-code: stale 2.1.307 -> 2.1.308', 'claude-swap: stale 1.0.0 -> 1.0.1', 'gh: stale 2.104.0 -> 2.105.0',
+    'claude-code: stale 2.1.307 -> 2.1.308', 'claude-swap: stale 1.0.0 -> 1.0.1', 'ccswap: stale 1.14.0 -> 1.15.0', 'codex: stale 0.180.0 -> 0.181.0', 'opencode: stale 2.6.7 -> 2.6.8', 'gh: stale 2.104.0 -> 2.105.0',
     'ttyd: stale 1.7.7 -> 1.7.8', 'mise: stale v2026.10.17 -> v2026.11.8', 'uv: stale 0.13.7 -> 0.13.8',
   ]);
   // everything current but gh, which is held: nothing asked of cli/cli, exit 0
   u.state.npm['@anthropic-ai/claude-code'] = FIXED.CLAUDE_CODE;
   u.state.pypi['claude-swap'] = FIXED.CLAUDE_SWAP;
+  u.state.pypi.ccswap = FIXED.CCSWAP;
+  u.state.npm['@openai/codex'] = FIXED.CODEX;
+  u.state.npm['@opencode/cli'] = FIXED.OPENCODE;
   for (const [tool, p] of [['ttyd', 'TTYD'], ['mise', 'MISE'], ['uv', 'UV']]) u.state.releases[REPOS[tool]] = [u.release(tool, FIXED[p])];
   u.state.hits.length = 0;
   const held = pinsCopy((x) => x.replace(/^ARG GH_VERSION=/m, '# hold: 2.105 breaks auth\n$&'));
   const c = await pinsAsync(['check', '--dockerfile', held], upEnv(u));
   assert.equal(c.status, 0, c.stderr + c.stdout);
-  assert.deepEqual(c.stdout.trim().split('\n'), ['claude-code: current 2.1.307', 'claude-swap: current 1.0.0', 'gh: held 2.105 breaks auth', 'ttyd: current 1.7.7', 'mise: current v2026.10.17', 'uv: current 0.13.7']);
+  assert.deepEqual(c.stdout.trim().split('\n'), ['claude-code: current 2.1.307', 'claude-swap: current 1.0.0', 'ccswap: current 1.14.0', 'codex: current 0.180.0', 'opencode: current 2.6.7', 'gh: held 2.105 breaks auth', 'ttyd: current 1.7.7', 'mise: current v2026.10.17', 'uv: current 0.13.7']);
   assert.ok(!u.state.hits.some((h) => h.path.includes('cli/cli')), 'a held tool is not asked about');
   const j = await pinsAsync(['check', '--json', '--dockerfile', held], upEnv(u));
   assert.equal(j.status, 0);
   const o = JSON.parse(j.stdout);
   assert.equal(o.box_pins, 1);
-  assert.deepEqual(o.tools.map((x) => [x.name, x.status]), [['claude-code', 'current'], ['claude-swap', 'current'], ['gh', 'held'], ['ttyd', 'current'], ['mise', 'current'], ['uv', 'current']]);
-  assert.equal(o.tools[2].reason, '2.105 breaks auth');
+  assert.deepEqual(o.tools.map((x) => [x.name, x.status]), [['claude-code', 'current'], ['claude-swap', 'current'], ['ccswap', 'current'], ['codex', 'current'], ['opencode', 'current'], ['gh', 'held'], ['ttyd', 'current'], ['mise', 'current'], ['uv', 'current']]);
+  assert.equal(o.tools[5].reason, '2.105 breaks auth');
   const sj = JSON.parse((await pinsAsync(['check', '--json', '--dockerfile', f], upEnv(u))).stdout);
   assert.deepEqual(sj.tools.find((x) => x.name === 'gh'), { name: 'gh', pinned: '2.104.0', status: 'stale', latest: '2.105.0' });
 });
@@ -246,6 +262,7 @@ test('check reports an unreachable upstream as unknown, and junk as unknown, nev
   const u = await upstream(t);
   for (const [tool, p] of [['gh', 'GH'], ['ttyd', 'TTYD'], ['mise', 'MISE'], ['uv', 'UV']]) u.state.releases[REPOS[tool]] = [u.release(tool, tool === 'gh' ? `v${FIXED[p]}` : FIXED[p])];
   u.state.pypi['claude-swap'] = '1.2.3\u001b[2J';
+  u.state.pypi.ccswap = FIXED.CCSWAP;
   const r = await pinsAsync(['check', '--dockerfile', pinsCopy()], { ...upEnv(u), DEVTEAM_PINS_NPM: `http://127.0.0.1:${await closedPort()}` });
   assert.equal(r.status, 3, r.stderr + r.stdout);
   assert.match(r.stdout, /^claude-code: unknown unreachable/m);
@@ -302,11 +319,17 @@ test('box-pins bump --release v9.9.0 sets each unheld tool to latest with the as
   const r = await pinsAsync(['bump', '--release', 'v9.9.0', '--dockerfile', f], upEnv(u));
   assert.equal(r.status, 0, r.stderr + r.stdout);
   const after = cliRead(fs.readFileSync, fs, f, 'utf8');
-  assert.deepEqual(['CLAUDE_CODE', 'CLAUDE_SWAP', 'GH', 'TTYD', 'MISE', 'UV'].map((p) => argOf(after, `${p}_VERSION`)), ['2.1.308', '1.0.1', '2.105.0', '1.7.8', 'v2026.11.8', FIXED.UV]);
+  assert.deepEqual(['CLAUDE_CODE', 'CLAUDE_SWAP', 'CCSWAP', 'CODEX', 'OPENCODE', 'GH', 'TTYD', 'MISE', 'UV'].map((p) => argOf(after, `${p}_VERSION`)), ['2.1.308', '1.0.1', '1.15.0', '0.181.0', '2.6.8', '2.105.0', '1.7.8', 'v2026.11.8', FIXED.UV]);
   for (const [tool, p] of [['gh', 'GH'], ['ttyd', 'TTYD'], ['mise', 'MISE']]) {
     assert.equal(argOf(after, `${p}_SHA256_X86_64`), sha256(assetBody(tool, LATEST[tool], 0)), `${tool} x86_64`);
     assert.equal(argOf(after, `${p}_SHA256_AARCH64`), sha256(assetBody(tool, LATEST[tool], 1)), `${tool} aarch64`);
   }
+  for (const [p, own, x64, arm64] of [
+    ['CLAUDE_CODE', '@anthropic-ai/claude-code@2.1.308', '@anthropic-ai/claude-code-linux-x64@2.1.308', '@anthropic-ai/claude-code-linux-arm64@2.1.308'],
+    ['CODEX', '@openai/codex@0.181.0', '@openai/codex@0.181.0-linux-x64', '@openai/codex@0.181.0-linux-arm64'],
+    ['OPENCODE', '@opencode/cli@2.6.8', '@opencode/cli-linux-x64@2.6.8', '@opencode/cli-linux-arm64@2.6.8'],
+  ]) assert.deepEqual(['', '_X86_64', '_AARCH64'].map((s) => argOf(after, `${p}_SHA512${s}`)), [own, x64, arm64].map(sha512), `${p}'s sums moved with it`);
+  assert.ok(r.stdout.includes(`\nCODEX_SHA512 ${sha512('CODEX_SHA512')} -> ${sha512('@openai/codex@0.181.0')}\n`), 'and are printed whole');
   for (const a of ['UV_VERSION', 'UV_SHA256_X86_64', 'UV_SHA256_AARCH64']) assert.equal(argOf(after, a), argOf(before, a), `held uv keeps ${a}`);
   assert.match(after, /^# hold: 0\.13\.8 breaks claude-swap\nARG UV_VERSION=/m);
   assert.ok(!u.state.hits.some((h) => h.path.includes('astral-sh/uv')), 'nothing asked about a held tool');
@@ -353,6 +376,25 @@ test('bump writes nothing when an upstream fails, or a digest disagrees', async 
   assert.equal(n.status, 1);
   assert.match(n.stderr, /box-pins bump: claude-code: HTTP 503; nothing written/);
   assert.equal(fileSha(f), sum);
+});
+
+test('bump writes nothing when npm gives no sha512 for an agent or for one of its builds', async (t) => {
+  const u = await upstream(t);
+  const f = pinsCopy();
+  const before = fileSha(f);
+  const none = { version: '0.181.0-linux-arm64' };
+  for (const [at, answer, why] of [
+    ['@openai/codex@0.181.0-linux-arm64', { ...none, dist: {} }, 'npm gives no sha512 integrity for @openai/codex@0.181.0-linux-arm64'],
+    ['@openai/codex@0.181.0-linux-arm64', { ...none, dist: { integrity: 'sha1-2jmj7l5rSw0yVb/vlWAYkK/YBwk=' } }, 'npm gives no sha512 integrity for @openai/codex@0.181.0-linux-arm64'],
+    ['@openai/codex@0.181.0-linux-arm64', { version: '0.180.0-linux-arm64', dist: { integrity: sha512('another') } }, 'npm gives no sha512 integrity for @openai/codex@0.181.0-linux-arm64'],
+    ['@openai/codex@0.181.0', { status: 404 }, 'HTTP 404'],
+  ]) {
+    u.state.packages = { [at]: answer };
+    const r = await pinsAsync(['bump', '--release', 'v9.9.0', '--dockerfile', f], upEnv(u));
+    assert.equal(r.status, 1, r.stdout);
+    assert.ok(r.stderr.includes(`box-pins bump: codex: ${why}; nothing written`), r.stderr);
+    assert.equal(fileSha(f), before);
+  }
 });
 
 test('bump sends no token with a download', async (t) => {
@@ -457,10 +499,10 @@ test('bump writes nothing that would not verify, says a failed download in its o
   const d = await pinsAsync(['bump', '--release', 'v9.9.0', '--dockerfile', pinsCopy()], upEnv(u));
   assert.equal(d.status, 1);
   assert.match(d.stderr, /box-pins bump: uv: download of uv-x86_64-unknown-linux-gnu\.tar\.gz failed \(ECONNREFUSED\); nothing written/);
-  // a download whose body stalls after its headers: timed out
+  // a download whose body stalls after its headers: timed out (3 s, so a slow machine's npm answers, three an agent, aren't)
   u.state.releases['astral-sh/uv'] = [u.release('uv', LATEST.uv)];
   u.state.stall = (p) => p.startsWith('/assets/astral-sh/');
-  const h = await pinsAsync(['bump', '--release', 'v9.9.0', '--dockerfile', pinsCopy()], { ...upEnv(u), DEVTEAM_PINS_TIMEOUT_MS: '500' });
+  const h = await pinsAsync(['bump', '--release', 'v9.9.0', '--dockerfile', pinsCopy()], { ...upEnv(u), DEVTEAM_PINS_TIMEOUT_MS: '3000' });
   assert.equal(h.status, 1);
   assert.match(h.stderr, /box-pins bump: uv: download of .* failed \(timed out\); nothing written/);
   u.state.stall = null;
@@ -490,7 +532,7 @@ test('bump downloads nothing for a tool already current', async (t) => {
 test('box-pins installed reads each tool by its image path and claude-swap from the image\'s tool dir', () => {
   const r = installed({ DEVTEAM_BOX_BIN: boxBin, DEVTEAM_BOX_TOOLS: TOOLS_ENV });
   assert.equal(r.status, 0, r.stderr + r.stdout);
-  assert.deepEqual(r.stdout.trim().split('\n'), ['claude-code: 2.1.307', 'claude-swap: 1.0.0', 'gh: 2.104.0', 'ttyd: 1.7.7', 'mise: v2026.10.17', 'uv: 0.13.7']);
+  assert.deepEqual(r.stdout.trim().split('\n'), ['claude-code: 2.1.307', 'claude-swap: 1.0.0', 'ccswap: 1.14.0', 'codex: 0.180.0', 'opencode: 2.6.7', 'gh: 2.104.0', 'ttyd: 1.7.7', 'mise: v2026.10.17', 'uv: 0.13.7']);
   // the same from inside a worker's checkout, with its session's run folder: still the machine's command
   const w = installed({ DEVTEAM_BOX_BIN: boxBin, DEVTEAM_BOX_TOOLS: TOOLS_ENV, DEVTEAM_RUN: path.join(tmp, 'elsewhere', 'run') });
   assert.equal(w.status, 0, w.stderr);
@@ -501,7 +543,7 @@ test('installed exits 1 naming the tool that differs, or is missing', () => {
   assert.equal(r.status, 1);
   assert.match(r.stdout, /^gh: installed 2\.104\.0, pinned 2\.105\.0$/m);
   assert.match(r.stdout, /^uv: 0\.13\.7$/m);
-  const partial = fakeBins('box-bin-no-ttyd', Object.fromEntries(['claude', 'gh', 'mise', 'uv'].map((f) => [f, `exec '${path.join(boxBin, f)}' "$@"`])));
+  const partial = fakeBins('box-bin-no-ttyd', Object.fromEntries(['claude', 'ccswap', 'codex', 'opencode', 'gh', 'mise', 'uv'].map((f) => [f, `exec '${path.join(boxBin, f)}' "$@"`])));
   const m = installed({ DEVTEAM_BOX_BIN: partial, DEVTEAM_BOX_TOOLS: TOOLS_ENV });
   assert.equal(m.status, 1);
   assert.match(m.stdout, /^ttyd: did not run \(ENOENT\)$/m);
@@ -531,8 +573,8 @@ test('installed without DEVTEAM_BOX_TOOLS exits 2', () => {
   assert.match(r.stderr, /box-pins installed: DEVTEAM_BOX_TOOLS is not set \(not the box image\?\)/);
 });
 
-test('help names box-pins and says only the top package of npm and PyPI tools is pinned', () => {
+test('help names box-pins and says what is pinned of the npm tools and of claude-swap', () => {
   const r = spawnSync(process.execPath, [KIT, 'help'], { cwd: nowhere, encoding: 'utf8', env: pinsEnv() });
   assert.equal(r.status, 0, r.stderr);
-  for (const re of [/box-pins verify \[--release vX\.Y\.Z\]/, /check \[--json\]/, /bump --release vX\.Y\.Z \[--dry-run\]/, /box-pins installed/, /only the top package of the npm and PyPI tools is pinned/i]) assert.match(r.stdout, re);
+  for (const re of [/box-pins verify \[--release vX\.Y\.Z\]/, /check \[--json\]/, /bump --release vX\.Y\.Z \[--dry-run\]/, /box-pins installed/, /npm's own sha512 for Claude Code, Codex and OpenCode/, /Of claude-swap only the top package is pinned/]) assert.match(r.stdout, re);
 });

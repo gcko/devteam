@@ -16,7 +16,10 @@ async function openThreadsPage(t, name) {
   const F = threadsFixture(name);
   later(() => F.done());
   const Q0 = F.sup(['ask', '--question', 'Which way?', '--choices', '[{"label":"Left"},{"label":"Right"}]', '--goal', F.goal, '--stake', '1', '--urgency', '1']);
-  const { dash, port } = await dashboardOnFreePort(F.old, F.env({}));
+  // no read is answered from a build older than the log (kit-2156, kit-2224): once a build has run over 5 s, as on a loaded
+  // runner, the dashboard answers at once from its last one, up to three builds old, so an answer given here could take
+  // over 30 s to reach the page. Here every read waits for a build that holds what was logged before it
+  const { dash, port } = await dashboardOnFreePort(F.old, F.env({ DEVTEAM_DATA_QUICK_MS: '600000', DEVTEAM_DATA_WAIT_MS: '600000' }));
   later(() => dash.stop());
   const chrome = await openChrome();
   later(() => chrome.close());
@@ -26,6 +29,14 @@ async function openThreadsPage(t, name) {
   await p.send('Runtime.enable');
   await p.send('Emulation.setDeviceMetricsOverride', { width: 1200, height: 800, deviceScaleFactor: 1, mobile: false });
   await p.send('Page.addScriptToEvaluateOnNewDocument', { source: POLL_FAST });
+  // the data built with all that is logged so far: the server's own answer, however long its build takes (the test's own
+  // limit bounds it). The page's next poll has the same build, so a wait after this is for the page to draw it
+  const built = async () => {
+    const r = await fetch(`http://127.0.0.1:${port}/api/data`);
+    const body = await r.text();
+    assert.ok(r.ok && r.headers.get('x-devteam-stale') !== 'true', `the dashboard's data built: ${r.status} ${r.ok ? 'stale' : body.slice(0, 400)}`);
+  };
+  await built();
   await p.send('Page.navigate', { url: `http://127.0.0.1:${port}/#goals` });
   // 30 s, however long each look takes: a loaded runner's page answers slowly
   const soon = soonIn(p);
@@ -71,11 +82,11 @@ async function openThreadsPage(t, name) {
   // (each poll waits for the read before it, so a loaded runner stretches them: 2 minutes to see 8)
   const soonTicks = soonIn(p, 120000);
   const ticks = async (n = 8) => { const at = await p.ev('window.__polls'); await soonTicks(`window.__polls >= ${at + n}`, `${n} polls`); };
-  return { F, Q0, dash, port, p, soon, still, released, click, onThreads, goalSel, shown, slid, threads, enter, composing, lastKey, posts, soonTicks, ticks, later };
+  return { F, Q0, dash, port, p, built, soon, still, released, click, onThreads, goalSel, shown, slid, threads, enter, composing, lastKey, posts, soonTicks, ticks, later };
 }
 
 test("threads on the dashboard page: Shift and point, the card, the pins and the dock (part 5 of 8: answered in the Inbox, a read landing late)", { skip: canDrive ? false : 'needs Chrome and a Node with WebSocket', timeout: 300000 }, async (t) => {
-  const { F, p, soon, click, goalSel, threads } = await openThreadsPage(t, 'threads-page-5');
+  const { F, p, built, soon, click, goalSel, threads } = await openThreadsPage(t, 'threads-page-5');
   let T;
   // T as the page makes it in subtest 6 (base :3328-3349: the owner's first words on the goal, with
   // the subject and title its Shift+click gives, as :3344 asserts) and subtest 9's reply (:3373)
@@ -93,6 +104,7 @@ test("threads on the dashboard page: Shift and point, the card, the pins and the
   await t.test("answered in the Inbox, it shows answered in the thread; a hostile question and thread title are only text", async () => {
     const H = '<img src=x onerror="window.__xss=1">';
     const Q = F.sup(['thread', 'ask', T, '--question', `${H} Ship it?`, '--goal', F.goal, '--stake', '1', '--urgency', '1']);
+    await built();
     await soon(`!!document.querySelector('#tl-c-bar #t-qa-${Q}') && !!document.getElementById('q-${Q}')`, 'both copies');
     assert.ok(await p.ev(`document.querySelector('#tl-c-bar #t-qa-${Q}').textContent.includes(${JSON.stringify(H)})`), 'the words as written');
     assert.equal(await p.ev(`!!document.querySelector('#tl img') || !!document.querySelector('#q-${Q} img') || !!window.__xss`), false, 'no element made from them');
@@ -118,6 +130,7 @@ test("threads on the dashboard page: Shift and point, the card, the pins and the
 
   await t.test("a read of the threads begun before an answer, landing after the page has dropped the question, doesn't show it unanswered", async () => {
     const Q = F.sup(['thread', 'ask', T, '--question', 'Ship to the EU first?', '--goal', F.goal, '--stake', '1', '--urgency', '1']);
+    await built();
     await soon(`!!document.querySelector('#tl-c-bar #t-qa-${Q}') && !!document.getElementById('q-${Q}') && document.getElementById('tl-card').dataset.key === '${T}'`, 'both copies');
     // every read of the threads from here held back once read; any Inbox link for the question drawn in the card noted
     await p.ev(`window.__threadsQueue = []; window.__inboxLink = false; window.__obs = new MutationObserver((records) => { const link = 'a[href="#q/${Q}"]'; if (records.some((m) => [...m.addedNodes].some((n) => n.nodeType === 1 && (n.matches(link) || !!n.querySelector(link)))) || document.querySelector('#tl-c-turns ' + link)) window.__inboxLink = true; }); window.__obs.observe(document.getElementById('tl-card'), { childList: true, subtree: true }); tlRefresh(); void 0`);
@@ -126,6 +139,7 @@ test("threads on the dashboard page: Shift and point, the card, the pins and the
     await p.ev(`(() => { window.__stale = window.__threadsQueue.length; const c = document.getElementById('q-${Q}'); c.querySelector('textarea[data-q]').value = 'EU first'; c.querySelector('button[data-answer="${Q}"]').click(); })()`);
     try {
       await until(() => JSON.parse(F.owner(['questions', '--id', Q, '--json']))[0].status === 'answered', 'the answer');
+      await built();
       await soon(`!DATA.questions.some((x) => x.id === '${Q}') && !document.getElementById('q-${Q}')`, 'the page redrawn without the question');
       // the stale reads land, the newest of them drawn, and nothing newer yet
       const have = await p.ev('TL.have');
@@ -144,7 +158,7 @@ test("threads on the dashboard page: Shift and point, the card, the pins and the
 });
 
 test("threads on the dashboard page: Shift and point, the card, the pins and the dock (part 6 of 8: answered elsewhere)", { skip: canDrive ? false : 'needs Chrome and a Node with WebSocket', timeout: 300000 }, async (t) => {
-  const { F, p, soon, click, goalSel, threads } = await openThreadsPage(t, 'threads-page-6');
+  const { F, p, built, soon, click, goalSel, threads } = await openThreadsPage(t, 'threads-page-6');
   let T;
   // T as the page makes it in subtest 6 (base :3328-3349: the owner's first words on the goal, with
   // the subject and title its Shift+click gives, as :3344 asserts) and subtest 9's reply (:3373)
@@ -161,6 +175,7 @@ test("threads on the dashboard page: Shift and point, the card, the pins and the
 
   await t.test("answered elsewhere (the terminal), with the page's data newer than the card's read: its answer, never \"Answer it in the Inbox\"", async () => {
     const Q = F.sup(['thread', 'ask', T, '--question', 'Ship to Canada too?', '--goal', F.goal, '--stake', '1', '--urgency', '1']);
+    await built();
     await soon(`!!document.querySelector('#tl-c-bar #t-qa-${Q}') && !!document.getElementById('q-${Q}') && document.getElementById('tl-card').dataset.key === '${T}'`, 'both copies');
     // a read of the threads let through and held, so it says open; any Inbox link drawn noted
     await p.ev(`window.__threadsQueue = []; window.__inboxLink = false; window.__obs = new MutationObserver((records) => { const link = 'a[href="#q/${Q}"]'; if (records.some((m) => [...m.addedNodes].some((n) => n.nodeType === 1 && (n.matches(link) || !!n.querySelector(link)))) || document.querySelector('#tl-c-turns ' + link)) window.__inboxLink = true; }); window.__obs.observe(document.getElementById('tl-card'), { childList: true, subtree: true }); tlRefresh(); void 0`);
@@ -168,6 +183,7 @@ test("threads on the dashboard page: Shift and point, the card, the pins and the
     await p.ev('window.__stale = window.__threadsQueue.length; void 0');
     try {
       F.owner(['answer', Q, 'Not this quarter']);
+      await built();
       // the page's data lands with the answer, while every read of the threads is still held
       await p.ev('load({ force: true }); void 0');
       await soon(`(DATA?.ooda?.answered || []).some((x) => x.id === '${Q}') && !document.getElementById('q-${Q}')`, 'the page\'s data, with the answer');

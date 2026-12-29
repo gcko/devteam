@@ -570,6 +570,8 @@ export function cmdArtifact() {
     const reason = flags.reason === undefined ? null : (flagStr('reason') ?? '').replace(UNSAFE_TEXT_ALL, ' ').replace(/\s+/g, ' ').trim() || null;
     if (reason && Buffer.byteLength(reason) > 500) die(`--reason is at most 500 bytes; this one is ${Buffer.byteLength(reason)}`);
     const landed = landedArtifacts();
+    const un = landed.unread;
+    if (un && !landed.some((a) => a.slug === slugName) && (un.slugs?.includes(slugName) ?? true)) die(`${slugName}: could not read main (${un.why}), so whether it is there isn't known; nothing was changed. Try again once git can read main`);
     if (!landed.some((a) => a.slug === slugName)) die(draftArtifacts(landed).some((a) => a.slug === slugName) ? `${slugName} is a draft; only a landed artifact is archived` : `${slugName}: no artifact by that name on main`);
     const want = sub === 'archive';
     const id = `artifact:${slugName}`;
