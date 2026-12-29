@@ -1692,8 +1692,8 @@ export function accountsMove(to, { approved = null } = {}) {
     if (!v) stop(`--approved ${approved}: no such question in this project`);
     if (!same(v)) stop(`--approved ${approved}: that question isn't this one:\n--question: ${ask}\n--context:\n${givenUp}`);
     const since = (x) => String(x.answered_at ?? x.asked_at);
-    const newer = all.filter((x) => x.id !== v.id && same(x) && ['open', 'answered'].includes(x.status) && since(x) > since(v)).sort((x, y) => since(x).localeCompare(since(y))).at(-1);
-    if (!isYes(v) && newer) stop(`--approved ${approved}: the same question was asked again as ${newer.id}: ${newer.status === 'open' ? "the owner hasn't answered that one yet; wait for their answer" : isYes(newer) ? 'that one has their yes, so name it instead' : `it was ${why(newer)}`}`);
+    const askedAgain = all.filter((x) => x.id !== v.id && same(x) && ['open', 'answered'].includes(x.status) && since(x) > since(v)).sort((x, y) => since(x).localeCompare(since(y))).at(-1);
+    if (!isYes(v) && askedAgain) stop(`--approved ${approved}: the same question was asked again as ${askedAgain.id}: ${askedAgain.status === 'open' ? "the owner hasn't answered that one yet; wait for their answer" : isYes(askedAgain) ? 'that one has their yes, so name it instead' : `it was ${why(askedAgain)}`}`);
     if (v.status === 'open') stop(`--approved ${approved}: the owner hasn't answered it yet; wait for their answer`);
     if (v.status !== 'answered') stop(`--approved ${approved}: that question was ${v.status}, not answered`);
     if (!isYes(v)) stop(`--approved ${approved}: it was ${why(v)}`);
