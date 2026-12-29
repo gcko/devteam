@@ -559,6 +559,10 @@ test('O17 what the document\'s section 10 names counts where it says', () => {
   const mid = [...gone.slice(0, 3), p(24, 20, 'sh -c agent', sup), a(21, 24, 'claude', sup), p(25, 21, 'postgres -D x', sup), p(26, 25, 'sh -c y', sup)], old5 = look(B, mid, { agents: given(mid) }).owners;
   const deep = look(B, [...mid, p(27, 24, 'tmux: server', sup), p(28, 27, '-bash', sup), p(29, 26, 'tmux: server', sup), p(30, 29, '-bash', sup)], { agents: given(mid), before: old5 }).owners;
   assert.deepEqual([20, 21, 24, 26, 28, 30].map((x) => who(deep, x)[0]), ['check', 'supervisor', 'check', 'check', 'none', 'none']);
+  // a tmux that a check started after its runner had ended is no part of the check, and nor is what is in it
+  const ran = [init, p(5, 1, 'node devteam.mjs recurring'), p(6, 5, 'sh -c x', sup)], still = [init, p(6, 1, 'sh -c x', sup), p(7, 6, 'tmux: server', sup), p(8, 7, '-bash', sup)];
+  const ends = look(B, still, { before: look(B, ran).owners }).owners;
+  assert.deepEqual([who(ends, 6)[0], who(ends, 8)[0]], ['check', 'none']);
   // with that server there, it and what is in its tmux are the supervisor's, given or not, while the check runs and after
   const up = [init, p(5, 1, 'node devteam.mjs recurring'), p(10, 1, 'tmux: server', { env: { RECURRING: sup.env.RECURRING } }), p(20, 10, '-bash', { env: { RECURRING: sup.env.RECURRING }, cwd: A }), a(21, 20, 'claude', sup)], more = [...up, p(22, 21, 'tmux: server', sup), p(23, 22, '-bash', sup)];
   for (const agents of [given(up), []]) for (const on of [(t) => t, (t) => t.filter((x) => x.pid !== 5)]) assert.deepEqual([21, 23].map((x) => who(look(B, on(more), { agents, before: look(B, on(up), { agents }).owners }).owners, x)), Array(2).fill(['supervisor', 'alpha', 'supervisor']));
@@ -835,4 +839,41 @@ test('D3 the document\'s fields, times and lengths are the code\'s', () => {
   assert.ok(holds('mark').endsWith(`: ${words(['tmp', 'volume', 'memory'].filter((v) => taken('mark').includes(v)))}`) && taken('mark').length === 3, holds('mark'));
   const says = ['', 'one', 'two', 'three', 'four'];
   for (const s of [`${says[B.STOPS]} counted stops, the third at most ${B.WITHIN_MS / HOUR} hours after the first`, `less than ${B.ONE_STOP_MS / MIN} minutes after a counted stop belongs to it`, `if at most ${B.SUSPECT_MS / MIN} minutes before \`died\``, `\`share\` above ${B.GROWING}`, `null when that is over ${B.tempFolder(`/${'a'.repeat(47)}`, 'aaaaaaaa').length} bytes`]) assert.ok(doc().includes(s), s);
+});
+
+const measure = (args = [], env = {}) => spawnSync(process.execPath, [path.join(root, 'test', 'bounds-measure.mjs'), ...args], { encoding: 'utf8', timeout: 90000, env: { ...process.env, NODE_TEST_CONTEXT: undefined, ...env } });
+
+test('M1 the measure counts a case that says it is bounded, and a missing, failing, silent or slow one as 0', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bounds-measure-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const put = (name, body) => fs.writeFileSync(path.join(dir, `case-${name}.mjs`), body);
+  const run = (...args) => { const r = measure(['--cases', dir, ...args]); assert.equal(r.status, 0, r.stderr); return r; };
+  assert.equal(run().stdout, '0\n', 'none there');
+  put('processes', 'console.log("working"); console.log("bounded");');
+  assert.equal(run().stdout, '1\n', 'one that passes');
+  put('memory', 'console.log("bounded"); process.exit(1);');
+  put('temp', '');
+  const pidFile = path.join(dir, 'pid');
+  put('failing', `import fs from 'node:fs'; import { spawn } from 'node:child_process'; const c = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' }); fs.writeFileSync(${JSON.stringify(pidFile)}, String(c.pid)); console.log('bounded'); setInterval(() => {}, 1000);`);
+  const r = run('--limit', '3', '--why');
+  assert.equal(r.stdout, '1\n');
+  assert.match(r.stderr, /^processes: bounded$/m);
+  assert.match(r.stderr, /^memory: exit 1$/m);
+  assert.match(r.stderr, /^temp: it did not say it was bounded$/m);
+  assert.match(r.stderr, /^failing: not done in 3 s$/m);
+  const pid = Number(fs.readFileSync(pidFile, 'utf8'));
+  // a process just killed can still be listed, as a zombie, until it is reaped
+  const gone = () => { try { process.kill(pid, 0); } catch { return true; } try { return / Z /.test(fs.readFileSync(`/proc/${pid}/stat`, 'utf8')); } catch { return true; } };
+  for (let i = 0; i < 100 && !gone(); i++) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+  assert.ok(gone(), 'what a slow case started is gone too');
+});
+
+test('M2 with its own cases it prints one number, 0 while there are none, and is done in a minute', () => {
+  const dir = path.join(root, 'test', 'fixtures', 'session-bounds');
+  const there = ['processes', 'memory', 'temp', 'failing'].filter((c) => fs.existsSync(path.join(dir, `case-${c}.mjs`)));
+  const t = Date.now(), r = measure();
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /^[0-4]\n$/);
+  assert.ok(Number(r.stdout) <= there.length, `${r.stdout.trim()} of the cases there: ${there.join(', ') || 'none'}`);
+  assert.ok(Date.now() - t < 60000);
 });
