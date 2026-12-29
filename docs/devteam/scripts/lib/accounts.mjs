@@ -1691,13 +1691,14 @@ export function accountsMove(to, { approved = null } = {}) {
     const all = questions(), v = all.find((x) => x.id === approved);
     if (!v) stop(`--approved ${approved}: no such question in this project`);
     if (!same(v)) stop(`--approved ${approved}: that question isn't this one:\n--question: ${ask}\n--context:\n${givenUp}`);
-    const since = (x) => String(x.answered_at ?? x.asked_at);
-    const askedAgain = all.filter((x) => x.id !== v.id && same(x) && ['open', 'answered'].includes(x.status) && since(x) > since(v)).sort((x, y) => since(x).localeCompare(since(y))).at(-1);
-    if (!isYes(v) && askedAgain) stop(`--approved ${approved}: the same question was asked again as ${askedAgain.id}: ${askedAgain.status === 'open' ? "the owner hasn't answered that one yet; wait for their answer" : isYes(askedAgain) ? 'that one has their yes, so name it instead' : `it was ${why(askedAgain)}`}`);
+    // the one that counts now: the latest answer if it is their yes, or else one still open since, or else that answer
+    const last = all.filter((x) => x.status === 'answered' && same(x)).sort((x, y) => String(x.answered_at).localeCompare(String(y.answered_at))).at(-1);
+    const waiting = all.filter((x) => x.status === 'open' && same(x) && String(x.asked_at) > String(last?.answered_at ?? '')).at(-1);
+    const now = last && isYes(last) ? last : waiting ?? last;
+    if (!isYes(v) && now && now.id !== v.id) stop(`--approved ${approved}: the same question was also asked as ${now.id}: ${now.status === 'open' ? "the owner hasn't answered that one yet; wait for their answer" : isYes(now) ? 'that one has their yes, so name it instead' : `it was ${why(now)}`}`);
     if (v.status === 'open') stop(`--approved ${approved}: the owner hasn't answered it yet; wait for their answer`);
     if (v.status !== 'answered') stop(`--approved ${approved}: that question was ${v.status}, not answered`);
     if (!isYes(v)) stop(`--approved ${approved}: it was ${why(v)}`);
-    const last = all.filter((x) => x.status === 'answered' && same(x)).sort((x, y) => String(x.answered_at).localeCompare(String(y.answered_at))).at(-1);
     if (!isYes(last)) stop(`--approved ${approved}: the same question was answered later (${last.id}): it was ${why(last)}`);
   };
 
@@ -1719,7 +1720,7 @@ export function accountsMove(to, { approved = null } = {}) {
     let rows = null;
     try { rows = JSON.parse(r.stdout).accounts; } catch {}
     if (r.error?.code === 'ETIMEDOUT') stop(`${tool} didn't answer in 45 seconds; try again later`);
-    return Array.isArray(rows) ? rows : stop(`${tool} didn't list the accounts (${r.error?.code ?? `exit ${r.status}`})`);
+    return Array.isArray(rows) && rows.every((a) => a && typeof a === 'object') ? rows : stop(`${tool} didn't list the accounts (${r.error?.code ?? `exit ${r.status}`})`);
   };
   // a call begun before the word was written: the tools and the names on the PATH, by their full paths,
   // so nothing else that happens to be called cswap is waited for

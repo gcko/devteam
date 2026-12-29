@@ -175,6 +175,8 @@ test('A2 each difference stops it, in its own words, and changes nothing', () =>
   try { refused(/nothing was changed: the stored readings can't be set aside \(EACCES\)/); } finally { fs.chmodSync(path.dirname(STORED), 0o755); }
   plan('ccswap', { fails: true });
   refused(/ccswap didn't list the accounts \(exit 1\)/);
+  plan('ccswap', { accounts: [OK(1), null] });
+  refused(/ccswap didn't list the accounts \(exit 0\)/);
 });
 
 test('A3 rate limited or timed out, with either tool: try again later', () => {
@@ -214,6 +216,10 @@ test('A5 what ccswap ignores stops it, listed, unless a question the owner answe
   const no = /--approved \S+: it was answered "[^"]*", which isn't a plain yes, so the accounts stay with claude-swap$/m;
   const again = /--approved \S+: it was answered "yes[^"]*", and that yes doesn't count: .*nothing after it, not even a full stop, .*If it sets a condition, meet that first\. Ask it again, with --new-because$/m;
   const notThis = /that question isn't this one/, since = /the same question was answered later \(q-[^)]*\): it was answered "no", which isn't a plain yes/;
+  // withdrawn, and asked no other time: neither open nor answered
+  const gone = told(q);
+  line('supervisor', { op: 'set', id: gone, status: 'withdrawn' });
+  refused(/that question was withdrawn, not answered/, {}, '--approved', gone);
   refused(open, {}, '--approved', told(q));
   refused(no, {}, '--approved', told(q, 'no'));
   // an answer to stay, recommended and agreed to; a yes with a condition; one the supervisor typed from chat
@@ -228,17 +234,22 @@ test('A5 what ccswap ignores stops it, listed, unless a question the owner answe
   refused(notThis, {}, '--approved', told({ ...q, question: 'Keep these settings and stay on claude-swap?' }, 'yes'));
   refused(again, {}, '--approved', told(q, 'yes', { recommendation: 'no' }));
   refused(notThis, {}, '--approved', told({ ...q, context: "- account 2's threshold, 70" }, 'yes'));
-  // no yes in the one named, and asked again since: the newer one is named, open, answered yes, or no
+  // a newer one about other settings, and a newer one withdrawn, are no answer to this one
+  const alone = told(q, 'yes', { choice: null });
+  told({ ...q, context: "- account 2's threshold, 70" });
+  refused(again, {}, '--approved', alone);
+  line('supervisor', { op: 'set', id: told(q), status: 'withdrawn' });
+  refused(again, {}, '--approved', alone);
+  // no yes in the one named, and asked again since: the one that counts now is named, open, answered yes, or no
   const again1 = told(q), old = told(q, 'yes', { choice: null }), next = told(q);
-  refused(new RegExp(`asked again as ${next}: the owner hasn't answered that one yet; wait`), {}, '--approved', old);
+  refused(new RegExp(`also asked as ${next}: the owner hasn't answered that one yet; wait`), {}, '--approved', old);
   line('owner', { op: 'set', id: next, answer: 'yes' });
-  for (const id of [old, again1]) refused(new RegExp(`asked again as ${next}: that one has their yes, so name it instead`), {}, '--approved', id);
+  // whichever was asked first, withdrawn only now, or a third one still open
+  line('supervisor', { op: 'set', id: again1, status: 'withdrawn' });
+  const third = told(q);
+  for (const id of [old, again1, gone, third]) refused(new RegExp(`also asked as ${next}: that one has their yes, so name it instead`), {}, '--approved', id);
   const no2 = told(q, 'no');
-  refused(new RegExp(`asked again as ${no2}: it was answered "no", which isn't a plain yes`), {}, '--approved', old);
-  // withdrawn: neither open nor answered
-  const gone = told(q);
-  line('supervisor', { op: 'set', id: gone, status: 'withdrawn' });
-  refused(/that question was withdrawn, not answered/, {}, '--approved', gone);
+  refused(new RegExp(`also asked as ${no2}: it was answered "no", which isn't a plain yes`), {}, '--approved', old);
   // a no given after a yes ends it, though its question was asked first
   const first = told(q), yes = told(q, 'yes');
   line('owner', { op: 'set', id: first, answer: 'no' });
