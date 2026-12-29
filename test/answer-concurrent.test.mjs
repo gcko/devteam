@@ -19,6 +19,7 @@ import { cliRead } from './lib/cli-source.mjs';
 //   back    ms this machine's clock is set back by while it waits at the guard
 //   blind   once it has let the guard go, no log file can be read (a disk that went away)
 //   fail    the first log line that has this text can't be written (a full disk)
+//   full    this Node has no SQLite, so the log is replayed whole
 // and it notes each fold of the log in <dir>/<name>.folds, as made under the guard or not (DEVTEAM_TEST_FOLD_TRACE).
 const HOOK = `
 import fs from 'node:fs';
@@ -26,6 +27,7 @@ import path from 'node:path';
 const R = JSON.parse(process.env.RACE), at = (what) => path.join(R.dir, R.name + '.' + what);
 const { linkSync, writeFileSync, appendFileSync, readFileSync } = fs;
 let held = false, gone = false, n = 0, failed = false;
+if (R.full) { const has = process.getBuiltinModule; process.getBuiltinModule = (m) => (m === 'node:sqlite' ? undefined : has?.call(process, m)); }
 const wait = (f) => { for (let i = 0; !fs.existsSync(f); i++) { if (i > 6000) throw new Error('nobody let ' + R.name + ' go'); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20); } };
 fs.linkSync = (a, b) => {
   const hold = /log-guard.[0-9]+$/.test(String(b)), end = /log-guard.[0-9]+[.]free$/.test(String(b));
@@ -82,8 +84,8 @@ function command(args, role = {}, { pause = 0, input = null, page = false, ...ra
   p.stdin.on('error', () => {});
   p.stdin.end(input ?? '');
   const run = new Promise((resolve) => { p.on('close', (status) => { over = true; resolve({ status, reply: reply ? JSON.parse(reply).out : null, out: out.trim(), err: err.trim(), folds: fs.existsSync(folds) ? fs.readFileSync(folds, 'utf8').trim().split('\n') : [] }); }); });
-  // the log is never folded under the guard, by any command here, but in a fourth round
-  const end = run.then((r) => { assert.equal(r.folds.filter((x) => x === 'under').length, race.land ? 1 : 0, `${args.join(' ')}: folds of the log under the guard`); return r; });
+  // the log is never folded under the guard, by any command here, but in a fourth round of one that has no index
+  const end = run.then((r) => { assert.equal(r.folds.filter((x) => x === 'under').length, race.land && race.full ? 1 : 0, `${args.join(' ')}: folds of the log under the guard`); return r; });
   return {
     end,
     paused: async (n = 1) => { await until(() => over || fs.existsSync(path.join(RACES, `${name}.at.${n}`)), `${args.join(' ')}: at the guard`); assert.ok(!over, `${args.join(' ')} ended before it reached the guard: ${err || out}`); },
@@ -97,6 +99,8 @@ async function between(args, role, meanwhile, more = {}) {
   try { await meanwhile(); } finally { c.go(); }
   return c.end;
 }
+// how many times the last command decided, an index read or a full replay each time
+const rounds = () => cliRead(fs.readFileSync, fs, path.join(F.logDir, '..', 'cache', 'saves.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((l) => l.part === 'decision').at(-1);
 const refused = (r, re) => { assert.equal(r.status, 1, `refused: ${r.out}${r.err}`); assert.match(r.err, re); };
 const saved = (r, re) => { assert.equal(r.status, 0, r.err || r.out); if (re) assert.match(r.out, re); };
 
@@ -257,10 +261,10 @@ test('main and the settings file, each alone, are looked at again', async () => 
   const f = path.join(F.old, 'docs/devteam/project/settings.md'), was = cliRead(fs.readFileSync, fs, f, 'utf8');
   let r = await between(['answer', ask(), 'Yes'], {}, () => { F.g(['commit', '-q', '--allow-empty', '-m', 'main moves'], F.old); F.g(['push', '-q', 'origin', 'main'], F.old); });
   saved(r);
-  assert.equal(r.folds.length, 2, 'decided again on the new main');
+  assert.equal(rounds().rounds, 2, 'decided again on the new main');
   try { r = await between(['answer', ask(), 'Yes'], {}, () => fs.writeFileSync(f, was.replace('"gates": {}', '"gates": {}, "stale_after_minutes": 47'))); } finally { fs.writeFileSync(f, was); }
   saved(r);
-  assert.equal(r.folds.length, 2, 'decided again on the new settings');
+  assert.equal(rounds().rounds, 2, 'decided again on the new settings');
 });
 
 test('a linked page that changed meanwhile stops the answer', async () => {
@@ -500,8 +504,16 @@ test('an answer whose own line fails is not saved, and says so', async () => {
 test('a question that keeps changing: the fourth round reads the log under the guard, once, and saves', async () => {
   const q = ask();
   const file = path.join(F.logDir, `supervisor-${new Date().toISOString().slice(0, 7)}.jsonl`);
-  const r = await command(['answer', q, 'Yes'], {}, { land: { times: 3, file, line: { v: 1, id: q, type: 'question', op: 'set', by: 'supervisor', urgency: 2 } } }).end;
+  const land = (id) => ({ land: { times: 3, file, line: { v: 1, id, type: 'question', op: 'set', by: 'supervisor', urgency: 2 } } });
+  const r = await command(['answer', q, 'Yes'], {}, { ...land(q), full: true }).end;
   saved(r, new RegExp(`answered ${q}`));
   assert.deepEqual(r.folds, ['before', 'before', 'before', 'under']);
   assert.deepEqual(answers(q), ['Yes']);
+  // and by the index, where this Node has one: four reads of it, and no replay
+  saved(await command(['answer', ask(), 'Yes']).end);
+  const q2 = ask(), r2 = await command(['answer', q2, 'Yes'], {}, land(q2)).end;
+  saved(r2, new RegExp(`answered ${q2}`));
+  const { path: by, rounds: n } = rounds();
+  assert.deepEqual([n, r2.folds.length], [4, by === 'index' ? 0 : 4], by);
+  assert.deepEqual(answers(q2), ['Yes']);
 });
