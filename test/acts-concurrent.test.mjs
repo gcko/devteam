@@ -1,0 +1,289 @@
+// One owner answer, one use, with real processes (test/contracts/log-engine.md §3 to §5): commands that use one answer
+// wait for each other, and what each may do is still today's check, made after the wait. Here: the lock itself, act,
+// recurring, posted secrets, and that no command goes round it. acts-concurrent.pairs has every pair on one answer,
+// .merges the pairs a merge begins, .landed what has already happened outside the log.
+import { after, before, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { fleetFixture, line, until, write } from './lib/kit.mjs';
+import { kitProbe } from './lib/kit-code.mjs';
+import { answered, fileOf, guardHeld, hand, lastDecision, lines, logOf, pair, read, runOf, shims, stamp, start, SUP } from './lib/acts-concurrent.mjs';
+import { chore, setup as recurring } from './lib/kit-1202-recurring-chores.mjs';
+
+let F;
+before(() => { F = fleetFixture('acts-concurrent', { home: true }); });
+after(() => F.done());
+const cut = (q, what) => ['act', '--class', 'scope-cut', '--approved', q, '--', what];
+
+// ---- the lock ----
+test('two acts on one answer: the second waits, and is refused with today\'s words', async () => {
+  const q = answered(F, 'scope-cut');
+  const { x, y, added } = await pair(F, cut(q, 'cut it'), cut(q, 'cut it too'));
+  assert.equal(x.code, 0, x.err);
+  assert.equal(y.code, 1, y.out);
+  assert.match(y.err, new RegExp(`${q} already approved an act \\(a-\\S+\\); ask again for another`));
+  assert.deepEqual(added.map((l) => l.what), ['cut it']);
+});
+
+test('two acts that would both have passed their checks before either saved: one is saved, the other refused', async () => {
+  const q = answered(F, 'scope-cut'), h = await guardHeld(F);
+  const two = ['a', 'b'].map((w) => start(F, cut(q, w)));
+  // each waits by now: for the guard, its checks done, or for the other's answer lock
+  await until(() => two.every((j) => j.waits() || j.code !== null), 'both to wait');
+  assert.deepEqual(two.map((j) => j.code), [null, null], two.map((j) => j.err).join('\n'));
+  h.let();
+  await Promise.all(two.map((j) => j.done));
+  assert.equal(lines(F).filter((l) => l.type === 'act' && l.approved_by === q).length, 1, 'one act on the answer');
+  assert.deepEqual(two.map((j) => j.code).sort(), [0, 1]);
+  assert.match(two.find((j) => j.code === 1).err, /already approved an act/);
+});
+
+test('a decision and its act: the act waits until the decide has finished, its promise too, and both go through', async () => {
+  const q = answered(F, 'scope-cut');
+  const x = start(F, ['decide', '--class', 'scope-cut', '--approved', q, '--', 'cut it'], { late: true });
+  const made = () => lines(F).find((l) => l.type === 'decision' && l.approved_by === q)?.id;
+  await until(() => made() || x.code !== null, 'the decision to be saved');
+  assert.equal(x.code, null, x.err);
+  const y = start(F, ['act', '--decision', made(), '--', 'cut as decided']);
+  await until(() => y.waits() || y.begun() || y.code !== null, 'the act to wait');
+  const ahead = y.begun() || y.code !== null;
+  x.settle();
+  await Promise.all([x.done, y.done]);
+  assert.equal(ahead, false, 'act went ahead before the decide had finished');
+  assert.deepEqual([x.code, y.code], [0, 0], x.err + y.err);
+  assert.equal(lines(F).filter((l) => l.type === 'act' && l.decision === made()).length, 1);
+});
+
+test('a command that waited too long says it was only waiting and can be run again, having done nothing', async () => {
+  const q = answered(F, 'scope-cut'), x = start(F, cut(q, 'late'), { hold: true });
+  await until(() => x.begun() || x.code !== null, 'act to begin');
+  const was = lines(F).length, y = await start(F, cut(q, 'late'), { env: { FAST: F.old } }).done;
+  assert.equal(y.code, 1, y.out);
+  assert.match(y.err, new RegExp(`only waiting for another command that uses the same answer \\(${q}\\).*nothing was done, and this can be run again`));
+  assert.equal(lines(F).length, was);
+  x.go();
+  await x.done;
+  assert.equal(x.code, 0, x.err);
+  assert.match((await start(F, cut(q, 'late')).done).err, /already approved an act/, 'run again, it goes on to its check');
+});
+
+test('two answers: neither waits', async () => {
+  const [q, r] = [answered(F, 'scope-cut'), answered(F, 'scope-cut')];
+  const { x, y } = await pair(F, cut(q, 'a'), cut(r, 'b'), { waits: false });
+  assert.deepEqual([x.code, y.code], [0, 0], x.err + y.err);
+});
+
+test('a command given two answers takes them in the order of their names, whichever way they are typed', async () => {
+  const [q, r] = [answered(F, 'scope-cut'), answered(F, 'scope-cut')]; // q is the earlier name
+  const d = hand(F, { type: 'decision', class: 'scope-cut', what: 'w', rationale: 'r', refs: [], reversible: true, authority: 'owner', approved_by: q });
+  const x = start(F, cut(q, 'first'), { hold: true });
+  await until(() => x.begun() || x.code !== null, 'act to begin');
+  const y = start(F, ['act', '--approved', r, '--decision', d, '--', 'both']); // names r first
+  await until(() => y.waits() || y.begun() || y.code !== null, 'the second to wait');
+  const dir = path.join(runOf(F), 'log-holds', `answer-${r}`);
+  const taken = fs.existsSync(dir) && fs.readdirSync(dir).some((f) => /^\d+$/.test(f));
+  x.go();
+  await Promise.all([x.done, y.done]);
+  assert.equal(taken, false, `${r} was taken before ${q}`);
+});
+
+// ---- act decides again when what it rests on moved ----
+test('act looks again for a self-check, for a signal when it names one, and for a new commit of the draft it approves', async () => {
+  const at = () => new Date(), id = 'ops-92-draft', ref = `refs/heads/ticket/${id}`;
+  const add = (o) => () => fs.appendFileSync(fileOf(F, 'supervisor'), line({ op: 'new', at: at().toISOString(), by: 'supervisor', id: `${o.type[0]}-${stamp(at())}-supervisor`, ...o }));
+  const seen = add({ type: 'observation', source: 'supervisor', subject: 'project', kind: 'note', detail: 'x', source_key: 'a-signal' });
+  hand(F, { type: 'ticket', id, feature: 'chores', title: 'x', component: 'ops', kind: 'chore', size: 'S', risk: 'normal', serves: [], depends_on: [], touches: ['ops/x'], done_when: ['x'] });
+  const wt = path.join(F.old, '.worktrees', id), spec = path.join(wt, `docs/devteam/project/tickets/${id}/spec.md`);
+  const commit = (text) => { write(spec, text); F.g(['add', '-A'], wt); F.g(['commit', '-qm', 'spec'], wt); };
+  F.g(['worktree', 'add', '-q', '-b', `ticket/${id}`, wt, 'HEAD'], F.old);
+  commit('# spec\n');
+  seen();
+  const rounds = {}, WHY = ['--no-selfcheck', 'a test fixture: no worker draft to check'];
+  for (const [name, args, move] of [
+    ['a self-check', () => cut(answered(F, 'scope-cut'), 'x'), add({ type: 'phase', ticket: id, phase: 'spec', selfcheck: { stage: 'spec', draft: 'x', pass: true } })],
+    ['a signal, naming none', () => cut(answered(F, 'scope-cut'), 'x'), seen],
+    ['a signal, naming one', () => [...cut(answered(F, 'scope-cut'), 'x').slice(0, -2), '--signal', 'a-signal', '--', 'x'], seen],
+    ['a new draft', () => ['act', '--class', 'approve-spec', '--refs', id, ...WHY, '--', 'ok'], () => commit('# spec 2\n')],
+  ]) {
+    const typed = args(), h = await guardHeld(F), x = start(F, typed);
+    await until(() => x.waits() || x.code !== null, `act to wait (${name})`);
+    move();
+    h.let();
+    await x.done;
+    assert.equal(x.code, 0, `${name}: ${x.err}`);
+    rounds[name] = lastDecision(F).rounds;
+  }
+  assert.deepEqual(rounds, { 'a self-check': 2, 'a signal, naming none': 1, 'a signal, naming one': 2, 'a new draft': 2 });
+  assert.equal(lines(F).findLast((l) => l.type === 'act' && l.class === 'approve-spec').selfcheck.draft, F.g(['rev-parse', `${ref}:docs/devteam/project/tickets/${id}/spec.md`], F.old), 'the draft approved is the one there now');
+});
+
+test("a holder of an answer that can't be seen is waited for at 9 minutes, and passed after 10", async () => {
+  const h = await guardHeld(F), dir = path.join(runOf(F), 'log-guard'), top = fs.readdirSync(dir).filter((f) => /^\d+$/.test(f)).sort((a, b) => b - a)[0], mine = JSON.parse(read(path.join(dir, top)));
+  h.let();
+  const by = (q, minutes) => { const d = path.join(runOf(F), 'log-holds', `answer-${q}`); fs.mkdirSync(d, { recursive: true }); write(path.join(d, '1'), JSON.stringify({ ...mine, ns: 'another', up: os.uptime() - minutes * 60, command: 'act' })); };
+  const [q, r] = [answered(F, 'scope-cut'), answered(F, 'scope-cut')];
+  by(q, 9); by(r, 10.1); // the 45 s x waits leave 15 s for a slow machine
+  const x = await start(F, cut(q, 'x'), { env: { STEP: '1' } }).done, y = await start(F, cut(r, 'x')).done;
+  assert.equal(x.code, 1, x.out);
+  assert.match(x.err, /only waiting for another command that uses the same answer/);
+  assert.equal(y.code, 0, y.err);
+});
+
+test('act looks again when a line it rests on, main or the settings came while it waited, and not for another line', async () => {
+  const sf = path.join(F.old, 'docs/devteam/project/settings.md');
+  const push = (file, text, msg) => { write(file, text); F.g(['add', '-A'], F.old); F.g(['commit', '-qm', msg], F.old); F.g(['push', '-q', 'origin', 'HEAD:main'], F.old); F.g(['fetch', '-q', 'origin'], F.old); };
+  const say = (o) => () => fs.appendFileSync(path.join(logOf(F), `supervisor-${new Date().toISOString().slice(0, 7)}.jsonl`), line({ op: 'new', at: new Date().toISOString(), by: 'supervisor', id: `${o.type[0]}-${stamp(new Date())}-supervisor`, ...o }));
+  const moves = {
+    act: say({ type: 'act', class: 'worker-slots', what: 'x', refs: [], reversible: true }),
+    decision: say({ type: 'decision', class: 'scope-cut', what: 'w', rationale: 'r', refs: [], reversible: true, authority: 'constitution' }),
+    question: say({ type: 'question', op: 'set', id: answered(F, 'scope-cut'), status: 'withdrawn', reason: 'x' }),
+    knowledge: say({ type: 'knowledge', id: 'k-9001-x', kind: 'lesson', title: 'x', body: 'x' }),
+    ticket: say({ type: 'ticket', id: 'ops-91-x', title: 'x' }),
+    feature: say({ type: 'feature', id: 'feat-x', title: 'x' }),
+    goal: say({ type: 'goal', op: 'set', id: 'g-20260101-000000000-supervisor', title: 'x' }),
+    main: () => push(path.join(F.old, 'moved.md'), 'x\n', 'main moves'),
+    settings: () => { const was = read(sf); write(sf, was.replace('"forge": "git"', '"forge": "git", "stale_days": 9')); assert.notEqual(read(sf), was); },
+  };
+  const rounds = {};
+  for (const [name, move] of [['nothing it rests on', say({ type: 'phase', ticket: 'ops-91-x', phase: 'build' })], ...Object.entries(moves)]) {
+    const q = answered(F, 'scope-cut'), h = await guardHeld(F), x = start(F, cut(q, name));
+    await until(() => x.waits() || x.code !== null, `act to wait (${name})`);
+    move();
+    h.let();
+    await x.done;
+    assert.equal(x.code, 0, `${name}: ${x.err}`);
+    rounds[name] = lastDecision(F).rounds;
+  }
+  assert.deepEqual(rounds, { 'nothing it rests on': 1, ...Object.fromEntries(Object.keys(moves).map((k) => [k, 2])) });
+});
+
+test('no forge call, fetch or tmux call under the guard, in the round that reads under it too', async () => {
+  const q = answered(F, 'scope-cut'), s = shims(F);
+  const other = JSON.stringify({ id: answered(F, 'scope-cut'), type: 'question', op: 'set', at: new Date(Date.now() - 1800e3).toISOString(), by: 'owner', channel: 'cli', answer: 'Yes' });
+  const x = await start(F, cut(q, 'long'), { env: { ...s.on(), MOVE: other, MOVE_TO: path.join(logOf(F), `owner-${new Date().toISOString().slice(0, 7)}.jsonl`) } }).done;
+  assert.equal(x.code, 0, x.err);
+  assert.equal(lastDecision(F).rounds, 4, JSON.stringify(lastDecision(F)));
+  assert.ok(s.calls().some((c) => c.startsWith('yes git')), 'the shim sees a call made under the guard');
+  assert.deepEqual(s.underGuard(), []);
+});
+
+// ---- no command that writes under an answer goes round the lock ----
+const LIB = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'docs', 'devteam', 'scripts', 'lib');
+// Every function that reads an answer or a decision its command was given (reads), or writes a line that names one
+// (writes), and how its command is typed; [] for one that is part of another or saves nothing. A new one fails here
+// until it is added, and then its command must take the lock.
+const USES = {
+  cmdAct: ['act'], draftedAct: ['act'], cmdDecide: ['decide'], cmdMerge: ['merge', 'x'], linkByOwner: ['link', 'set'], graphEdit: ['ticket', 'set', 'x'],
+  cmdGoal: ['goal', 'set'], applyGoalOrder: ['goal', 'order'], cmdChore: ['chore', 'drop', 'x'], cmdRemediate: ['remediate', 'x'],
+  citing: [], dispatch: [], cmdCheckPr: [], checkPr: [],
+  goalMetApply: [], goalView: [], collectOoda: [], decisionRecords: [], // the owner's own yes as it is given, and three views
+};
+// who may name COMMANDS: only dispatch may run one
+const NAMES = { 'dispatch.mjs: dispatch': 1, 'state.mjs: init': 0, 'state.mjs: CHORES': 0, 'engine/guard.mjs: commandWords': 0, 'hub/memory.mjs: recordMemory': 0, 'observe.mjs: plainLessonProblem': 0 };
+// A script's code with its comments gone and, unless words, its quoted text and patterns too; what a template holds in
+// \${…} is code, and stays. Lines keep their numbers.
+// after a closing bracket, a pattern is one that is used at once: /x/.test(y), /x/g.exec(y)
+const AFTER_BRACKET = /^\/(?![\s=*])(?:[^/\\[]|\\.|\[(?:[^\]\\]|\\.)*\])+\/[a-z]*\.(test|exec)\(/;
+function codeOf(text, words = false) {
+  let out = '', i = 0, last = '';
+  const put = (c) => { out += c; if (c.trim()) last = c; }, skip = (to) => { for (; i < to; i++) if (words || text[i] === '\n') out += text[i]; };
+  const quoted = (q) => { let j = i + 1; while (j < text.length && text[j] !== q && text[j] !== '\n') j += text[j] === '\\' ? 2 : 1; skip(j + 1); last = 'x'; };
+  const template = () => { skip(i + 1); while (i < text.length && text[i] !== '`') { if (text[i] === '\\') skip(i + 2); else if (text.startsWith('${', i)) { skip(i + 2); put(' '); last = '{'; code(true); skip(i + 1); put(' '); } else skip(i + 1); } skip(i + 1); last = 'x'; };
+  const pattern = () => { let j = i + 1, set = false; while (j < text.length && (set || text[j] !== '/')) { if (text[j] === '[') set = true; if (text[j] === ']') set = false; j += text[j] === '\\' ? 2 : 1; } skip(j + 1); last = 'x'; };
+  function code(inner) {
+    for (let deep = 0; i < text.length;) {
+      const c = text[i];
+      if (inner && c === '}' && !deep) return;
+      if (text.startsWith('//', i)) { while (i < text.length && text[i] !== '\n') i++; continue; }
+      if (text.startsWith('/*', i)) { const to = text.indexOf('*/', i) + 2; while (i < to) { if (text[i] === '\n') out += '\n'; i++; } continue; }
+      if (c === "'" || c === '"') { quoted(c); continue; }
+      if (c === '`') { template(); continue; }
+      // a pattern, or a division: after x++ it divides
+      const before = c === '/' ? out.slice(-12) : '';
+      if (c === '/' && !/(\+\+|--)\s*$/.test(before) && (/[(,=:[!&|?{};+~%<>*-]/.test(last) || !last || /\b(return|typeof|case|in|of|throw|else|do|void|await|yield)\s*$/.test(before) || (/\)\s*$/.test(before) && AFTER_BRACKET.test(text.slice(i, text.indexOf('\n', i)))))) { pattern(); continue; }
+      if (c === '{') deep++; else if (c === '}') deep--;
+      put(c); i++;
+    }
+  }
+  code(false);
+  return out;
+}
+// read once for each text: the check below looks at the same scripts again and again
+const seen = new Map();
+const codeLines = (text) => { if (!seen.has(text)) seen.set(text, [codeOf(text, true).split('\n'), codeOf(text).split('\n')]); return seen.get(text); };
+// what a set of sources does: { file: text } -> what each function reads, writes, runs
+function sweep(files) {
+  const all = Object.values(files).join('\n'), cmds = [...new Set([...all.matchAll(/COMMANDS_[A-Z]+ = \{([\s\S]*?)\n\};/g)].flatMap((m) => [...m[1].matchAll(/\b(cmd[A-Z]\w*)/g)].map((x) => x[1])))];
+  const uses = new Set(), names = new Set(), runs = [], calls = [], lost = [];
+  for (const [f, text] of Object.entries(files)) {
+    let fn = '-';
+    const [said, only] = codeLines(text), lines = text.split('\n');
+    const count = (c) => only.join('\n').split(c).length;
+    if (only.length !== lines.length || count('{') !== count('}') || count('(') !== count(')')) lost.push(f); // it lost its place in this script
+    for (const [n, l] of lines.entries()) {
+      fn = /^(?:export )?(?:async )?function\*? (\w+)/.exec(l)?.[1] ?? /^(?:export )?(?:const|let) (\w+) =/.exec(l)?.[1] ?? fn;
+      const code = said[n] ?? '', bare = only[n] ?? '';
+      if (/^import\b/.test(code)) continue;
+      if (/\bflags\s*(\.|\?\.)\s*(approved|decision)\b|flagStr\(\s*['"`](approved|decision)['"`]|flags\s*(\?\.)?\[\s*['\"`](approved|decision)['\"`]|\{[^}]*\b(approved|decision)\b[^}]*\}\s*=\s*flags\b/.test(code)) uses.add(fn);
+      if (/(?<!\.)\bapproved_by\s*[:,}]|\bapproved_by\s*=(?!=)|[{,]\s*approved: (?!true|false)/.test(bare) || /(^|[{,])\s*['"]approved_by['"]\s*:|\[\s*['"`]approved_by['"`]\s*\]\s*(:|=(?!=))/.test(code)) uses.add(fn);
+      if (/\bCOMMANDS\b/.test(bare)) names.add(`${f}: ${fn}`);
+      for (const [r] of bare.matchAll(/\bCOMMANDS\s*(?:\??\.\s*\w+|(?:\?\.)?\[[^\]]*\])\s*(?:\?\.)?\(/g)) runs.push(`${f}: ${fn} ${r}`);
+      for (const [, c] of bare.matchAll(/(?<!function )\b(cmd[A-Z]\w*)\s*\(/g)) if (cmds.includes(c)) calls.push([fn, c]);
+    }
+  }
+  return { cmds, uses: [...uses].sort(), names: [...names].sort(), runs, calls, lost };
+}
+const sources = () => Object.fromEntries(fs.readdirSync(LIB, { recursive: true }).filter((f) => f.endsWith('.mjs')).map((f) => [f, read(path.join(LIB, f))]));
+const wanted = Object.entries(USES).filter(([, typed]) => typed.length);
+// what is wrong with them: a use not listed, a command run past dispatch
+function roundTheLock(files) {
+  const s = sweep(files), locked = new Set(wanted.map(([f]) => f));
+  return [
+    ...s.uses.filter((f) => !Object.hasOwn(USES, f)).map((f) => `${f} uses an answer and is not listed`),
+    ...s.names.filter((x) => !Object.hasOwn(NAMES, x)).map((x) => `${x} names COMMANDS`),
+    ...s.runs.filter((r) => r !== 'dispatch.mjs: dispatch COMMANDS[command](').map((r) => `${r}) runs a command past dispatch`),
+    ...s.calls.filter(([, c]) => locked.has(c)).map(([fn, c]) => `${fn} calls ${c} past dispatch`),
+  ];
+}
+
+test('only dispatch runs a command, after it has taken the locks, and every function that uses an answer is known', () => {
+  const files = sources(), s = sweep(files), d = files['dispatch.mjs'];
+  assert.ok(s.cmds.length > 50, 'the commands were found');
+  assert.deepEqual(s.lost, [], 'every script was read to its end');
+  assert.deepEqual(roundTheLock(files), []);
+  assert.deepEqual(Object.keys(USES).filter((f) => !s.uses.includes(f)), [], 'listed, and uses none any more');
+  assert.equal(s.runs.length, 1);
+  assert.ok(d.indexOf('holdSpends(spendNames())') > 0 && d.indexOf('holdSpends(spendNames())') < d.indexOf('COMMANDS[command]()'), 'dispatch takes the locks before it runs the command');
+  // and it does see each way round
+  for (const [body, why] of [
+    ['const { approved } = flags;', /uses an answer/], ["const q = flags['approved'];", /uses an answer/], ['const q = flagStr("decision");', /uses an answer/],
+    ["const q = positional[0]; appendLog({ type: 'act', class: 'x', what: 'x', approved_by: q });", /uses an answer/], ["const l = { type: 'act' }; l.approved_by = positional[0];", /uses an answer/],
+    ["const q = positional[0]; appendLog({ type: 'act', class: 'x', what: `landed ${q}'s branch`, approved_by: q, refs: ['x'] });", /uses an answer/],
+    ["const q = positional[0]; if (q) /it's/.test(q); appendLog({ type: 'act', class: 'x', what: 'x', approved_by: q });", /uses an answer/],
+    ["let n = 1; const q = positional[0], half = n++ / 2; appendLog({ type: 'act', class: 'x', what: 'a/b', approved_by: q });", /uses an answer/],
+    ["appendLog({ type: 'act', class: 'x', what: 'x', 'approved_by': positional[0] });", /uses an answer/],
+    ["const q = positional[0];\n  appendLog({ type: 'act', class: 'x', what: 'x',\n    'approved_by': q,\n  });", /uses an answer/],
+    ["const q = positional[0]; if (q)/it's/.test(q); appendLog({ type: 'act', class: 'x', what: 'x', approved_by: q });", /uses an answer/],
+    ["const q = positional[0], n = (1 + 2) /2; appendLog({ type: 'act', class: 'x', what: 'a/b', approved_by: q });", /uses an answer/],
+    ['COMMANDS.merge();', /names COMMANDS/], ["const run = COMMANDS['merge']; run();", /names COMMANDS/], ['cmdMerge();', /calls cmdMerge past dispatch/],
+  ]) assert.match(roundTheLock({ ...files, 'new.mjs': `export function cmdNew() {\n  ${body}\n}\n` }).join('\n'), why, body);
+});
+
+test('each command that uses an answer or a decision takes its lock, and a read takes none', () => {
+  const q = 'q-20260101-000000000-supervisor', r = 'q-20260102-000000000-supervisor';
+  const d = (more) => hand(F, { type: 'decision', class: 'scope-cut', what: 'w', rationale: 'r', refs: [], reversible: true, ...more });
+  const on = d({ authority: 'owner', approved_by: r }), its = d({ authority: 'constitution' });
+  const cases = [['recurring', ['apply', q], {}, [`answer-${q}`]]]; // its answer is a plain argument
+  for (const [, [c, ...pos]] of wanted) {
+    cases.push([c, pos, { approved: q }, [`answer-${q}`]], [c, pos, { decision: on }, [`answer-${r}`]], [c, pos, { decision: its }, [`decision-${its}`]], [c, pos, { approved: q, decision: on }, [`answer-${q}`, `answer-${r}`]]);
+  }
+  cases.push(['a-new-command', [], { approved: [q, r] }, [`answer-${q}`, `answer-${r}`]], ['goal', ['set'], { approved: `${q},../../x` }, [`answer-${q}`]], ['act', [], { approved: 'k-0001-rule' }, []], ['check-pr', [], { approved: q }, []], ['check-ticket', [], { approved: q }, []], ['merge', ['x'], { approved: q, 'dry-run': true }, []]);
+  const file = kitProbe(path.join(F.old, 'docs/devteam'), 'spends.mjs', { names: ['out', 'spendNames'], body: `out(JSON.stringify(JSON.parse(process.env.CASES).map(([c, p, f]) => spendNames(c, p, f))));` });
+  const p = spawnSync(process.execPath, [file], { cwd: F.old, env: { ...F.env(SUP), CASES: JSON.stringify(cases) }, encoding: 'utf8' });
+  assert.equal(p.status, 0, p.stderr);
+  assert.deepEqual(JSON.parse(p.stdout), cases.map((c) => c[3]));
+});
