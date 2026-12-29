@@ -380,3 +380,157 @@ test('K4: an action whose caller leaves out the person or the grant, or says one
     assert.deepEqual([r.ok, r.stdout, r.stderr], [false, '', 'devteam: help: the dashboard did not say who is acting; nothing was saved']);
   }
 });
+
+// ---- a real dashboard ----
+async function dashboard(t, name, extra = {}, edit = () => {}) {
+  const F = threadsFixture(name);
+  edit(F);
+  const { dash, port } = await dashboardOnFreePort(F.old, F.env(extra));
+  t.after(async () => { await dash.stop(); F.done(); });
+  const B = `http://127.0.0.1:${port}`;
+  const post = (what, body, headers = {}, late = 0) => new Promise((resolve, reject) => {
+    const data = Buffer.from(JSON.stringify(body));
+    const r = http.request({ host: '127.0.0.1', port, method: 'POST', path: `/api/${what}`, headers: { host: `127.0.0.1:${port}`, origin: B, 'sec-fetch-site': 'same-origin', 'content-type': 'application/json', 'content-length': data.length, ...(late ? { expect: '100-continue' } : {}), ...headers } }, (res) => {
+      let b = '';
+      res.on('data', (c) => { b += c; });
+      res.on('end', () => resolve({ status: res.statusCode, json: JSON.parse(b) }));
+    });
+    r.on('error', reject);
+    if (!late) return void r.end(data);
+    r.on('continue', () => setTimeout(() => r.end(data), late)); // the server says it has taken the request
+    r.flushHeaders();
+  });
+  const kids = () => spawnSync('ps', ['-eo', 'pid=,ppid=,args='], { encoding: 'utf8' }).stdout.split('\n').map((l) => l.trim().split(/\s+/)).filter((w) => w.at(-1) === '--spare' && w.some((x) => x.startsWith(F.old))).map((w) => Number(w[0]));
+  const page = async () => {
+    const c = await openPresence(B);
+    await until(() => kids().length === 1, 'the spare');
+    return c;
+  };
+  const actions = () => savesOf(F).filter((l) => l.part === 'action');
+  // one more action line than n, with the post's answer
+  const posted = async (...a) => { const n = actions().length; const r = await post(...a); await until(() => actions().length === n + 1, 'the action\'s line'); return { ...r, action: actions().at(-1) }; };
+  return { F, dash, posted, kids, page, actions };
+}
+
+test('D1: each send is served the same with a page open as with none, and leaves its times', { timeout: 200000 }, async (t) => {
+  const { F, posted, kids, page, actions } = await dashboard(t, 'spare-dash');
+  const T = firstId((await posted('thread-new', { title: 'From the box', text: 'Opened first' })).json.out);
+  const Q = [0, 1].map((i) => firstId(F.sup(['ask', '--question', TEXTS[i], '--choices', YN, ...RATE])));
+  const hash = (q) => JSON.parse(F.owner(['questions', '--id', q, '--json']))[0].hash;
+  const seen = Q.map(hash);
+  const sends = (i) => [
+    ['thread-say', { id: T, text: 'A turn' }],
+    ['thread-say', { id: T, text: 'From the laptop' }, { 'x-devteam-grant': MARK, 'x-devteam-person': 'p-alex;name=Alex' }],
+    ['answer', { id: Q[i], answer: 'Long words. '.repeat(600), choice: null, seen: seen[i] }],
+    ['answer', { id: 'q-20260101-000000000-supervisor', answer: 'Yes', choice: 'Yes', seen: 'x' }],
+  ];
+  const run = async (i, spare) => {
+    const got = [];
+    for (const s of sends(i)) {
+      const n = linesOf(F).length;
+      if (spare) await until(() => kids().length === 1, 'the next spare');
+      const { action, ...r } = await posted(...s);
+      assert.equal(action.spare, spare, `${s[0]}: served by ${spare ? 'a spare' : 'a fresh process'}`);
+      got.push({ r, lines: linesOf(F).slice(n) });
+    }
+    return JSON.parse(JSON.stringify(plain(got)).replaceAll(TEXTS[i], '<q>').replace(/"(hash|seen|question_hash|base)":"[^"]*"/g, '"$1":"<h>"'));
+  };
+  const cold = await run(0, false);
+  const c = await page();
+  const warm = await run(1, true);
+  assert.deepEqual(warm, cold);
+  c.close(1000);
+  const grants = linesOf(F).filter((l) => l.text === 'From the laptop');
+  assert.deepEqual(grants.map((l) => [l.via, l.owner_act]), [['grant:g-x', false], ['grant:g-x', false]]);
+  for (const a of actions()) {
+    assert.deepEqual(shapeErrors('timing', a), []);
+    assert.ok(a.start_ms <= a.reply_ms, 'it began before it answered');
+  }
+  assert.deepEqual([...new Set(actions().map((a) => a.command))].sort(), ['answer', 'thread', 'thread new'], "the kit's own names, never what was typed");
+  for (const spare of [false, true]) assert.ok(savesOf(F).some((l) => l.part === 'guard' && actions().some((a) => a.spare === spare && a.save === l.save)), `a save's own lines carry its action's id, served by ${spare ? 'a spare' : 'a fresh process'}`);
+});
+
+test('D5: a route that forgets the person or the computer is refused, and a computer is refused what it may not do', { timeout: 200000 }, async (t) => {
+  // this fixture's own copy of the kit, its thread route made to forget what the request asks it to
+  const forget = (F) => {
+    const f = path.join(F.old, 'docs/devteam/scripts/lib/dashboard/routes.mjs');
+    const was = cliRead(fs.readFileSync, fs, f, 'utf8');
+    const now = was.replace('req, person, grant, env,', "req, ...(req.headers['x-forget'] === 'person' ? {} : { person }), ...(req.headers['x-forget'] === 'grant' ? {} : { grant }), env,");
+    assert.notEqual(now, was, 'the route as this test knows it');
+    fs.writeFileSync(f, now);
+  };
+  const { F, posted } = await dashboard(t, 'spare-forgets', {}, forget);
+  const T = firstId((await posted('thread-new', { title: 'From the box', text: 'Opened first' })).json.out);
+  const n = linesOf(F).length;
+  for (const what of ['person', 'grant']) {
+    const r = await posted('thread-say', { id: T, text: 'Whose words?' }, { 'x-devteam-grant': MARK, 'x-forget': what });
+    assert.equal(r.status, 400, `${what} forgotten`);
+    assert.match(r.json.error, /the dashboard did not say who is acting; nothing was saved/);
+  }
+  assert.equal(linesOf(F).length, n, 'nothing written');
+  // no canvas is on this fixture's main, which the command says with no computer's mark, as 404
+  assert.equal((await posted('canvas/edit?slug=demo', {})).status, 404);
+  assert.notEqual((await posted('canvas/edit?slug=demo', {}, { 'x-devteam-grant': MARK })).status, 404, "refused as a computer's");
+});
+
+test('D8: a dashboard handing over stops its spare first, and keeps one again when the hand-over fails', () => {
+  const src = cliRead(fs.readFileSync, fs, path.join(kit, 'scripts/lib/dashboard/server.mjs'), 'utf8');
+  const restart = src.slice(src.indexOf('  const restart = async ('), src.indexOf('  // ----- the package (kit-958'));
+  assert.match(restart, /stopTimers\(\);\n    spare\.stop\(\);[\s\S]*await drained\(\)/, 'stopped before the wait');
+  assert.match(restart, /server\.listen\(port, host\);[\s\S]*spare\.resume\(\);\n  \};/, 'kept again');
+});
+
+test('D7: every place that runs an action passes the request, the person and the computer', () => {
+  const calls = ['server', 'routes', 'hub'].flatMap((f) => cliRead(fs.readFileSync, fs, path.join(kit, `scripts/lib/dashboard/${f}.mjs`), 'utf8').split('\n').filter((l) => /\brunAction\((\[|args)/.test(l)));
+  assert.equal(calls.length, 5, 'the calls this test knows');
+  const pane = ['server', 'routes'].flatMap((f) => cliRead(fs.readFileSync, fs, path.join(kit, `scripts/lib/dashboard/${f}.mjs`), 'utf8').split('\n').filter((l) => /\bpaneAnswer\(\{/.test(l)));
+  assert.equal(pane.length, 2, 'the pane answer and its one caller');
+  for (const l of pane) assert.match(l, /paneAnswer\(\{ req, /, 'the pane answer is given the request');
+  for (const l of calls) for (const k of ['req', 'person', 'grant']) assert.match(l.slice(l.indexOf('runAction(')), new RegExp(`[{,] ${k}\\b`), `${k}: ${l.trim().slice(0, 120)}`);
+});
+
+test("D6: an action's times count from the server taking the request", { timeout: 200000 }, async (t) => {
+  const { posted } = await dashboard(t, 'spare-times');
+  const r = await posted('thread-new', { title: 'Slow', text: 'A slow network' }, {}, 1500);
+  assert.equal(r.status, 200);
+  assert.ok(r.action.start_ms >= 1490, `start_ms ${r.action.start_ms} holds the 1.5 s its body took`);
+  assert.ok(r.action.reply_ms >= r.action.start_ms, `reply_ms ${r.action.reply_ms} holds it too, after start_ms ${r.action.start_ms}`);
+});
+
+test('D2: a kit file changed since the spare loaded: the send takes an ordinary start, and the next spare is a new one', { timeout: 200000 }, async (t) => {
+  const { F, posted, kids, page } = await dashboard(t, 'spare-changed', { DEVTEAM_KIT_WATCH_MS: '3600000' });
+  const c = await page();
+  const [first] = kids();
+  fs.appendFileSync(path.join(F.old, 'docs/devteam/scripts/lib/dispatch.mjs'), '// changed\n');
+  const r = await posted('thread-new', { title: 'After', text: 'After the change' });
+  assert.deepEqual([r.status, r.action.spare], [200, false]);
+  await until(() => kids().length === 1 && kids()[0] !== first, 'a spare from the changed kit');
+  assert.equal((await posted('thread-new', { title: 'Then', text: 'And then' })).action.spare, true);
+  c.close(1000);
+});
+
+test('D3: a spare killed while it waits: the send is saved once, and another spare follows', { timeout: 200000 }, async (t) => {
+  const { F, posted, kids, page } = await dashboard(t, 'spare-killed', { DEVTEAM_KIT_WATCH_MS: '3600000' }); // so only the send can bring the next one
+  const c = await page();
+  const [pid] = kids();
+  process.kill(pid, 'SIGKILL'); // this test's own dashboard's child
+  const r = await posted('thread-new', { title: 'Kept', text: 'Not lost' });
+  assert.deepEqual([r.status, r.action.spare], [200, false]);
+  assert.equal(linesOf(F).filter((l) => l.text === 'Not lost').length, 1);
+  await until(() => kids().length === 1 && kids()[0] !== pid, 'the next spare');
+  c.close(1000);
+});
+
+test('D4: a spare gone with no send is replaced; the last page closed for the idle time leaves none, nor does a dashboard that is killed', { timeout: 200000 }, async (t) => {
+  const { dash, kids, page } = await dashboard(t, 'spare-idle', { DEVTEAM_SPARE_IDLE_MS: '300', DEVTEAM_KIT_WATCH_MS: '500' });
+  const c = await page();
+  const [pid] = kids();
+  process.kill(pid, 'SIGKILL'); // this test's own dashboard's child
+  await until(() => kids().length === 1 && kids()[0] !== pid, 'another spare');
+  c.close(1000);
+  await until(() => kids().length === 0, 'none with no page open');
+  const again = await page();
+  dash.p.kill('SIGKILL'); // no word to the spare: its pipe closes
+  await until(() => kids().length === 0, 'none after the dashboard is gone');
+  again.destroy();
+});
