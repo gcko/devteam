@@ -848,7 +848,7 @@ export const sessionBounds = {
   // Map(pid → { pid, from, start, kind, id, root, project, name, by, agent, runs, led, run, own, shared }) for procs,
   // [{ pid, ppid, start, words, env, cwd }]. agents, [{ pid, start }], are the sessions' agents: nothing here works out
   // which they are. From here on it is for the next look: from, the parent's id where it was first seen; agent, whether it
-  // is one that was given; runs, a hash of its command line; led, whether an agent's session is its by where it was seen;
+  // is one that was given; runs, a hash of an agent's command line; led, whether an agent's session is its by where it was seen;
   // run, whether a check is; own and shared, the markers that are the process's and those that are its tmux server's; and
   // missed, on one of before that isn't in procs, which is kept once.
   owner(seen, { roots = [], before = new Map(), agents = [] } = {}) {
@@ -929,8 +929,8 @@ export const sessionBounds = {
       const up = parent && isTmux(parent) && rowOf(above?.kind)?.job !== 'child' ? null : above;
       // Not given again, it is one while it runs the same: a child caught between its fork and its exec looks like its
       // agent. What is a tmux, a database or a server by now was never one.
-      const runs = p.words ? sessionBounds.id('', p.words.join('\0')) : (was?.agent && was.runs) || null;
-      const agent = (given.has(`${p.pid} ${p.start}`) || (!!was?.agent && (was.runs ?? runs) === runs)) && !sessionBounds.apart(p.words);
+      const now = given.has(`${p.pid} ${p.start}`), runs = !now && !was?.agent ? null : p.words ? sessionBounds.id('', p.words.join('\0')) : was?.runs ?? null;
+      const agent = (now || (!!was?.agent && (was.runs ?? runs) === runs)) && !sessionBounds.apart(p.words);
       // What an agent starts is its session's, whatever markers it sets, but for another agent and a check straight under
       // its runner; and what a tmux, a database or a server starts goes by its markers again.
       const row = agent && p.env ? agentRow(p) : null, check = !!parent && runner(p) === parent;
@@ -944,7 +944,7 @@ export const sessionBounds = {
       const mine = p.env && !led && !stays ? (row && marked(p, p.env, was?.agent ? was : null, null, [row])) ?? (row?.home === 'folder' && !p.cwd ? null : marked(p, own, was?.id ? was : null, up)) : null;
       // an agent that was never read is no one's yet: what it stands under may be another's
       const s = led ? above : mine ?? (agent ? (was?.agent && was.id ? was : null) : was?.id ? was : up?.id ? up : null);
-      const e = { pid: p.pid, from, start: p.start, agent, runs, led: led || stays, run: false, own, shared };
+      const e = { pid: p.pid, from, start: p.start, agent, runs: agent ? runs : null, led: led || stays, run: false, own, shared };
       if (s) {
         // straight under its runner, under what is so, or so at an earlier look
         const run = s.kind === 'check' && !sessionBounds.apart(p.words) && (check || (was?.id === s.id && was.run) || (above?.id === s.id && above.run && stood && leads));
@@ -1016,7 +1016,8 @@ export const sessionBounds = {
     if (o.type === 'stop' && o.dry === true) l.dry = true;
     return l;
   },
-  // bounds.jsonl's text: { lines, skipped }. A torn line or one of another version is skipped, a newer type left out.
+  // bounds.jsonl's text: { lines, skipped }. A torn line, one of another version or with no type, and a stop or
+  // peak with no session or time is skipped; a newer type is left out.
   read(text) {
     const lines = [];
     let skipped = 0;
@@ -1024,8 +1025,10 @@ export const sessionBounds = {
       if (!t.trim()) continue;
       let l = null;
       try { l = JSON.parse(t); } catch {}
-      if (!memoryIsMap(l) || l.v !== 1 || !memoryAtOk(l.at) || typeof l.session !== 'string') skipped++;
-      else if (l.type === 'stop' || l.type === 'peak') lines.push(l);
+      const known = ['stop', 'peak'].includes(l?.type);
+      if (memoryIsMap(l) && l.v === 1 && typeof l.type === 'string' && !known) continue;
+      if (!memoryIsMap(l) || l.v !== 1 || !known || !memoryAtOk(l.at) || typeof l.session !== 'string') skipped++;
+      else lines.push(l);
     }
     return { lines, skipped };
   },

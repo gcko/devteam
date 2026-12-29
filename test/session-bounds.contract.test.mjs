@@ -117,6 +117,9 @@ test('O4 two projects\' supervisors are two sessions, and so are two projects\' 
   assert.deepEqual([who(owners, 21), who(owners, 31)], [['supervisor', 'alpha', 'supervisor'], ['supervisor', 'gamma', 'supervisor']]);
   assert.equal(new Set([21, 31, 41, 51].map((x) => owners.get(x).id)).size, 4);
   assert.equal(owners.get(60).id, owners.get(21).id, 'a supervisor\'s command that works in another project is still its own');
+  // a folder whose name only starts like a project's, and a project inside another
+  const at = (cwd, more) => who(look(B, [TMUX, ...pane(20, 'claude', { ROLE: 'supervisor' }, cwd)], { roots: more }).owners, 21)[1];
+  assert.deepEqual([at('/code/alphabet', roots), at(`${A}/in/docs`, [...roots, { root: `${A}/in`, name: 'inner' }])], [null, 'inner']);
 });
 
 test('O5 a process with no marker takes its parent\'s session, and an orphan keeps the one it had', () => {
@@ -245,12 +248,19 @@ test('O9 a process whose environment or parent could not be read keeps what was 
   }
   // read in the middle of its exec, a process has an empty command line and environment: it is judged when it has them
   assert.equal(B.env(''), null);
+  // the six names and nothing else: not an empty one, one that only ends in such a name, or anyone's secret
+  const six = { RECURRING: `5:${AT}:nightly`, ROLE: 'worker', THREAD: 't=1\nx', TICKET: 'kit-1-a', FEATURE: 'bad-run', HOME: A };
+  assert.deepEqual(B.env(['PATH=/bin', 'API_TOKEN=hunter2', ...Object.entries(six).map(([k, v]) => `DEVTEAM_${k}=${v}`), 'DEVTEAM_HUB_PORT=4320', 'XDEVTEAM_HOME=/x', 'ROLE=x', ''].join('\0')), six);
+  assert.deepEqual([B.env('DEVTEAM_HOME=\0DEVTEAM_ROLE=worker\0'), B.env('PATH=/bin')], [{ ROLE: 'worker' }, {}]);
   const w = worker('kit-1-a'), k = worker('kit-9-b', C), from = { THREAD: 't-1' }, has = { env: { ...from, ...w }, cwd: A }, serve = [init, p(10, 1, 'tmux: server', { env: from }), p(20, 10, '-bash', { env: from })], half = (pid, ppid) => p(pid, ppid, '', { words: [], env: {} });
   const born = [...serve, a(21, 20, 'claude', has)], new22 = look(B, [...born, half(22, 21)]).owners;
   for (const [words, id] of [['node t.mjs', 'kit-1-a'], ['tmux new', 'kit-9-b']]) assert.equal(who(look(B, [...born, p(22, 21, words, has), p(23, 22, 'bash', { env: k })], { before: new22 }).owners, 23)[2], id, words);
   // the agent itself in the middle of one, its pane and its server gone after
   const mid = look(B, [...serve, half(21, 20), p(40, 21, 'node t.mjs', has)], { before: look(B, [...born, p(40, 21, 'node t.mjs', has)]).owners }).owners;
   assert.deepEqual(of(look(B, [init, a(21, 1, 'claude', has), p(40, 21, 'node t.mjs', has), p(50, 21, 'node new.mjs', has)], { before: mid }).owners, 'kit-1-a'), [21, 40, 50]);
+  // an agent that a look missed, and that isn't given again, is one when it is back
+  const missing = look(B, born.filter((x) => x.pid !== 21), { before: look(B, born).owners }).owners;
+  assert.equal(look(B, born, { before: missing, agents: [] }).owners.get(21).agent, true);
   // one that a look missed is what it was, for one look; after two it is new
   const job = p(100, 1, 'node x.mjs'), first = look(B, [...born, { ...job, ppid: 21 }]).owners, missed = look(B, born, { before: first }).owners, gone2 = look(B, born, { before: missed }).owners;
   assert.deepEqual([missed.get(100).missed, gone2.has(100)], [true, false]);
@@ -452,6 +462,11 @@ test('O14 a child given in the middle of its fork is no agent once it runs somet
     // a tmux, a database or a server is never one, also when it is given still
     if (B.apart(words.split(' '))) assert.deepEqual(is(look(B, now, { before: fork.owners, agents: given([...top, a(30, 21, 'x')]) })), want, `${what}, given still`);
   }
+  // given again while it can't be read, after it was another program: it isn't held to what that one ran
+  const env = worker('kit-1-a'), run = (words) => [p(1, 0, 'tini -- x'), TMUX, p(20, 10, '-bash', { cwd: A }), p(21, 20, 'x', { env, cwd: A, words })], me = [{ pid: 21, start: 42000 }];
+  let was = new Map();
+  for (const [words, agents] of [[['claude'], me], [['vim'], []], [null, me], [['claude'], []]]) was = look(B, run(words), { agents, before: was }).owners;
+  assert.equal(was.get(21).agent, true);
 });
 
 test('O15 what a tmux, a database or a devteam server starts goes by its own markers, also once that has gone', () => {
@@ -638,6 +653,10 @@ test('L2 the file is read past a torn line, and a newer kind of line is left out
   const l = JSON.stringify(B.line(good(B), { roots }));
   const { lines, skipped } = B.read(`${l}\n{"v":1,"type":"st\n\n${l.replace('"v":1', '"v":2')}\n${l.replace('"stop"', '"later"')}\n[]\n${l}\n`);
   assert.deepEqual([lines.length, skipped], [2, 3]);
+  // a stop with no session or time is skipped; a newer type needs neither; a newer key stays
+  const o = JSON.parse(l), without = (k) => JSON.stringify({ ...o, [k]: undefined });
+  assert.deepEqual([without('session'), without('at'), JSON.stringify({ ...o, at: 'today' }), without('type'), '{"v":1,"type":"note"}'].map((t) => B.read(t).skipped), [1, 1, 1, 1, 0]);
+  assert.deepEqual(B.read(JSON.stringify({ ...o, later: 5 })).lines, [{ ...o, later: 5 }]);
   assert.deepEqual(B.read(null), { lines: [], skipped: 0 });
 });
 
@@ -680,6 +699,8 @@ test('H3 cleared it may start; one more stop within 6 hours holds it again, and 
   assert.deepEqual(ask(B, { stops: [...three, stop(130 + 361)], clears, now: T0 + 9 * HOUR }), [false, null, 1, 3]);
   assert.equal(ask(B, { stops: three, clears: [{ ...clears[0], session: 'bbbbbbbb' }] })[0], true, 'another session\'s clear');
   assert.equal(ask(B, { stops: [...three, stop(135)], clears: [...clears, { at: iso(T0 + 140 * MIN), session: W.id }] })[0], false, 'cleared again');
+  // held again and 7 hours on: still of 1, with none in the last 6
+  assert.deepEqual(ask(B, { stops: [...three, stop(135)], clears, now: T0 + 130 * MIN + 7 * HOUR }), [true, 'stops', 0, 1]);
   // the rest of the accident that held it, within 10 minutes of its stop, belongs to it across the clear
   const soon = [{ at: iso(T0 + 125 * MIN), session: W.id }];
   assert.deepEqual(ask(B, { stops: [...three, stop(128)], clears: soon }), [false, null, 0, 1]);
@@ -717,6 +738,10 @@ test('H5 in a restart loop the session that was growing is held at once, and one
   assert.deepEqual(ask(B, twice).slice(0, 2), [true, 'suspect']);
   assert.equal(ask(B, twice, of(others[0]))[0], false);
   assert.equal(ask(B, { ...twice, clears: [{ at: iso(T0 + 21 * MIN), session: W.id }] })[0], false, 'cleared');
+  // a clear forgets the deaths too: the next one is the first again. And the lists may come in any order
+  const third = { boots: loop([0, 10, 20, 40]), starts: [...twice.starts, start(35, W.id)] }, at25 = [{ at: iso(T0 + 25 * MIN), session: W.id }];
+  assert.deepEqual([ask(B, third)[0], ask(B, { ...third, clears: at25 })[0]], [true, false]);
+  assert.deepEqual([B.deaths({ ...third, boots: third.boots.toReversed() }), B.deaths({ ...third, starts: third.starts.toReversed() })], Array(2).fill(B.deaths(third)));
   assert.equal(ask(B, { ...twice, clears: [{ at: iso(T0 + 15 * MIN), session: W.id }] })[0], true, 'a clear of one that is not held changes nothing');
   assert.equal(ask(B, { ...twice, boots: twice.boots.map((b, i) => (i === 2 ? { ...b, loop: 'L2' } : b)) })[0], false, 'suspected once in each of two loops');
   // a start after the death, or in the life before, is not to blame; half of a bound is not above half
@@ -757,12 +782,12 @@ test('T1 the temp folder is named after the session: the same for a resume, anot
 
 test('P1 owners and totals over 1,000 processes take under 20 ms', () => {
   const B = part('owner', 'sessions');
-  const procs = [TMUX];
-  // 40 sessions of 25: a pane, an agent, and jobs three deep, one of them 10 long
+  const procs = [TMUX], long = 'x'.repeat(20000);
+  // 40 sessions of 25: a pane, an agent, and jobs three deep, one of them 10 long, with long command lines
   for (let s = 0; s < 40; s++) {
     const at = 100 + s * 100;
     procs.push(...pane(at, 'claude', worker(`kit-${s}-a`, s % 2 ? A : C)));
-    for (let i = 2; i < 25; i++) procs.push(p(at + i, i < 12 ? at + 1 : at + i - 1, 'node docs/x/y.mjs --flag', { env: i % 2 ? worker(`kit-${s}-a`, s % 2 ? A : C) : {} }));
+    for (let i = 2; i < 25; i++) procs.push(p(at + i, i < 12 ? at + 1 : at + i - 1, 'node docs/x/y.mjs --flag', { words: ['node', 'docs/x/y.mjs', long], env: i % 2 ? worker(`kit-${s}-a`, s % 2 ? A : C) : {} }));
   }
   assert.ok(procs.length >= 1000, `${procs.length} processes`);
   let before = new Map();
@@ -783,7 +808,7 @@ test('D1 the document\'s kinds and program names are the code\'s', () => {
   const B = part('kinds', 'databases', 'shells');
   const marker = (k) => k.when.map(([v, ...values]) => `DEVTEAM_${v}${values.length === 1 ? `=${values[0]}` : values.length ? ` is ${words(values)}` : ''}`).join(' or ');
   assert.deepEqual(rows('Kind').map(([kind, mark, , job, at, held]) => [kind, mark, job, at, held]), B.kinds.map((k) => [k.kind, marker(k), k.job ?? 'none', k.stopAt ? `${k.stopAt}` : 'never', k.held ? 'yes' : 'no']));
-  for (const [what, names] of [['a database', B.databases], ['a shell', B.shells]]) assert.ok(doc().includes(`${what}: ${names.map((n) => `\`${n}\``).join(', ')}`), `${what}: the names, in the code's order`);
+  for (const [what, names] of [['a database', B.databases], ['a shell', B.shells]]) assert.ok(doc().includes(`${what}: ${names.map((n) => `\`${n}\``).join(', ')}${what === 'a shell' ? '.' : ';'}\n`), `${what}: the names, in the code's order`);
 });
 
 test('D2 the document\'s defaults are the code\'s, on both of its machines', () => {

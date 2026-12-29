@@ -6,7 +6,7 @@ Provided by `sessionBounds` in `docs/devteam/scripts/lib/hub/memory.mjs`. Used b
 
 ## 1. Versioning
 
-`v: 1`. A new kind, field, line type or bound keeps it. Another meaning of one that is here is `session-bounds@2`. A reader leaves out a key or a line type it doesn't know, and skips a line of another version. A kind it doesn't know is never held.
+`v: 1`. A new kind, field, line type or bound keeps it. Another meaning of one that is here is `session-bounds@2`. A reader takes no notice of a key it doesn't know, leaves out a line type it doesn't know, and skips a line of another version. A kind it doesn't know is never held.
 
 ## 2. The kinds
 
@@ -126,7 +126,7 @@ A file that is empty, torn, not an object or of another version gives every defa
 
 `project` is never taken from what was given: it comes from `roots`. `name` is kept only when it is lowercase words joined by dashes and, with one of `roots`, gives this very `session`; so nothing else can stand in its place. A stop with neither `over` nor `mark` is no line.
 
-`read(text)` → `{ lines, skipped }`: a torn line, or one of another version, is skipped and counted.
+`read(text)` → `{ lines, skipped }`: the `stop` and `peak` lines as they stand, with any key that isn't in the table. A torn line, one of another version or with no `type`, and a `stop` or `peak` with no `session` or no valid time are skipped and counted in `skipped`; a line of another type is left out and not counted.
 
 ## 7. When it is held: `held`
 
