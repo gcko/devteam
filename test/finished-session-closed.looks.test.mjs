@@ -43,9 +43,9 @@ test('L1 a start, a phase, a message or new output that comes between the two lo
       F.g(['reset', '-q', '--hard', `${F.g(['rev-parse', 'main^2'])}`], F.at(id));
     }
     // while its previews are stopped, which can wait for a record's lock: a message, or 5 seconds gone
-    for (const [what, sh] of [['a message', lands('supervisor', 'message', { to: id, kind: 'info', text: 'one more thing', re: null, sha: null, ticket: null })], ['5 seconds', 'sleep 5.5']]) {
+    for (const [what, sh, speed] of [['a message', lands('supervisor', 'message', { to: id, kind: 'info', text: 'one more thing', re: null, sha: null, ticket: null })], ['5 seconds', 'sleep 5.5', 1]]) {
       F.preview(id, 'amber-fox');
-      F.tick({ hooks: [F.on('"kill-window -t @"*', sh)] });
+      F.C.tick(10, { speed, hooks: [F.on('"kill-window -t @"*', sh)] });
       assert.ok(F.open(id), `${what}, its previews stopping: its window stays`);
       assert.deepEqual(F.ended(id), [], `${what}, its previews stopping: no act`);
       fs.rmSync(path.join(F.runDir, 'log'), { recursive: true }); fs.cpSync(keep, path.join(F.runDir, 'log'), { recursive: true });
@@ -120,7 +120,7 @@ test('L2 a busy lock, the launch\'s or the typing one, leaves it for the next ti
     assert.ok(F.open(id), 'a line is being typed into it');
     fs.rmSync(typing);
     // a second look that takes over 5 seconds: at 10, a kit without the hold takes the launch lock over
-    F.tick({ hooks: [F.on(F.SECOND, 'sleep 5.5')] });
+    F.C.tick(10, { speed: 1, hooks: [F.on(F.SECOND, 'sleep 5.5')] });
     assert.ok(F.open(id), 'the last look was slow');
     // the typing lock's own read of the pane fails: it would be run with no lock
     F.tick({ hooks: [F.always("'display -p -t %'*' #{pane_id}'", 'exit 1')] });

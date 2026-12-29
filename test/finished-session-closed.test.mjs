@@ -202,14 +202,14 @@ test("C5 records in home: an uncommitted file or an unpushed commit in its recor
       M.g(['fetch', '-q', 'origin'], cwd);
     }
     const landed = Date.now();
-    // merged and done just now; the ticks' clock is moved on
+    // merged and done just now; the ticks' clock is moved on, and slowed as the fixture's is
     const line = (by, type, body, at) => fs.appendFileSync(path.join(M.old, RUN, 'log', `${by === 'supervisor' ? 'supervisor-2026-11' : by}.jsonl`), `${JSON.stringify({ v: 1, id: `${type === 'act' ? 'a' : 'h'}-20261201-${String(at % 1e9).padStart(9, '0')}-${by}`, op: 'new', at: new Date(at).toISOString(), by, type, ...body })}\n`);
     line('supervisor', 'act', { class: 'worker-slots', what: `made worker ${id} in ${session}:${id}`, refs: [id], reversible: true }, landed - 3600000);
     line(id, 'phase', { from: 'awaiting-word', to: 'done' }, landed + 2000);
     tmux('new-session', '-d', '-s', session, '-n', 'dashboard', 'sleep 3600');
     tmux('new-window', '-d', '-t', `=${session}:`, '-n', id, '-c', w, 'exec sh -i');
     const clock = path.join(M.base, 'clock.cjs');
-    write(clock, `const now = Date.now; const on = Number(process.env.CLOCK_ON); Date.now = () => now() + on * 60000;\n`);
+    write(clock, `const now = Date.now, began = now(), on = Number(process.env.CLOCK_ON); Date.now = () => Math.floor(began + (now() - began) / 5) + on * 60000;\n`);
     const tick = (on = 18) => M.okIn(M.old, ['accounts-tick'], { DEVTEAM_ROLE: 'supervisor' }, { DEVTEAM_CSWAP: 'off', NODE_OPTIONS: `--require ${clock}`, CLOCK_ON: String(on) });
     const open = () => tmux('list-windows', '-t', `=${session}`, '-F', '#W').stdout.split('\n').includes(id);
     tick(1); // tells it of its approvals, which is something sent to it
