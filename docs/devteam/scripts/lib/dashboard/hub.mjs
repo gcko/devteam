@@ -23,6 +23,7 @@ import { correctionOf } from '../log-sync.mjs';
 import { diskEntries } from '../artifacts.mjs';
 import { draftDirOk } from '../artifacts.mjs';
 import { draftWorktree } from '../artifacts.mjs';
+import { errorTake } from '../failures.mjs';
 import { execFile } from 'node:child_process';
 import { fingerprint } from '../artifacts.mjs';
 import { git } from '../base.mjs';
@@ -41,6 +42,7 @@ import { ownKitVersion } from '../hub/health-room.mjs';
 import { packageStatus } from '../package.mjs';
 import { portFree } from './data.mjs';
 import { redactUrl } from '../links.mjs';
+import { requestGrant } from './data.mjs';
 import { requestPerson } from './data.mjs';
 import { runPath } from '../state.mjs';
 import { sha256 } from '../lens.mjs';
@@ -488,11 +490,19 @@ export function serveAppFiles(folder, base, req, res, policyFor) {
   }
   return answer(200, headers, body);
 }
-// The dashboard's route for a page's own file that no route group took (servePageAsset), GET and
-// HEAD only, before dashRoutesOwner, which answers every POST /api/<name> and the 404 for everything
+// The dashboard's route for a page's own file that no route group took (servePageAsset), to a GET or a
+// HEAD, before dashRoutesOwner, which answers every other POST /api/<name> and the 404 for everything
 // else. A plain function, not an async dashRoutes* group, so it sits here with the seam, outside the
 // dashboardRoutes region; the route loop awaits what it returns all the same.
+// And POST /api/page-error, a page's report of its own error (errors@1 §2), taken here because it is no
+// owner action: it runs no command, changes nothing /api/data shows, and its refusal is no failed send.
+// The guards are D.canvasPost's, then the computer's mark, as dashRoutesOwner holds a failed send's report.
 export function dashRoutesApp(D, req, res, q) {
+  if (req.method === 'POST' && q.u.pathname === '/api/page-error') {
+    const refused = D.canvasPost(req, q) || (requestGrant(req)?.bad ? 400 : null);
+    if (refused) { D.send(res, refused, 'text/plain; charset=utf-8', '', { connection: 'close' }); return req.resume(); }
+    return errorTake('dashboard', req).then(({ status, error }) => D.send(res, status, 'application/json', error ? JSON.stringify({ error }) : ''));
+  }
   if (req.method !== 'GET' && req.method !== 'HEAD') return DASH_NEXT;
   return servePageAsset(req, res, 'dashboard');
 }
