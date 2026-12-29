@@ -11,7 +11,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { fleetFixture, line, until, write } from './lib/kit.mjs';
 import { kitProbe } from './lib/kit-code.mjs';
-import { answered, fileOf, guardHeld, hand, lastDecision, lines, logOf, pair, read, runOf, shims, stamp, start, SUP } from './lib/acts-concurrent.mjs';
+import { answered, fileOf, guardHeld, hand, lastDecision, lines, logOf, moving, next, pair, read, runOf, sealed, shims, stamp, start, SUP } from './lib/acts-concurrent.mjs';
 import { chore, setup as recurring } from './lib/kit-1202-recurring-chores.mjs';
 
 let F;
@@ -286,4 +286,151 @@ test('each command that uses an answer or a decision takes its lock, and a read 
   const p = spawnSync(process.execPath, [file], { cwd: F.old, env: { ...F.env(SUP), CASES: JSON.stringify(cases) }, encoding: 'utf8' });
   assert.equal(p.status, 0, p.stderr);
   assert.deepEqual(JSON.parse(p.stdout), cases.map((c) => c[3]));
+});
+
+// ---- secrets ----
+// A post of two secrets, the first already in; while the last one's sink runs, `during` is run as a command.
+// gate: a folder where each run of that sink leaves a mark, then waits for the file `go`.
+let k = 0;
+async function lastPost(during, gate = null) {
+  k = next();
+  const file = path.join(F.base, `during-${k}.json`), js = path.join(F.base, `during-${k}.mjs`), J = JSON.stringify;
+  write(file, J(during));
+  write(js, [
+    "import fs from 'node:fs';", "import { spawnSync } from 'node:child_process';", 'fs.readFileSync(0);',
+    `const a = JSON.parse(fs.readFileSync(${J(file)}, 'utf8'));`,
+    `if (a) { const e = { ...process.env, DEVTEAM_TEST_HOOK_PAUSE: ${J(file)} }; delete e.DEVTEAM_ROLE; const r = spawnSync(process.execPath, [${J(path.join(F.old, 'docs/devteam/scripts/devteam.mjs'))}, ...a], { cwd: ${J(F.old)}, env: e, encoding: 'utf8' }); if (r.status) { console.error(r.stderr); process.exit(1); } }`,
+    ...(gate ? [`fs.writeFileSync(${J(gate)} + '/begun-' + process.pid, '');`, `for (let i = 0; i < 1200 && !fs.existsSync(${J(path.join(gate, 'go'))}); i++) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);`] : []), '',
+  ].join('\n'));
+  const sf = path.join(F.old, 'docs/devteam/project/settings.md'), sink = `${process.execPath} ${js}`;
+  write(sf, read(sf).replace(/ "secret_commands": \[[^\]]*\],/, '').replace('"forge": "git",', () => `"forge": "git", "secret_commands": [${J(sink)}],`));
+  write(path.join(F.old, '.gitignore'), `${read(path.join(F.old, '.gitignore')).replace(/^secrets\/\n/m, '')}secrets/\n`);
+  F.g(['commit', '-qam', `sink ${k}`], F.old);
+  F.g(['push', '-q', 'origin', 'HEAD:main'], F.old);
+  const q = F.ok(F.old, ['ask', '--kind', 'owner-action', '--question', `Post the keys for server ${k}`, '--secrets', J([{ name: 'FIRST', sink: 'file:secrets/first.txt' }, { name: 'LAST', sink: `stdin:${sink}` }]), '--stake', '1', '--urgency', '1'], SUP).split('\n')[0];
+  F.ok(F.old, ['secret', 'post', q, '--json'], {}, J({ FIRST: 'one' }));
+  return q;
+}
+const has = (c) => spawnSync(c, ['--version'], { stdio: 'ignore' }).status === 0, real = has('sops') && has('age-keygen');
+if (process.env.DEVTEAM_TEST_SOPS === '1') assert.ok(real, 'DEVTEAM_TEST_SOPS=1 but sops or age-keygen is not on PATH');
+const sets = (q) => lines(F).filter((l) => l.type === 'question' && l.op === 'set' && l.id === q);
+const answers = (q) => sets(q).filter((s) => s.answer !== undefined).map((s) => s.answer);
+
+test("a question answered Can't right now while its last secret is stored keeps that answer", async () => {
+  const q = await lastPost(null);
+  write(path.join(F.base, `during-${k}.json`), JSON.stringify(['answer', q, "Can't right now"]));
+  const x = await start(F, ['secret', 'post', q, '--json'], { role: {}, input: JSON.stringify({ LAST: 'two' }) }).done;
+  assert.equal(x.code, 0, x.err);
+  assert.deepEqual(answers(q), ["Can't right now"]);
+  assert.deepEqual(sets(q).at(-1).secrets_posted.map((p) => p.name), ['FIRST', 'LAST']);
+  assert.ok(lines(F).some((o) => o.type === 'observation' && (o.refs ?? []).includes(q) && /^warning: .* was answered while its secrets were being stored/.test(o.detail)), 'the warning is saved');
+  assert.doesNotMatch(x.out, /is answered/);
+});
+
+test("Can't right now given while the finished post waits for a busy log stands too", async () => {
+  const gate = fs.mkdtempSync(path.join(F.base, 'gate-')), q = await lastPost(null, gate);
+  const x = start(F, ['secret', 'post', q, '--json'], { role: {}, input: JSON.stringify({ LAST: 'two' }) });
+  await until(() => fs.readdirSync(gate).some((f) => f.startsWith('begun-')) || x.code !== null, 'the post to store its secret');
+  assert.equal(x.code, null, x.err);
+  const h = await guardHeld(F);
+  write(path.join(gate, 'go'), '');
+  await until(() => x.waits() || x.code !== null, 'the post to wait for the log');
+  const at = new Date().toISOString();
+  fs.appendFileSync(path.join(logOf(F), `owner-${at.slice(0, 7)}.jsonl`), line({ type: 'question', op: 'set', id: q, at, by: 'owner', channel: 'cli', answer: "Can't right now" }));
+  h.let();
+  await x.done;
+  assert.equal(x.code, 0, x.err);
+  assert.deepEqual(answers(q), ["Can't right now"]);
+  assert.deepEqual(sets(q).at(-1).secrets_posted.map((p) => p.name), ['FIRST', 'LAST']);
+});
+
+test('a post whose line cannot be written says the secret is stored and to post again, and that works', async () => {
+  const q = await lastPost(null), own = path.join(logOf(F), `owner-${new Date().toISOString().slice(0, 7)}.jsonl`), args = ['secret', 'post', q, '--json'], opts = { role: {}, input: JSON.stringify({ LAST: 'two' }) };
+  fs.chmodSync(own, 0o444);
+  let x;
+  try { x = await start(F, args, opts).done; } finally { fs.chmodSync(own, 0o644); }
+  assert.equal(x.code, 1, x.out);
+  assert.match(x.err, /LAST stored, but not recorded \(.*\): post again to record it/);
+  assert.deepEqual(answers(q), []);
+  const y = await start(F, args, opts).done;
+  assert.equal(y.code, 0, y.err);
+  assert.deepEqual(answers(q), ['Posted 2 secrets']);
+});
+
+// a finished post, stopped as it stores its secret until go()
+async function storing() {
+  const gate = fs.mkdtempSync(path.join(F.base, 'gate-')), q = await lastPost(null, gate), mark = path.join(gate, 'busy');
+  const x = start(F, ['secret', 'post', q, '--json'], { role: {}, input: JSON.stringify({ LAST: 'two' }), env: moving(F, mark, { type: 'question', id: q, blocks: [] }) });
+  await until(() => fs.readdirSync(gate).some((f) => f.startsWith('begun-')) || x.code !== null, 'the post to store its secret');
+  assert.equal(x.code, null, x.err);
+  return { q, x, busy: () => write(mark, ''), go: () => { write(path.join(gate, 'go'), ''); return x.done; } };
+}
+
+test('a finished post answers nothing when the log was too busy to check its question again', async () => {
+  const { q, x, busy, go } = await storing();
+  busy();
+  await go();
+  assert.equal(x.code, 0, x.err);
+  assert.deepEqual(answers(q), []);
+  assert.deepEqual(sets(q).findLast((l) => l.secrets_posted).secrets_posted.map((p) => p.name), ['FIRST', 'LAST']);
+  assert.ok(lines(F).some((o) => o.type === 'observation' && (o.refs ?? []).includes(q) && /^warning: the log was too busy to check/.test(o.detail)), 'the warning is saved');
+});
+
+test("a post after Can't right now, whose note or line cannot be written, never says to post again", async () => {
+  const { q, x, go } = await storing();
+  F.ok(F.old, ['answer', q, "Can't right now"], {});
+  await sealed(fileOf(F, 'supervisor'), go);
+  assert.equal(x.code, 0, x.err);
+  assert.match(x.err, /LAST stored and recorded; only the note of the warning above could not be saved, so there is nothing to post again/);
+  assert.deepEqual(sets(q).at(-1).secrets_posted.map((p) => p.name), ['FIRST', 'LAST']);
+  const b = await storing();
+  F.ok(F.old, ['answer', b.q, "Can't right now"], {});
+  await sealed(fileOf(F, 'owner'), b.go);
+  assert.equal(b.x.code, 1, b.x.out);
+  assert.match(b.x.err, new RegExp(`LAST stored, but not recorded \\(.*\\): ${b.q} was answered meanwhile and takes no more posts, so tell the supervisor`));
+  assert.doesNotMatch(b.x.err, /post again/);
+});
+
+test('a post whose log cannot be read either still says the secret is stored', async () => {
+  const { q, x, go } = await storing();
+  await sealed(fileOf(F, 'owner'), go, 0o000);
+  assert.equal(x.code, 1, x.out);
+  assert.match(x.err, /LAST stored, but not recorded \(.*\): post again to record it, or tell the supervisor if that is refused/);
+  assert.deepEqual(answers(q), []);
+});
+
+test("an encrypted store posted after Can't right now says it can't land on this answer", { skip: !real }, async () => {
+  const key = spawnSync('age-keygen', { encoding: 'utf8' }).stdout, store = path.join(F.old, 'secrets/app.enc.env');
+  write(path.join(F.old, '.gitignore'), `${read(path.join(F.old, '.gitignore')).replace(/^secrets\/\n/m, '')}secrets/*.dec\n`);
+  write(store, 'SEED=1\n');
+  assert.equal(spawnSync('sops', ['-e', '-i', '--age', /age1[a-z0-9]+/.exec(key)[0], '--input-type', 'dotenv', '--output-type', 'dotenv', store]).status, 0);
+  F.g(['add', '-f', 'secrets/app.enc.env', '.gitignore'], F.old); F.g(['commit', '-qm', 'store'], F.old); F.g(['push', '-q', 'origin', 'HEAD:main'], F.old); F.g(['fetch', '-q', 'origin'], F.old);
+  write(path.join(F.old, 'secrets/app-age-key.dec'), key);
+  const q = F.ok(F.old, ['ask', '--kind', 'owner-action', '--question', 'Post the store key', '--secrets', JSON.stringify([{ name: 'ONE', sink: 'sops:secrets/app.enc.env:ONE' }]), '--stake', '1', '--urgency', '1'], SUP).split('\n')[0];
+  const h = await guardHeld(F), x = start(F, ['secret', 'post', q, '--json'], { role: {}, input: JSON.stringify({ ONE: 'value-one-9' }) });
+  await until(() => x.waits() || x.code !== null, 'the post to wait for the log');
+  assert.equal(x.code, null, x.err);
+  const at = new Date().toISOString();
+  fs.appendFileSync(fileOf(F, 'owner'), line({ type: 'question', op: 'set', id: q, at, by: 'owner', channel: 'cli', answer: "Can't right now" }));
+  h.let();
+  await x.done;
+  assert.equal(x.code, 0, x.err);
+  assert.match(x.out, /^posted ONE The encrypted store waits in chore-secret-\S+: it can't land on this answer, so ask again for its secrets\.$/m);
+  assert.doesNotMatch(x.out + x.err, /value-one-9|AGE-SECRET-KEY/);
+});
+
+test('two posts of the last secret leave one answer', async () => {
+  const gate = fs.mkdtempSync(path.join(F.base, 'gate-')), begun = () => fs.readdirSync(gate).filter((f) => f.startsWith('begun-')).length;
+  const q = await lastPost(null, gate);
+  const post = () => start(F, ['secret', 'post', q, '--json'], { role: {}, input: JSON.stringify({ LAST: 'two' }), env: { ANY_WAIT: '1' } });
+  const x = post();
+  await until(() => begun() === 1 || x.code !== null, 'the first post to store its secret');
+  assert.equal(x.code, null, x.err);
+  const y = post();
+  await until(() => y.waits() || begun() === 2 || y.code !== null, 'the second post to wait for it');
+  assert.equal(y.code, null, 'it had not been turned away before');
+  write(path.join(gate, 'go'), '');
+  const r = await Promise.all([x.done, y.done]);
+  assert.ok(r.some((j) => j.code === 0), r.map((j) => j.err).join('\n'));
+  assert.deepEqual(answers(q), ['Posted 2 secrets']);
 });

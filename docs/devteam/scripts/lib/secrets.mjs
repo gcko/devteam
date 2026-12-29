@@ -4,11 +4,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { LINK_KINDS } from './links.mjs';
-import { appendLog } from './log-sync.mjs';
 import { argv } from './state.mjs';
 import { asList } from './state.mjs';
 import { choreWorktree } from './goals.mjs';
 import { commonOf } from './state.mjs';
+import { decideAndAppend } from './engine/guard.mjs';
 import { die } from './base.mjs';
 import { dropLogCache } from './log-sync.mjs';
 import { flags } from './state.mjs';
@@ -27,6 +27,7 @@ import { out } from './base.mjs';
 import { ownEntry } from './canvas-command.mjs';
 import { ownerWriter } from './log.mjs';
 import { positional } from './state.mjs';
+import { questionView } from './log-sync.mjs';
 import { realPath } from './state.mjs';
 import { repo } from './repos.mjs';
 import { repoPath } from './probes.mjs';
@@ -755,11 +756,34 @@ export function postSecretsNow(id, v, declared, posted, todo, values, by, copied
     landing = ` Land it: chore pr ${slug} --title "post secrets for ${id}", then merge --chore ${slug} --approved ${id}.`;
   }
   if (done.length) {
-    const all = [...posted, ...done];
-    const complete = declared.every((x) => all.some((p) => p.name === x.name));
-    appendLog({ type: 'question', op: 'set', id, secrets_posted: all, ...(complete ? { answer: `Posted ${all.length} secret${all.length > 1 ? 's' : ''}` } : {}) }, by);
-    nudgeSupervisor(`[devteam secrets ${complete ? 'posted' : 'partly posted'} for ${id} from owner] ${done.map((d) => d.name).join(', ')}.${landing}`);
-    out(`posted ${done.map((d) => d.name).join(', ')}${complete ? `; ${id} is answered` : ''}${landing}`);
+    // they are stored: the line is written however long the log is busy, and it answers the question only if it is
+    // still open, so what the owner said meanwhile stands (log-engine@1 §5)
+    let complete = false, kept = null, saved;
+    try { saved = decideAndAppend({
+      keepWaiting: true, by, outside: () => '',
+      read: () => ({ state: questionView(logGet(id)), path: 'full', reason: 'no-index-yet' }),
+      check: (now) => ({ before: now.secrets_posted ?? [], closed: now.status === 'open' ? null : now.status }),
+      watch: (l) => l.type === 'question' && l.id === id,
+      lines: ({ before, closed }, _, unchecked) => {
+        const all = [...before.filter((p) => !done.some((d) => d.name === p.name)), ...done];
+        complete = !closed && !unchecked && declared.every((x) => all.some((p) => p.name === x.name));
+        const why = closed ? `${id} was ${closed} while its secrets were being stored, and that stands` : unchecked ? `the log was too busy to check ${id} again, so posting its secrets does not answer it` : null;
+        kept = declared.every((x) => all.some((p) => p.name === x.name)) ? why : null;
+        if (why) warn(why);
+        return [{ type: 'question', op: 'set', id, secrets_posted: all, ...(complete ? { answer: `Posted ${all.length} secret${all.length > 1 ? 's' : ''}` } : {}) },
+          // the owner's line has no field for a warning, so the kit's own note is saved with it
+          ...(why ? [[{ type: 'observation', source: 'supervisor', subject: 'project', kind: 'note', detail: `warning: ${why}`, refs: [id] }, 'supervisor']] : [])];
+      },
+    }); } catch (e) {
+      let was = null; // the log can't be read either: what is said is still that it is stored
+      try { was = questionView(logGet(id)).status; } catch {}
+      die(`${done.map((d) => d.name).join(', ')} stored, but not recorded (${e?.message ?? e}): ${!was ? 'post again to record it, or tell the supervisor if that is refused' : was === 'open' ? 'post again to record it' : `${id} was ${was} meanwhile and takes no more posts, so tell the supervisor`}${failures.length ? `\nnot posted:\n  - ${failures.join('\n  - ')}` : ''}`);
+    }
+    if (saved.missing.length) warn(`${done.map((d) => d.name).join(', ')} stored and recorded; only the note of the warning above could not be saved, so there is nothing to post again`);
+    // an encrypted store lands only on an answer that says its secrets were posted (cmdMerge)
+    const closing = landing && kept ? ` The encrypted store waits in chore-${slug}: it can't land on this answer, so ask again for its secrets.` : landing;
+    nudgeSupervisor(`[devteam secrets ${complete ? 'posted' : kept ? 'all posted' : 'partly posted'} for ${id} from owner] ${done.map((d) => d.name).join(', ')}.${kept ? ` ${kept}.` : ''}${closing}`);
+    out(`posted ${done.map((d) => d.name).join(', ')}${complete ? `; ${id} is answered` : ''}${closing}`);
   }
   if (failures.length) die(`not posted:\n  - ${failures.join('\n  - ')}`);
 }
