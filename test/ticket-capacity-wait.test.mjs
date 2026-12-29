@@ -224,6 +224,22 @@ test('W7: a running ticket with overlapping touches, or a repo this machine can\
     }
   } finally { fs.writeFileSync(f, was); }
 });
+test('W10: a finished ticket waits for its merge, never for room', () => {
+  for (const last of ['done', 'merging']) {
+    world([]);
+    ticket(A);
+    session(`made worker ${A} in s:${A}`, 40 * H);
+    phase(A, 'build', 39 * H);
+    session(`ended worker ${A}: its slot goes to another`, 38 * H);
+    waited(A, 30 * H);
+    assert.ok(about(A).includes('high capacity-wait'), `ended while it built (the control for ${last})`);
+    phase(A, last, 29 * H);
+    assert.deepEqual([move(A).move, move(A).command], ['merge-it', `merge ${A}`], `${last}: its merge is asked for`);
+    assert.ok(!about(A).includes('high capacity-wait'), `${last}: no start is asked for`);
+    assert.doesNotMatch(statusOf(A), /FOR ROOM/, last);
+    refused(['ticket', 'wait', A, '--for', 'capacity', '--reason', WHY], new RegExp(`ch-01-a is ${last}: it waits for its merge, not on room`));
+  }
+});
 test('W8: a better goal that waits on it does not ask to start it now', () => {
   world([]);
   const from = first(ok(old, ['observe', '--subject', 'project', '--kind', 'note', '--detail', 'where the low goal came from'], SUP));

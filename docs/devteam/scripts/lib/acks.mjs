@@ -44,6 +44,7 @@ import { startsInFlight } from './hub/health-room.mjs';
 import { supervisorOnly } from './log.mjs';
 import { ticketMode } from './holds.mjs';
 import { tickets } from './graph.mjs';
+import { workerState } from './graph.mjs';
 import { workersActive } from './holds.mjs';
 import { writeJson } from './base.mjs';
 import { writerClass } from './log.mjs';
@@ -361,6 +362,8 @@ const capacityLines = () => memo('capacity-waits', () => {
 function otherWait(t) {
   if (!isActive(t)) return 'is closed';
   if (landedSha(t.id)) return 'is merged';
+  const phase = workerState(t.id)?.phase;
+  if (['done', 'merging'].includes(phase)) return `is ${phase}: it waits for its merge, not on room`;
   if (isHeld(t)) return 'is held: its hold says why it waits';
   if (ticketMode(t) !== 'run') return 'is on a goal that is on hold';
   const open = (t.depends_on ?? []).filter((d) => !landedSha(d));
