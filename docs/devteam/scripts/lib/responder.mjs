@@ -36,6 +36,8 @@ import { dieThrows } from './base.mjs';
 import { draftArtifacts } from './artifacts.mjs';
 import { draftWorktree } from './artifacts.mjs';
 import { draining } from './fleet.mjs';
+import { dropLogCache } from './log-sync.mjs';
+import { droppedPaths } from './sessions.mjs';
 import { execFileSync } from 'node:child_process';
 import { flagStr } from './state.mjs';
 import { flags } from './state.mjs';
@@ -51,7 +53,9 @@ import { heldDir } from './panes.mjs';
 import { heldFiles } from './panes.mjs';
 import { heldPending } from './panes.mjs';
 import { heldRoot } from './panes.mjs';
+import { heldSeq } from './panes.mjs';
 import { here } from './state.mjs';
+import { holdLine } from './panes.mjs';
 import { holdWords } from './holds.mjs';
 import { inputBoxAt } from './panes.mjs';
 import { isObj } from './canvas-command.mjs';
@@ -59,6 +63,7 @@ import { isWorktreeCheckout } from './log.mjs';
 import { kitDir } from './state.mjs';
 import { landedArtifacts } from './artifacts.mjs';
 import { lastTypedMs } from './accounts.mjs';
+import { lastTypedTurn } from './panes.mjs';
 import { loadSettings } from './settings.mjs';
 import { logGet } from './log-sync.mjs';
 import { logObjects } from './log-sync.mjs';
@@ -69,6 +74,7 @@ import { memoryFull } from './hub/operator.mjs';
 import { mergedAtSha } from './fleet.mjs';
 import { nowIso } from './base.mjs';
 import { out } from './base.mjs';
+import { ownerTurnLine } from './threads.mjs';
 import { paneAsking } from './panes.mjs';
 import { paneIdleAtPrompt } from './accounts.mjs';
 import { paneScreen } from './panes.mjs';
@@ -89,6 +95,7 @@ import { readLog } from './log-sync.mjs';
 import { readPreviews } from './previews.mjs';
 import { readText } from './base.mjs';
 import { realPath } from './state.mjs';
+import { redactClaimLinks } from './log-sync.mjs';
 import { relaunchChild } from './accounts.mjs';
 import { repo } from './repos.mjs';
 import { repoRoot } from './state.mjs';
@@ -100,10 +107,12 @@ import { seedWorktree } from './check-ticket.mjs';
 import { sessionBox } from './panes.mjs';
 import { sessionMarkerPrefix } from './sessions.mjs';
 import { sessionThreadOf } from './log.mjs';
+import { sessionTurnAt } from './threads.mjs';
 import { setDieThrows } from './base.mjs';
 import { settledByLanding } from './sessions.mjs';
 import { sh } from './base.mjs';
 import { shq } from './scores.mjs';
+import { signedTurnProblem } from './answers.mjs';
 import { slug } from './base.mjs';
 import { spawn } from 'node:child_process';
 import { spawnSync } from 'node:child_process';
@@ -112,6 +121,7 @@ import { supervisorOnly } from './log.mjs';
 import { supervisorWayOut } from './log.mjs';
 import { threadLog } from './log-sync.mjs';
 import { threadQuestion } from './threads.mjs';
+import { threadsNeedGateway } from './hub/operator.mjs';
 import { tickets } from './graph.mjs';
 import { tmux } from './sessions.mjs';
 import { tmuxHas } from './sessions.mjs';
@@ -119,9 +129,11 @@ import { tmuxServerEnv } from './sessions.mjs';
 import { tmuxSession } from './base.mjs';
 import { tmuxTarget } from './base.mjs';
 import { tmuxWindowList } from './sessions.mjs';
+import { turnGrant } from './dashboard/data.mjs';
 import { typeInto } from './sessions.mjs';
 import { typeLock } from './log.mjs';
 import { typeNow } from './sessions.mjs';
+import { typedTurnId } from './panes.mjs';
 import { warn } from './base.mjs';
 import { windowActivityMs } from './accounts.mjs';
 import { withLock } from './log.mjs';
@@ -1481,6 +1493,107 @@ export function threadSessionRows() {
   }
   return rows;
 }
+// session restart: thread t's session closed and started again in a fresh window, on its own worktree
+// and conversation, with every turn it never took or never answered typed there: the line left unsent in
+// its input box, the lines held for it, and the owner's turns routed to it and still owed. Those are held
+// first and the window closed after, under the pane's typing lock, so a restart cut short loses none (the
+// tick starts a session with lines held and no window). Refused, nothing changed, while it is at work,
+// starting, or running something of its own; while the fleet may start none; while tmux doesn't answer;
+// while a turn is on its way to it; and while its box holds words that aren't the kit's, unless dropDraft.
+// { problem } or { r, closed, turns, skipped, lost }, lost the kit's last line there when dropDraft left it
+// unknown whether that was in the box.
+export function restartThreadSession(t, { reason, dropDraft = false } = {}) {
+  const s = loadSettings();
+  if (s.owner_sessions !== true) return { problem: 'owner_sessions is off' };
+  const th = threadLog().objects.get(t);
+  if (th?.type !== 'thread') return { problem: `no thread ${t}` };
+  if (th.status === 'resolved') return { problem: `${t} is resolved` };
+  const name = threadSessionName(t);
+  const target = tmuxTarget(name);
+  const key = `${tmuxSession()}:${name}`;
+  const held = threadSessionHeld(s);
+  if (held) return { problem: `no session may start now (${held}), so it is left as it is` };
+  // its window as tmux has it: 'none', 'up', 'ended' (its agent is gone), 'starting' or 'unknown' (tmux
+  // didn't answer, which says nothing about the window)
+  const window = () => {
+    const names = tmuxWindowList(tmuxSession());
+    if (names === null) return 'unknown';
+    if (!names.includes(name)) return 'none';
+    const p = resolvePane(target);
+    if (!p.problem) return 'up';
+    if (p.unknown) return 'unknown';
+    return threadSessionUp(name, target) === 'starting' ? 'starting' : 'ended';
+  };
+  // why it can't be closed now, or null
+  const kept = (win) => {
+    if (win === 'unknown') return `tmux didn't answer about ${name}: try again`;
+    if (win === 'starting' || sessionStarting(name)) return `${name} is starting`;
+    if (win !== 'up') return null;
+    if (threadSessionBusy(target)) return `${name} is at work: restart it once it is quiet`;
+    const own = agentOwnWork(target);
+    if (own) return `${name} is running something of its own (${own})`;
+    const box = sessionBox(target);
+    if (box && box.kind !== 'kit' && !dropDraft) return `${name}'s ${box.kind === 'words' ? "input box holds words the kit didn't type" : 'terminal shows no input box the kit can read'}: look at it (tmux capture-pane -p -t '${target}'), then --drop-draft to restart it without them`;
+    return null;
+  };
+  const skipped = [];
+  let lost = null;
+  // what it never took, held: { n }, or { problem } with what this call held taken back
+  const hold = (win) => {
+    const added = [];
+    const undo = () => { for (const f of added) try { fs.unlinkSync(f); } catch {} };
+    const waiting = [heldDir(key), ...heldClaims(key).map((c) => c.dir)].flatMap((d) => heldFiles(d).map((n) => { try { return String(readJson(path.join(d, n)).line); } catch { return ''; } }));
+    const objects = (dropLogCache(), readLog().objects);
+    const box = win === 'up' ? sessionBox(target) : null;
+    const stuck = box?.kind === 'kit' ? box : box?.ours ?? null;
+    if (box?.kind === 'unread' && box.last?.text.startsWith('[devteam ')) lost = deliveryNamed(box.last.text);
+    const stuckTurn = stuck ? typedTurnId(stuck.text) : null;
+    const owed = owedTurns(t, objects).filter((u) => u.routed_to === 'session' && u.routed_session === name);
+    const has = (id) => waiting.some((l) => typedTurnId(l) === id);
+    // a Send logs its turn, then types or holds it: one a moment old and neither yet is still being
+    // delivered, and held here too it would be typed twice
+    const last = lastTypedTurn(key);
+    const coming = owed.find((u) => !u.typed_at && u.id !== stuckTurn && u.id !== last && !has(u.id) && Date.now() - Date.parse(u.created_at) < SEND_MS);
+    if (coming) return { problem: `${coming.id} came in just now and may still be on its way to it: try again in a minute` };
+    const turns = [...(stuckTurn && !owed.some((u) => u.id === stuckTurn) ? [objects.get(stuckTurn)] : []), ...owed].filter((u) => u?.type === 'turn');
+    // only a file this call made is its to take back: holdLine returns the one another process held a moment ago
+    const put = (...a) => { const seq = heldSeq; const f = holdLine(key, target, ...a); if (f && heldSeq > seq) added.push(f); else if (f) waiting.push(a[0]); return !!f; };
+    for (const u of turns.sort(byTime)) {
+      if (has(u.id)) continue;
+      const unsigned = threadsNeedGateway() ? signedTurnProblem(u, objects) : null;
+      if (unsigned) { skipped.push(`${u.id} (${unsigned})`); continue; }
+      if (!put(ownerTurnLine(th, redactClaimLinks(u.text), u.files, turnGrant(u), sessionTurnAt(th, u)), droppedPaths(u.files), { session_busy: true, session_wait: true }, Date.parse(u.created_at))) { undo(); return { problem: NOT_KEPT }; }
+    }
+    // any other line of the kit's in the box: a message, or a turn the log doesn't have
+    if (stuck && !waiting.includes(stuck.text) && !turns.some((u) => u.id === stuckTurn) && !put(stuck.text, null, { session_wait: true }, Date.parse(stuck.at))) { undo(); return { problem: NOT_KEPT }; }
+    return { n: waiting.length + added.length, undo };
+  };
+  // one restart of a session at a time: a second reads the window and the held lines the first left
+  const did = withLock(path.join(runDir, `restart-${name}`), () => {
+    const win = window();
+    const first = kept(win);
+    if (first) return { problem: first };
+    if (win === 'none') return { ...hold(win), closed: false };
+    const under = typeLock.run(target, () => {
+      const again = window();
+      const now = kept(again);
+      if (now) return { problem: now };
+      const h = hold(again);
+      if (h.problem) return h;
+      if (again !== 'none' && !tmux(['kill-window', '-t', target])) { h.undo(); return { problem: `${name}'s window could not be closed` }; }
+      appendLog({ type: 'act', class: 'worker-slots', what: `slept session ${name}: restarted, ${reason || 'by hand'}; ${plural(h.n, 'line')} to type again`, refs: [t], reversible: true }, 'supervisor');
+      return { ...h, closed: true };
+    });
+    return under.busy ? { problem: `something has been typing into ${name} for 10 s: try again` } : under.value;
+  }, { staleMs: 60000 });
+  if (did.problem) return { problem: did.problem };
+  const r = startThreadSession(t);
+  if (r.made || r.starting) startSessionWatch(t);
+  return { r, closed: did.closed, turns: did.n, skipped, lost };
+}
+const NOT_KEPT = 'its turns could not be kept to type again, so it is left as it is';
+// how long a Send may take from its turn's log line to typing or holding it
+const SEND_MS = 60000;
 // The timer behind a turn held for a thread's session: a process of its own (session watch), started
 // detached when a turn is held, looks every SESSION_WATCH_MS and types what is held once the session
 // is idle (threadSessionBusy: no busy marker, quiet SESSION_SILENCE_MS) or SESSION_HOLD_MAX_MS after it
@@ -1521,12 +1634,12 @@ export function watchThreadSession(t, now = Date.now) {
     if (!(now() < end && heldPending(key))) return typed;
   }
 }
-// session start|stop|resume --thread <t-id>: the supervisor's (and the owner's terminal's) hand on a
+// session start|stop|resume|restart --thread <t-id>: the supervisor's (and the owner's terminal's) hand on a
 // thread's session; the owner's turns start and wake it by themselves.
 export function cmdSession() {
   const sub = positional[0];
   const t = flagStr('thread');
-  if (!['start', 'stop', 'resume', 'state', 'watch'].includes(sub) || !OPERATOR_THREAD_ID_OR_THREAD(t)) die('usage: session start|stop|resume|state --thread <t-id>   (an owner thread\'s own agent session)');
+  if (!['start', 'stop', 'resume', 'restart', 'state', 'watch'].includes(sub) || !OPERATOR_THREAD_ID_OR_THREAD(t)) die('usage: session start|stop|resume|restart|state --thread <t-id>   (an owner thread\'s own agent session; restart [--reason "<why>"] [--drop-draft]: a fresh window, and the turns it never took or answered typed again)');
   if (sub === 'state') return out(threadSessionState(t));
   // the kit's own timer for a held turn (startSessionWatch): it types only what is already held there
   if (sub === 'watch') return out(`typed ${watchThreadSession(t)}`);
@@ -1535,6 +1648,15 @@ export function cmdSession() {
   const role = process.env.DEVTEAM_ROLE;
   if ((role && role !== 'supervisor') || logWriter() !== 'supervisor' || isWorktreeCheckout()) die(`session ${sub}: the supervisor's, or the owner's in their own terminal, from home's own checkout (${role ? `DEVTEAM_ROLE=${role}` : `this checkout writes as ${logWriter()}`})${supervisorWayOut()}`);
   if (sub === 'stop') return out(sleepThreadSession(t, flagStr('reason')?.split('\n')[0].trim() || 'stopped by hand') ? `${threadSessionName(t)} asleep` : threadSessionWindows().has(threadSessionName(t)) ? `${threadSessionName(t)} is not idle (starting, at work, or running something of its own): kept; stop it once it is idle at its prompt` : `${threadSessionName(t)} is not live`);
+  if (sub === 'restart') {
+    const x = restartThreadSession(t, { reason: flagStr('reason')?.split('\n')[0].trim(), dropDraft: flags['drop-draft'] === true });
+    if (x.problem) die(`session restart --thread ${t}: ${x.problem}`);
+    for (const u of x.skipped) warn(`not typed again: ${u}; it stays in the thread`);
+    if (x.lost) warn(`its terminal couldn't be read, so ${x.lost}, the last line the kit typed there, may have been in it: send it again if the thread shows no answer`);
+    if (x.r.problem) die(`session restart --thread ${t}: ${x.closed ? 'closed, and ' : ''}not started yet: ${x.r.problem}. ${plural(x.turns, 'line')} held for it; the accounts tick starts it and types ${x.turns === 1 ? 'it' : 'them'}`);
+    if (!x.closed && !x.r.made && !x.r.starting) return out(`${threadSessionName(t)} was started by something else meanwhile: ${plural(x.turns, 'line')} held for it`);
+    return out(`restarted ${threadSessionName(t)}: ${plural(x.turns, 'line')} to type there once it is at its prompt`);
+  }
   const r = startThreadSession(t, { resume: sub === 'resume' ? true : null });
   if (r.problem) die(`session ${sub} --thread ${t}: ${r.problem}`);
   out(r.made ? `${r.resumed ? 'resumed' : 'made'} ${threadSessionName(t)} in ${r.target.replace(/^=/, '')}` : `${threadSessionName(t)} is live already`);

@@ -511,6 +511,9 @@ export function sessionBox(target) {
 }
 // The turn a line the kit types into a thread's session is for, or null.
 export const typedTurnId = (line) => /^\[devteam thread \S+ turn (u-[a-z0-9-]+)/.exec(String(line ?? ''))?.[1] ?? null;
+// The turn of the last line the kit typed into a window (run/sent), or null: a turn typed from the held
+// lines gets no typed_at in the log.
+export const lastTypedTurn = (key) => { try { return typedTurnId(readJson(sentFile(key)).text); } catch { return null; } };
 // A line seen gone from a session's box was taken: marked, not dropped (lastTypedMs reads it), so the same
 // words there later (a prompt recalled with Up) are someone's, never the kit's lost line.
 function markTaken(key, rec) {
