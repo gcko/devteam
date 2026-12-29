@@ -87,7 +87,7 @@ test('A1: a spare gives the output, errors, reply and exit code a fresh process 
 test('A6: a command over many reads of the pipe reaches a spare whole', { timeout: 60000 }, async (t) => {
   const F = threadsFixture('spare-long');
   t.after(() => F.done());
-  const long = `x${'\u00e9\u20ac\u{1f600}'.repeat(12000)}`; // 108 KB, a character across each 64 KB
+  const long = `xx${'\u00e9\u20ac\u{1f600}'.repeat(12000)}`; // 108 KB; the two letters put a character across the first 64 KB
   const [a, b] = await Promise.all([fresh(F, [long]), handed(F, { args: [long], env: envFor(F), person: null, grant: null })]);
   // the first line alone: the help after it is more than a pipe holds, and either process may exit before it is all read
   for (const [what, r] of [['a start', a], ['a spare', b]]) {
