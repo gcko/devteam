@@ -47,7 +47,7 @@ export function project(name, { rootPin = null, code = false } = {}) {
   at(9, 'commit', '-qm', 'the project, with none of the kit\'s code');
   at(9, 'branch', '-qM', 'main');
   at(9, 'push', '-qf', 'origin', 'main');
-  // an npm too old to check a pin: merge refuses the pin at once, with no registry asked, and says the rest too
+  // an npm too old to check a pin: merge refuses the pin at once, with nothing fetched, and says the rest too
   write(path.join(F.base, 'bin/npm'), '#!/bin/sh\necho 8.0.0\n');
   fs.chmodSync(path.join(F.base, 'bin/npm'), 0o755);
   const entry = kitEntry(inst);
@@ -93,7 +93,9 @@ export function releases(P) {
   }
   pin(P.old, '1.0.0');
   P.g(['add', '-A'], P.old);
-  onMain(P, (j) => { j.upstream_repo = up; j.upstream_base = 'v1.0.0'; j.upstream_sync = 'adopt'; delete j.merge_admin; });
+  // a pin names its GitHub release, so main names that repository, and git reads this folder for it (kit-2284)
+  P.g(['config', `url.${up}.insteadOf`, 'https://github.com/sanctuarycomputer/devteam.git'], P.old);
+  onMain(P, (j) => { j.upstream_repo = 'sanctuarycomputer/devteam'; j.upstream_base = 'v1.0.0'; j.upstream_sync = 'adopt'; delete j.merge_admin; });
   noCode(P);
   return { up, g, copy: (tag, w) => { g('checkout', '-q', tag); fs.rmSync(path.join(w, SCRIPTS), { recursive: true, force: true }); fs.cpSync(path.join(up, SCRIPTS), path.join(w, SCRIPTS), { recursive: true }); }, sync: (v, edit = () => {}) => chore(P, `devteam-sync-v${v}`, (w) => { pin(w, v); editSettings(w, (j) => { j.upstream_base = `v${v}`; edit(j); }); }) };
 }

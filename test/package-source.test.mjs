@@ -138,6 +138,8 @@ test('N5 an older kit\'s log lines: npm lacking the package and the two package-
   ];
   assert.deepEqual(run(old), [], 'N5 npm lacking the package, and the package-source kinds, raise nothing');
   assert.deepEqual(run([...old, line('v1.0.4', 'package-pin-skipped', 'unpublished', 5)]), ['medium package-pin-skipped v1.0.4'], 'N5 GitHub\'s own skip is a finding');
+  // an E404 newer than the last never-published is a finding too: by then npm knew the package
+  assert.deepEqual(run([...old, line('v1.0.4', 'package-pin-skipped', 'unpublished', 5, 'package pin v1.0.4 skipped (unpublished): npm has no @x/y@1.0.4 (E404)')]), ['medium package-pin-skipped v1.0.4'], 'N5 an E404 newer than the last never-published is a finding');
   // that sync still has no pin, whichever source it was skipped for, and package pin now writes it
   for (const cause of ['unreachable', 'no-npm', 'old-npm', 'npm-failed', 'unpublished']) {
     const skipped = line('v1.0.4', 'package-pin-skipped', cause, 5, cause === 'unpublished' ? 'package pin v1.0.4 skipped (unpublished): npm has no @x/y@1.0.4 (E404)' : '');
