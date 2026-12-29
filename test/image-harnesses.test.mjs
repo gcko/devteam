@@ -332,11 +332,19 @@ test('K1 the kit\'s code never calls ccswap, but for box-pins asking its version
     .filter((e) => e.isFile() && /\.(?:mjs|cjs|js|ts|tsx|sh)$/.test(e.name)).map((e) => path.relative(root, path.join(e.parentPath ?? e.path, e.name))));
   assert.ok(files.length > 100 && [...Object.keys(allowed), ACCOUNTS].every((f) => files.includes(f)), 'the kit\'s code was read');
   const read = (f) => fs.readFileSync(path.join(root, f), 'utf8');
-  // the move's own function, and every way it has to either tool: it never runs one with a login
+  // the move's own function: each line of it that has a tool's path, or could run a program, is one of
+  // these, and they only ask a tool its version and list the accounts
   const [move] = /^export function accountsMove\([\s\S]*?^\}$/m.exec(read(ACCOUNTS)) ?? assert.fail('no accountsMove');
-  assert.deepEqual(move.match(/\b(?:runCswap|call|spawn\w*|exec\w*Sync)\(.*?\]/g), ["runCswap(TOOLS[tool]", "runCswap(TOOLS[tool]", "call(tool, ['list', '--json', ...(tool === 'ccswap' ? ['--provider', 'claude']"]);
-  assert.equal(move.split("runCswap(TOOLS[tool], ['--version'])").length, 2);
-  assert.equal(move.split('const call = (tool, args) => { hold(); return runCswap(TOOLS[tool], args); };').length, 2);
+  const runs = /\bTOOLS\b|\/opt\/|\brunCswap\b|\bcall\b|\bspawn|(?<!\.)\bexec|\b(?:switchAccount|rotateAccounts|cswapAccounts)\b/;
+  assert.deepEqual(move.split('\n').map((l) => l.trim()).filter((l) => runs.test(l) && !l.startsWith('//')), [
+    "const TOOLS = { 'claude-swap': '/opt/claude-swap/bin/cswap', ccswap: '/opt/ccswap/bin/ccswap' };",
+    'if (!Object.hasOwn(TOOLS, to)) die(usage, 2);',
+    "const r = runCswap(TOOLS[tool], ['--version']);",
+    "return (r.status === 0 && /\\d+(?:\\.\\d+)+\\S*/.exec(r.stdout)?.[0]) || die(`${tool} doesn't run (${TOOLS[tool]}: ${r.error?.code ?? `exit ${r.status}`}); nothing was changed`);",
+    'const call = (tool, args) => { hold(); return runCswap(TOOLS[tool], args); };',
+    "const r = call(tool, ['list', '--json', ...(tool === 'ccswap' ? ['--provider', 'claude'] : [])]);",
+    "const OURS = new Set([...Object.values(TOOLS), ...['cswap', 'claude-swap', 'ccswap'].map((n) => path.join(path.dirname(LAUNCHER), n))]);",
+  ]);
   const named = files.flatMap((f) => (f === ACCOUNTS ? read(f).replace(move, () => '') : read(f)).split('\n').filter((l) => /ccswap/i.test(l) && !/^\s*(?:\/\/|\*|\/\*)/.test(l) && !allowed[f]?.some((re) => re.test(l))).map((l) => `${f}: ${l.trim().slice(0, 160)}`));
   assert.deepEqual(named, []);
   // in the Dockerfile: its install, its launcher, the pins and the build's check, and nowhere else (the boot, the box's commands)
