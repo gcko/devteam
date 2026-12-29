@@ -691,14 +691,14 @@ export function paneState(pane, cmd = (sh('tmux', ['list-panes', '-a', '-F', '#{
 // holds. After: on a prompt read readable, ready or busy release it, and so do a dialog or a limit
 // a done floor; on one never read, a done floor is released and an open one holds. A release unsets
 // it, or the kit's own half-typed line would later read typing and hold its next write.
-export function ownerLineOpen(pane, { release = true } = {}) {
+export function ownerLineOpen(pane, { release = true, unread = false } = {}) {
   const SETTLE_MS = 3000;
   // the pane's command in the same read: a pane this read found is never gone by a second call failing
   const got = sh('tmux', ['display', '-p', '-t', pane, '#{pane_id}\tD#{pane_dead}\tC#{pane_current_command}\tR#{@devteam-prompt-readable}\tF#{@devteam-owner-floor}']);
   const c = got?.indexOf('\tC') ?? -1;
   const r = c === -1 ? -1 : got.indexOf('\tR', c + 2);
   const f = r === -1 ? -1 : got.indexOf('\tF', r + 2);
-  if (f === -1) return false;
+  if (f === -1) return unread;
   const floor = got.slice(f + 2);
   if (!floor) return false;
   const [id, dead] = got.slice(0, c).split('\tD');

@@ -394,11 +394,11 @@ export function paneStoppedAtLimit(target) {
   const st = limitStop(paneBottom(target));
   return st.limit && !st.busy && !st.otherPrompt && !st.shells && !st.draft && !clientActiveOn(target);
 }
-export function clientActiveOn(target) {
+export function clientActiveOn(target, { unread = false } = {}) {
   const [active, session] = (sh('tmux', ['display-message', '-p', '-t', target, '#{window_active}#{pane_active}\t#{session_name}']) ?? '').split('\t');
-  if (active !== '11') return false;
-  const now = Date.now() / 1000;
-  return (sh('tmux', ['list-clients', '-t', `=${session}`, '-F', '#{client_activity}']) ?? '').split('\n').map(Number).some((t) => t > 0 && now - t < SETTLED_MS / 1000);
+  if (active !== '11') return !active && unread;
+  const [now, clients] = [Date.now() / 1000, sh('tmux', ['list-clients', '-t', `=${session}`, '-F', '#{client_activity}'])];
+  return clients === null ? unread : clients.split('\n').map(Number).some((t) => t > 0 && now - t < SETTLED_MS / 1000);
 }
 // Did this pane start in that directory? Compared resolved: tmux keeps the path as it was given.
 export function paneStartedIn(target, dir) {
@@ -1054,12 +1054,10 @@ export function afterActsTick() {
   };
   try { tell(); } finally { try { close(); } catch (e) { warn(`finished sessions: ${e?.message ?? e}`); } finally { setDieThrows(false); } }
 }
-// Whether a worker whose last phase is done has a session to close (kit-2159): { target, trees, heads, ended },
-// or { why } it stays open. Its done came after its merge and its last start; then, as a suspend asks (suspendable):
-// 15 quiet minutes, a window of the kit's that isn't the session's last (its own previews, about to stop, not
-// counted), nobody at it, and an agent idle with no work of its own, or gone, a bare shell with no child. Nothing
-// uncommitted, and each head on origin, on main or the one its merge act names. was: the first look's answer; the
-// second look, under the locks, reads only what can have changed, the pane and git, never the log (seconds, once dropped).
+// Whether a worker whose last phase is done has a session to close (kit-2159): { target, trees, heads, ended }, or { why } it stays open. Its done came
+// after its merge and its last start; then, as a suspend asks (suspendable), 15 quiet minutes, a window of the kit's that isn't the session's last (its own
+// previews not counted), nobody at it, and an agent idle with no work of its own, or gone, a bare shell with no child. Nothing uncommitted, and each head on
+// origin, on main or the one its merge act names. A read that fails leaves it open. was: the first look's answer; the second, under the locks, reads only what can have changed, never the log.
 export function finishedSession(name, was = null) {
   const quiet = (at) => Date.now() - at >= 15 * 60000;
   const launched = was ?? lastLaunches().get(name);
@@ -1076,15 +1074,17 @@ export function finishedSession(name, was = null) {
   const [target, ...more] = list('list-panes', was?.target ?? tmuxTarget(name), '#{pane_id}');
   if (!target || more.length) return { why: target ? `its window has ${more.length + 1} panes` : 'its window could not be read' };
   const previews = readPreviews().filter((r) => r.session === name).map((r) => r.run?.window);
-  const pid = Number(sh('tmux', ['display-message', '-p', '-t', target, '#{pane_pid}']));
+  const [pid, unread, held] = [Number(sh('tmux', ['display-message', '-p', '-t', target, '#{pane_pid}'])), 'tmux could not say who is at its window', heldDir(suspendedHeldKey(name))];
+  // heldPending takes a folder it can't list for an empty one: listed here first, that throws, which leaves the session open
+  const heldOf = () => { for (const d of [path.dirname(held), held]) if (fs.statSync(d, { throwIfNoEntry: false })) fs.readdirSync(d); return heldPending(suspendedHeldKey(name)); };
   const [shell, ...args] = processInfo(pid)?.args ?? [''];
   // an agent that has exited: the pane's own process is a shell started to run no command, with no child
   const bare = () => SHELLS.has(path.basename(shell).replace(/^-/, '')) && args.every((a) => /^-(?:-|[^c]*$)/.test(a)) && spawnSync('pgrep', ['-P', String(pid)], { timeout: 10000 }).status === 1;
   const why = !was && !fs.existsSync(home) ? 'its worktree is gone' : !was && !launchedByKit(target, name, 'worker') ? 'the kit did not launch its window'
     : list('list-windows', `=${tmuxSession()}`, '#{window_id}').filter((w) => !previews.includes(w)).length < 2 ? "its window is the tmux session's last"
     : !quiet(windowActivityMs(target)) ? 'its window showed something in the last 15 minutes' : !quiet(lastTypedMs(target)) ? 'the kit typed into it in the last 15 minutes'
-    : [['list-clients', '-t', `=${tmuxSession()}`], ['display-message', '-p', '-t', target, '#{window_active}#{pane_active}\t#{session_name}'], ['display-message', '-p', '-t', target, '#{window_active}#{@devteam-owner-floor}']].some((a) => sh('tmux', a) === null) ? 'tmux could not say who is at its window' : clientActiveOn(target) ? 'someone is at its window' : ownerLineOpen(target, { release: false }) ? "the owner's line is open in it" : heldPending(suspendedHeldKey(name)) ? 'a line is held for it'
-    : bare() ? null : !paneIdleAtPrompt(target) ? 'its agent is not idle at an empty prompt' : agentOwnWork(target);
+    : [clientActiveOn(target, { unread }), ownerLineOpen(target, { release: false, unread })].map((v, i) => (v === true ? ['someone is at its window', "the owner's line is open in it"][i] : v)).find(Boolean) ?? (heldOf() ? 'a line is held for it'
+    : bare() ? null : !paneIdleAtPrompt(target) ? 'its agent is not idle at an empty prompt' : agentOwnWork(target, { unread: 'its background agents could not be read' }));
   if (why) return { why };
   const [heads, trees] = [[], was?.trees ?? [home, ...(recordsInHomeId(name) ? [recordsWorktreePath(name)] : [])].filter((w) => fs.existsSync(w)).map((wt) => [wt, worktreeRepo(wt)])];
   for (const [wt, R] of trees) {
@@ -1536,7 +1536,7 @@ export function stdioServer(pid) {
 // its screen shows, or any process of its own but its stdio servers (a shell, a watch, a reviewer;
 // kit-1261), read as suspend reads them (paneIdleAtPrompt's PANE_SHELL, paneAgentChildren). Not
 // counted for sure is not idle.
-export function agentOwnWork(target) {
+export function agentOwnWork(target, { unread = 0 } = {}) {
   const screen = paneScreen(target);
   if (screen.some((l) => PANE_SHELL.test(l.trim()))) return 'its pane shows a background shell running';
   // kit-1273: Claude Code's background subagents run inside its own process, with no child while they
@@ -1551,7 +1551,7 @@ export function agentOwnWork(target) {
     try {
       if (process.platform !== 'linux') return 0;
       let pid = Number(sh('tmux', ['display-message', '-p', '-t', target, '#{pane_pid}']));
-      if (!Number.isInteger(pid) || pid <= 1) return 0;
+      if (!Number.isInteger(pid) || pid <= 1) return unread;
       let args = processInfo(pid)?.args ?? [];
       if (SHELLS.has(path.basename(args[0] ?? '').replace(/^-/, ''))) {
         const kids = (sh('pgrep', ['-P', String(pid)]) ?? '').split('\n').filter(Boolean);
@@ -1582,12 +1582,12 @@ export function agentOwnWork(target) {
           // a stop between tool calls or during one: "[Request interrupted by user]", "… for tool use]"
           try { const o = JSON.parse(last); const c = o.message?.content; stopped = o.type === 'user' && (typeof c === 'string' ? [c] : Array.isArray(c) ? c.map((x) => x?.text) : []).some((x) => typeof x === 'string' && x.startsWith('[Request interrupted by user')); } catch {}
           if (!stopped) n++;
-        } catch {}
+        } catch (e) { if (unread && e?.code !== 'ENOENT') return unread; }
       }
       return n;
-    } catch { return 0; }
+    } catch (e) { return e?.code === 'ENOENT' ? 0 : unread; }
   })();
-  if (subagents) return `its agent still runs ${subagents} background agent${subagents === 1 ? '' : 's'}`;
+  if (subagents) return subagents === unread ? unread : `its agent still runs ${subagents} background agent${subagents === 1 ? '' : 's'}`;
   const kids = paneAgentChildren(target, { pids: true });
   if (kids === null) return `could not count the processes its agent runs in ${target}`;
   const servers = kids.map(stdioServer);

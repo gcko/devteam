@@ -11,6 +11,7 @@ import { hasTmux, REAL_GIT, until, write } from './lib/kit.mjs';
 import { readyInHome, recordsFixture } from './lib/multirepo-home-fixture.mjs';
 import { FOOT, IDLE, RULE } from './lib/kit-1205-suspend-idle-sessions.mjs';
 import { ago, finished, LANDED, RUN } from './lib/finished-session-fixture.mjs';
+import { plantSession, plantSubagent } from './fixtures/sleep-races/harness.mjs';
 
 const skip = hasTmux ? false : 'no tmux';
 const linux = process.platform === 'linux';
@@ -165,8 +166,11 @@ test('C6 a read that fails leaves the session open: who its clients are, whether
     assert.ok(L.open(id), 'whether its window is the one shown could not be read');
     c.stdin.end('detach-client\n');
     await until(() => L.tmux('list-clients', '-t', `=${L.session}`) === '', 'the client has gone');
-    L.tick({ hooks: [L.always("*'@devteam-owner-floor'*", 'exit 1')] });
+    // only the read that decides fails, with a line of the owner's open
+    L.tmux('set-option', '-p', '-t', w, '@devteam-owner-floor', `${Date.now() - 3600000} open`);
+    L.tick({ hooks: [L.always("*'R#{@devteam-prompt-readable}'*'F#{@devteam-owner-floor}'", 'exit 1')] });
     assert.ok(L.open(id), "the owner's line could not be read");
+    L.tmux('set-option', '-p', '-u', '-t', w, '@devteam-owner-floor');
     L.worker('demo-02-b');
     const dir = path.join(L.base, 'git-shim'), before = process.env.PATH;
     write(path.join(dir, 'git'), `#!/bin/sh\ncase "$PWD $*" in *${id}*' status '*) exit 128 ;; esac\nexec ${REAL_GIT} "$@"\n`);
@@ -185,6 +189,34 @@ test('C6 a read that fails leaves the session open: who its clients are, whether
     L.C.tick(11);
     assert.ok(!L.open(id), 'read again, it closes');
   } finally { c?.kill('SIGKILL'); L.done(); }
+});
+
+test('C7 so do folders and records that can\'t be read: the lines held for it, and its agent\'s own of its background agents', { skip: skip || (linux ? false : 'reads /proc') }, () => {
+  const L = finished('finished-unlisted');
+  const root = path.join(L.runDir, 'held'), its = (id) => path.join(root, encodeURIComponent(`${L.session}:${id}`)), shut = [];
+  const shuts = (f) => { shut.push([f, fs.statSync(f).mode]); fs.chmodSync(f, 0o000); };
+  const opens = () => { for (const [f, mode] of shut.splice(0).reverse()) fs.chmodSync(f, mode); };
+  try {
+    L.worker('demo-01-held'); fs.mkdirSync(its('demo-01-held'), { recursive: true });
+    // one background agent that was stopped, so that only a failed read keeps the session
+    const records = { 'demo-02-session': (cfg, pid) => path.join(cfg, 'sessions', `${pid}.json`), 'demo-03-folder': (cfg, pid, dir) => dir, 'demo-04-meta': (cfg, pid, dir) => path.join(dir, 'agent-a1.meta.json'), 'demo-05-lines': (cfg, pid, dir) => path.join(dir, 'agent-a1.jsonl') };
+    const files = Object.entries(records).map(([id, file]) => {
+      const cfg = path.join(L.base, `claude-${id}`);
+      L.worker(id, { prefix: `env CLAUDE_CONFIG_DIR=${cfg} ` });
+      const pid = Number(L.tmux('display-message', '-p', '-t', L.window(id), '#{pane_pid}')), dir = plantSession(cfg, pid);
+      plantSubagent(dir, 'a1', 'stopped');
+      return file(cfg, pid, dir);
+    });
+    const ids = ['demo-01-held', ...Object.keys(records)], left = () => ids.filter((id) => L.open(id));
+    // every folder of held lines, then each one's own
+    shuts(root); L.tick(); opens();
+    assert.deepEqual(left(), ids, 'the held lines could not be listed');
+    shuts(its('demo-01-held')); files.forEach(shuts); L.tick(); opens();
+    assert.deepEqual(left(), ids, 'each has something that could not be read');
+    // read again, they close, three in a tick
+    L.tick(); L.tick();
+    assert.deepEqual(left(), []);
+  } finally { opens(); L.done(); }
 });
 
 test("C5 records in home: an uncommitted file or an unpushed commit in its records' worktree keeps it; its code in a linked repo", { skip }, () => {
