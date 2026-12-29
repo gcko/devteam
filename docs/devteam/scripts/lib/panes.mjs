@@ -405,7 +405,11 @@ export function resendLostEnter(key, target, lines) {
   // paneBody reads a pane's last 8 lines, and the paths of a few files after the line are more: then the input box, whole
   let body = paneBody(lines, tail);
   const box = body.text.includes(tail) ? '' : squash(boxDraft(target) ?? '');
-  if (box.includes(tail)) { body = { text: box, digest: crypto.createHash('sha1').update(box).digest('hex') }; lines = paneScreen(target); } // the spinner is above a tall box, a task list between
+  if (box.includes(tail)) {
+    if (sessionBox(target)?.kind !== 'kit') return; // a draft someone typed after it: theirs to send, and unsentDeliveries names the line
+    body = { text: box, digest: crypto.createHash('sha1').update(box).digest('hex') };
+    lines = paneScreen(target); // the spinner is above a tall box, a task list between
+  }
   const digest = body.digest;
   const claimed = `${file}.claim-${process.pid}`;
   const drop = () => { try { fs.unlinkSync(claimed); } catch {} };
@@ -447,9 +451,9 @@ export function resendLostEnter(key, target, lines) {
     const pressed = tmux(['send-keys', '-t', target, 'Enter']);
     const tries = done + 1;
     const typedAt = cur.typed_at ?? cur.at;
-    // kept for another try, or, after the last, for unsentDeliveries to name; not when the key failed; a
-    // newer delivery keeps the slot
-    if (pressed) { try { writeJson(claimed, { ...cur, tries, bottom: digest, at: nowIso(), typed_at: typedAt }); putBack(); } catch { drop(); } } else drop();
+    // kept for another try, or, after the last, for unsentDeliveries to name, and as it was when the key
+    // failed; a newer delivery keeps the slot
+    if (pressed) { try { writeJson(claimed, { ...cur, tries, bottom: digest, at: nowIso(), typed_at: typedAt }); putBack(); } catch { drop(); } } else putBack();
     return pressed ? { cur, tries, typedAt } : null;
   });
   if (!held.value) return;
@@ -756,7 +760,8 @@ export function paneAskingIn(rawLines) {
     if (!m) continue;
     const after = idx.filter((j) => j > i).map((j) => lines[j].trim());
     if (after.some((l) => PANE_WORKING.test(l) || PANE_INPUT.test(l) || SHELL_PROMPT.test(l))) return null;
-    if (inputBoxAt(lines, i) !== null) continue;
+    // a draft of any height is the input box; a menu's choice between two rules far apart is not
+    if (inputBoxAt(lines, i, MENU_OPTION.test(lines[i]) ? 12 : lines.length) !== null) continue;
     const at = m[1].length + m[2].length + m[3].length;
     // the nearest line above or below it (a blank line between them or not) starts where its words do
     const near2 = [idx[idx.indexOf(i) - 1], idx[idx.indexOf(i) + 1]].filter((j) => j !== undefined && Math.abs(j - i) <= 2);

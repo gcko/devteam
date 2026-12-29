@@ -73,6 +73,20 @@ test('kit-2285: session restart starts the thread\'s session in a fresh window a
     assert.ok(until(() => keys().slice(from).includes('a ruling it never took'), 60000), `R13: typed again: ${keys().slice(from)}`);
   });
 
+  await t.test('R18: --drop-draft drops the words after a message, and types the message again', () => {
+    const ruling = '[devteam info m-20261229-000000003-supervisor from supervisor] a ruling with words after it';
+    fs.writeFileSync(sentFile, JSON.stringify({ text: ruling, at: new Date(Date.now() - 400000).toISOString() }));
+    drawn(box(`${ruling} and someone's own`), true);
+    assert.notEqual(restart().status, 0, 'R18: refused without the flag');
+    const [pid, from] = [current().pid, keys().length];
+    const r = restart('--drop-draft');
+    assert.equal(r.status, 0, `R18: ${r.err}`);
+    show(box());
+    up(T, pid);
+    assert.ok(until(() => keys().slice(from).includes('a ruling with words after it'), 60000), `R18: typed again: ${keys().slice(from)}`);
+    assert.ok(!keys().slice(from).includes("someone's own"), 'R18: without their words');
+  });
+
   await t.test('R14: --drop-draft on a screen with no box the kit can read names the last line it typed there', () => {
     ok(['thread', 'reply', T, 'done again'], { DEVTEAM_ROLE: 'supervisor' });
     fs.writeFileSync(sentFile, JSON.stringify({ text: line, at: new Date(Date.now() - 400000).toISOString() }));
@@ -85,5 +99,12 @@ test('kit-2285: session restart starts the thread\'s session in a fresh window a
     assert.match(r.err, new RegExp(`turn ${first}, the last line the kit typed there`), 'R14: named');
     show(box());
     up(T, pid);
+  });
+
+  await t.test('R19: a resolved thread\'s session is not restarted', () => {
+    ok(['thread', 'resolve', T, '--outcome', 'settled']);
+    const r = restart();
+    assert.notEqual(r.status, 0, 'R19: refused');
+    assert.match(r.err, /is resolved/, 'R19: why');
   });
 });

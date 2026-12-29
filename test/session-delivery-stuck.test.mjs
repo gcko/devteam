@@ -13,7 +13,7 @@ import { box, stuckSession } from './fixtures/sleep-races/stuck.mjs';
 const only = { skip: !hasTmux || !linux ? 'needs tmux and /proc' : false, timeout: 280000 };
 
 test('kit-2285: a turn left unsent in a thread session\'s input box is submitted once more, and raised when that fails', only, async (t) => {
-  const { T, name, sent, sentFile, age, drawn, enters, tick, unsent, keys, sayWith, tmux, windowOf } = stuckSession(t, 'stuck-press');
+  const { T, name, sent, sentFile, age, drawn, enters, tick, unsent, keys, sayWith, tmux, windowOf, ok, noTmux } = stuckSession(t, 'stuck-press');
   drawn(box(), true);
   sayWith('words with two pictures', 'one.png', 'two.png');
   assert.ok(until(() => keys().includes('two.png'), 60000), 'typed, its pictures pasted');
@@ -96,6 +96,10 @@ test('kit-2285: a turn left unsent in a thread session\'s input box is submitted
     assert.equal(until(() => enters() > e, 2000), false, 'P8: a picture more than the turn had is someone\'s: no Enter');
     drawn(box(`${sent().text} ${file}`));
     age();
+    // an Enter tmux didn't take is no press: the line's record stays, uncounted, for the next look
+    ok(['accounts-tick'], noTmux('send-keys'));
+    assert.equal(enters(), e, 'no key got through');
+    assert.ok(fs.existsSync(sentFile) && sent().tries === undefined, 'P8: the record is kept after a key that failed');
     tick();
     assert.ok(until(() => enters() > e, 10000), 'P8: the lost Enter is pressed again');
     assert.equal(enters(), e + 1, 'one Enter');

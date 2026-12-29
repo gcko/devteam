@@ -212,10 +212,9 @@ test("the supervisor's own pane: a lost Enter is pressed again while only the ha
     // a rule in the output with the text below it: no input box there, so nothing is cut as a footer
     deliver(3600);
     await step(['⏺ Summary', R, `> ${text}`, '1 shell running'], 1);
-    // never into a busy pane: busy only in the footer, or a spinner above a long agent list, or above a tall box (kit-2285)
+    // never into a busy pane: busy only in the footer, or a spinner above a long agent list
     const agents = [1, 2, 3, 4, 5, 6, 7].map((n) => `◯ agent${n}  ${n}s · ↓ ${n}.1k tokens`);
-    const over = (files) => ['⏺ work', '✻ Cogitating… (12s · esc to interrupt)', ...[1, 2, 3, 4, 5, 6].map((n) => `☐ step ${n}`), R, `❯ ${text}`, ...Array.from({ length: files }, (_, n) => `  '/dropped/file ${n}.pdf'`), R, '⏵⏵ bypass permissions on'];
-    for (const [why, shown] of [['a spinner above a box of 15 lines', over(14)], ['a spinner above a box of 9 lines', over(8)], ['busy in the footer', [...A.slice(0, 5), '⏵⏵ bypass permissions on · 1 shell · esc to interrupt']], ['a spinner above a long agent list', ['⏺ work', '✻ Cogitating… (12s · ↓ 1.2k tokens · esc to interrupt)', R, `❯ ${text}`, R, '⏵⏵ bypass permissions on · 1 shell', ...agents]]]) {
+    for (const [why, shown] of [['busy in the footer', [...A.slice(0, 5), '⏵⏵ bypass permissions on · 1 shell · esc to interrupt']], ['a spinner above a long agent list', ['⏺ work', '✻ Cogitating… (12s · ↓ 1.2k tokens · esc to interrupt)', R, `❯ ${text}`, R, '⏵⏵ bypass permissions on · 1 shell', ...agents]]]) {
       fs.rmSync(sent, { force: true });
       pane(shown);
       await until(() => s.shows().includes('devteam answer'), 'the busy pane');
@@ -224,6 +223,27 @@ test("the supervisor's own pane: a lost Enter is pressed again while only the ha
       assert.equal(s.keys(), '', `left alone: ${why}`);
       assert.ok(fs.existsSync(sent), `the text is still there, so the record is kept: ${why}`);
       assert.equal(json(cliRead(fs.readFileSync, fs, sent, 'utf8')).tries, undefined, `and no Enter counted: ${why}`);
+    }
+    // kit-2285: a turn's files push its line above the last 8 lines, so the input box is read whole: one Enter for the
+    // kit's own paste alone, none while a spinner stands above a tall box, and none for a draft someone typed after it
+    const turn = 'u-20261101-000000001-owner';
+    const files = Array.from({ length: 7 }, (_, n) => ({ name: `file ${n}.pdf`, path: `/dropped/file ${n}.pdf`, bytes: 6 }));
+    // the owner's lines are read from the month's file alone
+    const at = '2026-11-01T00:00:00.000Z';
+    write(path.join(F.root, 'docs/devteam/run/log/owner-2026-11.jsonl'), `${JSON.stringify({ v: 1, id: turn, type: 'turn', op: 'new', at, by: 'owner', thread: 't-20261101-000000001-owner', text: 'see them', files })}\n`);
+    const line = `[devteam thread t-20261101-000000001-owner turn ${turn} from owner] see them (whole)`;
+    const working = ['✻ Cogitating… (12s · esc to interrupt)', ...[1, 2, 3, 4, 5, 6].map((n) => `☐ step ${n}`)];
+    const boxed = (n, above, draft = []) => ['⏺ work', ...above, R, `❯ ${line}`, ...files.slice(0, n).flatMap((f) => ["  '/dropped/", `  ${f.name}'`]), ...draft, R, '⏵⏵ bypass permissions on'];
+    for (const [why, shown, presses] of [['a box of 15 lines under a spinner', boxed(7, working), ''], ['a box of 9 lines under a spinner', boxed(4, working), ''], ['a box of 9 lines, quiet', boxed(4, []), '\r'], ['ten lines of a draft after the line', boxed(0, [], Array.from({ length: 10 }, (_, n) => `  words of someone's own ${n}`)), '']]) {
+      fs.rmSync(sent, { force: true });
+      pane(shown);
+      await until(() => s.shows().includes('bypass permissions'), 'the tall pane');
+      write(sent, JSON.stringify({ text: line, at: new Date(Date.now() - 3600 * 1000).toISOString() }));
+      F.tick();
+      if (presses) await until(() => s.keys() === presses, `one Enter: ${why}`);
+      assert.equal(s.keys(), presses, why);
+      assert.ok(fs.existsSync(sent), `kept, for delivery-unsent to name: ${why}`);
+      assert.equal(json(cliRead(fs.readFileSync, fs, sent, 'utf8')).tries, presses ? 1 : undefined, `Enters counted: ${why}`);
     }
   } finally { F.done(); }
 });
