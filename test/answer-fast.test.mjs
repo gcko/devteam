@@ -16,11 +16,12 @@ const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'answer-fast-
 const home = path.join(base, 'shop'), bin = path.join(base, 'bin');
 for (const k of Object.keys(process.env)) if (/^(DEVTEAM_|GIT_|TMUX)/.test(k)) delete process.env[k];
 fs.mkdirSync(bin);
-// a stand-in for tmux, so no pane of anyone's is typed into: it has the supervisor's, %9, and notes what is typed there
+// a stand-in for tmux, so no pane of anyone's is typed into: it has the supervisor's, %9, and notes what is typed there,
+// and whether the index was there by then (0) or not (1)
 fs.writeFileSync(path.join(bin, 'tmux'), `#!/bin/sh
 case "$*" in
   *'#{pane_dead} '*) echo '0 node';;
-  send-keys*Enter) ;;
+  send-keys*Enter) test -e '${path.join(home, 'docs', 'devteam', 'run', 'cache', 'engine')}'; echo "$?" >> '${path.join(base, 'typed-when')}';;
   send-keys*) printf '%s\\n' "$*" >> '${path.join(base, 'typed')}';;
   load-buffer*) cat >> '${path.join(base, 'typed')}';;
   paste-buffer*) ;;
@@ -279,6 +280,14 @@ test('the thread of a question another command answered is resolved by the index
   fast(r, 'its thread');
   assert.deepEqual(r.on.lines.map((l) => [l.type, l.op, l.status ?? l.kind]), [['thread', 'set', 'resolved'], ['observation', 'new', 'thread-resolved']]);
   assert.equal(r.on.lines[0].id, th);
+  // the kinds that commands other than answer do answer, none of them a plain answer's
+  for (const [what, o] of Object.entries({ 'a goal met': { class: 'goal-met' }, 'a goal approved': { kind: 'goal-approval' }, 'secrets posted': { kind: 'owner-action', secrets: ['API_KEY'] } })) {
+    const id = ask(o), on = thread(`question:${id}`);
+    assert.ok(answerNotPlain(now(id)), what);
+    const k = await both(what, [id], {}, { fn: () => resolveQuestionThreads(id, 'Yes', 'owner') });
+    fast(k, what);
+    assert.equal(k.on.lines[0].id, on, what);
+  }
 });
 
 test("a thread the supervisor proposes to resolve is read in the whole log, whose last line of the supervisor's marks what the owner wrote since", async () => {
@@ -350,4 +359,12 @@ test('an answer that finds no index replays the log as before, and builds the in
   assert.deepEqual([r.code, r.reply?.trim()], [0, `answered ${q4}`], 'the log unreadable once the reply is sent');
   assert.match(r.err, new RegExp(`${q4}'s answer is saved\\. Not done after it: tell-asker \\(telling who waits on it: .*\\)`));
   assert.match(sent, new RegExp(`answer ${q3} from owner\\] .*; ${PLAN} asked it and isn't at work`));
+  // and with no index: they are told before one is built, which takes longer than the answer did
+  fs.rmSync(path.join(kitDir, 'run', 'cache', 'engine'), { recursive: true });
+  const q5 = askPlanner(), when = path.join(base, 'typed-when');
+  fs.rmSync(when, { force: true });
+  r = await command(['answer', q5, '--choice', 'Yes']);
+  assert.equal(r.code, 0, r.err);
+  assert.match(typed(), new RegExp(`answer ${q5} from owner`));
+  assert.deepEqual([[...new Set(fs.readFileSync(when, 'utf8').trim().split('\n'))], !!indexDir()], [['1'], true], 'told first, then built');
 });

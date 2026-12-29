@@ -12,6 +12,7 @@ import path from 'node:path';
 import { P, fixture } from './lib/planner-asks-fixture.mjs';
 import { pastDeadline, until, write } from './lib/kit.mjs';
 import { cliRead } from './lib/cli-source.mjs';
+import { loadSqlite, sqliteHasFix } from '../docs/devteam/scripts/lib/engine/index.mjs';
 
 // What the hook does in the process it is loaded in, by RACE (JSON):
 //   pause   how many times it stops before linking a hold of the guard, each until <dir>/<name>.go.<n> is there
@@ -53,8 +54,8 @@ fs.appendFileSync = (f, ...more) => (f === process.env.DEVTEAM_TEST_FOLD_TRACE ?
 const SUP = { DEVTEAM_ROLE: 'supervisor' };
 const RATE = ['--stake', '1', '--urgency', '1'];
 const YN = JSON.stringify([{ label: 'Yes' }, { label: 'No' }]);
-const WORDS = ['Should checkout move to the new pricing page before launch?', 'Do invoices go out on the first business day of each month?', 'Can refunds skip the manual review queue under fifty dollars?', 'Will the mobile app share the website sign-in?', 'Does the archive keep attachments older than a year?', 'Is the weekly digest sent on Mondays or Fridays?', 'May support staff see full card numbers?', 'Should the map load before the list on slow phones?', 'Do trial accounts expire after two weeks of silence?', 'Can suppliers upload their own photographs?', 'Is dark mode the default for new visitors?', 'Should exports include deleted rows?', 'Does the kiosk print receipts without asking?', 'Will translators edit strings in the app itself?', 'Should alarms ring through quiet hours?', 'Are gift vouchers refundable in cash?', 'Does the forecast use last winter as its baseline?', 'Should the robot vacuum map be shared between floors?', 'Can guests rename a shared album?', 'Do penalties apply to late library books?', 'Is the garden sensor worth a paid data plan?', 'Should couriers photograph every doorstep?', 'Is the lift out of service on Sundays?', 'May apprentices sign for deliveries?', 'Does the choir rehearse in the main hall?', 'Should parking be free after eight?', 'Does the tram stop outside the library?', 'Are the cellar lights on a timer?', 'May members borrow the projector overnight?', 'Is the ferry timetable printed or online?', 'Should the oven preheat before the dough rests?', 'Do pilots file plans by telephone?', 'Should the clock tower chime at night?', 'Is the museum shop part of the ticket?', 'Must couriers photograph a parcel at the door?', 'Is the staff canteen menu shown on the lobby screen?', 'Does the harbour office open on public holidays?', 'Should the choir rehearse in the small hall?', 'Are bicycles allowed on the late train?', 'Can the greenhouse be heated by the bakery?', 'Is the spare key kept with the neighbour?', 'Should lost umbrellas be given away each spring?', 'Does the lighthouse need painting this autumn?'];
-let F, RACES, nth = 0, asks = 0;
+const WORDS = ['Should checkout move to the new pricing page before launch?', 'Do invoices go out on the first business day of each month?', 'Can refunds skip the manual review queue under fifty dollars?', 'Will the mobile app share the website sign-in?', 'Does the archive keep attachments older than a year?', 'Is the weekly digest sent on Mondays or Fridays?', 'May support staff see full card numbers?', 'Should the map load before the list on slow phones?', 'Do trial accounts expire after two weeks of silence?', 'Can suppliers upload their own photographs?', 'Is dark mode the default for new visitors?', 'Should exports include deleted rows?', 'Does the kiosk print receipts without asking?', 'Will translators edit strings in the app itself?', 'Should alarms ring through quiet hours?', 'Are gift vouchers refundable in cash?', 'Does the forecast use last winter as its baseline?', 'Should the robot vacuum map be shared between floors?', 'Can guests rename a shared album?', 'Do penalties apply to late library books?', 'Is the garden sensor worth a paid data plan?', 'Should couriers photograph every doorstep?', 'Is the lift out of service on Sundays?', 'May apprentices sign for deliveries?', 'Does the choir rehearse in the main hall?', 'Should parking be free after eight?', 'Does the tram stop outside the library?', 'Are the cellar lights on a timer?', 'May members borrow the projector overnight?', 'Is the ferry timetable printed or online?', 'Should the oven preheat before the dough rests?', 'Do pilots file plans by telephone?', 'Should the clock tower chime at night?', 'Is the museum shop part of the ticket?', 'Must couriers photograph a parcel at the door?', 'Is the staff canteen menu shown on the lobby screen?', 'Does the harbour office open on public holidays?', 'Should the choir rehearse in the small hall?', 'Are bicycles allowed on the late train?', 'Can the greenhouse be heated by the bakery?', 'Is the spare key kept with the neighbour?', 'Should lost umbrellas be given away each spring?', 'Does the lighthouse need painting this autumn?', 'Should the bakery deliver bread by bicycle?', 'Are the tennis courts lit after dusk?', 'May visitors feed the ducks in the park?', 'Is the swimming pool heated in October?', 'Should buses announce every stop aloud?', 'Can the orchestra tune before the doors open?', 'Does the quarry blast on weekday mornings?', 'Must beekeepers register each hive?', 'Is the drawbridge raised by hand?', 'Should the puppet show have an interval?', 'Do the fountains run through a drought?', 'Can the ski lift carry a wheelchair?'];
+let F, RACES, INDEXED, nth = 0, asks = 0;
 const DT = () => path.join(F.old, 'docs/devteam/scripts/devteam.mjs');
 const lines = () => ['', 'outside'].flatMap((d) => { const dir = path.join(F.logDir, d); return fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => f.endsWith('.jsonl')).flatMap((f) => cliRead(fs.readFileSync, fs, path.join(dir, f), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l))) : []; });
 const sets = (q) => lines().filter((l) => l.id === q && l.op === 'set');
@@ -84,8 +85,8 @@ function command(args, role = {}, { pause = 0, input = null, page = false, ...ra
   p.stdin.on('error', () => {});
   p.stdin.end(input ?? '');
   const run = new Promise((resolve) => { p.on('close', (status) => { over = true; resolve({ status, reply: reply ? JSON.parse(reply).out : null, out: out.trim(), err: err.trim(), folds: fs.existsSync(folds) ? fs.readFileSync(folds, 'utf8').trim().split('\n') : [] }); }); });
-  // the log is never folded under the guard, by any command here, but in a fourth round of one that has no index
-  const end = run.then((r) => { assert.equal(r.folds.filter((x) => x === 'under').length, race.land && race.full ? 1 : 0, `${args.join(' ')}: folds of the log under the guard`); return r; });
+  // the log is never folded under the guard, by any command here, but in a fourth round of one that replays the log
+  const end = run.then((r) => { assert.equal(r.folds.filter((x) => x === 'under').length, race.land && (race.full || !INDEXED) ? 1 : 0, `${args.join(' ')}: folds of the log under the guard`); return r; });
   return {
     end,
     paused: async (n = 1) => { await until(() => over || fs.existsSync(path.join(RACES, `${name}.at.${n}`)), `${args.join(' ')}: at the guard`); assert.ok(!over, `${args.join(' ')} ended before it reached the guard: ${err || out}`); },
@@ -99,21 +100,35 @@ async function between(args, role, meanwhile, more = {}) {
   try { await meanwhile(); } finally { c.go(); }
   return c.end;
 }
-// how many times the last command decided, an index read or a full replay each time
+// the last command's decision: by which path, and how many times it decided, an index read or a full replay each time
 const rounds = () => cliRead(fs.readFileSync, fs, path.join(F.logDir, '..', 'cache', 'saves.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((l) => l.part === 'decision').at(-1);
 const refused = (r, re) => { assert.equal(r.status, 1, `refused: ${r.out}${r.err}`); assert.match(r.err, re); };
 const saved = (r, re) => { assert.equal(r.status, 0, r.err || r.out); if (re) assert.match(r.out, re); };
 
-before(() => {
+before(async () => {
   F = fixture('answer-concurrent');
   RACES = path.join(F.base, 'races');
   write(path.join(RACES, 'hook.mjs'), HOOK);
+  // The index is there from here on, where this Node can have one: a plain answer below goes by it, unless it is full.
+  // A page's answer builds it, once it has replied
+  INDEXED = !!loadSqlite() && sqliteHasFix(process.versions.sqlite);
+  if (process.env.CI) assert.ok(INDEXED, 'CI has a Node with the index');
+  await warm();
 });
+// a page's answer builds the index if there is none, as when a test before damaged it
+async function warm() {
+  if (INDEXED) saved(await command(['answer', ask(), 'Yes'], {}, { page: true }).end);
+}
+// a test of a plain answer, by the index and by the full replay
+async function byBoth(t, f) {
+  await t.test('by the index', { skip: INDEXED ? false : 'this Node has no node:sqlite with the fix the index needs' }, async () => { await warm(); await f({}, 'index'); });
+  await t.test('by the full replay', () => f({ full: true }, 'full'));
+}
 after(() => F?.done());
 
-test('two answers at the same moment: one is saved, and the other says it is already answered, by whom and with what', async () => {
+test('two answers at the same moment: one is saved, and the other says it is already answered, by whom and with what', (t) => byBoth(t, async (how, by) => {
   const q = ask();
-  const both = [command(['answer', q, 'Yes'], {}, { pause: 1 }), command(['answer', q, 'No'], {}, { pause: 1 })];
+  const both = [command(['answer', q, 'Yes'], {}, { pause: 1, ...how }), command(['answer', q, 'No'], {}, { pause: 1, ...how })];
   for (const c of both) await c.paused();
   for (const c of both) c.go();
   const ends = await Promise.all(both.map((c) => c.end));
@@ -122,17 +137,17 @@ test('two answers at the same moment: one is saved, and the other says it is alr
   const won = ends[0].status === 0 ? 0 : 1;
   assert.equal(view(q).answer, ['Yes', 'No'][won]);
   refused(ends[1 - won], new RegExp(`${q} is already answered: "${['Yes', 'No'][won]}" \\(the owner, 20[^)]*\\)`));
-  assert.deepEqual(ends[won].folds, ['before'], 'the one saved read the log once, before the guard');
-});
+  assert.deepEqual(ends[won].folds, by === 'index' ? [] : ['before'], 'the one saved replayed the log once, before the guard, or not at all');
+}));
 
-test('two answers to a detail question at the same moment: the second is refused, and not taken for a new answer', async () => {
+test('two answers to a detail question at the same moment: the second is refused, and not taken for a new answer', (t) => byBoth(t, async (how) => {
   const q = first(F.sup(['ask', '--detail', '--ticket', 'web-01-price', '--question', WORDS[asks++], '--choices', YN, '--recommendation', 'Yes']));
-  const r = await between(['answer', q, 'Yes'], {}, () => F.owner(['answer', q, 'No']));
+  const r = await between(['answer', q, 'Yes'], {}, () => F.owner(['answer', q, 'No']), how);
   refused(r, new RegExp(`${q} is already answered: "No"`));
   assert.equal(sets(q).filter((l) => l.corrected !== undefined).length, 0);
   // one given once it is answered is their new answer, as before, though something lands meanwhile
-  saved(await between(['answer', q, 'Yes after all'], {}, () => about(q)), /answered \S+ again/);
-});
+  saved(await between(['answer', q, 'Yes after all'], {}, () => about(q), how), /answered \S+ again/);
+}));
 
 test('an answer that lands first stops a default: no default, and no act for one', async () => {
   const q = withDefault();
@@ -149,16 +164,18 @@ test("a default that lands first is replaced by the owner's answer, never the ot
   assert.deepEqual([view(q).status, view(q).answer], ['answered', 'No']);
 });
 
-test('an answer and a withdrawal: whichever lands first stands, and the other says so', async () => {
+test('an answer and a withdrawal: whichever lands first stands, and the other says so', async (t) => {
   const q = ask();
   let r = await between(['withdraw', q, '--reason', 'moot'], SUP, () => F.owner(['answer', q, 'No']));
   refused(r, new RegExp(`${q} is already answered: "No" \\(the owner, `));
   assert.deepEqual([statuses(q), view(q).status], [[], 'answered']);
   assert.equal(lines().filter((l) => l.type === 'act' && l.class === 'withdraw-question' && l.refs?.includes(q)).length, 0);
-  const q2 = ask();
-  r = await between(['answer', q2, 'Yes'], {}, () => F.sup(['withdraw', q2, '--reason', 'moot']));
-  refused(r, new RegExp(`${q2} is already withdrawn: "moot" \\(the supervisor, `));
-  assert.deepEqual([answers(q2), view(q2).status], [[], 'withdrawn']);
+  await byBoth(t, async (how) => {
+    const q2 = ask();
+    r = await between(['answer', q2, 'Yes'], {}, () => F.sup(['withdraw', q2, '--reason', 'moot']), how);
+    refused(r, new RegExp(`${q2} is already withdrawn: "moot" \\(the supervisor, `));
+    assert.deepEqual([answers(q2), view(q2).status], [[], 'withdrawn']);
+  });
 });
 
 test("the owner's turn that lands between a default's read and its write stops it", async () => {
@@ -283,16 +300,17 @@ test('a linked page that changed meanwhile stops the answer', async () => {
   assert.deepEqual(answers(q), []);
 });
 
-test("a thread opened on the question meanwhile is resolved with the answer, and one the owner resolved meanwhile is left as they left it", async () => {
+test("a thread opened on the question meanwhile is resolved with the answer, and one the owner resolved meanwhile is left as they left it", (test) => byBoth(test, async (how, by) => {
   const q = ask();
   let t;
-  let r = await between(['answer', q, 'Yes'], {}, () => { t = about(q); });
+  let r = await between(['answer', q, 'Yes'], {}, () => { t = about(q); }, how);
   saved(r, new RegExp(`resolved ${t}: Answered: Yes`));
+  assert.deepEqual([rounds().path, rounds().rounds], [by, 2], 'decided again, by the same path');
   const q2 = ask(), t2 = about(q2);
-  r = await between(['answer', q2, 'Yes'], {}, () => F.owner(['thread', 'resolve', t2, '--outcome', 'never mind']));
+  r = await between(['answer', q2, 'Yes'], {}, () => F.owner(['thread', 'resolve', t2, '--outcome', 'never mind']), how);
   saved(r);
   assert.deepEqual(sets(t2).filter((l) => l.status !== undefined).map((l) => l.outcome), ['never mind']);
-});
+}));
 
 test("a trust ceiling lowered meanwhile stops an answer that sets more than it", async () => {
   const q = ask(['--class', 'new-feature', '--no-default', 'the owner decides this one']);
@@ -501,19 +519,12 @@ test('an answer whose own line fails is not saved, and says so', async () => {
   assert.equal(view(q).answer, long);
 });
 
-test('a question that keeps changing: the fourth round reads the log under the guard, once, and saves', async () => {
+test('a question that keeps changing: the fourth round reads the log under the guard, once, and saves', (t) => byBoth(t, async (how, by) => {
   const q = ask();
   const file = path.join(F.logDir, `supervisor-${new Date().toISOString().slice(0, 7)}.jsonl`);
-  const land = (id) => ({ land: { times: 3, file, line: { v: 1, id, type: 'question', op: 'set', by: 'supervisor', urgency: 2 } } });
-  const r = await command(['answer', q, 'Yes'], {}, { ...land(q), full: true }).end;
+  const r = await command(['answer', q, 'Yes'], {}, { land: { times: 3, file, line: { v: 1, id: q, type: 'question', op: 'set', by: 'supervisor', urgency: 2 } }, ...how }).end;
   saved(r, new RegExp(`answered ${q}`));
-  assert.deepEqual(r.folds, ['before', 'before', 'before', 'under']);
+  // four reads of the index and no replay, or four replays
+  assert.deepEqual([rounds().path, rounds().rounds, r.folds], [by, 4, by === 'index' ? [] : ['before', 'before', 'before', 'under']]);
   assert.deepEqual(answers(q), ['Yes']);
-  // and by the index, where this Node has one: four reads of it, and no replay
-  saved(await command(['answer', ask(), 'Yes']).end);
-  const q2 = ask(), r2 = await command(['answer', q2, 'Yes'], {}, land(q2)).end;
-  saved(r2, new RegExp(`answered ${q2}`));
-  const { path: by, rounds: n } = rounds();
-  assert.deepEqual([n, r2.folds.length], [4, by === 'index' ? 0 : 4], by);
-  assert.deepEqual(answers(q2), ['Yes']);
-});
+}));
