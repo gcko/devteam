@@ -315,18 +315,22 @@ test('A7 while it runs the launcher turns a list, an auto and a switch away', ()
 
 test('A8 a call already running is waited for, then named, and nothing changes', async () => {
   write(at('hang.sh'), 'exec sleep 60');
-  plan('claude-swap', { hook: at('hang.sh') });
-  const p = spawn(TOOL['claude-swap'], ['--add-token=a-made-up-token', 'a-made-up-token'], { stdio: 'ignore', detached: true });
-  const end = () => { try { process.kill(-p.pid, 'SIGKILL'); } catch {} };
-  process.once('exit', end);
-  try {
-    await until(() => calls().length === 1, 'the running call');
-    write(WORD, 'claude-swap\n'); fs.utimesSync(WORD, 1e9, 1e9);
-    const r = refused(/still running after 60 seconds: cswap --add-token \(process \d+\)/);
-    assert.doesNotMatch(r.said, /made-up/, 'no more of the call than its first word, up to its =');
-    assert.ok(r.said.includes(String(p.pid)));
-    assert.equal(calls().length, 1, 'the move asked neither tool');
-  } finally { end(); process.off('exit', end); }
+  // no more of the call is shown than its first word, up to any =
+  for (const args of [['add-token', 'a-made-up-token'], ['--add-token=a-made-up-token']]) {
+    fs.rmSync(at('calls'), { force: true });
+    plan('claude-swap', { hook: at('hang.sh') });
+    const p = spawn(TOOL['claude-swap'], args, { stdio: 'ignore', detached: true });
+    const end = () => { try { process.kill(-p.pid, 'SIGKILL'); } catch {} };
+    process.once('exit', end);
+    try {
+      await until(() => calls().length === 1, 'the running call');
+      write(WORD, 'claude-swap\n'); fs.utimesSync(WORD, 1e9, 1e9);
+      const r = refused(/still running after 60 seconds: cswap (--)?add-token \(process \d+\)/);
+      assert.doesNotMatch(r.said, /made-up/, `a token isn't shown: ${args}`);
+      assert.ok(r.said.includes(String(p.pid)));
+      assert.equal(calls().length, 1, 'the move asked neither tool');
+    } finally { end(); process.off('exit', end); }
+  }
 });
 
 test('A9 a word left by a crash: fresh, it is another move; old, it counts for nothing and comes back as old', () => {
@@ -430,6 +434,9 @@ test('A12 the way back: the switch flips, no file of the accounts changes, and l
   assert.match(torn.stdout, /now held by claude-swap\.\nWhat to set again can't be listed: .*sequence\.json/);
   write(WORD, 'ccswap\n'); fs.rmSync(COPY, { recursive: true });
   assert.match(back().stdout, /now held by claude-swap\.\nWhat to set again can't be listed: the copy from before the move is gone\./);
+  // a number claude-swap lists twice hides no account, so it doesn't stop the way back
+  write(WORD, 'ccswap\n'); plan('claude-swap', { accounts: [...ROWS(), OK(2)] });
+  assert.match(back().stdout, /now held by claude-swap/, "a repeat doesn't stop the way back");
   // killed before it made a copy: ccswap never held the accounts, so there is nothing to set again
   write(WORD, 'moving\n'); fs.utimesSync(WORD, Date.now() / 1000 - 400, Date.now() / 1000 - 400);
   assert.ok(!/set again/i.test(back().stdout), 'no copy is missed when none was due');

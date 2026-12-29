@@ -1771,9 +1771,7 @@ export function accountsMove(to, { approved = null } = {}) {
     const seq = jsonAt(path.join(root, 'sequence.json')) ?? stop(`${root} holds no accounts`);
     const roster = Object.keys(seq.accounts ?? {});
     if (to === 'ccswap' && !roster.length) stop(`${root} holds no accounts`);
-    const twice = (rows) => rows.filter((b, i) => rows.findIndex((x) => x.number === b.number) < i).map((b) => `${name(b)} is listed twice`);
     const old = list('claude-swap');
-    if (twice(old).length) stop(`with claude-swap, ${twice(old).join('; ')}`);
     const gone = roster.filter((n) => !old.some((a) => String(a.number) === n));
     if (gone.length) stop(`claude-swap doesn't list ${gone.map((n) => `account ${n}`).join(', ')}`);
     if (to === 'claude-swap') {
@@ -1785,6 +1783,8 @@ export function accountsMove(to, { approved = null } = {}) {
       let owed = [];
       if (before?.text.toString().trim() === 'moving') try { owed = lostSettings(seq); } catch (e) { stop(`a move was killed halfway, and ${e.message}. Go back first: machine accounts --use claude-swap`); }
       if (owed.length) stop(`a move was killed halfway, and only its copy still has ${owed.join('; ')}, which this one would replace. List them first: machine accounts --use claude-swap`);
+      const twice = (rows) => rows.filter((b, i) => rows.findIndex((x) => x.number === b.number) < i).map((b) => `${name(b)} is listed twice`);
+      if (twice(old).length) stop(`with claude-swap, ${twice(old).join('; ')}`);
       const wait = old.filter(later);
       if (wait.length) stop(`claude-swap couldn't read ${wait.map(name).join(', ')} just now (rate limited or timed out); try again later`);
       const none = old.filter(noReading);
