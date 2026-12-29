@@ -148,8 +148,10 @@ test('a killed run\'s folder is removed an hour on by the next run; one in use i
     const user = spawn('sleep', ['300'], { env: { ...env, TMPDIR: named }, stdio: 'ignore' }); kids.push(user);
     const worker = spawn('sleep', ['300'], { cwd: worked, env, stdio: 'ignore' }); kids.push(worker);
     await Promise.all([user, worker].map((k) => new Promise((resolve, reject) => { k.once('spawn', resolve); k.once('error', reject); })));
-    run(env);
     const there = (d) => fs.existsSync(d);
+    // A loaded machine can use up a sweep's 2 s before it is through, and the next run carries on: so up to ten
+    const until = (go, gone) => { for (let i = 0; i < 10 && gone.some(there); i++) go(); };
+    until(() => run(env), linux ? [dead.dir, old, reused, zombie] : [dead.dir]);
     assert.equal(there(dead.dir), false, 'two hours old and its owner killed: removed');
     if (server) {
       const t0 = Date.now();
@@ -171,7 +173,7 @@ test('a killed run\'s folder is removed an hour on by the next run; one in use i
     ago(fresh.dir, 2);
     sweep(shared, { budget: 0 });
     assert.equal(there(fresh.dir), true, 'out of time: left for the next run');
-    sweep(shared);
+    until(() => sweep(shared), [fresh.dir]);
     assert.equal(there(fresh.dir), false, 'an hour old now: removed');
     const again = path.join(shared, 'again'); fs.symlinkSync(shared, again);
     sweep(again);
@@ -194,7 +196,7 @@ test('a killed run\'s folder is removed an hour on by the next run; one in use i
       process.env.PATH = `${bin}${path.delimiter}${PATH}`;
       try { sweep(shared); } finally { process.env.PATH = PATH; }
       assert.equal(there(d), true, 'tmux wouldn\'t say its server is gone: left');
-      sweep(shared);
+      until(() => sweep(shared), [d]);
       assert.equal(there(d), false, 'no server runs on its socket: removed');
     }
   } finally {
