@@ -7,6 +7,7 @@
 //   J2  a joined file that is gone, empty, can't be read, is a folder or isn't its own, and a line of none of it
 //   J3  every top-level name is a known one
 //   J4  a module changed, or gone, under a server that runs; a kit's folder reached by a link
+//   J5  run from the modules, every one of them is named, in folders too; one that can't be read is passed over
 //   L1  a kit whose folder can't be read stops no server
 //   L2  a file is known only once its names are read
 //   N1  the rule for a declaration finds each one, and nothing else, in every module
@@ -210,6 +211,26 @@ test('J4 a frame is named as its server started: a module changed or gone since 
     fs.rmSync(f);
     assert.deepEqual(now(), want, `${what}: gone since`);
   }
+});
+
+test('J5 every module names its frames when run from the modules, and one that can\'t be read costs only its own', async (t) => {
+  const own = await E.errorOwnRead(KIT, path.join(root, FAILURES));
+  const want = modulesOf(path.join(scripts, 'lib')).flatMap((f) => {
+    const text = fs.readFileSync(f, 'utf8').split('\n');
+    const i = text.findIndex((l) => DECLARED.test(l));
+    return i < 0 ? [] : [{ in: at(f, i + 1), out: { file: path.relative(root, f).split(path.sep).join('/'), line: i + 1, fn: DECLARED.exec(text[i])[1] } }];
+  });
+  assert.ok(want.filter((w) => w.out.file.split('/').length > 5).length > 5, 'some are in folders of lib/');
+  assert.deepEqual(want.flatMap((w) => E.errorStack(`Error: x\n${w.in}`, 'x', own)), want.map((w) => w.out), 'each module, in folders too');
+  // the first other module of the joined file, and failures.mjs gone before the read
+  const lines = fs.readFileSync(one, 'utf8').split('\n');
+  const other = want.find((w) => w.out.file !== FAILURES && w.out.file.endsWith(lines[2].match(/lib\/\S+\.mjs/)[0]));
+  const line = lines.indexOf(fs.readFileSync(path.join(root, other.out.file), 'utf8').split('\n')[other.out.line - 1]) + 1;
+  const f = path.join(root, FAILURES);
+  t.after(() => fs.writeFileSync(f, source.join('\n')));
+  fs.rmSync(f);
+  const stack = `Error: x\n${at(one, lineOf(lines.join('\n')))}\n${at(one, line)}`;
+  assert.deepEqual(E.errorStack(stack, 'x', await E.errorOwnRead(KIT, one).catch(() => new Map())), [other.out], 'one that can\'t be read is passed over');
 });
 
 // what a server's start does, in a process of its own: errorServe is once for a process
