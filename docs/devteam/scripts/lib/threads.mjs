@@ -24,6 +24,7 @@ import { heldWords } from './sessions.mjs';
 import { here } from './state.mjs';
 import { hostState } from './host.mjs';
 import { isObj } from './canvas-command.mjs';
+import { isSessionNotice } from './responder.mjs';
 import { lineFits } from './log-sync.mjs';
 import { logTurns } from './responder.mjs';
 import { mainRoot } from './state.mjs';
@@ -597,13 +598,16 @@ export function threadView(t, ts, qs, ms = [], seen = seenPlaces(new Map()), obj
   // person (kit-252): which of the box's people said an owner turn, when its line names a well-formed one
   // unseen (review 14): a planner's turn the supervisor's kit hasn't stamped, nor an owner's turn pinned:
   // at places it newest, and said_at is the time its line gives, which is what a reader shows, marked unseen
-  const turns = ts.map((u) => ({ id: u.id, by: u.created_by === 'owner' ? 'owner' : 'supervisor', writer: u.created_by, at: turnAt(u, seen), ...(unseenTurn(u, seen) ? { unseen: true, said_at: String(u.created_at ?? '') } : {}), ...(u.created_by === 'owner' && personOk(u.person) ? { person: { id: u.person.id, name: u.person.name } } : {}), ...(u.created_by === 'owner' && turnGrant(u) ? { via_label: turnGrant(u).label || 'a computer', owner_act: u.owner_act === true } : {}), ...answersOf(u), text: String(u.text ?? ''), refs: Array.isArray(u.refs) ? u.refs.filter((r) => typeof r === 'string') : [], question: typeof u.question === 'string' ? u.question : null, files: Array.isArray(u.files) ? u.files.filter(isObj).map((f) => ({ name: String(f.name ?? ''), path: String(f.path ?? ''), bytes: Number.isInteger(f.bytes) ? f.bytes : 0 })) : [], ...(u.created_by === 'owner' ? { routed_to: ['supervisor', 'responder', 'session'].includes(u.routed_to) ? u.routed_to : null, delivered: u.delivered === 'typed' || u.delivered === 'queued' ? u.delivered : null, ...(u.routed_to === 'session' && typeof u.routed_session === 'string' ? { routed_session: u.routed_session } : {}), ...(typeof u.typed_at === 'string' ? { typed_at: u.typed_at } : {}), ...(isSpot(u.spot) && !spotProblem(u.spot) ? { spot: u.spot } : {}) } : {}) }));
+  // no_reply (kit-2181): the kit's notice about the thread's session, or news, which answers no owner turn
+  const news = (u) => u?.news === true && u.created_by === 'supervisor';
+  const turns = ts.map((u) => ({ id: u.id, by: u.created_by === 'owner' ? 'owner' : 'supervisor', writer: u.created_by, ...(isSessionNotice(u) || news(u) ? { no_reply: true } : {}), at: turnAt(u, seen), ...(unseenTurn(u, seen) ? { unseen: true, said_at: String(u.created_at ?? '') } : {}), ...(u.created_by === 'owner' && personOk(u.person) ? { person: { id: u.person.id, name: u.person.name } } : {}), ...(u.created_by === 'owner' && turnGrant(u) ? { via_label: turnGrant(u).label || 'a computer', owner_act: u.owner_act === true } : {}), ...answersOf(u), text: String(u.text ?? ''), refs: Array.isArray(u.refs) ? u.refs.filter((r) => typeof r === 'string') : [], question: typeof u.question === 'string' ? u.question : null, files: Array.isArray(u.files) ? u.files.filter(isObj).map((f) => ({ name: String(f.name ?? ''), path: String(f.path ?? ''), bytes: Number.isInteger(f.bytes) ? f.bytes : 0 })) : [], ...(u.created_by === 'owner' ? { routed_to: ['supervisor', 'responder', 'session'].includes(u.routed_to) ? u.routed_to : null, delivered: u.delivered === 'typed' || u.delivered === 'queued' ? u.delivered : null, ...(u.routed_to === 'session' && typeof u.routed_session === 'string' ? { routed_session: u.routed_session } : {}), ...(typeof u.typed_at === 'string' ? { typed_at: u.typed_at } : {}), ...(isSpot(u.spot) && !spotProblem(u.spot) ? { spot: u.spot } : {}) } : {}) }));
   // whose reply is owed (owedIn, kit-104): the supervisor's when a turn routed to it, or with no
   // route, is owed; else the responder's when one routed to it is; else the owner's move
   // kit-819: a news turn is never a reply (it answers no owner turn), and while the newest turn is news
   // with nothing owed, the thread waits on nobody
-  const news = (u) => u?.news === true && u.created_by === 'supervisor';
   const owed = owedIn(ts.filter((u) => !news(u)), t);
+  // owed (kit-2181): on each owner turn still owed a reply, for the page's wait line; none on an artifact note, whose wait is its state's
+  if (!(isObj(t.subject) && t.subject.kind === 'artifact')) for (const u of owed) turns[ts.indexOf(u)].owed = true;
   // kit-109: else, when the oldest owed turn is routed to a session, that session's (waiting 'session',
   // with: W, kit-143's values)
   const supOwes = owed.some((u) => u.routed_to !== 'responder' && u.routed_to !== 'session');

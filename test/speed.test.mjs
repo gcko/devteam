@@ -258,7 +258,9 @@ test('git processes: a refresh and an answer start as many with 24 tickets as wi
     };
     const a = [own(small), own(big)];
     assert.equal(a[0], a[1], `answer: ${a.join(' then ')} git processes`);
-    assert.ok(a[0] <= 12, `answer: ${a[0]} git processes`);
+    // three are the second look at main and the settings, under the log's guard (log-engine@1 §4, step 2), and one is
+    // forgetMain's repo('home') (lib/engine/guard.mjs), which makes the look a fresh one
+    assert.ok(a[0] <= 15, `answer: ${a[0]} git processes`);
   } finally {
     // each fixture's done() stops its tmux server, then removes its folder; one failing can't skip the other
     await cleanup(...made.map((F) => () => F.done()));

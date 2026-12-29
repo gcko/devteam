@@ -272,13 +272,14 @@ export const emptyValue = (x) => x === null || x === undefined || x === '' || (A
 // the result names them, satisfies the question's schema and, in the standard shape (data rows and
 // result rows), answers only known rows, each once, leaving rows undecided only when the question
 // allows it. kept and the counts are recomputed here, never taken from the page. Returns the
-// fields of the owner's answer line, after writing run/questions/<qid>/result.json.
+// fields of the owner's answer line, and keep, which writes run/questions/<qid>/result.json: called once this
+// answer is the one to save. src is what readJsonInput read: stdin gives its bytes once, and this may run again.
 export function acceptReviewResult(v, src, channel) {
+  const { value: result } = src;
   const rv = v.review;
   const pins = reviewPins(rv);
   if (pins.status === 'missing') die(`${v.id}: the page's commit ${rv.commit.slice(0, 12)} (${rv.ref}) is gone or on no branch, and its files are not on main, so nothing can be answered on it; tell the supervisor to ask again`);
   if (pins.status === 'tampered') die(`${v.id}: ${pins.files.filter((f) => f.status === 'tampered').map((f) => f.path).join(', ')} no longer hash to the question; the page the owner saw is not the page on record. Ask again`);
-  const { value: result } = readJsonInput(src, 'the review result');
   if (!isObj(result)) die('the review result is a JSON object');
   if (result.v !== 1) die('the review result says "v": 1');
   if (result.question !== v.id) die(`the review result is for ${result.question ?? 'no question'}, not ${v.id}`);
@@ -330,17 +331,20 @@ export function acceptReviewResult(v, src, channel) {
   stored.answered_at = nowIso();
   stored.channel = channel;
   const text = `${JSON.stringify(stored, null, 2)}\n`;
-  const file = reviewResultFile(v.id);
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, text);
-  fs.renameSync(tmp, file);
+  // written by the caller, once this answer is the one that stands: another's result may be there already
+  const keep = () => {
+    const file = reviewResultFile(v.id);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const tmp = `${file}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, text);
+    fs.renameSync(tmp, file);
+  };
   const hash = sha256(Buffer.from(text));
   const bytes = Buffer.byteLength(text);
   const answer = summary
     ? `Reviewed ${summary.rows} row${summary.rows === 1 ? '' : 's'}: ${summary.kept} kept, ${summary.changed} changed, ${summary.cleared} set to none, ${summary.undecided} undecided`
     : `Answered: ${bytes} bytes, sha256 ${hash.slice(0, 12)}`;
-  return { answer, result: { sha256: hash, bytes, ...(summary ?? {}) } };
+  return { answer, result: { sha256: hash, bytes, ...(summary ?? {}) }, keep };
 }
 
 export function reviewQuestion(id) {

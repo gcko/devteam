@@ -39,10 +39,10 @@
   /* a closed ⋯ menu's pop out of layout, as the Inbox's and Goals' (Chrome boxes a closed <details>' content at the
      summary's 26px, so the pop's key column would stick out of it: the measure) */
   #library details.menu:not([open]) > .pop { display: none; }
-  /* ⋯'s publish group (kit-751): one item a line under a rule; its links look like the pop's buttons (.pop button:
+  /* ⋯'s publish group (kit-751) and its Archive or Restore (kit-2186): one item a line under a rule; its links look like the pop's buttons (.pop button:
      22px, 11px), whose top margin the gap replaces */
-  .lib-card details.menu .lib-menu-pub { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
-  .lib-menu-pub > button { margin: 0; }
+  .lib-card details.menu :is(.lib-menu-pub, .lib-menu-arch) { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
+  :is(.lib-menu-pub, .lib-menu-arch) > button { margin: 0; }
   .lib-menu-pub > a.ghost { display: inline-flex; align-items: center; height: 22px; padding: 0 10px; border: 1px solid var(--line-2); border-radius: 6px; background: var(--surface); color: var(--fg); font-size: 11px; text-decoration: none; }
   .lib-menu-pub > a.ghost:hover { background: var(--hover); }
 
