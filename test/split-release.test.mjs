@@ -588,7 +588,7 @@ test('S10 box-deploy\'s step: a patch lands when its minor deployed by box-deplo
   const m = deployStep({ TAG: 'v9.2.0', VERIFY: '1' });
   assert.equal(m.status, 1, `S10 a minor whose stamp fails: exit 1 (${m.out})`);
   assert.match(m.out, /^refusing v9\.2\.0: cloud\/Dockerfile isn't stamped and pinned for it, and its package is already published, so it can't be published again; run box-pins bump --release v9\.3\.0 in a release-prep PR, merge it, and cut v9\.3\.0$/m, 'S10 a minor whose stamp fails is told to cut the next minor');
-  assert.doesNotMatch(m.out, /publish the release again/, 'S10 never "publish the release again", which npm would refuse');
+  assert.doesNotMatch(m.out, /publish the release again/, 'S10 never "publish the release again": a released tag is never moved');
   assert.equal(m.curls, '', 'S10 a refused minor never calls the hook');
 });
 

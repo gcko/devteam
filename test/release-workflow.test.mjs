@@ -31,7 +31,7 @@ test('R1 package.json names @sanctuarycomputer/devteam, no dependencies, no bin,
   assert.equal(p.scripts, undefined, 'R1 no scripts');
   assert.deepEqual(p.files, ['docs/devteam/', '!docs/devteam/project/', '!docs/devteam/run/'], 'R1 files: docs/devteam/ less project/ and run/');
   assert.deepEqual(p.devteam, { layout: 2 }, 'R1 "devteam": { "layout": 2 }');
-  assert.equal(p.repository?.url, 'git+https://github.com/sanctuarycomputer/devteam.git', 'R1 the repository the trusted publisher and provenance name');
+  assert.equal(p.repository?.url, 'git+https://github.com/sanctuarycomputer/devteam.git', 'R1 the repository the provenance names');
 });
 
 // ---- R2 to R6: release.yml -----------------------------------------------------------------------

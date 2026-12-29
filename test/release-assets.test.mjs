@@ -1,6 +1,7 @@
-// kit-1051: test/release/release-assets.mjs, the script release.yml's assets job runs. It is driven against a fake gh on PATH whose attestation verify passes only when one line of
-// the bundle names the file's sha256 and every identity flag carries the bundle's own value. Checks are
-// numbered as in the ticket's spec (A1 to A12).
+// kit-1051: test/release/release-assets.mjs, the script release.yml's assets job runs. It is driven against
+// a fake gh on PATH whose attestation verify passes only when one line of the bundle names the file's
+// sha256 and every identity flag carries the bundle's own value. Checks are numbered as in the ticket's
+// spec (A1 to A12).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
@@ -32,7 +33,7 @@ const sha256 = (b) => crypto.createHash('sha256').update(b).digest('hex');
 
 // ---- the fake gh ---------------------------------------------------------------------------------
 // State in FAKE_GH_STATE: release (a file: the release exists), assets/<name>, tag-type, tag-sha and
-// tag-commit, api.fail, view.fail, download.fail and upload.fail (that call exits 1 with an HTTP 502),
+// tag-commit, api.fail, download.fail and upload.fail (that call exits 1 with an HTTP 502),
 // verify.killed and verify.neterr (a verify of a downloaded pair is killed, or fails with a network line),
 // verify.killed.own (a verify of this run's own pair is killed), and log.jsonl, one
 // { argv, code, exists } per call (exists: an upload met a name already there). A success prints a warning
@@ -68,7 +69,6 @@ if (pos[0] === 'api') {
   done(0, JSON.stringify({ object: { type: 'commit', sha: get('tag-commit', process.env.FAKE_COMMIT) } }));
 }
 if (cmd === 'release view') {
-  if (fs.existsSync(at('view.fail'))) done(1, '', 'HTTP 502: Bad Gateway (https://api.github.com/repos/x/releases/tags/v)\\n');
   if (!release) done(1, '', 'release not found\\n');
   done(0, JSON.stringify({ assets: assets().map((name) => ({ name })) }));
 }
@@ -109,6 +109,7 @@ if (cmd === 'attestation verify') {
 done(1, '', 'fake gh: unknown command ' + argv.join(' ') + '\\n');
 `;
 
+// one bundle line: what a real bundle's verify would check, for the fake
 const bundleLine = (bytes, { commit = C, repo = R, tag = T } = {}) => JSON.stringify({ mediaType: MT, sha256: sha256(bytes), repo, workflow: `${repo}/.github/workflows/release.yml`, ref: `refs/tags/${tag}`, commit });
 // a pack and its bundle in a folder
 function pairFor(dir, { bytes = 'run 1', commit = C, repo = R, tag = T, bundle } = {}) {

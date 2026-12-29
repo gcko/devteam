@@ -53,7 +53,7 @@ export const packName = (name, version) => `${name.replace(/^@/, '').replace('/'
 
 // how a spawned call ended, when it didn't exit 0
 const failure = (r) => (r.error?.code === 'ENOENT' ? 'not on PATH' : r.status === null ? 'it did not finish' : `exit ${r.status}`);
-const lastLine = (s) => (s ?? '').trim().split('\n').filter((l) => l && !/A complete log of this run can be found in/.test(l)).pop() ?? '';
+const lastLine = (s) => (s ?? '').trim().split('\n').filter(Boolean).pop() ?? '';
 
 // gh, by argv only; judged by its exit status, never by what it prints on stderr
 export function gh(a, timeout = GH_TIMEOUT) {
@@ -115,7 +115,7 @@ function names(root, tag) {
   try { name = JSON.parse(cliRead(fs.readFileSync, fs, path.join(root, 'package.json'), 'utf8')).name; } catch (e) { refuse(`can't read package.json (${e.message})`); }
   if (typeof name !== 'string' || name.length > 214 || !NAME.test(name)) refuse(`package.json's name ${JSON.stringify(name)} isn't an npm package name`);
   const pack = packName(name, tag.slice(1));
-  return { name, pack, bundle: `${pack}.sigstore.json` };
+  return { pack, bundle: `${pack}.sigstore.json` };
 }
 
 export function upload(o, root = process.cwd(), print = (l) => console.log(l)) {

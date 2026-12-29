@@ -10,15 +10,12 @@
 #   test/release/package-check.mjs on the tag's checkout (the apps' types, no dependencies,
 #   the bin layout 2 names, every kit file byte for byte the tag's, the version from the tag), names the tarball that check packed as npm pack
 #   names it, attests it with actions/attest-build-provenance (a Sigstore bundle signed by this run's OIDC
-#   identity), and hands the pack and <pack>.sigstore.json on as the artifact signed. The environment keeps
-#   its first name: it is limited to tags matching v* in this repository's settings, so a run on a branch
-#   can't sign, and a new name here would be a new environment with no such limit.
+#   identity), and hands the pack and <pack>.sigstore.json on as the artifact signed.
 # - assets attaches that pair to the release with test/release/release-assets.mjs, never replacing one: a
 #   pair already there is kept only when gh attestation verify passes for this tag and this commit, one
 #   asset already there must be this run's byte for byte (then the other is added), and anything else is
 #   refused with the recovery.
-# - deploy, after assets succeeds, calls
-#   box-deploy.yml as a reusable job (its only trigger): the called workflow sees this run's release event,
+# - deploy, after assets succeeds, calls box-deploy.yml as a reusable job (its only trigger): the called workflow sees this run's release event,
 #   its payload and its commit, so a minor deploys the box once, and only once its package is on the
 #   release. It passes the box's deploy hook by name, since GitHub gives a called workflow an environment's
 #   secret only when the caller passes it.
@@ -28,6 +25,11 @@
 #   a release, check is.
 #
 # A released tag is never moved: a bad release is fixed with the next one.
+#
+# The owner's one-time setup, by hand, since nothing here can check it: in this repository's settings, the
+# environment npm-publish, limited to tags matching v*. Only the publish job can sign, and it runs in that
+# environment, so with the limit a run on a branch can't sign. The name is from when this workflow could
+# publish to npm; a new name would be a new environment, which starts with no limit (kit-2284).
 name: release
 on:
   release:
@@ -108,8 +110,7 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    # limited to tags matching v* in the repository's settings, so only a release's tag can sign. The name is
-    # from when this workflow could publish to npm; a new one would start with no limit (kit-2284)
+    # the owner limits it to tags matching v*, by hand (the setup note at the top)
     environment: npm-publish
     permissions:
       contents: read
