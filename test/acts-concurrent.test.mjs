@@ -178,7 +178,7 @@ const LIB = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'docs'
 // until it is added, and then its command must take the lock.
 const USES = {
   cmdAct: ['act'], draftedAct: ['act'], cmdDecide: ['decide'], cmdMerge: ['merge', 'x'], linkByOwner: ['link', 'set'], graphEdit: ['ticket', 'set', 'x'],
-  cmdGoal: ['goal', 'set'], applyGoalOrder: ['goal', 'order'], cmdChore: ['chore', 'drop', 'x'], cmdRemediate: ['remediate', 'x'],
+  cmdMachine: ['machine', 'accounts'], cmdGoal: ['goal', 'set'], applyGoalOrder: ['goal', 'order'], cmdChore: ['chore', 'drop', 'x'], cmdRemediate: ['remediate', 'x'],
   citing: [], dispatch: [], cmdCheckPr: [], checkPr: [],
   goalMetApply: [], goalView: [], collectOoda: [], decisionRecords: [], // the owner's own yes as it is given, and three views
 };
