@@ -1634,7 +1634,7 @@ export function accountsMove(to, { approved = null } = {}) {
   const stored = path.join(root, 'cache', 'usage.json');
   const aside = `${stored}.devteam-move`;
   const copy = path.join(home, 'ccswap-move');
-  const COPIED = ['sequence.json', 'settings.json', 'autoswitch_state.json'];
+  const COPIED = ['sequence.json', 'settings.json', 'settings.local.json', 'autoswitch_state.json'];
   const stop = (why) => { throw new Error(why); };
   const nap = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
   const jsonAt = (file) => { try { return JSON.parse(readText(file)); } catch (e) { if (e.code === 'ENOENT') return null; return stop(`${file} can't be read (${e.message})`); } };
@@ -1713,7 +1713,11 @@ export function accountsMove(to, { approved = null } = {}) {
   if (before && wordNow() === 'moving' && Date.now() - before.at.mtimeMs < 300000 && Date.now() >= before.at.mtimeMs) die('another move is under way, or stopped less than five minutes ago; try again in a few minutes');
   // an old `moving` is a move that was killed: it is finished here, whichever way, and never "already" done
   if (inUse() === to && wordNow() !== 'moving') return out(`This machine's Claude accounts are already held by ${to}.`);
-  const write = (text, at) => { const t = `${word}.${process.pid}`; fs.writeFileSync(t, text); if (at) fs.utimesSync(t, at.atimeMs / 1000, at.mtimeMs / 1000); fs.renameSync(t, word); };
+  let written = false;
+  const write = (text, at) => {
+    const t = `${word}.${process.pid}`;
+    try { fs.writeFileSync(t, text); if (at) fs.utimesSync(t, at.atimeMs / 1000, at.mtimeMs / 1000); fs.renameSync(t, word); written = true; } catch (e) { try { fs.rmSync(t, { force: true }); } catch {} throw e; }
+  };
   // still ours, and still moving, before every call: a claim lasts 54 s, a call at most 45
   const hold = () => { if (!renewRotation()) stop('another dashboard took the account rotation'); write('moving\n'); };
   const call = (tool, args) => { hold(); return runCswap(TOOLS[tool], args); };
@@ -1790,7 +1794,9 @@ export function accountsMove(to, { approved = null } = {}) {
       const none = old.filter(noReading);
       const unread = old.filter((a) => a.usageStatus !== 'ok' && !none.includes(a));
       if (unread.length) stop(`claude-swap couldn't read ${unread.map((a) => `${name(a)}: ${a.usageError ?? a.usageStatus}`).join(', ')}`);
-      const ignored = [...policies(seq).map((p) => p.say), ...(jsonAt(path.join(root, 'settings.json'))?.autoswitch?.strategy === 'priority-consume-first' ? ['the priority-consume-first strategy'] : [])];
+      // as claude-swap reads it: settings.local.json over settings.json, key by key
+      const [main, local] = ['settings.json', 'settings.local.json'].map((f) => jsonAt(path.join(root, f))?.autoswitch?.strategy), strategy = local ?? main;
+      const ignored = [...policies(seq).map((p) => p.say), ...(['weekly-first', 'priority-consume-first'].includes(strategy) ? [`the ${strategy} strategy`] : [])];
       // short whatever the settings are: a question may have 300 characters, its context as much as a log line holds
       const ask = "Move this box's Claude accounts to ccswap? It ignores the settings listed below, so it would choose accounts differently.";
       const givenUp = ignored.map((x) => `- ${x}`).join('\n');
@@ -1837,7 +1843,7 @@ export function accountsMove(to, { approved = null } = {}) {
       if (set && !done) { if (had) fs.renameSync(aside, stored); else fs.rmSync(stored, { force: true }); }
       else if (set) fs.rmSync(aside, { force: true });
     } catch (e) { lost = `the stored readings couldn't be put back (${e.code}); they are in ${aside}`; }
-    try { if (!done) { if (before) write(before.text, before.at); else fs.rmSync(word, { force: true }); } } catch (e) { lost = [lost, `${word} couldn't be put back (${e.code}): it says moving, and the launcher runs claude-swap once that is five minutes old`].filter(Boolean).join('; '); }
+    try { if (written && !done) { if (before) write(before.text, before.at); else fs.rmSync(word, { force: true }); } } catch (e) { lost = [lost, `${word} couldn't be put back (${e.code}): it says moving, and the launcher runs claude-swap once that is five minutes old`].filter(Boolean).join('; '); }
     setDieThrows(false);
     for (const s of signals) process.off(s, held);
   }

@@ -32,7 +32,10 @@ const PRELOAD = `import fs from 'node:fs';
 const real = Date.now.bind(Date), wait = Atomics.wait;
 const ahead = () => { try { return Number(fs.readFileSync(${JSON.stringify(CLOCK)}, 'utf8')) || 0; } catch { return 0; } };
 Date.now = () => real() + ahead();
-Atomics.wait = (a, i, v, ms) => { if (!(ms >= 200)) return wait(a, i, v, ms); fs.writeFileSync(${JSON.stringify(CLOCK)}, String(ahead() + ms)); return wait(a, i, v, 5); };`;
+Atomics.wait = (a, i, v, ms) => { if (!(ms >= 200)) return wait(a, i, v, ms); fs.writeFileSync(${JSON.stringify(CLOCK)}, String(ahead() + ms)); return wait(a, i, v, 5); };
+// a full disk, for the word alone: the file is made and nothing goes in
+const put = fs.writeFileSync;
+fs.writeFileSync = (f, ...a) => { if (!String(f).startsWith(${JSON.stringify(`${WORD}.`)}) || !fs.existsSync(${JSON.stringify(at('full'))})) return put(f, ...a); put(f, ''); throw Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' }); };`;
 // A stand-in for either tool, in shell since a case starts four of them: it notes each call with the
 // word, the claim and the stored readings as they were then, and gives its planned answer. Its clock is
 // the test's. Its plan is a folder: version, answer (NOW is the time), hook, takes, fails.
@@ -124,7 +127,7 @@ after(() => fs.rmSync(base, { recursive: true, force: true }));
 beforeEach(() => {
   // not the whole home: the kit keeps its compiled self in ~/.cache, and would build it again each time
   // the project's log too: the kit won't ask what another case's owner already decided
-  for (const f of [path.join(home, '.devteam'), path.join(home, '.local'), path.join(kit, 'docs/devteam/run/log'), at('calls'), CLOCK]) fs.rmSync(f, { recursive: true, force: true });
+  for (const f of [path.join(home, '.devteam'), path.join(home, '.local'), path.join(kit, 'docs/devteam/run/log'), at('calls'), at('full'), CLOCK]) fs.rmSync(f, { recursive: true, force: true });
   sequence();
   write(path.join(root, 'settings.json'), '{"schemaVersion":1}');
   write(path.join(root, 'autoswitch_state.json'), '{"schemaVersion":1}');
@@ -218,6 +221,17 @@ test('A5 what ccswap ignores stops it, listed, unless a question the owner answe
   sequence({ 2: { email: 'a2@example.test', threshold: 80, priority: 2 } });
   write(path.join(root, 'settings.json'), '{"autoswitch":{"strategy":"priority-consume-first"}}');
   refused(/account 2's threshold, 80; account 2's priority, 2; the priority-consume-first strategy\. Ask the owner .*\(with --new-because only if it was asked before about other settings; one about these very settings, open or answered, stands\)\. Once they have picked yes on its card, or typed it at their own terminal, add --approved <question>:/);
+  // settings.local.json is laid over it, key by key, as claude-swap reads them
+  const [main, local] = ['settings.json', 'settings.local.json'].map((f) => path.join(root, f)), was = fs.readFileSync(main, 'utf8');
+  write(local, '{"autoswitch":{"strategy":"best"}}');
+  refused(/account 2's priority, 2\. Ask the owner/);
+  write(main, '{"autoswitch":{"strategy":"weekly-first"}}'); write(local, '{"autoswitch":{"cooldownSeconds":60}}');
+  refused(/account 2's priority, 2; the weekly-first strategy\. Ask the owner/);
+  write(main, '{"schemaVersion":1}'); write(local, was);
+  refused(/account 2's priority, 2; the priority-consume-first strategy\. Ask the owner/);
+  write(local, 'torn {');
+  refused(/settings\.local\.json can't be read/);
+  write(main, was); fs.rmSync(local);
   refused(/no such question/, {}, '--approved', 'q-20260101-000000000-supervisor');
   const q = asked();
   assert.equal(q.context, "- account 2's threshold, 80\n- account 2's priority, 2\n- the priority-consume-first strategy");
@@ -392,8 +406,9 @@ test('A10 the claim: waited for two minutes, held through 40-second calls, and l
 });
 
 test('A11 the copy holds the roster, settings and rotation state, mode 0700, and no login', () => {
+  write(path.join(root, 'settings.local.json'), '{"autoswitch":{"cooldownSeconds":60}}');
   assert.equal(move().status, 0);
-  assert.deepEqual(fs.readdirSync(COPY).sort(), ['autoswitch_state.json', 'sequence.json', 'settings.json']);
+  assert.deepEqual(fs.readdirSync(COPY).sort(), ['autoswitch_state.json', 'sequence.json', 'settings.json', 'settings.local.json']);
   for (const f of fs.readdirSync(COPY)) assert.equal(fs.readFileSync(path.join(COPY, f), 'utf8'), fs.readFileSync(path.join(root, f), 'utf8'), `${f} is copied whole`);
   assert.equal(fs.statSync(COPY).mode & 0o777, 0o700);
   assert.ok(!fs.readdirSync(COPY).some((f) => fs.readFileSync(path.join(COPY, f), 'utf8').includes('a login')));
@@ -475,6 +490,11 @@ test('A15 a Ctrl-C, a stop or a closed terminal halfway: it still puts everythin
 });
 
 test('A16 what cannot be put back is named, in words', () => {
+  // the word never written: nothing to put back, and nothing left beside it
+  write(WORD, 'claude-swap\n'); write(at('full'), '');
+  refused(/and nothing was changed: ENOSPC/);
+  assert.deepEqual(fs.readdirSync(path.dirname(WORD)).filter((f) => f.startsWith('accounts-tool.')), []);
+  fs.rmSync(at('full')); fs.rmSync(WORD);
   const locked = [path.dirname(STORED), path.dirname(WORD)];
   write(at('lock.sh'), `chmod 555 '${locked.join("' '")}'`);
   plan('ccswap', { hook: at('lock.sh'), fails: true });
