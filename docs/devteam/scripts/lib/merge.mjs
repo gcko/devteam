@@ -316,7 +316,8 @@ export function cmdMerge() {
   // the answer and the decision this merge rests on, as its checks below read them
   const restsOn = () => {
     const d = flagStr('decision') ? logGet(flagStr('decision')) : null;
-    return JSON.stringify([approved, d?.approved_by].map((q) => (q?.startsWith('q-') && logGet(q)?.type === 'question' ? questionView(logGet(q)) : null)).map((v) => v && [v.status, v.answer, v.label, v.answered_at]).concat([d ? correctionOf(d)?.at ?? null : null]));
+    const said = (q) => { const v = q?.startsWith('q-') && logGet(q)?.type === 'question' ? questionView(logGet(q)) : null; return v && [v.status, v.answer, v.label, v.answered_at]; };
+    return [[approved, said(approved)], [d?.approved_by, said(d?.approved_by)], [d?.id, d && correctionOf(d)?.at]].map(([on, v]) => [on, JSON.stringify(v ?? null)]);
   };
   const rested = restsOn();
   let standing = null;
@@ -692,10 +693,10 @@ export function cmdMerge() {
       const r = decideAndAppend({
         keepWaiting: !once, by: 'supervisor', outside: () => '',
         read: () => ({ state: rests ? restsOn() : rested, path: 'full', reason: 'no-index-yet' }),
-        check: (now) => { once?.(); return now !== rested; },
+        check: (now) => { once?.(); return [...new Set(now.filter(([, v], i) => v !== rested[i][1]).map(([on]) => on))].join(' and '); }, // what changed
         watch: (x) => (rests && ['question', 'decision'].includes(x.type)) || (!!once && x.type === 'act'),
         lines: (changed, _, unchecked) => {
-          warning = !rests ? '' : changed ? `; warning: ${[approved, flagStr('decision')].filter(Boolean).join(' and ')} changed while this landed` : unchecked ? '; warning: the log was too busy to check its approval again as this was saved' : '';
+          warning = !rests ? '' : changed ? `; warning: ${changed} changed while this ${once ? 'was checked' : 'landed'}` : unchecked ? '; warning: the log was too busy to check its approval again as this was saved' : '';
           const said = { ...l, ...(l.what ? { what: `${l.what}${warning}` } : {}) };
           return [warning && !lineFits(said, 'supervisor') ? l : said]; // a warning never costs the line
         },
@@ -711,9 +712,10 @@ export function cmdMerge() {
   // records adopted above (recOwn): their act, now that every check passed
   if (recOwn) {
     const ra = record({ type: 'act', class: 'merge-word', what: `merged home's ticket/${id} at ${rec.sha}: the records of ${id}, ahead of its code in ${R.name}`, refs: [], reversible: false });
-    out(`the records of ${id} at ${rec.sha.slice(0, 12)} are on home's ${repo('home').settings.main_branch} in the kit's own records merge ${recOwn.tip.slice(0, 12)}: logged their landing (${ra?.id ?? 'its line is missing'})`);
+    out(`the records of ${id} at ${rec.sha.slice(0, 12)} are on home's ${repo('home').settings.main_branch} in the kit's own records merge ${recOwn.tip.slice(0, 12)}: ${ra ? `logged their landing (${ra.id})` : 'their landing is still not in the log'}`);
   }
-  const rerun = `merge ${id ? id : plan ? `--plan ${plan}` : sessionT ? `--session ${sessionT}` : `--chore ${chore}`}${approved ? ` --approved ${approved}` : ''}`;
+  const given = `${approved ? ` --approved ${approved}` : ''}${flagStr('decision') ? ` --decision ${flagStr('decision')}` : ''}${flags.force ? ' --force' : ''}`;
+  const rerun = `merge ${id ? id : plan ? `--plan ${plan}` : sessionT ? `--session ${sessionT}` : `--chore ${chore}`}${given}`;
   if (rec && !rec.landed) {
     const lost = spendLost();
     if (lost) die(lost);
@@ -724,7 +726,7 @@ export function cmdMerge() {
     // never inferred from git later (a subject, a tree or a parent is anything anyone can push). No
     // refs: the ticket isn't merged until its code lands (merged-without-merge reads merge-word refs).
     const ra = record({ type: 'act', class: 'merge-word', what: `merged home's ticket/${id} at ${rec.sha}: the records of ${id}, ahead of its code in ${R.name}`, refs: [], reversible: false });
-    out(`landed the records of ${id} at ${rec.sha.slice(0, 12)} in home (${ra?.id ?? 'its line is missing'})`);
+    out(`landed the records of ${id} at ${rec.sha.slice(0, 12)} in home (${ra?.id ?? 'not in the log'})`);
   }
   // The code lands onto the main the checks judged (kit-162): what they cleared holds only there.
   // A fetch that fails or times out can't tell: it refuses, never clears (T3-1). The landing's git
@@ -833,20 +835,27 @@ export function cmdMerge() {
   const logAct = (fn) => (landedLock ? withLock(landedLock, fn) : fn());
   // A release-production decision is carried out by the release act, never by the merge act.
   const act = logAct(() => record({ type: 'act', decision: releaseDecision ? undefined : citing(), class: cls, what: `merged ${branch} at ${sha}${rec ? `; records at ${rec.sha} in home` : ''}${relanded?.outside ? `; landed outside merge in ${relanded.tip.slice(0, 12)}, every check run after (merge --landed)` : ''}${['park', 'let-go'].includes(heldBy) ? ` while its goal is ${holdWords(heldBy)}, with --force` : jobsForced ? ` while its goal is ${jobsForced}, with --force` : ''}${standing?.tag ? ` (upstream ${standing.tag} at ${standing.tagSha}, verbatim${standing.policy ? ', under settings.upstream_sync "adopt"' : ''})` : standing ? ` (${standing.what}, under the owner's standing rule)` : ''}${coveredNotes.map((n) => `; ${n}`).join('')}${pinned?.pin ? `; pin ${pinned.pin.name}@${pinned.pin.version} ${pinned.pin.integrity}` : ''}`, refs: id ? [id] : plan ? [plan] : sessionT ? [`session-${sessionT}`] : [`chore-${chore}`], reversible: false, approved_by: approved ?? standing?.rule?.id ?? undefined, ...onR }, { rests: true, once }));
-  if (!act) die(`${branch}${inR} at ${sha.slice(0, 12)} is on ${mainBranch}, with no act in the log: ${id ? `merge ${id} --landed checks it where it landed and logs its act` : `no command logs it later, so record it by hand: observe --subject project --kind note --detail "merged ${branch} at ${sha.slice(0, 12)}, its act not written"`}`);
+  if (!act) {
+    // the way back keeps the answer's one use (log-engine@1 §5): a landing merge of the exact head is logged by merge
+    // --landed, the kit's own while main ends in it by the same merge; a squash or a rebase by no command
+    const on = [approved, flagStr('decision')].filter(Boolean).join(' and ');
+    const byHand = `record it by hand: observe --subject project --kind note --detail "merged ${branch} at ${sha.slice(0, 12)}${on ? ` on ${on}` : ''}, its act not written"${on ? ` (${on} is used by it: carry out nothing else on it)` : ''}`;
+    const after = [gateAdds?.length && 'its new gate', tuned.length && 'the signal tuning it carries out', release && 'its release', pinned?.pin && "the pin's install"].filter(Boolean);
+    die(`${branch}${inR} at ${sha.slice(0, 12)} is on ${mainBranch}, with no act in the log: ${id && (viaGit || S.merge_method === 'merge') ? `merge ${id} --landed${given} checks it where it landed and logs its act` : !id && viaGit ? `run ${rerun} again now: while ${mainBranch} still ends in that merge, it logs its act; once ${mainBranch} has moved on, ${byHand}` : `no command logs it later, so ${byHand}`}${after.length ? `. Not done or logged yet either: ${after.join(', ')}` : ''}`);
+  }
   // Adding a gate is the supervisor's own act (constitutional gate-add), recorded apart from the merge
   // so the owner sees each new check in the act feed and can correct it.
   if (gateAdds?.length) {
     const ga = record({ type: 'act', class: 'gate-add', what: `added gate${gateAdds.length > 1 ? 's' : ''} ${gateAdds.map(([n, spec]) => `${n} (${JSON.stringify(typeof spec === 'string' ? spec : spec.cmd).slice(0, 200)})`).join(', ')} to settings.gates by merging ${branch} at ${sha}`, refs: [...act.refs, act.id], reversible: false });
-    out(`added gate${gateAdds.length > 1 ? 's' : ''} ${gateAdds.map(([n]) => n).join(', ')} (${ga?.id ?? 'its line is missing'})`);
+    out(`added gate${gateAdds.length > 1 ? 's' : ''} ${gateAdds.map(([n]) => n).join(', ')} (${ga?.id ?? 'not in the log'})`);
   }
   for (const d of tuned) {
     const ta = record({ type: 'act', class: 'signal-tuning', decision: d.id, what: `changed ${d.tuning.key} as ${d.id} decided, by merging ${branch} at ${sha}`, refs: [...act.refs, act.id], reversible: true });
-    out(`carried out ${d.id}: ${d.tuning.key} (${ta?.id ?? 'its line is missing'})`);
+    out(`carried out ${d.id}: ${d.tuning.key} (${ta?.id ?? 'not in the log'})`);
   }
   if (release) {
     const rel = record({ type: 'act', class: 'release-production', decision: release.decision, rung: release.rung, what: `released ${release.target}${inR} to production by merging ${branch} at ${sha} (release: merge)`, refs: [release.target, act.id], reversible: false, ...onR });
-    out(`released ${release.target}${inR} to production (${rel?.id ?? 'its line is missing'})`);
+    out(`released ${release.target}${inR} to production (${rel?.id ?? 'not in the log'})`);
   }
   // The pin after the merge: main's pin installed (layout 1: verified, unused; layout 2: current switched
   // to the folder installed before), best effort: a failure is a finding and the merge stays done.

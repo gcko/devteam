@@ -1,35 +1,27 @@
-// What acts outside the log, with a stand-in GitHub and a real production script (test/contracts/log-engine.md §5):
-// a command stops before it acts when its answer was taken over, and once it has acted its line is always written,
+// What a merge does outside the log, with a stand-in GitHub (test/contracts/log-engine.md §5), as acts-concurrent has
+// the remediations: it stops before it acts when its answer was taken over, and once it has acted its line is always written,
 // however long the log is busy, with a warning when the owner changed the answer meanwhile.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fleetFixture, line, multiFixture, until, write } from './lib/kit.mjs';
+import { line, multiFixture, until, write } from './lib/kit.mjs';
 import { recordsFixture } from './lib/multirepo-home-fixture.mjs';
 import { setup } from './lib/kit-1204-merge-errored-but-merged.mjs';
-import { answered, fileOf, guardHeld, hand, lines, logOf, pair, read, remediable, runOf, shims, stamp, start, SUP, takeOver } from './lib/acts-concurrent.mjs';
+import { answered, fileOf, guardHeld, hand, heldThen, lines, logOf, pair, read, runOf, shims, stamp, start, SUP, TAKEN } from './lib/acts-concurrent.mjs';
 
 const { readyOnGithub, recordsOnGithub, landedOn } = await setup();
-const id = 'console-01-a', TAKEN = /another command took over \S+ while this one ran, so nothing more was done: run it again/;
+const id = 'console-01-a';
 const words = (F) => lines(F).filter((l) => l.type === 'act' && l.class === 'merge-word' && l.what.startsWith(`merged ticket/${id}`));
 // A console ticket ready to land on a stand-in GitHub whose pr merge lands it, then errors as GitHub sometimes does;
 // then: shell run once it has landed.
-function landing(name, then = '') {
-  const F = multiFixture(name), { sha, pr, gh } = readyOnGithub(F, id);
+function landing(name, then = '', gate = () => 'true') {
+  const F = multiFixture(name), { sha, pr, gh } = readyOnGithub(F, id, {}, { test: gate(F) });
   gh.merges(F.consoleOrigin, 'trunk', `ticket/${id}`);
   if (then) fs.appendFileSync(path.join(F.base, 'gh-stand-in/merge.sh'), then);
   gh.answersAfter({ ...pr, state: 'MERGED' });
   return { F, sha, gh };
 }
-const heldThen = async (F, args, name, env = {}) => {
-  const x = start(F, args, { hold: true, env });
-  await until(() => x.begun() || x.code !== null, `${args[0]} to begin`);
-  assert.equal(x.code, null, x.err);
-  takeOver(F, name);
-  x.go();
-  return x.done;
-};
 
 test('two merges on one answer: the second waits, one forge merge is called, one act is written', async () => {
   const { F, gh } = landing('acts-two-merges'), q = answered(F, 'merge-word', { ticket: id });
@@ -43,9 +35,11 @@ test('two merges on one answer: the second waits, one forge merge is called, one
 });
 
 test('a merge whose answer another command took over stops before the forge merge, and nothing is written', async () => {
-  const { F, gh } = landing('acts-taken-over'), q = answered(F, 'merge-word', { ticket: id });
+  // taken over as it reads main for the last time, after every gate and check
+  const gated = (F) => path.join(F.base, 'gated');
+  const { F, gh } = landing('acts-taken-over', '', (f) => `touch '${gated(f)}'`), q = answered(F, 'merge-word', { ticket: id }), s = shims(F);
   try {
-    const x = await heldThen(F, ['merge', id, '--approved', q], `answer-${q}`, gh.env);
+    const x = await start(F, ['merge', id, '--approved', q], { env: { ...s.on(gh.env.PATH), ...s.taking(`answer-${q}`, 'fetch --quiet origin trunk', gated(F)) } }).done;
     assert.equal(x.code, 1, x.out);
     assert.match(x.err + x.out, TAKEN);
     assert.equal(gh.prMerges().length, 0);
@@ -65,8 +59,30 @@ test('a merge whose answer another command took over lands no records either', a
   } finally { F.done(); }
 });
 
-test('a merge whose yes the owner took back while it landed writes its act, with a warning', async () => {
-  const { F, gh } = landing('acts-voided');
+test("records that have landed wait past 20 s for a busy guard, and their act is written before the code's", async () => {
+  const F = recordsFixture('acts-records-busy'), mark = path.join(F.base, 'landed'), held = path.join(F.base, 'busy');
+  try {
+    const { r0, pr, gh } = recordsOnGithub(F, id), q = answered(F, 'merge-word', { ticket: id });
+    gh.merges(F.g(['remote', 'get-url', '--push', 'origin'], F.old), 'main', `ticket/${id}`);
+    fs.appendFileSync(path.join(F.base, 'gh-stand-in/merge.sh'), `touch '${mark}'\nwhile [ ! -e '${held}' ]; do sleep 0.05; done\n`);
+    gh.answersAfter({ ...pr, state: 'MERGED' });
+    const x = start(F, ['merge', id, '--approved', q], { env: { ...gh.env, FAST: held, EASE: '1' } });
+    await until(() => fs.existsSync(mark) || x.code !== null, 'the records to land');
+    assert.equal(x.code, null, x.err);
+    const h = await guardHeld(F);
+    write(held, '');
+    await until(() => x.waitedLong() || x.code !== null, 'their act to wait 25 s by its clock');
+    assert.equal(x.code, null, x.err);
+    h.let();
+    await x.done;
+    assert.equal(x.code, 0, x.err);
+    assert.deepEqual(lines(F).filter((l) => l.type === 'act' && l.class === 'merge-word').map((l) => l.what.split(' at ')[0]), [`merged home's ticket/${id}`, `merged ticket/${id}`]);
+    assert.equal(landedOn(F, F.old, r0.head, 'main'), true);
+  } finally { F.done(); }
+});
+
+for (const by of ['approved', 'decision']) test(`a merge whose yes the owner took back while it landed writes its act, with a warning${by === 'decision' ? ', under its decision too' : ''}`, async () => {
+  const { F, gh } = landing(`acts-voided-${by}`);
   try {
     // the owner answered in words, and the supervisor read them as Yes
     const q = answered(F, 'merge-word', { ticket: id }, 'go on then'), of = lines(F).find((l) => l.id === q && l.answer).at;
@@ -78,7 +94,8 @@ test('a merge whose yes the owner took back while it landed writes its act, with
     const back = line({ type: 'question', op: 'set', id: q, at: now.toISOString(), by: 'owner', channel: 'cli', reading_void: act });
     write(path.join(F.base, 'back.jsonl'), back.endsWith('\n') ? back : `${back}\n`);
     fs.appendFileSync(path.join(F.base, 'gh-stand-in/merge.sh'), `cat '${path.join(F.base, 'back.jsonl')}' >> '${path.join(logOf(F), `owner-${now.toISOString().slice(0, 7)}.jsonl`)}'\n`);
-    const x = await start(F, ['merge', id, '--approved', q], { env: gh.env }).done;
+    const on = by === 'approved' ? q : F.okIn(F.old, ['decide', '--class', 'merge-word', '--approved', q, '--refs', id, '--', 'land it'], SUP).split('\n')[0].trim();
+    const x = await start(F, ['merge', id, `--${by}`, on], { env: gh.env }).done;
     assert.equal(x.code, 0, x.err);
     assert.equal(gh.prMerges().length, 1);
     assert.equal(words(F).length, 1);
@@ -127,72 +144,6 @@ test('a merge that has landed waits past 20 s for a busy guard, and its act is w
   } finally { F.done(); }
 });
 
-test('a remediation taken over runs nothing; one that has run waits past 20 s for a busy guard, or takes a lost one again, and its act is written', async () => {
-  const F = fleetFixture('acts-remediate', { home: true });
-  try {
-    const { ran, held, decided, saved, args } = remediable(F);
-    const [q, d] = decided();
-    const x = await heldThen(F, args(d), `answer-${q}`);
-    assert.equal(x.code, 1, x.out);
-    assert.match(x.err, TAKEN);
-    assert.equal(fs.existsSync(ran), false, 'the script did not run');
-    const folds = path.join(F.base, 'folds');
-    const [, e] = decided(), y = start(F, args(e), { env: { FAST: held, FOLDS: folds, DEVTEAM_TEST_FOLD_TRACE: path.join(F.base, 'fold-trace') } });
-    await until(() => fs.existsSync(ran) || y.code !== null, 'the script to run');
-    assert.equal(y.code, null, y.err);
-    const h = await guardHeld(F);
-    write(held, '');
-    await until(() => y.waitedLong() || y.code !== null, 'its act to wait 25 s by its clock');
-    assert.equal(y.code, null, y.err);
-    h.let();
-    await y.done;
-    assert.equal(y.code, 0, y.err);
-    assert.deepEqual(saved(), [[e], 1]);
-    assert.ok(read(folds).includes('free'), 'the reads of the log were seen');
-    assert.doesNotMatch(read(folds), /held/, 'the whole log was read under the guard');
-    // its hold is found too old at the first write, as after the machine slept: it takes the guard again
-    fs.rmSync(ran);
-    const [, g] = decided(), z = await start(F, args(g), { env: { OLD: ran } }).done;
-    assert.equal(z.code, 0, z.err);
-    assert.deepEqual(saved(), [[e, g], 2]);
-  } finally { F.done(); }
-});
-
-test("a remediation whose act can't be written says it ran and how to record it, and never runs twice; its reading waits on its own", async () => {
-  const F = fleetFixture('acts-remediate-lines', { home: true });
-  try {
-    const log = fileOf(F, 'supervisor'), { ran, held, decided, saved, args } = remediable(F, `[ -e '${path.join(F.base, 'open')}' ] || chmod 444 '${log}'`), [, d] = decided();
-    write(held, '');
-    let x;
-    try { x = await start(F, args(d)).done; } finally { fs.chmodSync(log, 0o644); }
-    assert.equal(x.code, 1, x.out);
-    assert.match(x.err, /restart-web ran \(ok\), but its act could not be written \(.*\): record it by hand, observe --subject project --kind note --detail "/);
-    assert.equal(read(ran), 'x');
-    const again = await start(F, args(d)).done;
-    assert.equal(again.code, 1, again.out);
-    assert.match(again.err, /was carried out already \(or is running now\)/);
-    assert.equal(read(ran), 'x', 'the script ran once');
-    assert.deepEqual(saved(), [[], 0]);
-    // the log gets busy between the act and its reading
-    write(path.join(F.base, 'open'), '');
-    fs.rmSync(ran); fs.rmSync(held);
-    const [, e] = decided(), gate = path.join(F.base, 'between'), y = start(F, args(e), { env: { BETWEEN: gate, FAST: `${gate}-go` } });
-    await until(() => fs.existsSync(ran) || y.code !== null, 'the script to run');
-    write(gate, '');
-    write(held, '');
-    await until(() => fs.existsSync(`${gate}-let`) || y.code !== null, 'the act to be written');
-    assert.deepEqual(saved(), [[e], 0], y.err);
-    const h = await guardHeld(F);
-    write(`${gate}-go`, '');
-    await until(() => y.waitedLong() || y.code !== null, 'its reading to wait 25 s by its clock');
-    assert.equal(y.code, null, y.err);
-    h.let();
-    await y.done;
-    assert.equal(y.code, 0, y.err);
-    assert.deepEqual(saved(), [[e], 1]);
-  } finally { F.done(); }
-});
-
 test("a landed merge whose act can't be written names merge --landed, which writes none beside one that came while it waited", async () => {
   const { F, sha, gh } = landing('acts-unwritten'), q = answered(F, 'merge-word', { ticket: id }), log = fileOf(F, 'supervisor');
   fs.appendFileSync(path.join(F.base, 'gh-stand-in/merge.sh'), `chmod 444 '${log}'\n`);
@@ -200,9 +151,10 @@ test("a landed merge whose act can't be written names merge --landed, which writ
     let x;
     try { x = await start(F, ['merge', id, '--approved', q], { env: gh.env }).done; } finally { fs.chmodSync(log, 0o644); }
     assert.equal(x.code, 1, x.out);
-    assert.match(x.err, new RegExp(`is on trunk, with no act in the log: merge ${id} --landed checks it where it landed and logs its act`));
+    const said = /is on trunk, with no act in the log: (merge \S+ --landed.*) checks it where it landed and logs its act/.exec(x.err);
+    assert.equal(said?.[1], `merge ${id} --landed --approved ${q}`, x.err);
     assert.equal(words(F).length, 0);
-    const h = await guardHeld(F), y = start(F, ['merge', id, '--landed', '--approved', q], { env: gh.env });
+    const h = await guardHeld(F), y = start(F, said[1].split(' '), { env: gh.env });
     await until(() => y.waits() || y.code !== null, 'merge --landed to wait');
     assert.equal(y.code, null, y.err + y.out);
     const at = new Date();
@@ -212,5 +164,19 @@ test("a landed merge whose act can't be written names merge --landed, which writ
     assert.equal(y.code, 1, y.out);
     assert.match(y.err, /another run logged its landing meanwhile \(a-\S+\); nothing logged/);
     assert.equal(words(F).length, 1);
+  } finally { F.done(); }
+});
+
+test("a landed merge that --landed can't take (a squash) whose act can't be written is recorded by hand, with its answer", async () => {
+  const { F, gh } = landing('acts-squash'), q = answered(F, 'merge-word', { ticket: id }), log = fileOf(F, 'supervisor');
+  try {
+    const { links } = JSON.parse(F.okIn(F.old, ['settings']));
+    F.lines({ ...F.STD, console: { link: 'console' }, companion: { link: 'companion' } }, { links: { ...links, console: { ...links.console, merge_method: 'squash' } } });
+    fs.appendFileSync(path.join(F.base, 'gh-stand-in/merge.sh'), `chmod 444 '${log}'\n`);
+    let x;
+    try { x = await start(F, ['merge', id, '--approved', q], { env: gh.env }).done; } finally { fs.chmodSync(log, 0o644); }
+    assert.equal(x.code, 1, x.out);
+    assert.match(x.err, new RegExp(`no command logs it later, so record it by hand: observe --subject project --kind note --detail "merged ticket/${id} at \\w+ on ${q}, its act not written"`));
+    assert.doesNotMatch(x.err, /--landed/);
   } finally { F.done(); }
 });

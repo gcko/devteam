@@ -334,7 +334,7 @@ export async function cmdRemediate() {
   const save = (l) => decideAndAppend({ keepWaiting: true, by: 'supervisor', outside: () => '', read: () => ({ state: null, path: 'full', reason: 'no-index-yet' }), check: () => null, watch: () => false, lines: () => [l] }).written[0];
   let act;
   // the lock file stays: it ran, so this decision never runs it again
-  try { act = save(fit.line); } catch (e) { die(`${action} ran (${ok ? 'ok' : `failed, ${why}`}), but its act could not be written (${e?.message ?? e}): record it by hand, observe --subject project --kind note --detail "${did.what} (${d.id}), its act not written"`); }
+  try { act = save(fit.line); } catch (e) { die(`${action} ran (${ok ? 'ok' : `failed, ${why}`}), but its act could not be written (${e?.message ?? e}): record it by hand, observe --subject project --kind note --detail "${did.what} (${d.id}), its act not written"${output ? `\n${untrusted(`what ${action} printed, redacted and scrubbed`, output.slice(-2000))}` : ''}`); }
   try {
     save({ type: 'observation', source: 'remediations', detector: 'sensor', subject: remediationRef(action), kind: ok ? 'remediation' : 'remediation-failed', detail: `${action}${to ? ` to ${to}` : ''}: ${ok ? 'ok' : why} in ${fmtMs(performance.now() - t0)}${output ? `\n${untrusted('what it printed', output.replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '').slice(-600))}` : ''}`.slice(0, 1200), severity: ok ? 0 : 3, valence: ok ? 1 : -1, refs: [act.id, d.id], source_key: `remediation:${action}:${act.id}` });
   } catch (e) { warn(`${act.id} is saved, but not what ${action} printed (${e?.message ?? e})`); }

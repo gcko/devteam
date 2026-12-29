@@ -11,7 +11,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { fleetFixture, line, until, write } from './lib/kit.mjs';
 import { kitProbe } from './lib/kit-code.mjs';
-import { answered, asked, fileOf, guardHeld, hand, lastDecision, lines, logOf, moving, next, pair, read, runOf, sealed, shims, stamp, start, SUP } from './lib/acts-concurrent.mjs';
+import { answered, asked, fileOf, guardHeld, hand, heldThen, lastDecision, lines, logOf, moving, next, pair, read, remediable, runOf, sealed, shims, stamp, start, SUP, TAKEN } from './lib/acts-concurrent.mjs';
 import { chore, DAY, HOUR, iso, NOW, setup as recurring, wchore, ymd } from './lib/kit-1202-recurring-chores.mjs';
 
 let F;
@@ -281,11 +281,90 @@ test('each command that uses an answer or a decision takes its lock, and a read 
   for (const [, [c, ...pos]] of wanted) {
     cases.push([c, pos, { approved: q }, [`answer-${q}`]], [c, pos, { decision: on }, [`answer-${r}`]], [c, pos, { decision: its }, [`decision-${its}`]], [c, pos, { approved: q, decision: on }, [`answer-${q}`, `answer-${r}`]]);
   }
-  cases.push(['a-new-command', [], { approved: [q, r] }, [`answer-${q}`, `answer-${r}`]], ['goal', ['set'], { approved: `${q},../../x` }, [`answer-${q}`]], ['act', [], { approved: 'k-0001-rule' }, []], ['check-pr', [], { approved: q }, []], ['check-ticket', [], { approved: q }, []], ['merge', ['x'], { approved: q, 'dry-run': true }, []]);
+  cases.push(['a-new-command', [], { approved: [q, r] }, [`answer-${q}`, `answer-${r}`]], ['goal', ['set'], { approved: `${q},../../x,q-../../x` }, [`answer-${q}`]], ['act', [], { approved: 'k-0001-rule' }, []], ['check-pr', [], { approved: q }, []], ['check-ticket', [], { approved: q }, []], ['merge', ['x'], { approved: q, 'dry-run': true }, []]);
   const file = kitProbe(path.join(F.old, 'docs/devteam'), 'spends.mjs', { names: ['out', 'spendNames'], body: `out(JSON.stringify(JSON.parse(process.env.CASES).map(([c, p, f]) => spendNames(c, p, f))));` });
   const p = spawnSync(process.execPath, [file], { cwd: F.old, env: { ...F.env(SUP), CASES: JSON.stringify(cases) }, encoding: 'utf8' });
   assert.equal(p.status, 0, p.stderr);
   assert.deepEqual(JSON.parse(p.stdout), cases.map((c) => c[3]));
+});
+
+// ---- remediate ----
+test('a remediation taken over runs nothing; one that has run waits past 20 s for a busy guard, or takes a lost one again, and its act is written', async () => {
+  const F = fleetFixture('acts-remediate', { home: true });
+  try {
+    const { ran, held, decided, saved, args } = remediable(F);
+    const [q, d] = decided();
+    const x = await heldThen(F, args(d), `answer-${q}`);
+    assert.equal(x.code, 1, x.out);
+    assert.match(x.err, TAKEN);
+    assert.equal(fs.existsSync(ran), false, 'the script did not run');
+    assert.deepEqual(fs.readdirSync(path.join(runOf(F), 'remediations')), [], 'its lock file is gone, so it can be run again');
+    const folds = path.join(F.base, 'folds');
+    const [, e] = decided(), y = start(F, args(e), { env: { FAST: held, EASE: '1', FOLDS: folds, DEVTEAM_TEST_FOLD_TRACE: path.join(F.base, 'fold-trace') } });
+    await until(() => fs.existsSync(ran) || y.code !== null, 'the script to run');
+    assert.equal(y.code, null, y.err);
+    const h = await guardHeld(F);
+    write(held, '');
+    await until(() => y.waitedLong() || y.code !== null, 'its act to wait 25 s by its clock');
+    assert.equal(y.code, null, y.err);
+    h.let();
+    await y.done;
+    assert.equal(y.code, 0, y.err);
+    assert.deepEqual(saved(), [[e], 1]);
+    assert.ok(read(folds).includes('free'), 'the reads of the log were seen');
+    assert.doesNotMatch(read(folds), /held/, 'the whole log was read under the guard');
+    // its hold is found too old at the first write, as after the machine slept: it takes the guard again
+    fs.rmSync(ran);
+    const [, g] = decided(), z = await start(F, args(g), { env: { OLD: ran } }).done;
+    assert.equal(z.code, 0, z.err);
+    assert.deepEqual(saved(), [[e, g], 2]);
+  } finally { F.done(); }
+});
+
+test("a remediation whose act can't be written says it ran and how to record it, and never runs twice; its reading waits on its own", async () => {
+  const F = fleetFixture('acts-remediate-lines', { home: true });
+  try {
+    const log = fileOf(F, 'supervisor'), { ran, held, decided, saved, args } = remediable(F, `echo restarted by the script >&2; [ -e '${path.join(F.base, 'open')}' ] || chmod 444 '${log}'`), [, d] = decided();
+    write(held, '');
+    let x;
+    try { x = await start(F, args(d)).done; } finally { fs.chmodSync(log, 0o644); }
+    assert.equal(x.code, 1, x.out);
+    assert.match(x.err, /restart-web ran \(ok\), but its act could not be written \(.*\): record it by hand, observe --subject project --kind note --detail "[^]*restarted by the script/);
+    assert.equal(read(ran), 'x');
+    const again = await start(F, args(d)).done;
+    assert.equal(again.code, 1, again.out);
+    assert.match(again.err, /was carried out already \(or is running now\)/);
+    assert.equal(read(ran), 'x', 'the script ran once');
+    assert.deepEqual(saved(), [[], 0]);
+    // the log gets busy between the act and its reading
+    write(path.join(F.base, 'open'), '');
+    fs.rmSync(ran); fs.rmSync(held);
+    const [, e] = decided(), gate = path.join(F.base, 'between'), y = start(F, args(e), { env: { BETWEEN: gate, FAST: `${gate}-go`, EASE: '1' } });
+    await until(() => fs.existsSync(ran) || y.code !== null, 'the script to run');
+    write(gate, '');
+    write(held, '');
+    await until(() => fs.existsSync(`${gate}-let`) || y.code !== null, 'the act to be written');
+    assert.deepEqual(saved(), [[e], 0], y.err);
+    const h = await guardHeld(F);
+    write(`${gate}-go`, '');
+    await until(() => y.waitedLong() || y.code !== null, 'its reading to wait 25 s by its clock');
+    assert.equal(y.code, null, y.err);
+    h.let();
+    await y.done;
+    assert.equal(y.code, 0, y.err);
+    assert.deepEqual(saved(), [[e], 1]);
+    // and one whose reading can't be saved at all says so
+    fs.rmSync(ran); fs.rmSync(held);
+    const [, f] = decided(), stop = path.join(F.base, 'between-2'), z = start(F, args(f), { env: { BETWEEN: stop } });
+    await until(() => fs.existsSync(ran) || z.code !== null, 'the script to run');
+    write(stop, '');
+    write(held, '');
+    await until(() => fs.existsSync(`${stop}-let`) || z.code !== null, 'the act to be written');
+    await sealed(log, () => { write(`${stop}-go`, ''); return z.done; });
+    assert.equal(z.code, 0, z.err);
+    assert.match(z.err, /warning: a-\S+ is saved, but not what restart-web printed \(/);
+    assert.deepEqual(saved(), [[e, f], 1]);
+  } finally { F.done(); }
 });
 
 // ---- secrets ----
@@ -325,6 +404,16 @@ test("a question answered Can't right now while its last secret is stored keeps 
   assert.deepEqual(sets(q).at(-1).secrets_posted.map((p) => p.name), ['FIRST', 'LAST']);
   assert.ok(lines(F).some((o) => o.type === 'observation' && (o.refs ?? []).includes(q) && /^warning: .* was answered while its secrets were being stored/.test(o.detail)), 'the warning is saved');
   assert.doesNotMatch(x.out, /is answered/);
+  assert.match(x.out, new RegExp(`^posted LAST\\. ${q} was answered while its secrets were being stored, and that stands\\.$`, 'm'));
+});
+
+test('a question withdrawn while its last secret is stored stays withdrawn', async () => {
+  const { q, x, go } = await storing();
+  F.ok(F.old, ['withdraw', q, '--reason', 'not needed'], SUP);
+  await go();
+  assert.equal(x.code, 0, x.err);
+  assert.deepEqual(answers(q), []);
+  assert.match(x.out, new RegExp(`^posted LAST\\. ${q} was withdrawn while its secrets were being stored, and that stands\\.$`, 'm'));
 });
 
 test("Can't right now given while the finished post waits for a busy log stands too", async () => {
@@ -355,6 +444,13 @@ test('a post whose line cannot be written says the secret is stored and to post 
   const y = await start(F, args, opts).done;
   assert.equal(y.code, 0, y.err);
   assert.deepEqual(answers(q), ['Posted 2 secrets']);
+  // beside one that could not be stored, that one is named too
+  write(path.join(F.base, `during-${k}.json`), JSON.stringify(['no-such-command']));
+  const both = F.ok(F.old, ['ask', '--kind', 'owner-action', '--question', 'Post two more keys', '--secrets', JSON.stringify([{ name: 'GOOD', sink: 'file:secrets/good.txt' }, { name: 'BAD', sink: `stdin:${process.execPath} ${path.join(F.base, `during-${k}.mjs`)}` }]), '--stake', '1', '--urgency', '1'], SUP).split('\n')[0];
+  let z;
+  await sealed(own, async () => { z = await start(F, ['secret', 'post', both, '--json'], { role: {}, input: JSON.stringify({ GOOD: 'three', BAD: 'four' }) }).done; });
+  assert.equal(z.code, 1, z.out);
+  assert.match(z.err, /GOOD stored, but not recorded \(.*\): post again to record it\nnot posted:\n  - BAD → /);
 });
 
 // a finished post, stopped as it stores its secret until go()
@@ -374,6 +470,7 @@ test('a finished post answers nothing when the log was too busy to check its que
   assert.deepEqual(answers(q), []);
   assert.deepEqual(sets(q).findLast((l) => l.secrets_posted).secrets_posted.map((p) => p.name), ['FIRST', 'LAST']);
   assert.ok(lines(F).some((o) => o.type === 'observation' && (o.refs ?? []).includes(q) && /^warning: the log was too busy to check/.test(o.detail)), 'the warning is saved');
+  assert.match(x.out, new RegExp(`^posted LAST\\. the log was too busy to check ${q} again, so posting its secrets does not answer it: if it is still open, it needs an answer\\.$`, 'm'));
 });
 
 test("a post after Can't right now, whose note or line cannot be written, never says to post again", async () => {
@@ -399,14 +496,14 @@ test('a post whose log cannot be read either still says the secret is stored', a
   assert.deepEqual(answers(q), []);
 });
 
-test("an encrypted store posted after Can't right now says it can't land on this answer", { skip: !real }, async () => {
+test("an encrypted store posted after Can't right now, with another secret still to post, says it can't land on this answer", { skip: !real }, async () => {
   const key = spawnSync('age-keygen', { encoding: 'utf8' }).stdout, store = path.join(F.old, 'secrets/app.enc.env');
   write(path.join(F.old, '.gitignore'), `${read(path.join(F.old, '.gitignore')).replace(/^secrets\/\n/m, '')}secrets/*.dec\n`);
   write(store, 'SEED=1\n');
   assert.equal(spawnSync('sops', ['-e', '-i', '--age', /age1[a-z0-9]+/.exec(key)[0], '--input-type', 'dotenv', '--output-type', 'dotenv', store]).status, 0);
   F.g(['add', '-f', 'secrets/app.enc.env', '.gitignore'], F.old); F.g(['commit', '-qm', 'store'], F.old); F.g(['push', '-q', 'origin', 'HEAD:main'], F.old); F.g(['fetch', '-q', 'origin'], F.old);
   write(path.join(F.old, 'secrets/app-age-key.dec'), key);
-  const q = F.ok(F.old, ['ask', '--kind', 'owner-action', '--question', 'Post the store key', '--secrets', JSON.stringify([{ name: 'ONE', sink: 'sops:secrets/app.enc.env:ONE' }]), '--stake', '1', '--urgency', '1'], SUP).split('\n')[0];
+  const q = F.ok(F.old, ['ask', '--kind', 'owner-action', '--question', 'Post the store key', '--secrets', JSON.stringify([{ name: 'ONE', sink: 'sops:secrets/app.enc.env:ONE' }, { name: 'TWO', sink: 'file:secrets/two.txt' }]), '--stake', '1', '--urgency', '1'], SUP).split('\n')[0];
   const h = await guardHeld(F), x = start(F, ['secret', 'post', q, '--json'], { role: {}, input: JSON.stringify({ ONE: 'value-one-9' }) });
   await until(() => x.waits() || x.code !== null, 'the post to wait for the log');
   assert.equal(x.code, null, x.err);
@@ -415,7 +512,7 @@ test("an encrypted store posted after Can't right now says it can't land on this
   h.let();
   await x.done;
   assert.equal(x.code, 0, x.err);
-  assert.match(x.out, /^posted ONE The encrypted store waits in chore-secret-\S+: it can't land on this answer, so ask again for its secrets\.$/m);
+  assert.match(x.out, /^posted ONE\. \S+ was answered while its secrets were being stored, and that stands\. The encrypted store waits in chore-secret-\S+: it can't land on this answer, so ask again for its secrets\.$/m);
   assert.doesNotMatch(x.out + x.err, /value-one-9|AGE-SECRET-KEY/);
 });
 
@@ -436,15 +533,15 @@ test('two posts of the last secret leave one answer', async () => {
 });
 
 // ---- recurring, and the old digests ----
-test('recurring start asks the forge about an open run before its save, never under the guard', () => {
-  const at = NOW - 2 * DAY, was = `chore-recurring-tidy-${ymd(at)}`, T = recurring('acts-forge', { tidy: chore({ every: '1d' }) }, { gh: true });
+for (const [job, made] of [['tidy', chore], ['pins', wchore]]) test(`recurring start asks the forge about an open run before its save, never under the guard: ${job === 'tidy' ? "the supervisor's" : "a worker's"}`, () => {
+  const at = NOW - 2 * DAY, was = `chore-recurring-${job}-${ymd(at)}`, T = recurring(`acts-forge-${job}`, { [job]: made({ every: '1d' }) }, { gh: true });
   try {
-    T.addLine('tidy', { slot: iso(NOW - 10 * DAY), ref: was, at });
+    T.addLine(job, { slot: iso(NOW - 10 * DAY), ref: was, at });
     T.prs({ [was]: [{ number: 9, closedAt: iso(NOW - DAY), mergedAt: null }] });
     const s = shims(T);
     // the log moves at each look, so its start line is decided in the round that reads under the guard
-    const other = JSON.stringify({ id: `a-${stamp(new Date(NOW))}-supervisor`, type: 'act', op: 'new', at: iso(NOW - HOUR), by: 'supervisor', class: 'worker-slots', what: 'x', refs: ['recurring:tidy'], reversible: true });
-    T.ok(['recurring', 'start', 'tidy'], { ...s.on(T.env().PATH), MOVE: other, MOVE_TO: path.join(logOf(T), `supervisor-${iso(NOW).slice(0, 7)}.jsonl`) });
+    const other = JSON.stringify({ id: `a-${stamp(new Date(NOW))}-supervisor`, type: 'act', op: 'new', at: iso(NOW - HOUR), by: 'supervisor', class: 'worker-slots', what: 'x', refs: [`recurring:${job}`], reversible: true });
+    T.ok(['recurring', 'start', job], { ...s.on(T.env().PATH), MOVE: other, MOVE_TO: path.join(logOf(T), `supervisor-${iso(NOW).slice(0, 7)}.jsonl`) });
     assert.equal(lastDecision(T).rounds, 4, JSON.stringify(lastDecision(T)));
     assert.ok(s.calls().some((c) => c.startsWith('no gh pr list')), 'the shim saw the forge asked');
     assert.deepEqual(s.underGuard(), []);
@@ -474,10 +571,19 @@ test('recurring start and done look again: a job main dropped starts nothing, a 
     const m = await waiting(['recurring', 'done', 'tidy', '--abandoned', 'no need'], () => T.mergeChore(next, Date.now()));
     assert.equal(m.code, 1, m.out);
     assert.match(m.err, new RegExp(`${next} was finished meanwhile \\(done\\); nothing was logged`));
-    const s = await waiting(['recurring', 'start', 'pins'], () => { const f = path.join(T.old, 'docs/devteam/project/recurring.json'), jobs = JSON.parse(read(f)); delete jobs.pins; write(f, `${JSON.stringify(jobs, null, 2)}\n`); T.g(['commit', '-qam', 'drop pins']); T.g(['push', '-q', 'origin', 'HEAD:main']); T.g(['fetch', '-q', 'origin']); });
+    const main = (change) => { const f = path.join(T.old, 'docs/devteam/project/recurring.json'), jobs = JSON.parse(read(f)); change(jobs); write(f, `${JSON.stringify(jobs, null, 2)}\n`); T.g(['commit', '-qam', 'jobs']); T.g(['push', '-q', 'origin', 'HEAD:main']); T.g(['fetch', '-q', 'origin']); };
+    const hands = await waiting(['recurring', 'start', 'pins'], () => main((jobs) => { jobs.pins = { ...jobs.tidy }; }));
+    assert.equal(hands.code, 1, hands.out);
+    assert.match(hands.err, /pins changed on main meanwhile: run it again/);
+    main((jobs) => { jobs.pins = wchore({ every: '1d' }); });
+    const s = await waiting(['recurring', 'start', 'pins'], () => main((jobs) => { delete jobs.pins; }));
     assert.equal(s.code, 1, s.out);
     assert.match(s.err, /no job pins on main/);
     assert.deepEqual(T.ticketsOf('pins'), []);
+    T.addLine('tidy', { slot, ref: `chore-recurring-tidy-${ymd(NOW - 2 * DAY)}`, at: Date.now() });
+    const gone = await waiting(['recurring', 'done', 'tidy', '--abandoned', 'no need'], () => main((jobs) => { delete jobs.tidy; }));
+    assert.equal(gone.code, 1, gone.out);
+    assert.match(gone.err, /no job tidy on main/);
   } finally { T.done(); }
 });
 
@@ -498,34 +604,69 @@ test('recurring ticket decides again: a fix ticket written while it waited is no
   } finally { T.done(); }
 });
 
+test('a recurring ticket or start whose later lines could not be saved says so, and how to finish', async () => {
+  const T = recurring('acts-half', { probe: { kind: 'check', title: 'A probe', what: 'it works', every: '1d', run: 'false', fail_after: 1 }, pins: wchore({ every: '1d' }) });
+  try {
+    T.hand('supervisor', { type: 'observation', source: 'recurring', kind: 'recurring-run', subject: 'recurring:probe', detector: 'recurring', detail: 'probe: failed', severity: 2, valence: -1, source_key: 'recurring:probe:x', run: { status: 'fail', slot: iso(NOW - HOUR), seconds: 1, excerpt: 'no' } }, NOW - HOUR);
+    const run = (args, env = {}) => start(T, args, { env }).done, acts = (id) => lines(T).filter((l) => l.type === 'act' && (l.refs ?? []).includes(id)).length, full = { NOROOM: '"type":"act"' };
+    const x = await run(['recurring', 'ticket', 'probe', '--id', 'ops-93-fix', '--touches', 'ops/**'], full);
+    assert.equal(x.code, 1, x.out);
+    assert.match(x.out, /added ops-93-fix/);
+    const [, cls, to, words] = /ops-93-fix is saved, but not the act that makes it probe's fix ticket.*: act --class (\S+) --refs (.*) -- "(.*)"/.exec(x.err) ?? assert.fail(x.err);
+    assert.equal(acts('ops-93-fix'), 0);
+    const y = await run(['act', '--class', cls, '--refs', ...to.split(' '), '--', words]);
+    assert.equal(y.code, 0, y.err);
+    assert.equal(acts('ops-93-fix'), 1);
+    const s = await run(['recurring', 'start', 'pins'], full);
+    assert.equal(s.code, 1, s.out);
+    assert.match(s.err, /its ticket is saved, but not the act that added it or its started run: run recurring start pins again before its worker starts/);
+    assert.equal(T.runLines('pins').length, 0);
+    const again = await run(['recurring', 'start', 'pins']);
+    assert.equal(again.code, 0, again.err);
+    assert.equal(T.ticketsOf('pins').length, 1);
+    assert.equal(T.runLines('pins').length, 1);
+  } finally { T.done(); }
+});
+
 test('old stuck-work questions are withdrawn in one save, but for one that closed meanwhile, and a busy log leaves them for the next look', async () => {
-  const ask = () => asked(F, 'stuck-work'), [a, b] = [ask(), ask()], shut = (q) => sets(q).filter((l) => l.status === 'withdrawn').length;
+  const ask = () => asked(F, 'stuck-work'), [a, b, c] = [ask(), ask(), ask()], shut = (q) => sets(q).filter((l) => l.status === 'withdrawn').length;
   const file = kitProbe(path.join(F.old, 'docs/devteam'), 'close-stuck.mjs', { names: ['closeStuckQuestions'], body: 'closeStuckQuestions();' });
   const look = (env) => start(F, [], { file, env });
   const h = await guardHeld(F), x = look({ FAST: F.old });
   await x.done;
   assert.equal(x.code, 0, x.err);
-  assert.deepEqual([shut(a), shut(b)], [0, 0], 'left for the next look');
+  assert.deepEqual([shut(a), shut(b), shut(c)], [0, 0, 0], 'left for the next look');
   const y = look();
   await until(() => y.waits() || y.code !== null, 'the look to wait');
   hand(F, { type: 'question', op: 'set', id: a, status: 'withdrawn', reason: 'x' });
   h.let();
   await y.done;
   assert.equal(y.code, 0, y.err);
-  assert.deepEqual([shut(a), shut(b)], [1, 1]);
+  assert.deepEqual([shut(a), shut(b), shut(c)], [1, 1, 1]);
 });
 
-test('recurring start that has made its worktree waits past 20 s for a busy guard, and its line is written', async () => {
-  const T = recurring('acts-start', { tidy: chore({ every: '1d' }) });
+// the job's worktrees, whatever day they were made on
+const made = (T, job) => fs.readdirSync(path.join(T.old, '.worktrees')).filter((f) => f.startsWith(`chore-recurring-${job}-`));
+test('recurring start that has made its worktree waits past 20 s for a busy guard, and its line is written, once', async () => {
+  const T = recurring('acts-start', { tidy: chore({ every: '1d' }), mop: chore({ every: '1d' }) });
   try {
-    const h = await guardHeld(T), x = start(T, ['recurring', 'start', 'tidy'], { env: { FAST: T.old } });
+    const h = await guardHeld(T), x = start(T, ['recurring', 'start', 'tidy'], { env: { FAST: T.old, EASE: '1' } });
     await until(() => x.waitedLong() || x.code !== null, 'start to wait 25 s by its clock');
     assert.equal(x.code, null, x.err);
-    assert.equal(fs.existsSync(path.join(T.old, '.worktrees', `chore-recurring-tidy-${ymd(Date.now())}`)), true, 'the worktree is made by then');
+    assert.equal(made(T, 'tidy').length, 1, 'the worktree is made by then');
     h.let();
     await x.done;
     assert.equal(x.code, 0, x.err);
     assert.equal(T.runLines('tidy').filter((l) => l.run.status === 'started').length, 1);
+    // its line there already when it saves
+    const g = await guardHeld(T), y = start(T, ['recurring', 'start', 'mop']);
+    await until(() => (y.waits() && made(T, 'mop').length) || y.code !== null, 'start to wait');
+    assert.equal(y.code, null, y.err);
+    T.addLine('mop', { slot: iso(NOW - HOUR), ref: made(T, 'mop')[0], at: Date.now() - 1000 });
+    g.let();
+    await y.done;
+    assert.equal(y.code, 0, y.err);
+    assert.equal(T.runLines('mop').filter((l) => l.run.status === 'started').length, 1);
   } finally { T.done(); }
 });
 
@@ -533,10 +674,10 @@ test('recurring done that has removed the empty worktree waits past 20 s for a b
   const T = recurring('acts-done', { tidy: chore({ every: '1d' }) });
   try {
     T.ok(['recurring', 'start', 'tidy']);
-    const h = await guardHeld(T), x = start(T, ['recurring', 'done', 'tidy', '--nothing', 'all tidy'], { env: { FAST: T.old } });
+    const h = await guardHeld(T), x = start(T, ['recurring', 'done', 'tidy', '--nothing', 'all tidy'], { env: { FAST: T.old, EASE: '1' } });
     await until(() => x.waitedLong() || x.code !== null, 'done to wait 25 s by its clock');
     assert.equal(x.code, null, x.err);
-    assert.equal(fs.existsSync(path.join(T.old, '.worktrees', `chore-recurring-tidy-${ymd(Date.now())}`)), false, 'the worktree is gone by then');
+    assert.deepEqual(made(T, 'tidy'), [], 'the worktree is gone by then');
     h.let();
     await x.done;
     assert.equal(x.code, 0, x.err);

@@ -31,28 +31,31 @@ export const answered = (F, cls, more = {}, answer = 'Yes') => {
 };
 // Loaded first in each command. WAITS: marks a process that waits for a hold (those waits are under 50 ms, its own test
 // pause polls at 50; ANY_WAIT marks both), and, with -long, one that has waited 25 s by its clock. FAST: the time since
-// boot runs 60 times as fast, once that file is there. STEP: each wait for a hold also counts as a second, however slow
+// boot runs 60 times as fast, once that file is there; with EASE only until that -long mark, or on a slow machine each
+// hold it takes after its wait looks lost. STEP: each wait for a hold also counts as a second, however slow
 // the machine. OLD: once that file is there, the next hold of the guard this
 // process takes is found 40 s old at its first write, as after the machine slept. SETTLE: the command's promise, put off
 // by DEVTEAM_TEST_HOOK_DEFER, settles once that file is there. FOLDS: each read of the whole log
 // (DEVTEAM_TEST_FOLD_TRACE) is noted there with whether this process held the guard. BUSY: once that file is there, a
 // line (BUSY_LINE) lands in the log (BUSY_TO) at each of this process's next three holds, and the fourth is found too
-// old, so a decision that has acted gives up checking again. BETWEEN: once that file is there, it stops after it lets
+// old, so a decision that has acted gives up checking again. NOROOM: a line with
+// these words can't be saved, as on a full disk. BETWEEN: once that file is there, it stops after it lets
 // go of the guard, marks BETWEEN-let, and goes on when BETWEEN-go is there.
 const PRE = `import fs from 'node:fs';
 import os from 'node:os';
 const E = process.env;
 const up = os.uptime, guard = E.GUARD;
-let t0 = null, slept = 0, since = null;
-os.uptime = () => { if (E.FAST && t0 === null && fs.existsSync(E.FAST)) t0 = Date.now(); return up() + slept + (t0 === null ? 0 : ((Date.now() - t0) / 1000) * 59); };
+let t0 = null, slept = 0, since = null, eased = null;
+os.uptime = () => { if (E.FAST && t0 === null && fs.existsSync(E.FAST)) t0 = Date.now(); return up() + slept + (eased ?? (t0 === null ? 0 : ((Date.now() - t0) / 1000) * 59)); };
 const w = Atomics.wait;
-Atomics.wait = (a, i, v, t) => { if (E.STEP && t < 50) slept += 1; if (E.WAITS && (t < 50 || E.ANY_WAIT)) { fs.writeFileSync(E.WAITS, ''); since ??= os.uptime(); if (os.uptime() - since > 25) fs.writeFileSync(E.WAITS + '-long', ''); } return w(a, i, v, t); };
+Atomics.wait = (a, i, v, t) => { if (E.STEP && t < 50) slept += 1; if (E.WAITS && (t < 50 || E.ANY_WAIT)) { fs.writeFileSync(E.WAITS, ''); since ??= os.uptime(); if (os.uptime() - since > 25) { if (E.EASE && t0 !== null) eased ??= ((Date.now() - t0) / 1000) * 59; fs.writeFileSync(E.WAITS + '-long', ''); } } return w(a, i, v, t); };
 if (E.OLD) { const link = fs.linkSync; fs.linkSync = (a, b) => { link(a, b); if (!slept && String(b).startsWith(guard) && /\\/\\d+$/.test(String(b)) && fs.existsSync(E.OLD)) slept = 40; }; }
 if (E.BUSY || E.BETWEEN) { const link = fs.linkSync; let k = 0, stopped = false; fs.linkSync = (a, b) => {
   link(a, b); if (!String(b).startsWith(guard)) return;
   if (E.BUSY && /\\/\\d+$/.test(String(b)) && fs.existsSync(E.BUSY) && ++k <= 4) { if (k < 4) fs.appendFileSync(E.BUSY_TO, E.BUSY_LINE + '\\n'); else slept += 100; }
   if (E.BETWEEN && !stopped && /\\.free$/.test(String(b)) && fs.existsSync(E.BETWEEN)) { stopped = true; fs.writeFileSync(E.BETWEEN + '-let', ''); for (let i = 0; i < 2000 && !fs.existsSync(E.BETWEEN + '-go'); i++) w(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50); }
 }; }
+if (E.NOROOM) { const put = fs.writeFileSync; fs.writeFileSync = (f, t, ...a) => { if (typeof f === 'number' && String(t).includes(E.NOROOM)) throw Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' }); return put(f, t, ...a); }; }
 const mine = () => fs.readdirSync(guard).some((f) => /^\\d+$/.test(f) && !fs.existsSync(guard + '/' + f + '.free') && fs.readFileSync(guard + '/' + f, 'utf8').includes('"pid":' + process.pid + ','));
 if (E.FOLDS) { const add = fs.appendFileSync; fs.appendFileSync = (f, ...a) => { add(f, ...a); if (f === E.DEVTEAM_TEST_FOLD_TRACE) add(E.FOLDS, (mine() ? 'held' : 'free') + '\\n'); }; }
 if (E.SETTLE) { const st = globalThis.setTimeout; globalThis.setTimeout = (fn, ms, ...a) => { if (ms !== 77777) return st(fn, ms, ...a); const go = () => (fs.existsSync(E.SETTLE) ? fn() : st(go, 50)); return st(go, 50); }; }
@@ -99,6 +102,16 @@ export async function guardHeld(F, { ms = null } = {}) {
 }
 // Another command takes the answer (or decision) over while a command runs, as after ten minutes unseen.
 export const takeOver = (F, name) => { const dir = path.join(runOf(F), 'log-holds', name); fs.mkdirSync(dir, { recursive: true }); write(path.join(dir, '99'), '{}'); };
+// a command stopped once it has begun, until another has taken its answer over; and what it says then
+export const TAKEN = /another command took over \S+ while this one ran, so nothing more was done: run it again/;
+export const heldThen = async (F, args, name, env = {}) => {
+  const x = start(F, args, { hold: true, env });
+  await until(() => x.begun() || x.code !== null, `${args[0]} to begin`);
+  assert.equal(x.code, null, x.err);
+  takeOver(F, name);
+  x.go();
+  return x.done;
+};
 // the last decision's timing line: how often it looked
 export const lastDecision = (F) => read(path.join(runOf(F), 'cache/saves.jsonl')).split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((l) => l.part === 'decision').at(-1);
 
@@ -125,18 +138,20 @@ export function remediable(F, then = '') {
 }
 
 // gh, git and tmux first on PATH: each call says whether the process that made it holds the log's guard. MOVE: a git
-// call also writes a line by hand, so a decision finds the log moved until its reading round under the guard.
+// call also writes a line by hand, so a decision finds the log moved until its reading round under the guard. taking:
+// another command takes the hold over at the first call that has these words, once the file after is there.
 export function shims(F) {
   const dir = fs.mkdtempSync(path.join(F.base, 'shims-')), log = path.join(dir, 'calls'), js = path.join(dir, 'held.sh');
   write(js, `d='${runOf(F)}/log-guard'\nh=no\nfor f in "$d"/*; do case "\${f##*/}" in *[!0-9]*) continue;; esac; [ -e "$f.free" ] || { grep -q "\\"pid\\":$PPID[,}]" "$f" 2>/dev/null && h=yes; }; done\nprintf '%s %s %s\\n' "$h" "\${0##*/}" "$*" >> '${log}'\n`);
   // then the next of its name on PATH: the real git, or a stand-in gh
   for (const name of ['git', 'gh', 'tmux']) {
-    write(path.join(dir, name), `#!/bin/sh\n. '${js}'\n${name === 'git' ? '[ -z "$MOVE" ] || [ "$h" = yes ] || printf \'%s\\n\' "$MOVE" >> "$MOVE_TO"\n' : ''}PATH="\${PATH#*:}"\nexport PATH\nexec ${name} "$@"\n`);
+    write(path.join(dir, name), `#!/bin/sh\n. '${js}'\n${name === 'git' ? '[ -z "$MOVE" ] || [ "$h" = yes ] || printf \'%s\\n\' "$MOVE" >> "$MOVE_TO"\n' : ''}PATH="\${PATH#*:}"\nexport PATH\n[ -z "$TAKE" ] || [ ! -e "$TAKE_AFTER" ] || case "$*" in *"$TAKE_ON"*) mkdir -p "$TAKE"; printf '{}' > "$TAKE/99";; esac\nexec ${name} "$@"\n`);
     fs.chmodSync(path.join(dir, name), 0o755);
   }
   const OUTSIDE = /^yes (gh|tmux) |^yes git (?:-\S+ (?:\S+ )?)*(fetch|push|pull|ls-remote|clone)\b/;
   const calls = () => read(log).split('\n').filter(Boolean);
-  return { on: (PATH = process.env.PATH) => ({ PATH: `${dir}${path.delimiter}${PATH}` }), calls, underGuard: () => calls().filter((c) => OUTSIDE.test(c)) };
+  const taking = (name, on, after = '/') => ({ TAKE: path.join(runOf(F), 'log-holds', name), TAKE_ON: on, TAKE_AFTER: after });
+  return { taking, on: (PATH = process.env.PATH) => ({ PATH: `${dir}${path.delimiter}${PATH}` }), calls, underGuard: () => calls().filter((c) => OUTSIDE.test(c)) };
 }
 
 // ---- pairs ----

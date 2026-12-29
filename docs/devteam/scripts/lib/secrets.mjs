@@ -758,17 +758,17 @@ export function postSecretsNow(id, v, declared, posted, todo, values, by, copied
   if (done.length) {
     // they are stored: the line is written however long the log is busy, and it answers the question only if it is
     // still open, so what the owner said meanwhile stands (log-engine@1 §5)
-    let complete = false, kept = null, saved;
+    let complete = false, all = [], why = null, answered = true, saved;
     try { saved = decideAndAppend({
       keepWaiting: true, by, outside: () => '',
       read: () => ({ state: questionView(logGet(id)), path: 'full', reason: 'no-index-yet' }),
       check: (now) => ({ before: now.secrets_posted ?? [], closed: now.status === 'open' ? null : now.status }),
       watch: (l) => l.type === 'question' && l.id === id,
       lines: ({ before, closed }, _, unchecked) => {
-        const all = [...before.filter((p) => !done.some((d) => d.name === p.name)), ...done];
+        all = [...before.filter((p) => !done.some((d) => d.name === p.name)), ...done];
         complete = !closed && !unchecked && declared.every((x) => all.some((p) => p.name === x.name));
-        const why = closed ? `${id} was ${closed} while its secrets were being stored, and that stands` : unchecked ? `the log was too busy to check ${id} again, so posting its secrets does not answer it` : null;
-        kept = declared.every((x) => all.some((p) => p.name === x.name)) ? why : null;
+        answered = !!closed;
+        why = closed ? `${id} was ${closed} while its secrets were being stored, and that stands` : unchecked ? `the log was too busy to check ${id} again, so posting its secrets does not answer it: if it is still open, it needs an answer` : null;
         if (why) warn(why);
         return [{ type: 'question', op: 'set', id, secrets_posted: all, ...(complete ? { answer: `Posted ${all.length} secret${all.length > 1 ? 's' : ''}` } : {}) },
           // the owner's line has no field for a warning, so the kit's own note is saved with it
@@ -781,9 +781,11 @@ export function postSecretsNow(id, v, declared, posted, todo, values, by, copied
     }
     if (saved.missing.length) warn(`${done.map((d) => d.name).join(', ')} stored and recorded; only the note of the warning above could not be saved, so there is nothing to post again`);
     // an encrypted store lands only on an answer that says its secrets were posted (cmdMerge)
-    const closing = landing && kept ? ` The encrypted store waits in chore-${slug}: it can't land on this answer, so ask again for its secrets.` : landing;
-    nudgeSupervisor(`[devteam secrets ${complete ? 'posted' : kept ? 'all posted' : 'partly posted'} for ${id} from owner] ${done.map((d) => d.name).join(', ')}.${kept ? ` ${kept}.` : ''}${closing}`);
-    out(`posted ${done.map((d) => d.name).join(', ')}${complete ? `; ${id} is answered` : ''}${closing}`);
+    const closing = landing && why ? ` The encrypted store waits in chore-${slug}: it can't land on ${answered ? 'this answer' : 'a question with no answer'}, so ask again for its secrets.` : landing;
+    // the same words to the supervisor and to who posted (the dashboard shows what is printed here)
+    const names = done.map((d) => d.name).join(', '), then = `${why ? ` ${why}.` : ''}${closing}`;
+    nudgeSupervisor(`[devteam secrets ${complete ? 'posted' : declared.every((x) => all.some((p) => p.name === x.name)) ? 'all posted' : 'partly posted'} for ${id} from owner] ${names}.${then}`);
+    out(`posted ${names}${complete ? `; ${id} is answered` : why ? '.' : ''}${then}`);
   }
   if (failures.length) die(`not posted:\n  - ${failures.join('\n  - ')}`);
 }
