@@ -1,5 +1,5 @@
 // The dashboard's spare process (kit-2083): one `cli.mjs --spare` that has loaded the kit and waits for a command.
-// A1-A5 drive a spare by its own pipe, beside a fresh process given the same command. K1-K12 hold the keeper and
+// A1-A5 drive a spare by its own pipe, beside a fresh process given the same command. K1-K13 hold the keeper and
 // runOwnerAction to their rules with real processes. D1-D8 are about a real dashboard: most post to one, with a page open and with none.
 // Run: node --test --test-concurrency=2 test/spare-process.test.mjs
 import assert from 'node:assert/strict';
@@ -315,16 +315,20 @@ test('K11: with no descriptor left, neither a spare nor the start after one ends
   assert.deepEqual(JSON.parse(r.stdout), ['the spare process ended while it waited (EMFILE)', no, no, [false, false]], 'said, and no spare is named as serving either');
 });
 
-test('K12: an argument reaches a command through a spare as through a start: 110 KB of it, and half a character', { timeout: 60000 }, async () => {
-  const k = lib.spareKeeper({ env, cwd: kit, print: () => 'a' });
+test('K12: an argument reaches a command through a spare as through a start: 110 KB of it, and half a character', { timeout: 60000 }, async (t) => {
+  const F = threadsFixture('spare-words'); // a project of its own, whose kit says an unknown command back
+  t.after(() => F.done());
+  const own = await import(pathToFileURL(path.join(F.old, 'docs/devteam/scripts/lib/dashboard/data.mjs')).href);
+  const o = { env: { ...F.env({}), DEVTEAM_CHANNEL: 'dashboard' }, cwd: F.old, person: null, grant: null };
+  const k = own.spareKeeper({ env: o.env, cwd: F.old, print: () => 'a' });
   try {
     k.page(socket());
-    for (const [what, word] of [['long', `x${'\u00e9\u20ac\u{1f600}'.repeat(12000)}`], ['half a character', 'cut \ud83d here']]) {
+    for (const [what, word, back] of [['long', `x${'\u00e9\u20ac\u{1f600}'.repeat(12000)}`], ['half a character', 'cut \ud83d here', 'cut \ufffd here']]) {
       const times = [];
-      const spare = await act([word], { spare: k, timed: (t) => times.push(t.spare) }); // no such command, which its refusal says back
-      const start = await act([word]);
-      assert.deepEqual(times, [true], what);
-      assert.ok(start.stderr.length > word.length, `${what}: said back`);
+      const start = await own.runOwnerAction([word], o);
+      const spare = await own.runOwnerAction([word], { ...o, spare: k, timed: (x) => times.push(x.spare) });
+      assert.ok(start.stderr.includes(`"${back ?? word}"`), `${what}: a start says it back: ${start.stderr.slice(0, 200)}`);
+      assert.deepEqual(times, [true], `${what}: a spare ran it`);
       assert.ok(spare.stderr === start.stderr, `${what}: not the same words`);
       k.tick();
     }
