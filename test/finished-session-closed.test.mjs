@@ -166,7 +166,7 @@ test('C6 a read that fails leaves the session open: who its clients are, whether
     assert.ok(L.open(id), 'whether its window is the one shown could not be read');
     c.stdin.end('detach-client\n');
     await until(() => L.tmux('list-clients', '-t', `=${L.session}`) === '', 'the client has gone');
-    // only the read that decides fails, with a line of the owner's open
+    // only the read that decides fails; a mark of the owner's is there, and nothing but that read tells whether it still holds
     L.tmux('set-option', '-p', '-t', w, '@devteam-owner-floor', `${Date.now() - 3600000} open`);
     L.tick({ hooks: [L.always("*'R#{@devteam-prompt-readable}'*'F#{@devteam-owner-floor}'", 'exit 1')] });
     assert.ok(L.open(id), "the owner's line could not be read");
@@ -191,7 +191,7 @@ test('C6 a read that fails leaves the session open: who its clients are, whether
   } finally { c?.kill('SIGKILL'); L.done(); }
 });
 
-test('C7 so do folders and records that can\'t be read: the lines held for it, and its agent\'s own of its background agents', { skip: skip || (linux ? false : 'reads /proc') }, () => {
+test('C7 so do folders and records that can\'t be read: the lines held for it, and its agent\'s own of its background agents', { skip: skip || (!linux ? 'reads /proc' : process.getuid() === 0 ? 'root can read any file' : false) }, () => {
   const L = finished('finished-unlisted');
   const root = path.join(L.runDir, 'held'), its = (id) => path.join(root, encodeURIComponent(`${L.session}:${id}`)), shut = [];
   const shuts = (f) => { shut.push([f, fs.statSync(f).mode]); fs.chmodSync(f, 0o000); };
@@ -207,12 +207,16 @@ test('C7 so do folders and records that can\'t be read: the lines held for it, a
       plantSubagent(dir, 'a1', 'stopped');
       return file(cfg, pid, dir);
     });
-    const ids = ['demo-01-held', ...Object.keys(records)], left = () => ids.filter((id) => L.open(id));
+    // its screen, read twice: whether its agent is idle, then what it says of work still running; only the second fails
+    L.worker('demo-06-screen');
+    const seen = path.join(L.base, 'seen'), second = L.always(`*"capture-pane -p -t ${L.tmux('display-message', '-p', '-t', L.window('demo-06-screen'), '#{pane_id}')}"*`, `echo >> ${JSON.stringify(seen)}; [ $(( $(wc -l < ${JSON.stringify(seen)}) % 2 )) = 1 ] || exit 1`);
+    const ids = ['demo-01-held', ...Object.keys(records), 'demo-06-screen'], left = () => ids.filter((id) => L.open(id));
     // every folder of held lines, then each one's own
     shuts(root); L.tick(); opens();
     assert.deepEqual(left(), ids, 'the held lines could not be listed');
-    shuts(its('demo-01-held')); files.forEach(shuts); L.tick(); opens();
+    shuts(its('demo-01-held')); files.forEach(shuts); L.tick({ hooks: [second] }); opens();
     assert.deepEqual(left(), ids, 'each has something that could not be read');
+    assert.equal(fs.readFileSync(seen, 'utf8').length, 2, 'its screen was read twice');
     // read again, they close, three in a tick
     L.tick(); L.tick();
     assert.deepEqual(left(), []);

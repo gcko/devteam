@@ -1537,7 +1537,7 @@ export function stdioServer(pid) {
 // kit-1261), read as suspend reads them (paneIdleAtPrompt's PANE_SHELL, paneAgentChildren). Not
 // counted for sure is not idle.
 export function agentOwnWork(target, { unread = 0 } = {}) {
-  const screen = paneScreen(target);
+  const screen = paneScreen(target); if (unread && !screen.some((l) => l.trim())) return unread;
   if (screen.some((l) => PANE_SHELL.test(l.trim()))) return 'its pane shows a background shell running';
   // kit-1273: Claude Code's background subagents run inside its own process, with no child while they
   // wait on the API. Its screen says so once its turn is over ("✻ Waiting for 1 background agent to
