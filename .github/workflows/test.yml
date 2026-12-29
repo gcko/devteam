@@ -14,16 +14,39 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   # the apps (apps@1), built once at the root (DEVTEAM_BASE_PATH empty) for every kit job: each app's
-  # export (out/) and its library build (lib-dist/), handed on as one artifact
+  # export (out/) and its library build (lib-dist/), handed on as one artifact. When nothing they are built
+  # from changed, they come from a cache and nothing is installed or built (kit-2297). The key is the Node
+  # version and a hash of this file (which holds the build command), everything under apps/ and the root
+  # package.json (Next.js looks for a browserslist there), which is all the builds read of this repo:
+  # test/apps-build-cache.test.mjs follows the apps' imports and configs and fails when one leads outside
+  # it. The release builds (release.yml, test-stress.yml) never use the cache.
   build-apps:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      # git's list of those files, each with its path and its contents' id. Not hashFiles(): it leaves the
+      # paths out, so a renamed route would keep the old build
+      - id: from
+        run: |
+          set -euo pipefail
+          hash=$(git ls-tree -r HEAD -- .github/workflows/test.yml package.json apps | sha256sum | cut -d ' ' -f 1)
+          echo "hash=$hash" >> "$GITHUB_OUTPUT"
+      # saved after the job's last step, when the job passed
+      - id: apps
+        uses: actions/cache@v5
+        with:
+          path: |
+            apps/*/out
+            apps/*/lib-dist
+          key: apps-build-node24-${{ steps.from.outputs.hash }}
+      # only the build needs Node, and setting it up takes up to 5 s
+      - if: steps.apps.outputs.cache-hit != 'true'
+        uses: actions/setup-node@v5
         with:
           node-version: 24
-      - run: |
+      - if: steps.apps.outputs.cache-hit != 'true'
+        run: |
           set -euo pipefail
           for d in apps/*/; do [ -f "$d/package.json" ] || continue; (cd "$d" && npm ci --ignore-scripts && DEVTEAM_BASE_PATH= npm run build) || exit 1; done
       - uses: actions/upload-artifact@v4
