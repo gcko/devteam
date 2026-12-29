@@ -332,13 +332,16 @@ test('K1 the kit\'s code never calls ccswap, but for box-pins asking its version
     .filter((e) => e.isFile() && /\.(?:mjs|cjs|js|ts|tsx|sh)$/.test(e.name)).map((e) => path.relative(root, path.join(e.parentPath ?? e.path, e.name))));
   assert.ok(files.length > 100 && [...Object.keys(allowed), ACCOUNTS].every((f) => files.includes(f)), 'the kit\'s code was read');
   const read = (f) => fs.readFileSync(path.join(root, f), 'utf8');
-  // the move's own function: each line of it that has a tool's path, or could run a program, is one of
-  // these, and they only ask a tool its version and list the accounts
+  // the move's own function: each line of it that names a tool's or the launcher's path, or one of the helpers
+  // below that run a program, is one of these, and they only ask a tool its version and list the accounts
   const [move] = /^export function accountsMove\([\s\S]*?^\}$/m.exec(read(ACCOUNTS)) ?? assert.fail('no accountsMove');
-  const runs = /\bTOOLS\b|\/opt\/|\brunCswap\b|\bcall\b|\bspawn|(?<!\.)\bexec|\b(?:switchAccount|rotateAccounts|cswapAccounts)\b/;
+  const runs = /\b(?:TOOLS|LAUNCHER|findCswap)\b|\/opt\/|\b(?:runCswap|call|switchAccount|leaveFullAccount|rotateAccounts|cswapAccounts)\b|\bsh\(|\bspawn|(?<!\.)\bexec/;
   assert.deepEqual(move.split('\n').map((l) => l.trim()).filter((l) => runs.test(l) && !l.startsWith('//')), [
     "const TOOLS = { 'claude-swap': '/opt/claude-swap/bin/cswap', ccswap: '/opt/ccswap/bin/ccswap' };",
+    "const LAUNCHER = '/usr/local/bin/cswap';",
     'if (!Object.hasOwn(TOOLS, to)) die(usage, 2);',
+    "const isLauncher = (f) => { try { return fs.realpathSync(f) === fs.realpathSync(LAUNCHER) && fs.readFileSync(f, 'utf8').includes('accounts-tool'); } catch { return false; } };",
+    "return [...new Set([LAUNCHER, ...found, ...(v?.includes('/') ? [v] : [])])].filter((f) => !isLauncher(f));",
     "const r = runCswap(TOOLS[tool], ['--version']);",
     "return (r.status === 0 && /\\d+(?:\\.\\d+)+\\S*/.exec(r.stdout)?.[0]) || die(`${tool} doesn't run (${TOOLS[tool]}: ${r.error?.code ?? `exit ${r.status}`}); nothing was changed`);",
     'const call = (tool, args) => { hold(); return runCswap(TOOLS[tool], args); };',
