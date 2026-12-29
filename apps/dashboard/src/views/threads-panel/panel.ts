@@ -9,6 +9,7 @@
 // round card; thButton is a global, as the page's.
 import { SHELL_ROUTES } from '../../lib/shell-routes';
 import { expose } from '../../shared/compat';
+import { askShown } from '../../lib/thread-rules';
 import { THREADS_KEY, TH_ID, TH_MARK, inInbox, settingRow, tButton, thAgo, thSeen, tlCursor, tlEl, tlHome, tlMark, tlOwn, tlVisible } from '../../lib/threads-panel-rules';
 import { escHtml, tabPanel, tabSelected, threadsTabs } from '../../shared/shell/shell';
 import { compoundBox } from '../attachments';
@@ -24,13 +25,13 @@ import { shell, viewer } from '../shell/state';
 import { isTermTab, termSync, termTabsOff } from '../terminal';
 import { askDraw, tState, thAdopt, tlCard, tlDraftPrune, tlDraw, tlHeld, tlMarkRow, tlPins, tlPinsInto, tlReplace, tsFrame, tsOn, tsPost, tsRaise } from '../thread';
 import { threadState } from '../thread/state';
-import { parseSettingView, parseSuggView, tFit, tFrameOn, tGoRoute, tKey, tLanded, tOverlay, tPendId, tPins, tSubjectAt, tWhere } from '../threads-core';
+import { parseSettingView, parseSuggView, tCardState, tFit, tFrameOn, tGoRoute, tKey, tLanded, tOverlay, tPendId, tPins, tSubjectAt, tWhere } from '../threads-core';
 import { threadsCoreState } from '../threads-core/state';
 import { NR_NONE, NR_ORDER, avShowMe, nrFocus, nrKey, nrLead, nrOf, nrOpen, nrPin, nrRow, tNoteState, tShot } from '../viewer';
 import { viewerState } from '../viewer/state';
 import { artHref, dlink, glink, qlink, tlink, words } from '../words';
 import { threadsPanelState } from './state';
-import { FEED, feedBack, feedBackHtml, feedDraw, feedOpen, feedRows, feedSync, inboxCardOf } from './feed';
+import { FEED, feedBack, feedBackHtml, feedDraw, feedOpen, feedRows, feedSync, feedThread, inboxCardOf } from './feed';
 import { qvBack, qvChatting, qvOf, qvRef } from './question';
 import { replaceEntry } from '../shell/pop';
 import { copyLinkButton } from '../../lib/copy-link';
@@ -520,8 +521,9 @@ export function tCounts(threads: Loose) {
 // An item subject no longer drawn anywhere, or a Settings or Efficiency row that isn't.
 export const thGone = (t: Loose) => (t.subject?.kind === 'item' && !tlHome(t.subject)) || tlRowOf(t.subject)?.el === null;
 // A row: one button. Its mark (open only), where its subject is with its pin's number (an open thread whose
-// subject is drawn), the time since, and its title. No line under it (spec §2.3). In the Inbox feed (kit-713, feed:
-// feedThread's), also its key, the kind "Thread", one line under the title (ask: the blue "Asks you" line), an open
+// subject is drawn), the time since, and its title. Under it, in every list, the wait line while the owner waits for a
+// reply (kit-2181), else no line (spec §2.3). In the Inbox feed (kit-713, feed: feedThread's), also its key, the kind
+// "Thread", one line under the title (feedThread's, where the wait line isn't; ask: the blue "Asks you" line), an open
 // ask's thread marked the owner's move; a resolved one has no mark, as without it.
 export function thRow(t: Loose, nums: Loose, feed: { st?: ReturnType<typeof tState>; line?: string; ask?: boolean } | null = null) {
   // an artifact note (kit-939): its round's one row, in every list, drawn for the note that stands for it; nothing for
@@ -542,11 +544,34 @@ export function thRow(t: Loose, nums: Loose, feed: { st?: ReturnType<typeof tSta
   // a note on an artifact to check (kit-145): what it waits for, its picture and Show me, beside the row's button
   const toCheck = t.subject?.kind === 'artifact' && tNoteState(t) === 'check' ? `<div class="th-check"><span class="badge">to check</span><span class="grow"></span>${tShot(t, true)}${(avShowMe as Loose).to(t) ? `<button type="button" class="ghost" data-tl-show="${esc(t.id)}">Show me</button>` : ''}</div>` : '';
   const kind = feed ? '<span class="k k-thread">Thread</span>' : '';
-  const line = feed?.line ? `<span class="th-last${feed.ask ? ' ask' : ''}">${esc(feed.line)}</span>` : '';
+  // while the owner waits for a reply, the thread's own wait line (tlCardBody's); an open ask is the owner's move first
+  const TL = threadsPanelState.TL as Loose;
+  const typed = t.turns?.at(-1)?.client === TL.typedFor?.[t.id] ? TL.typed?.[t.id] : undefined;
+  const wait = st && !feed?.ask ? tCardState(t, Date.now(), typed === 'held' && !askShown() ? true : typed, TL.pane, undefined, undefined, TL.threads) : null;
+  const line = wait ? `<span class="th-last th-wait">${esc(wait)}</span>` : feed?.line ? `<span class="th-last${feed.ask ? ' ask' : ''}">${esc(feed.line)}</span>` : '';
   const at = feed && !st ? t.resolved_at : t.activity_at;
   // the feed's chips open the subject's peek; the Threads and Resolved lists' rows open the thread (task-3 F1)
   const pk = feed && t.subject ? sjPeek(t.subject, t) : null;
   return `<li><button type="button" class="th-row${st ? ` st-${st}` : ''}${feed && !st ? ' done' : ''}${on ? ' on' : ''}"${feed ? ` data-feed="thread:${esc(t.id)}"` : ''} data-tl-open="${esc(t.id)}"${on ? ' aria-current="true"' : ''}>${mark}<span class="th-s">${n ? `<span class="pinchip">${n}</span>` : ''}${kind}<span class="th-where${feed ? ' sj-chip' : ''}"${pk ? ` data-sj-peek="${esc(pk)}"` : ''}>${esc(where)}</span></span><span class="th-tm">${esc(thAgo(at))}</span><span class="th-w">${esc(t.title)}</span>${line}</button>${toCheck}</li>`;
+}
+// The wait lines of a list kept as it was while the focus is in it (on a row after Back) or, in a viewer tab, in the pane
+// it is part of (on the filter): written in place, so what they say stays true, and gone as the reply lands. The rest of
+// the row waits for the list's own draw, which a line written here makes sure of. Nothing moves while anything is pressed:
+// a row above could grow, and the click land on another.
+function thWaitDraw() {
+  const ul = $('tl-list');
+  if (!ul || FEED.pressed || threadsPanelState.TL.pressed || !(ul.closest('#th-pane') ?? ul).contains(document.activeElement)) return;
+  for (const b of ul.querySelectorAll('button[data-tl-open]') as Loose) {
+    const t = threadsPanelState.TL.threads.find((x: Loose) => x.id === b.dataset.tlOpen), box = document.createElement('template');
+    if (t?.status === 'open') box.innerHTML = b.dataset.feed ? feedThread(t, new Map()).html : thRow(t, new Map());
+    const was = b.querySelector('.th-last'), now = box.content.querySelector('.th-last');
+    if (!was?.matches('.th-wait') && !now?.matches('.th-wait')) continue;
+    if (was && was.textContent === now?.textContent && was.className === now?.className) continue;
+    if (b.dataset.feed) FEED.html = null;
+    else threadState.TH.pane = null;
+    was?.remove();
+    if (now) b.append(now);
+  }
 }
 // The threads list, under the Inbox filter's Threads or Resolved (kit-712): what the terminal asks (#ask-threads,
 // askDraw's), then every open thread, newest activity first, or (th=resolved) the last 50 resolved, newest first.
@@ -637,6 +662,7 @@ export function thDraw({ view = false }: Loose = {}) {
   if (slot && slot.hidden !== noSlot) slot.hidden = noSlot;
   // the feed's rows and cards (kit-713); back from an item, the feed where it was (feedBack)
   if (!noInbox) { feedDraw(view); if (view) feedBack(); }
+  thWaitDraw();
   // the terminal follows: polling only the one shown, Wide and the hidden + (kit-614)
   termSync(sel === 'terminal' ? threadState.TH.th : null);
   inboxMark();

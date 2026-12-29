@@ -46,6 +46,7 @@ import { drainReason } from '../fleet.mjs';
 import { draining } from '../fleet.mjs';
 import { efficiencyData } from '../metrics.mjs';
 import { encodedBytes } from '../threads.mjs';
+import { errorWatch } from '../failures.mjs';
 import { factsRepo } from '../repos.mjs';
 import { features } from '../graph.mjs';
 import { findCycle } from '../graph.mjs';
@@ -399,7 +400,7 @@ export const keepAlive = (srv) => { srv.keepAliveTimeout = 65000; srv.headersTim
 // typing its nudge after its reply; an accounts-tick run). Never cut off by the restart.
 export const inFlight = new Set();
 export const liveChildren = new Set();
-export const trackRequests = (srv) => { srv.on('request', (req, res) => { inFlight.add(res); res.once('close', () => inFlight.delete(res)); }); return srv; };
+export const trackRequests = (srv) => { errorWatch(srv); srv.on('request', (req, res) => { inFlight.add(res); res.once('close', () => inFlight.delete(res)); }); return srv; };
 export const trackChild = (child) => { if (child?.pid) { liveChildren.add(child); child.once('close', () => liveChildren.delete(child)); child.once('error', () => liveChildren.delete(child)); } return child; };
 export const PORT_BASE = Number(process.env.DEVTEAM_PORT_BASE ?? 4321);
 export const PORT_RANGE = Array.from({ length: 25 }, (_, i) => PORT_BASE + i);

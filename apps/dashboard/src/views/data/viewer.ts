@@ -5,6 +5,7 @@ import { presence } from '../../shared/presence';
 import { ttPeekPlace } from '../shell';
 import { $ } from '../shell/page';
 import { viewer } from '../shell/state';
+import { tlDraw } from '../thread';
 import { thButton, tlOpen, tlRefresh } from '../threads-panel';
 import { viewerPublicFrom } from '../library';
 import { avFpSeen, previewInfo, showArtifact, showPreview, tsBar } from '../viewer';
@@ -81,8 +82,9 @@ export async function viewerBoot() {
   // a #talk/<id> link opens its card here: route() never runs in a viewer (decision 22)
   viewerTalk();
   addEventListener('hashchange', viewerTalk);
-  // not while presence is live: its changed reads them at once (presenceLive)
-  setInterval(() => { if (document.visibilityState === 'visible' && !presence.live()) later(tlRefresh); }, 5000);
+  // not while presence is live: its changed reads them at once (presenceLive), and the beat only redraws, for the ages and
+  // the wait line, which no data read redraws here
+  setInterval(() => { if (document.visibilityState === 'visible') { if (presence.live()) tlDraw(); else later(tlRefresh); } }, 5000);
   // one ask at a time (a describe can take 12 s), for the stage as it is when asked; main only (a draft has its 2 s poll)
   let asking = false;
   setInterval(async () => {
