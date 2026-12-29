@@ -1272,10 +1272,9 @@ export function cmdStatus() {
     const owed = / WAITING ON SUPERVISOR /.test(mergeLineStatus(q, r.minutes_silent > loadSettings().stale_after_minutes));
     return { ...r, merge_line: { repo: q.repo, n: q.n, of: q.of, stopped: q.stopped, owed, fixed: q.fixed, confirming: !!q.confirming, ...(q.hold && !q.hold.ended ? { hold: { id: q.hold.id, reason: q.hold.reason, until: q.hold.until } } : {}) } };
   };
+  const sessions = threadSessionRows(); // the thread sessions with a window up (kit-2285)
   // status --json wrote nothing before it read the line, and reads it without stamping: the line reads
   // questions(), whose first-sight stamp resolves the writer, refused in a checkout that names none
-  // the thread sessions with a window up (kit-2285)
-  const sessions = threadSessionRows();
   if (flags.json) {
     const was = NO_STAMP;
     setNO_STAMP(true);
