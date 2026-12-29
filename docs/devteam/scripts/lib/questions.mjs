@@ -511,7 +511,7 @@ export function citeTargets() {
   const [a, b] = positional;
   switch (command) {
     case 'merge': return [a, flagStr('chore') !== undefined ? `chore-${choreSlug(flagStr('chore'))}` : null, flagStr('plan'), flagStr('plan') ? `plan-${flagStr('plan')}` : null].filter(Boolean);
-    case 'ticket': return ['add', 'set', 'hold', 'release', 'done-elsewhere'].includes(a) ? [b] : null;
+    case 'ticket': return ['add', 'set', 'hold', 'release', 'wait', 'done-elsewhere'].includes(a) ? [b] : null;
     case 'withdraw': return [a];
     case 'goal': return a === 'hold' ? [b === 'upkeep' ? upkeepOrVirtual().id : b, b] : null;
     case 'worker': return [a, ...(features().get(tickets().get(a)?.feature)?.goals ?? [])];
@@ -1343,7 +1343,7 @@ export const DOMAIN_OF_KIND = {
   // the metrics findings the kit names today (collectMetrics and its helpers, SPEND_FINDINGS, EVERY_REPORT_FINDINGS)
   ...Object.fromEntries([
     'account-needs-login accounts-capacity-gap accounts-exhausted agent-exited approval-unchecked artificial-wait artificial-waits blocked blocked-by-goal-hold blocked-on-owner',
-    'blocked-prompt blocked-without-question cert-expiring chat-quote-not-found chore-outgrown cost-hotspot cost-per-point-rising costly-ticket',
+    'blocked-prompt blocked-without-question capacity-wait cert-expiring chat-quote-not-found chore-outgrown cost-hotspot cost-per-point-rising costly-ticket',
     'dashboard-down detail-follow-up done-elsewhere-gone escaped-defects exterior-drift exterior-stale fast-tasks-unrouted fix-unverified',
     'flaky-gate flaky-test fleet-idle goal-at-target goal-drained goal-unjudged held-done-elsewhere held-long idle-capacity idle-planning',
     'inbox-stalled incident-unowned kind-unused kit-memory lesson-unkept line-empty line-pressure link-behind-auth link-prs-unread link-unreachable',

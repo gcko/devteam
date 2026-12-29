@@ -53,6 +53,8 @@ import { byTime } from './log-sync.mjs';
 import { canonical } from './settings.mjs';
 import { capOf } from './holds.mjs';
 import { capWords } from './holds.mjs';
+import { capacityFindings } from './acks.mjs';
+import { capacityWait } from './acks.mjs';
 import { chatQuotesNotFound } from './spend.mjs';
 import { choreFacts } from './goals.mjs';
 import { choreOutgrown } from './chore-idle.mjs';
@@ -764,7 +766,7 @@ export function collectMetrics(since, reviewsSince = 0) {
       // its duty move instead (dutyMoves, D2), so one late chore is one wake, not three
       const late = !!reg && entry.by === 'worker' && st.overdue && Date.now() - Date.parse(st.due_since) > 2 * RC.grace(entry) * DAY;
       if (st.due && !st.held) add(late ? 'high' : 'medium', st.overdue ? 'recurring-overdue' : 'recurring-due', subj, `${entry.title}: due since ${recurringFailures.isoSec(st.due_since)}${st.overdue ? `, over ${late ? 'twice ' : ''}its ${RC.grace(entry)} day(s) of grace` : ''} (a ${entry.by}'s chore)${reg ? '' : '; not registered through an answer'}`, reg ? `recurring start ${name}` : `register it first: ask a recurring-edit showing main's entry (supervisor.md, Registering or changing one); recurring start refuses a job the owner didn't approve through an answer`);
-      if (st.stuck && !['park', 'let-go'].includes(mode)) add('medium', 'recurring-stuck', subj, `${entry.title}: started ${recurringFailures.isoSec(st.open.start)} as ${st.open.ref} and not finished in ${RC.grace(entry)} day(s)`, RC.isTicketRef(st.open.ref) ? `see to ${st.open.ref}: start or unstick its worker, or supersede it` : `land it (chore pr, then merge --chore ${st.open.ref.replace(/^chore-/, '')}), or recurring done ${name} --nothing "<why>" | --abandoned "<why>"; if its PR was closed unmerged, recurring start ${name} reads it as abandoned (it starts again when its next slot is due)`);
+      if (st.stuck && !['park', 'let-go'].includes(mode) && !(RC.isTicketRef(st.open.ref) && capacityWait(st.open.ref))) add('medium', 'recurring-stuck', subj, `${entry.title}: started ${recurringFailures.isoSec(st.open.start)} as ${st.open.ref} and not finished in ${RC.grace(entry)} day(s)`, RC.isTicketRef(st.open.ref) ? `see to ${st.open.ref}: start or unstick its worker, or supersede it` : `land it (chore pr, then merge --chore ${st.open.ref.replace(/^chore-/, '')}), or recurring done ${name} --nothing "<why>" | --abandoned "<why>"; if its PR was closed unmerged, recurring start ${name} reads it as abandoned (it starts again when its next slot is due)`);
     }
   }
   // kit-165: a job change the owner said Yes to and that hasn't landed after 2 days of Upkeep running
@@ -813,6 +815,7 @@ export function collectMetrics(since, reviewsSince = 0) {
   const H = heldByMap();
   const live = (id) => { const t = ts.get(id); return !!t && isActive(t) && !landedSha(id) && !['park', 'let-go'].includes(ticketMode(t)); };
   for (const [id, p] of phaseNow) {
+    if (capacityWait(id)) continue; // deferred for room (ticket wait): capacityFindings speaks for it past 24 h
     const h = (now - p.sinceMs) / 3600000;
     // Blocked on an open owner question (asked for it, or naming it in blocks): the next move is the
     // owner's, already in their inbox, so say which question rather than tell the supervisor to act.
@@ -976,6 +979,8 @@ export function collectMetrics(since, reviewsSince = 0) {
   const workers = workersActive(ts);
   const ready = [...ts.values()].filter((t) => isActive(t) && !isHeld(t) && !landedSha(t.id) && !(activeWorker(t.id) && !stoppedLaunch(t.id)) && !workers.starting.includes(t.id) && (t.depends_on ?? []).every((d) => landedSha(d)) && !notSchedulable(t) && ticketMode(t) === 'run');
   holdFindings(add, settings);
+  capacityFindings(add);
+  const deferred = ready.filter((t) => capacityWait(t.id)).length;
   packagePinFindings(add);
   // A goal's live ticket that waits, directly or through others, on work of a goal
   // PRIORITY_INVERSION_GAP or more numbers worse that nobody has started: a ticket that could start
@@ -986,14 +991,15 @@ export function collectMetrics(since, reviewsSince = 0) {
   // Blockers with no priority (chores, unprioritised goals) are never lower, so never named.
   // A held ticket that waits still counts as waiting, as it still passes its priority on in
   // effectivePriorities: its hold is a pause, and the work it waits on is still behind when it lifts.
-  // While the fleet drains or memory is full nothing starts, so it is quiet, as idle-capacity is.
+  // While the fleet drains or memory is full nothing starts, so it is quiet, as idle-capacity is; so is a
+  // blocker deferred for room (ticket wait), which capacity-wait speaks for past 24 h.
   if (!drained && !memFull) {
     const run = new Map([...ts].filter(([id, t]) => live(id) && ticketMode(t) === 'run'));
     const clos = closures(run);
     // the frontier nobody has started, with each ticket's own priority, worked out once
     const frontier = new Map();
     for (const [id, t] of run) {
-      if (countsAsWorker(t) || !(t.depends_on ?? []).every((d) => landedSha(d))) continue;
+      if (countsAsWorker(t) || !(t.depends_on ?? []).every((d) => landedSha(d)) || capacityWait(id)) continue;
       const own = ownPriority(t);
       if (own) frontier.set(id, { ...own, held: isHeld(t) ? t.held : null });
     }
@@ -1102,7 +1108,7 @@ export function collectMetrics(since, reviewsSince = 0) {
   // idle-capacity speaks first, and fleet-idle never would
   const ahead = !drained && startable.length && active < capOf(settings.max_active_tickets) && !memFull ? planAheadStarts(ts, H) : [];
   if (!drained && readyFix.length && active >= capOf(settings.max_active_tickets) && active < capOf(settings.max_active_tickets) + (settings.incident_slots ?? 0) && !memFull) add('medium', 'idle-capacity', `${readyFix.length} fix ready`, `${active}/${capWords(settings.max_active_tickets)} workers active, and an incident slot is free`, `make a worker for: ${readyFix[0].id}`);
-  if (!drained && startable.length && active < capOf(settings.max_active_tickets) && !memFull) add('medium', 'idle-capacity', `${startable.length} ready`, `${active}/${capWords(settings.max_active_tickets)} workers active${startable.length < ready.length ? `; ${ready.length - startable.length} more wait on a running ticket whose touches they overlap` : ''}`, `make workers for: ${startable.slice(0, 5).map((t) => t.id).join(', ')}${ahead.length ? `; then for plan-ahead tickets, whose spec and plan can start now: ${ahead.slice(0, 3).map((r) => r.id).join(', ')}` : ''}`);
+  if (!drained && startable.length && active < capOf(settings.max_active_tickets) && !memFull) add('medium', 'idle-capacity', `${startable.length} ready`, `${active}/${capWords(settings.max_active_tickets)} workers active${startable.length < ready.length - deferred ? `; ${ready.length - deferred - startable.length} more wait on a running ticket whose touches they overlap` : ''}${deferred ? `; ${deferred} wait for room` : ''}`, `make workers for: ${startable.slice(0, 5).map((t) => t.id).join(', ')}${ahead.length ? `; then for plan-ahead tickets, whose spec and plan can start now: ${ahead.slice(0, 3).map((r) => r.id).join(', ')}` : ''}`);
   // the slots and planning above that the machine's memory leaves no room for: say that instead
   if (memFull && (idlePlanning || (!drained && ((startable.length && active < capOf(settings.max_active_tickets)) || (readyFix.length && active < capOf(settings.max_active_tickets) + (settings.incident_slots ?? 0)))))) add('medium', 'memory-full', 'machine', `${memFull.words}, with ${ready.length} ticket${ready.length === 1 ? '' : 's'} ready, ${active}/${capWords(settings.max_active_tickets)} workers active${idlePlanning ? `, and ${idlePlanning} waiting for a planner` : ''}`, 'start nothing new until some finish (a resume is fine); if this keeps happening, set max_active_tickets (or lower it), your own setting');
   // A fleet with nothing running: no worker and no planner for FLEET_IDLE_MS while it is neither
@@ -1151,11 +1157,12 @@ export function collectMetrics(since, reviewsSince = 0) {
       // a goal not running, parked, or an open owner question naming it. Planned: the rest that
       // aren't ready (waiting on a dependency or a running ticket's touches).
       const open = [...ts.values()].filter((t) => isActive(t) && !landedSha(t.id) && !countsAsWorker(t));
-      const heldT = open.filter((t) => isHeld(t) || ticketMode(t) !== 'run' || H.has(t.id) || workerState(t.id)?.phase === 'parked');
+      const heldT = open.filter((t) => isHeld(t) || ticketMode(t) !== 'run' || H.has(t.id) || (workerState(t.id)?.phase === 'parked' && !capacityWait(t.id)));
       const heldIds = new Set(heldT.map((t) => t.id));
-      const readyT = ready.filter((t) => !heldIds.has(t.id));
+      const readyT = ready.filter((t) => !heldIds.has(t.id) && !capacityWait(t.id));
       const readyIds = new Set(readyT.map((t) => t.id));
-      const planned = open.filter((t) => !heldIds.has(t.id) && !readyIds.has(t.id)).length;
+      const roomT = open.filter((t) => !heldIds.has(t.id) && capacityWait(t.id)).length;
+      const planned = open.filter((t) => !heldIds.has(t.id) && !readyIds.has(t.id)).length - roomT;
       // of those, the plan-ahead tickets worth a worker (planAheadStarts): only their build waits on a
       // dependency, so a worker can spec and plan them now (planning.md). A fleet whose builds all
       // wait still has that work to start, and a supervisor reading only "held" won't see it.
@@ -1166,7 +1173,7 @@ export function collectMetrics(since, reviewsSince = 0) {
       const ids = (xs) => xs.slice(0, 3).map((x) => x.id).join(', ');
       // work already planned goes before work made up: a ready chore, then a plan-ahead ticket, then a new chore
       const aheadMove = `start a plan-ahead ticket, so its spec and plan are done when its dependencies merge (${aheadT.length ? ids(aheadT) : 'none'})`;
-      add(idleMs > 2 * FLEET_IDLE_MS ? 'high' : 'medium', 'fleet-idle', 'fleet', `no worker or planner has run for ${(idleMs / 3600000).toFixed(1)}h (last sign of life ${lastAt}); ${readyT.length} ticket${readyT.length === 1 ? '' : 's'} ready, ${heldT.length} held, ${planned} planned (${aheadT.length} can plan ahead)`, `in order: ${(chore ? [`start a ready chore (worker ${chore.id})`, aheadMove] : [aheadMove, 'add a chore from what the metrics or the code point at']).map((m, i) => `${i + 1}. ${m}`).join('; ')}; 3. split a held ticket so the part that doesn't need the owner runs (${heldT.length ? ids(heldT) : 'none held'}); 4. give an open no-default question a default (${noDefault.length ? ids(noDefault) : 'none open'}); 5. propose the next goal from strategy.md (a proposal question naming the "How it wins" line it serves, supervisor.md §9)`);
+      add(idleMs > 2 * FLEET_IDLE_MS ? 'high' : 'medium', 'fleet-idle', 'fleet', `no worker or planner has run for ${(idleMs / 3600000).toFixed(1)}h (last sign of life ${lastAt}); ${readyT.length} ticket${readyT.length === 1 ? '' : 's'} ready, ${roomT ? `${roomT} waiting for room, ` : ''}${heldT.length} held, ${planned} planned (${aheadT.length} can plan ahead)`, `in order: ${(chore ? [`start a ready chore (worker ${chore.id})`, aheadMove] : [aheadMove, 'add a chore from what the metrics or the code point at']).map((m, i) => `${i + 1}. ${m}`).join('; ')}; 3. split a held ticket so the part that doesn't need the owner runs (${heldT.length ? ids(heldT) : 'none held'}); 4. give an open no-default question a default (${noDefault.length ? ids(noDefault) : 'none open'}); 5. propose the next goal from strategy.md (a proposal question naming the "How it wins" line it serves, supervisor.md §9)`);
     }
   }
   lap('strategy and idle', f);
