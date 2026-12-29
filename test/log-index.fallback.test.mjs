@@ -28,7 +28,7 @@ after(() => { for (const d of [home, privateTmp]) if (d) fs.rmSync(d, { recursiv
 process.chdir(home);
 process.argv = [process.execPath, path.join(lib, '..', 'cli.mjs'), 'answer']; // a command that writes, so git is asked each time
 await (await import(path.join(lib, 'state.mjs'))).init();
-const { engineRead, indexDir, loadSqlite, sqliteHasFix } = await import(path.join(lib, 'engine', 'index.mjs'));
+const { buildIndex, engineRead, indexDir, loadSqlite, sqliteHasFix } = await import(path.join(lib, 'engine', 'index.mjs'));
 const { dropLogCache, readLog } = await import(path.join(lib, 'log-sync.mjs'));
 const { sha256 } = await import(path.join(lib, 'lens.mjs'));
 const { ladder } = await import(path.join(lib, 'links.mjs'));
@@ -200,6 +200,29 @@ test('a command that must have origin\'s settings and can\'t: it is refused, who
     assert.deepEqual([r.status, r.stdout], [1, ''], `refused at ${first.split('(')[0]}`);
     assert.match(r.stderr, /origin/);
   }
+  // and inside a part of the kit that has refusals thrown to it: thrown on, not taken for an index that failed
+  const thrown = `(await import(${JSON.stringify(path.join(lib, 'base.mjs'))})).setDieThrows(true);
+    try { engineRead({ ids: [${JSON.stringify(QUESTION)}] }); } catch (e) { process.stdout.write(e.message); process.exit(0); }`;
+  const r = spawnSync(process.execPath, ['--input-type=module', '-e', src(thrown), 'cli.mjs', 'worker'], { cwd: home, encoding: 'utf8', timeout: 60000 });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /could not read main from origin/);
+});
+
+test('a project in no repo, whose settings are no JSON: the index refuses nothing the full replay does not', { skip: NO_INDEX }, () => {
+  const bare = fs.mkdtempSync(path.join(os.tmpdir(), 'log-index-bare-')), kit = path.join(bare, 'docs', 'devteam');
+  fs.mkdirSync(path.join(kit, 'run', 'log'), { recursive: true });
+  fs.mkdirSync(path.join(kit, 'project'));
+  fs.writeFileSync(path.join(kit, 'project', 'settings.md'), '```json devteam\n{ "gates": [\n```\n');
+  fs.copyFileSync(live('supervisor-2026-12.jsonl'), path.join(kit, 'run', 'log', 'supervisor-2026-12.jsonl'));
+  const src = `await (await import(${JSON.stringify(path.join(lib, 'state.mjs'))})).init();
+    const { engineRead } = await import(${JSON.stringify(path.join(lib, 'engine', 'index.mjs'))});
+    const { readLog } = await import(${JSON.stringify(path.join(lib, 'log-sync.mjs'))});
+    const r = engineRead({ ids: [${JSON.stringify(QUESTION)}] });
+    process.stdout.write(JSON.stringify([r.path, r.reason, r.records.size, readLog().objects.has(${JSON.stringify(QUESTION)})]));`;
+  const r = spawnSync(process.execPath, ['--input-type=module', '-e', src, 'cli.mjs', 'answer'], { cwd: home, encoding: 'utf8', timeout: 60000, env: { ...process.env, DEVTEAM_PROJECT: path.join(kit, 'project') } });
+  fs.rmSync(bare, { recursive: true });
+  assert.equal(r.status, 0, `it ended the command: ${r.stderr.slice(-300)}`);
+  assert.deepEqual(JSON.parse(r.stdout), ['full', 'error', 1, true]);
 });
 
 test('the constitution\'s owner_only list changes, and the kit\'s code does not: a line it let in or kept out is read by the new list', { skip: NO_INDEX }, () => {
@@ -440,6 +463,69 @@ const atCommits = (at) => {
   let n = 0;
   return { DatabaseSync: class extends sqlite.DatabaseSync { exec(q) { if (q === 'COMMIT') at(n + 1, 'before'); super.exec(q); if (q === 'COMMIT') at(++n, 'after'); } } };
 };
+
+test('a long file read in parts: another process that goes on from a part is seen, and its index stays', { skip: NO_INDEX }, () => {
+  // the other one lands the next part and is gone, which moves the file's place; reads the rest, which gives it its
+  // stat too; or has only a last line with no newline to read, which gives the stat and leaves the place
+  const f = 'kit-11-parts.jsonl', PART = 4000;
+  const phase = (i) => line({ id: `h-20261203-${String(i).padStart(9, '0')}-kit-11-parts`, type: 'phase', op: 'new', at: '2026-12-03T00:00:00.000Z', by: 'kit-11-parts', ticket: 'kit-11-parts', from: 'build', to: 'build', note: `n${i}` });
+  const other = `process.argv[1] = ${JSON.stringify(process.argv[1])};
+    await (await import(${JSON.stringify(path.join(lib, 'state.mjs'))})).init();
+    const { engineRead } = await import(${JSON.stringify(path.join(lib, 'engine', 'index.mjs'))});
+    const { DatabaseSync } = process.getBuiltinModule('node:sqlite');
+    const stops = { DatabaseSync: class extends DatabaseSync { exec(q) { super.exec(q); if (q === 'COMMIT' && this.location()?.endsWith('index.db') && this.prepare('SELECT lines FROM files WHERE name = ?').get(${JSON.stringify(f)})?.lines === ${2 * PART}) { process.stdout.write('a part'); process.exit(0); } } } };
+    process.stdout.write(engineRead({ ids: ['h-none'] }, { sqlite: stops }).path);`;
+  const lines = (n) => Array.from({ length: n }, (_, i) => phase(i)).join('');
+  for (const [what, text, went, left] of [['the next part', lines(2 * PART + 5), 'a part', 5], ['the rest', lines(PART + 5), 'index', 0], ['a last line with no newline', lines(PART + 1).trimEnd(), 'index', 0]]) {
+    indexed(`before: ${what}`);
+    fs.writeFileSync(live(f), text);
+    let ran = null;
+    const place = () => { const d = new sqlite.DatabaseSync(db()); try { return d.prepare('SELECT lines, stat FROM files WHERE name = ?').get(f); } finally { d.close(); } };
+    const inParts = atCommits((n, when) => {
+      if (ran || when !== 'after' || place()?.lines !== PART) return;
+      const r = spawnSync(process.execPath, ['--input-type=module', '-e', other, 'cli.mjs', 'answer'], { cwd: home, encoding: 'utf8', timeout: 60000 });
+      ran = r.stdout || r.stderr;
+    });
+    const dir = indexDir();
+    fallsBack('locked', { sqlite: inParts });
+    assert.equal(ran, went, `${what}: the other process went on from the part`);
+    assert.equal(indexDir(), dir, `${what}: the index it finished is still there`);
+    assert.equal(indexed(`after: ${what}`).stats.parsed, left, `${what}: and has it all`);
+    fs.rmSync(live(f));
+    indexed(`${what}: gone again`);
+  }
+});
+
+test('no index yet, and a caller that has no time to build one: no-index-yet, and none is begun', { skip: NO_INDEX }, () => {
+  const engine = path.join(kitDir, 'run', 'cache', 'engine');
+  fs.rmSync(engine, { recursive: true, force: true });
+  fallsBack('no-index-yet', { build: false });
+  assert.equal(fs.existsSync(engine), false);
+  // one that was begun and never finished is none
+  const cut = atCommits((n, when) => { if (n === 3 && when === 'before') throw new Error('cut off'); });
+  fallsBack('error', { sqlite: cut });
+  assert.ok(indexDir(), 'begun');
+  fallsBack('no-index-yet', { build: false });
+  indexed('built');
+  assert.equal(engineRead(ask, { build: false }).path, 'index');
+  dropLogCache();
+  buildIndex();
+  fs.rmSync(engine, { recursive: true });
+  buildIndex();
+  assert.equal(engineRead(ask, { build: false }).path, 'index', 'buildIndex builds it');
+  // a damaged one is dropped, so that the build after it is whole
+  for (const x of ['-wal', '-shm']) fs.rmSync(db() + x, { force: true });
+  fs.writeFileSync(db(), 'not a database');
+  buildIndex();
+  buildIndex();
+  assert.equal(engineRead(ask, { build: false }).path, 'index', 'a damaged index is built anew');
+  // and a build that can't be made ends nothing: the reply has been sent
+  fs.rmSync(engine, { recursive: true });
+  fs.writeFileSync(engine, 'a file where the folder goes');
+  assert.doesNotThrow(() => buildIndex());
+  fs.rmSync(engine);
+  dropLogCache();
+});
 
 test('two processes that know main by different commits: neither leaves the other a half of each', { skip: NO_INDEX }, () => {
   const N = 4000, phase = (t, i, note = 'n') => line({ id: `h-20261202-${String(i).padStart(9, '0')}-${t}`, type: 'phase', op: 'new', at: '2026-12-02T00:00:00.000Z', by: t, ticket: t, from: 'build', to: 'build', note });

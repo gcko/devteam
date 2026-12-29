@@ -12,6 +12,7 @@ import path from 'node:path';
 import { P, fixture } from './lib/planner-asks-fixture.mjs';
 import { pastDeadline, until, write } from './lib/kit.mjs';
 import { cliRead } from './lib/cli-source.mjs';
+import { loadSqlite, sqliteHasFix } from '../docs/devteam/scripts/lib/engine/index.mjs';
 
 // What the hook does in the process it is loaded in, by RACE (JSON):
 //   pause   how many times it stops before linking a hold of the guard, each until <dir>/<name>.go.<n> is there
@@ -19,6 +20,7 @@ import { cliRead } from './lib/cli-source.mjs';
 //   back    ms this machine's clock is set back by while it waits at the guard
 //   blind   once it has let the guard go, no log file can be read (a disk that went away)
 //   fail    the first log line that has this text can't be written (a full disk)
+//   full    this Node has no SQLite, so the log is replayed whole
 // and it notes each fold of the log in <dir>/<name>.folds, as made under the guard or not (DEVTEAM_TEST_FOLD_TRACE).
 const HOOK = `
 import fs from 'node:fs';
@@ -26,6 +28,7 @@ import path from 'node:path';
 const R = JSON.parse(process.env.RACE), at = (what) => path.join(R.dir, R.name + '.' + what);
 const { linkSync, writeFileSync, appendFileSync, readFileSync } = fs;
 let held = false, gone = false, n = 0, failed = false;
+if (R.full) { const has = process.getBuiltinModule; process.getBuiltinModule = (m) => (m === 'node:sqlite' ? undefined : has?.call(process, m)); }
 const wait = (f) => { for (let i = 0; !fs.existsSync(f); i++) { if (i > 6000) throw new Error('nobody let ' + R.name + ' go'); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20); } };
 fs.linkSync = (a, b) => {
   const hold = /log-guard.[0-9]+$/.test(String(b)), end = /log-guard.[0-9]+[.]free$/.test(String(b));
@@ -51,8 +54,8 @@ fs.appendFileSync = (f, ...more) => (f === process.env.DEVTEAM_TEST_FOLD_TRACE ?
 const SUP = { DEVTEAM_ROLE: 'supervisor' };
 const RATE = ['--stake', '1', '--urgency', '1'];
 const YN = JSON.stringify([{ label: 'Yes' }, { label: 'No' }]);
-const WORDS = ['Should checkout move to the new pricing page before launch?', 'Do invoices go out on the first business day of each month?', 'Can refunds skip the manual review queue under fifty dollars?', 'Will the mobile app share the website sign-in?', 'Does the archive keep attachments older than a year?', 'Is the weekly digest sent on Mondays or Fridays?', 'May support staff see full card numbers?', 'Should the map load before the list on slow phones?', 'Do trial accounts expire after two weeks of silence?', 'Can suppliers upload their own photographs?', 'Is dark mode the default for new visitors?', 'Should exports include deleted rows?', 'Does the kiosk print receipts without asking?', 'Will translators edit strings in the app itself?', 'Should alarms ring through quiet hours?', 'Are gift vouchers refundable in cash?', 'Does the forecast use last winter as its baseline?', 'Should the robot vacuum map be shared between floors?', 'Can guests rename a shared album?', 'Do penalties apply to late library books?', 'Is the garden sensor worth a paid data plan?', 'Should couriers photograph every doorstep?', 'Is the lift out of service on Sundays?', 'May apprentices sign for deliveries?', 'Does the choir rehearse in the main hall?', 'Should parking be free after eight?', 'Does the tram stop outside the library?', 'Are the cellar lights on a timer?', 'May members borrow the projector overnight?', 'Is the ferry timetable printed or online?', 'Should the oven preheat before the dough rests?', 'Do pilots file plans by telephone?', 'Should the clock tower chime at night?', 'Is the museum shop part of the ticket?', 'Must couriers photograph a parcel at the door?', 'Is the staff canteen menu shown on the lobby screen?', 'Does the harbour office open on public holidays?', 'Should the choir rehearse in the small hall?', 'Are bicycles allowed on the late train?', 'Can the greenhouse be heated by the bakery?', 'Is the spare key kept with the neighbour?', 'Should lost umbrellas be given away each spring?', 'Does the lighthouse need painting this autumn?'];
-let F, RACES, nth = 0, asks = 0;
+const WORDS = ['Should checkout move to the new pricing page before launch?', 'Do invoices go out on the first business day of each month?', 'Can refunds skip the manual review queue under fifty dollars?', 'Will the mobile app share the website sign-in?', 'Does the archive keep attachments older than a year?', 'Is the weekly digest sent on Mondays or Fridays?', 'May support staff see full card numbers?', 'Should the map load before the list on slow phones?', 'Do trial accounts expire after two weeks of silence?', 'Can suppliers upload their own photographs?', 'Is dark mode the default for new visitors?', 'Should exports include deleted rows?', 'Does the kiosk print receipts without asking?', 'Will translators edit strings in the app itself?', 'Should alarms ring through quiet hours?', 'Are gift vouchers refundable in cash?', 'Does the forecast use last winter as its baseline?', 'Should the robot vacuum map be shared between floors?', 'Can guests rename a shared album?', 'Do penalties apply to late library books?', 'Is the garden sensor worth a paid data plan?', 'Should couriers photograph every doorstep?', 'Is the lift out of service on Sundays?', 'May apprentices sign for deliveries?', 'Does the choir rehearse in the main hall?', 'Should parking be free after eight?', 'Does the tram stop outside the library?', 'Are the cellar lights on a timer?', 'May members borrow the projector overnight?', 'Is the ferry timetable printed or online?', 'Should the oven preheat before the dough rests?', 'Do pilots file plans by telephone?', 'Should the clock tower chime at night?', 'Is the museum shop part of the ticket?', 'Must couriers photograph a parcel at the door?', 'Is the staff canteen menu shown on the lobby screen?', 'Does the harbour office open on public holidays?', 'Should the choir rehearse in the small hall?', 'Are bicycles allowed on the late train?', 'Can the greenhouse be heated by the bakery?', 'Is the spare key kept with the neighbour?', 'Should lost umbrellas be given away each spring?', 'Does the lighthouse need painting this autumn?', 'Should the bakery deliver bread by bicycle?', 'Are the tennis courts lit after dusk?', 'May visitors feed the ducks in the park?', 'Is the swimming pool heated in October?', 'Should buses announce every stop aloud?', 'Can the orchestra tune before the doors open?', 'Does the quarry blast on weekday mornings?', 'Must beekeepers register each hive?', 'Is the drawbridge raised by hand?', 'Should the puppet show have an interval?', 'Do the fountains run through a drought?', 'Can the ski lift carry a wheelchair?', 'Should the cinema dim its foyer during films?', 'Are allotment sheds painted green?', 'Does the butcher close on Wednesdays?', 'Must canoeists wear a helmet?', 'Is the windmill open to schools?', 'Can the florist post seeds abroad?', 'Should the marathon start before sunrise?', 'Do the escalators stop at midnight?', 'Is honey sold by weight at the fair?', 'May campers light a stove in the dunes?', 'Does the locksmith visit remote farms?', 'Are the cathedral bells rung by volunteers?', 'Should the aquarium close for feeding?', 'Can the potter fire two kilns together?', 'Is the chess club moving upstairs?', 'Do plumbers need a permit for the canal?', 'Should the vineyard net its grapes?', 'Is the observatory dome opened in frost?', 'Must drummers practise with the windows shut?', 'Does the tailor keep old patterns?', 'Are the stables swept twice daily?', 'Can the crane work in a gale?', 'Should the bookbinder use linen thread?', 'Is the ice rink resurfaced at lunch?', 'Do the gardeners prune roses in February?', "May the baker sell yesterday's loaves?", 'Is the footbridge salted in winter?', 'Should the glazier fit thicker panes?', 'Does the postman carry spare stamps?', 'Are the changing rooms cleaned hourly?'];
+let F, RACES, INDEXED, nth = 0, asks = 0;
 const DT = () => path.join(F.old, 'docs/devteam/scripts/devteam.mjs');
 const lines = () => ['', 'outside'].flatMap((d) => { const dir = path.join(F.logDir, d); return fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => f.endsWith('.jsonl')).flatMap((f) => cliRead(fs.readFileSync, fs, path.join(dir, f), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l))) : []; });
 const sets = (q) => lines().filter((l) => l.id === q && l.op === 'set');
@@ -82,8 +85,8 @@ function command(args, role = {}, { pause = 0, input = null, page = false, ...ra
   p.stdin.on('error', () => {});
   p.stdin.end(input ?? '');
   const run = new Promise((resolve) => { p.on('close', (status) => { over = true; resolve({ status, reply: reply ? JSON.parse(reply).out : null, out: out.trim(), err: err.trim(), folds: fs.existsSync(folds) ? fs.readFileSync(folds, 'utf8').trim().split('\n') : [] }); }); });
-  // the log is never folded under the guard, by any command here, but in a fourth round
-  const end = run.then((r) => { assert.equal(r.folds.filter((x) => x === 'under').length, race.land ? 1 : 0, `${args.join(' ')}: folds of the log under the guard`); return r; });
+  // the log is never folded under the guard, by any command here, but in a fourth round of one that replays the log
+  const end = run.then((r) => { assert.equal(r.folds.filter((x) => x === 'under').length, race.land && (race.full || !INDEXED) ? 1 : 0, `${args.join(' ')}: folds of the log under the guard`); return r; });
   return {
     end,
     paused: async (n = 1) => { await until(() => over || fs.existsSync(path.join(RACES, `${name}.at.${n}`)), `${args.join(' ')}: at the guard`); assert.ok(!over, `${args.join(' ')} ended before it reached the guard: ${err || out}`); },
@@ -97,19 +100,35 @@ async function between(args, role, meanwhile, more = {}) {
   try { await meanwhile(); } finally { c.go(); }
   return c.end;
 }
+// the last command's decision: by which path, and how many times it decided, an index read or a full replay each time
+const rounds = () => cliRead(fs.readFileSync, fs, path.join(F.logDir, '..', 'cache', 'saves.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((l) => l.part === 'decision').at(-1);
 const refused = (r, re) => { assert.equal(r.status, 1, `refused: ${r.out}${r.err}`); assert.match(r.err, re); };
 const saved = (r, re) => { assert.equal(r.status, 0, r.err || r.out); if (re) assert.match(r.out, re); };
 
-before(() => {
+before(async () => {
   F = fixture('answer-concurrent');
   RACES = path.join(F.base, 'races');
   write(path.join(RACES, 'hook.mjs'), HOOK);
+  // The index is there from here on, where this Node can have one: a plain answer below goes by it, unless it is full.
+  // A page's answer builds it, once it has replied
+  INDEXED = !!loadSqlite() && sqliteHasFix(process.versions.sqlite);
+  if (process.env.CI) assert.ok(INDEXED, 'CI has a Node with the index');
+  await warm();
 });
+// a page's answer builds the index if there is none, as when a test before damaged it
+async function warm() {
+  if (INDEXED) saved(await command(['answer', ask(), 'Yes'], {}, { page: true }).end);
+}
+// a test of a plain answer, by the index and by the full replay
+async function byBoth(t, f) {
+  await t.test('by the index', { skip: INDEXED ? false : 'this Node has no node:sqlite with the fix the index needs' }, async () => { await warm(); await f({}, 'index'); });
+  await t.test('by the full replay', () => f({ full: true }, 'full'));
+}
 after(() => F?.done());
 
-test('two answers at the same moment: one is saved, and the other says it is already answered, by whom and with what', async () => {
+test('two answers at the same moment: one is saved, and the other says it is already answered, by whom and with what', (t) => byBoth(t, async (how, by) => {
   const q = ask();
-  const both = [command(['answer', q, 'Yes'], {}, { pause: 1 }), command(['answer', q, 'No'], {}, { pause: 1 })];
+  const both = [command(['answer', q, 'Yes'], {}, { pause: 1, ...how }), command(['answer', q, 'No'], {}, { pause: 1, ...how })];
   for (const c of both) await c.paused();
   for (const c of both) c.go();
   const ends = await Promise.all(both.map((c) => c.end));
@@ -118,17 +137,19 @@ test('two answers at the same moment: one is saved, and the other says it is alr
   const won = ends[0].status === 0 ? 0 : 1;
   assert.equal(view(q).answer, ['Yes', 'No'][won]);
   refused(ends[1 - won], new RegExp(`${q} is already answered: "${['Yes', 'No'][won]}" \\(the owner, 20[^)]*\\)`));
-  assert.deepEqual(ends[won].folds, ['before'], 'the one saved read the log once, before the guard');
-});
+  assert.deepEqual(ends[won].folds, by === 'index' ? [] : ['before'], 'the one saved replayed the log once, before the guard, or not at all');
+}));
 
-test('two answers to a detail question at the same moment: the second is refused, and not taken for a new answer', async () => {
+test('two answers to a detail question at the same moment: the second is refused, and not taken for a new answer', (t) => byBoth(t, async (how, by) => {
   const q = first(F.sup(['ask', '--detail', '--ticket', 'web-01-price', '--question', WORDS[asks++], '--choices', YN, '--recommendation', 'Yes']));
-  const r = await between(['answer', q, 'Yes'], {}, () => F.owner(['answer', q, 'No']));
+  const r = await between(['answer', q, 'Yes'], {}, () => F.owner(['answer', q, 'No']), how);
   refused(r, new RegExp(`${q} is already answered: "No"`));
+  // once it is answered the index doesn't serve it, so the second look is a replay either way
+  assert.deepEqual(r.folds, by === 'index' ? ['before'] : ['before', 'before']);
   assert.equal(sets(q).filter((l) => l.corrected !== undefined).length, 0);
   // one given once it is answered is their new answer, as before, though something lands meanwhile
-  saved(await between(['answer', q, 'Yes after all'], {}, () => about(q)), /answered \S+ again/);
-});
+  saved(await between(['answer', q, 'Yes after all'], {}, () => about(q), how), /answered \S+ again/);
+}));
 
 test('an answer that lands first stops a default: no default, and no act for one', async () => {
   const q = withDefault();
@@ -138,23 +159,27 @@ test('an answer that lands first stops a default: no default, and no act for one
   assert.equal(lines().filter((l) => l.type === 'act' && l.class === 'apply-default' && l.refs?.includes(q)).length, 0);
 });
 
-test("a default that lands first is replaced by the owner's answer, never the other way round", async () => {
+test("a default that lands first is replaced by the owner's answer, never the other way round", (t) => byBoth(t, async (how, by) => {
   const q = withDefault();
-  const r = await between(['answer', q, 'No'], {}, () => F.sup(['answer', q, '--defaulted']));
+  const r = await between(['answer', q, 'No'], {}, () => F.sup(['answer', q, '--defaulted']), how);
   saved(r, new RegExp(`answered ${q}`));
+  assert.deepEqual([rounds().path, rounds().rounds], [by, 2]);
   assert.deepEqual([view(q).status, view(q).answer], ['answered', 'No']);
-});
+}));
 
-test('an answer and a withdrawal: whichever lands first stands, and the other says so', async () => {
+test('an answer and a withdrawal: whichever lands first stands, and the other says so', async (t) => {
   const q = ask();
   let r = await between(['withdraw', q, '--reason', 'moot'], SUP, () => F.owner(['answer', q, 'No']));
   refused(r, new RegExp(`${q} is already answered: "No" \\(the owner, `));
   assert.deepEqual([statuses(q), view(q).status], [[], 'answered']);
   assert.equal(lines().filter((l) => l.type === 'act' && l.class === 'withdraw-question' && l.refs?.includes(q)).length, 0);
-  const q2 = ask();
-  r = await between(['answer', q2, 'Yes'], {}, () => F.sup(['withdraw', q2, '--reason', 'moot']));
-  refused(r, new RegExp(`${q2} is already withdrawn: "moot" \\(the supervisor, `));
-  assert.deepEqual([answers(q2), view(q2).status], [[], 'withdrawn']);
+  await byBoth(t, async (how, by) => {
+    const q2 = ask();
+    r = await between(['answer', q2, 'Yes'], {}, () => F.sup(['withdraw', q2, '--reason', 'moot']), how);
+    refused(r, new RegExp(`${q2} is already withdrawn: "moot" \\(the supervisor, `));
+    assert.deepEqual(r.folds, by === 'index' ? [] : ['before', 'before']);
+    assert.deepEqual([answers(q2), view(q2).status], [[], 'withdrawn']);
+  });
 });
 
 test("the owner's turn that lands between a default's read and its write stops it", async () => {
@@ -231,6 +256,17 @@ test('a question it settles, closed meanwhile, is not said to be settled by it',
   assert.doesNotMatch(r.out, /it settles/);
 });
 
+test("nor by the owner's own answer, which the supervisor is told of", (t) => byBoth(t, async (how, by) => {
+  const name = `sup-${by}`, sup = F.pane(name), role = { DEVTEAM_SUPERVISOR: `${F.sup(['settings', '--get', 'tmux_session'])}:${name}` };
+  try {
+    const other = ask(['--ticket', 'web-01-price']), q = ask(['--ticket', 'web-01-price', '--stake', '3', '--settles', other, '--settles-if', 'Yes']);
+    saved(await between(['answer', q, 'Yes'], role, () => F.sup(['withdraw', other, '--reason', 'moot']), how), new RegExp(`answered ${q}`));
+    assert.deepEqual([rounds().path, rounds().rounds], [by, 2]);
+    await until(() => new RegExp(`answer ${q} from owner\\] read it with: [^\\r\\n]*[\\r\\n]`).test(sup.typed()), 'typed to the supervisor');
+    assert.doesNotMatch(sup.typed(), /it settles/);
+  } finally { F.kill(name); }
+}));
+
 test('nor is a turn whose words corrected a call of the supervisor meanwhile', async () => {
   const act = first(F.sup(['act', '--class', 'edit-text', '--what', 'reworded the footer']));
   const t = first(F.owner(['thread', 'new', 'About the footer', '--subject', JSON.stringify({ kind: 'item', ref: `act:${act}` })]));
@@ -253,54 +289,58 @@ test("a default is decided again when what the kit saw of a planner's question c
   assert.deepEqual(statuses(q2), []);
 });
 
-test('main and the settings file, each alone, are looked at again', async () => {
+test('main and the settings file, each alone, are looked at again', (t) => byBoth(t, async (how, by) => {
   const f = path.join(F.old, 'docs/devteam/project/settings.md'), was = cliRead(fs.readFileSync, fs, f, 'utf8');
-  let r = await between(['answer', ask(), 'Yes'], {}, () => { F.g(['commit', '-q', '--allow-empty', '-m', 'main moves'], F.old); F.g(['push', '-q', 'origin', 'main'], F.old); });
+  let r = await between(['answer', ask(), 'Yes'], {}, () => { F.g(['commit', '-q', '--allow-empty', '-m', 'main moves'], F.old); F.g(['push', '-q', 'origin', 'main'], F.old); }, how);
   saved(r);
-  assert.equal(r.folds.length, 2, 'decided again on the new main');
-  try { r = await between(['answer', ask(), 'Yes'], {}, () => fs.writeFileSync(f, was.replace('"gates": {}', '"gates": {}, "stale_after_minutes": 47'))); } finally { fs.writeFileSync(f, was); }
+  assert.deepEqual([rounds().path, rounds().rounds], [by, 2], 'decided again on the new main');
+  try { r = await between(['answer', ask(), 'Yes'], {}, () => fs.writeFileSync(f, was.replace('"gates": {}', '"gates": {}, "stale_after_minutes": 47')), how); } finally { fs.writeFileSync(f, was); }
   saved(r);
-  assert.equal(r.folds.length, 2, 'decided again on the new settings');
-});
+  assert.deepEqual([rounds().path, rounds().rounds], [by, 2], 'decided again on the new settings');
+}));
 
-test('a linked page that changed meanwhile stops the answer', async () => {
+test('a linked page that changed meanwhile stops the answer', (t) => byBoth(t, async (how, by) => {
   const dir = path.join(F.old, '.worktrees/demo-01-draft/docs/devteam/project/artifacts/moved-mock');
   write(path.join(dir, 'artifact.json'), JSON.stringify({ v: 1, title: 'The mock', summary: 'A page to ask about', by: 'supervisor', for: [] }));
   write(path.join(dir, 'index.html'), '<!doctype html><title>The mock</title><p>first</p>\n');
   const q = ask(['--links', JSON.stringify([{ name: 'mock', title: 'The mock', artifact: 'moved-mock' }])]);
-  const c = command(['answer', q, 'Yes'], {}, { pause: 2 });
+  const c = command(['answer', q, 'Yes'], {}, { pause: 2, ...how });
   // it reads twice: what the question links is known only once it is read
   await c.paused();
   c.go();
   await c.paused(2);
   fs.appendFileSync(path.join(dir, 'index.html'), '<p>changed</p>\n');
   c.go(2);
-  refused(await c.end, /links the artifact moved-mock, which changed since it was asked/);
+  const r = await c.end;
+  refused(r, /links the artifact moved-mock, which changed since it was asked/);
+  assert.equal(r.folds.length === 0, by === 'index');
   assert.deepEqual(answers(q), []);
-});
+}));
 
-test("a thread opened on the question meanwhile is resolved with the answer, and one the owner resolved meanwhile is left as they left it", async () => {
+test("a thread opened on the question meanwhile is resolved with the answer, and one the owner resolved meanwhile is left as they left it", (test) => byBoth(test, async (how, by) => {
   const q = ask();
   let t;
-  let r = await between(['answer', q, 'Yes'], {}, () => { t = about(q); });
+  let r = await between(['answer', q, 'Yes'], {}, () => { t = about(q); }, how);
   saved(r, new RegExp(`resolved ${t}: Answered: Yes`));
+  assert.deepEqual([rounds().path, rounds().rounds], [by, 2], 'decided again, by the same path');
   const q2 = ask(), t2 = about(q2);
-  r = await between(['answer', q2, 'Yes'], {}, () => F.owner(['thread', 'resolve', t2, '--outcome', 'never mind']));
+  r = await between(['answer', q2, 'Yes'], {}, () => F.owner(['thread', 'resolve', t2, '--outcome', 'never mind']), how);
   saved(r);
   assert.deepEqual(sets(t2).filter((l) => l.status !== undefined).map((l) => l.outcome), ['never mind']);
-});
+}));
 
-test("a trust ceiling lowered meanwhile stops an answer that sets more than it", async () => {
+test("a trust ceiling lowered meanwhile stops an answer that sets more than it", (t) => byBoth(t, async (how, by) => {
   const q = ask(['--class', 'new-feature', '--no-default', 'the owner decides this one']);
   const f = path.join(F.old, 'docs/devteam/project/settings.md'), was = cliRead(fs.readFileSync, fs, f, 'utf8');
   // an owner setting counts as main has it
   const land = (text) => { fs.writeFileSync(f, text); F.g(['commit', '-qam', 'settings'], F.old); F.g(['push', '-q', 'origin', 'main'], F.old); F.g(['fetch', '-q', 'origin'], F.old); };
   try {
-    const r = await between(['answer', q, 'Yes', '--autonomy', '2'], {}, () => land(was.replace('"gates": {}', '"gates": {}, "autonomy_ceilings": { "new-feature": 1 }')));
+    const r = await between(['answer', q, 'Yes', '--autonomy', '2'], {}, () => land(was.replace('"gates": {}', '"gates": {}, "autonomy_ceilings": { "new-feature": 1 }')), how);
+    assert.equal(r.folds.length === 0, by === 'index');
     refused(r, /new-feature has a ceiling of rung 1/);
     assert.deepEqual(answers(q), []);
   } finally { land(was); }
-});
+}));
 
 test("a review's result: the one saved is the one on disk, though another was checked at the same moment, and what came on stdin is read once", async () => {
   write(path.join(F.old, 'review/page.html'), '<!doctype html><html><head><meta charset="utf-8"><title>Check it</title></head><body><p>Look.</p></body></html>\n');
@@ -497,11 +537,12 @@ test('an answer whose own line fails is not saved, and says so', async () => {
   assert.equal(view(q).answer, long);
 });
 
-test('a question that keeps changing: the fourth round reads the log under the guard, once, and saves', async () => {
+test('a question that keeps changing: the fourth round reads the log under the guard, once, and saves', (t) => byBoth(t, async (how, by) => {
   const q = ask();
   const file = path.join(F.logDir, `supervisor-${new Date().toISOString().slice(0, 7)}.jsonl`);
-  const r = await command(['answer', q, 'Yes'], {}, { land: { times: 3, file, line: { v: 1, id: q, type: 'question', op: 'set', by: 'supervisor', urgency: 2 } } }).end;
+  const r = await command(['answer', q, 'Yes'], {}, { land: { times: 3, file, line: { v: 1, id: q, type: 'question', op: 'set', by: 'supervisor', urgency: 2 } }, ...how }).end;
   saved(r, new RegExp(`answered ${q}`));
-  assert.deepEqual(r.folds, ['before', 'before', 'before', 'under']);
+  // four reads of the index and no replay, or four replays
+  assert.deepEqual([rounds().path, rounds().rounds, r.folds], [by, 4, by === 'index' ? [] : ['before', 'before', 'before', 'under']]);
   assert.deepEqual(answers(q), ['Yes']);
-});
+}));
