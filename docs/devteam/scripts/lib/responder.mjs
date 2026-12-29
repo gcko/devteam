@@ -29,6 +29,7 @@ import { choreWorktree } from './goals.mjs';
 import { claimRestart } from './accounts.mjs';
 import { command } from './state.mjs';
 import { commonDir } from './state.mjs';
+import { deliveryNamed } from './panes.mjs';
 import { deniedFor } from './fleet.mjs';
 import { die } from './base.mjs';
 import { dieThrows } from './base.mjs';
@@ -91,6 +92,7 @@ import { resolveCommit } from './log-sync.mjs';
 import { resolvePane } from './sessions.mjs';
 import { runDir } from './state.mjs';
 import { seedWorktree } from './check-ticket.mjs';
+import { sessionBox } from './panes.mjs';
 import { sessionMarkerPrefix } from './sessions.mjs';
 import { sessionThreadOf } from './log.mjs';
 import { setDieThrows } from './base.mjs';
@@ -100,6 +102,7 @@ import { shq } from './scores.mjs';
 import { slug } from './base.mjs';
 import { spawn } from 'node:child_process';
 import { spawnSync } from 'node:child_process';
+import { supervisorHeld } from './panes.mjs';
 import { supervisorOnly } from './log.mjs';
 import { supervisorWayOut } from './log.mjs';
 import { threadLog } from './log-sync.mjs';
@@ -1434,6 +1437,24 @@ export function threadSessionDone(t) {
   if (!Array.isArray(prs) || !prs.length || prs.some((x) => x?.state === 'OPEN')) return null;
   const closed = prs.find((x) => x?.state === 'CLOSED' && x.headRefOid === here);
   return closed ? `its PR #${closed.number} was closed unmerged (abandoned)` : null;
+}
+// kit-2285: each live thread session for status: { session, thread, state, held, not_receiving }. state
+// is its badge (threadSessionBadges); not_receiving says why no line can be typed there (words in its
+// input box, or no box the kit can read), null when it takes them: a session deaf to its thread never
+// reads as idle. held counts the lines waiting for it.
+export function threadSessionRows() {
+  const badges = threadSessionBadges() ?? {};
+  const rows = [];
+  for (const [name, target] of threadSessionWindows()) {
+    const thread = name.slice('session-'.length);
+    const up = threadSessionUp(name, target);
+    if (!up) continue;
+    const key = `${tmuxSession()}:${name}`;
+    const box = up === true ? sessionBox(target) : null;
+    const why = !box ? null : box.kind === 'kit' ? `${deliveryNamed(box.text)} is in its input box, unsent since ${box.at}` : box.kind === 'words' ? `${box.ours ? `${deliveryNamed(box.ours.text)} is in its input box with more words after it` : "someone's words are in its input box"}, unsent` : 'its terminal shows no input box the kit can read';
+    rows.push({ session: name, thread, state: badges[thread] ?? (up === true ? 'live' : 'starting'), held: supervisorHeld(key).count, not_receiving: why });
+  }
+  return rows;
 }
 // The timer behind a turn held for a thread's session: a process of its own (session watch), started
 // detached when a turn is held, looks every SESSION_WATCH_MS and types what is held once the session

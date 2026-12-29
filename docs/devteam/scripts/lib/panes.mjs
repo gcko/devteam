@@ -39,6 +39,7 @@ import { currentMilestone } from './goals.mjs';
 import { currentTicketId } from './log.mjs';
 import { cwdGit } from './base.mjs';
 import { devteamLine } from './links.mjs';
+import { droppedPaths } from './sessions.mjs';
 import { execFileSync } from 'node:child_process';
 import { exteriorValidateLines } from './world-model.mjs';
 import { featureReviews } from './reviews.mjs';
@@ -122,6 +123,7 @@ import { sensorProblems } from './sensors.mjs';
 import { sessionEndedAt } from './sessions.mjs';
 import { settingsInForce } from './reviews.mjs';
 import { sh } from './base.mjs';
+import { shellQuote } from './hub/operator.mjs';
 import { slug } from './base.mjs';
 import { stdioServer } from './accounts.mjs';
 import { stoppedLaunch } from './graph.mjs';
@@ -456,6 +458,44 @@ export function resendSupervisorLostEnter() {
   resendLostEnter(key, target, lines);
 }
 export const paneWaiting = (id) => (activeWorker(id) ? paneWaitingIn(id) : null);
+// What is typed in a pane's input box ('' when empty), or null with none: the lowest box between two rules,
+// else, for an agent that draws none, what paneDraftIn reads.
+export function boxDraft(target) {
+  const screen = paneScreen(target);
+  if (paneAskingIn(screen)) return null; // a dialog stands where the box was: what is above it is the conversation
+  const lines = unboxed(screen);
+  for (let i = lines.length - 1; i >= 0; i--) if (PANE_INPUT.test(lines[i].trim())) { const typed = inputBoxAt(lines, i, lines.length); if (typed !== null) return typed; }
+  return paneDraftIn(lines);
+}
+// kit-2285: what keeps a thread session's input box from taking a line (sessionLineTaken), or null when
+// it reads empty: { kind: 'kit', text, at } a line the kit typed, unsent, and nothing after it but what the
+// kit pasted with it (a picture's chip, another file's path); { kind: 'words', ours } someone else's words,
+// ours the kit's line when it is in there too; { kind: 'unread', last } no box the kit can read (a dialog, a
+// draft taller than the pane), last the line it typed there last, if that may be what fills it.
+export function sessionBox(target) {
+  if (!sessionLineTaken(target)) return null;
+  const draft = squash(boxDraft(target) ?? '');
+  let rec = null;
+  try { rec = readJson(sentFile(paneKey(target))); } catch {}
+  const mine = typeof rec?.text === 'string' && !rec.taken && squash(rec.text) ? { text: rec.text, at: rec.typed_at ?? rec.at } : null;
+  if (!draft) return { kind: 'unread', last: mine };
+  if (!mine) return { kind: 'words', ours: null };
+  const sent = squash(mine.text);
+  if (draft.startsWith(sent)) {
+    let after = draft.slice(sent.length).replace(/\[Image#\d+\]|\[Pastedtext#\d+[^\]]*\]/g, '');
+    for (const p of droppedPaths(threadLog().objects.get(typedTurnId(mine.text))?.files) ?? []) { const q = squash(shellQuote(p)); if (after.startsWith(q)) after = after.slice(q.length); }
+    if (!after) return { kind: 'kit', ...mine };
+  }
+  // the whole line among other words, or the start of one too long for the box to be read to its end
+  return { kind: 'words', ours: draft.includes(sent) || (draft.length >= 40 && sent.startsWith(draft)) ? mine : null };
+}
+// The turn a line the kit types into a thread's session is for, or null.
+export const typedTurnId = (line) => /^\[devteam thread \S+ turn (u-[a-z0-9-]+)/.exec(String(line ?? ''))?.[1] ?? null;
+// What a typed line is, in a finding's words: the owner's turn, the message, else its thread or its first words.
+export function deliveryNamed(text) {
+  const m = /^\[devteam .*?\b([um]-\d{8}-\d{9}-[a-z0-9-]+)/.exec(text) ?? /^\[devteam thread (t-\d{8}-\d{9}-[a-z0-9-]+)/.exec(text);
+  return !m ? `"${paneShown(text, 60)}"` : m[1].startsWith('u-') ? `turn ${m[1]}` : m[1].startsWith('m-') ? `message ${m[1]}` : `a turn in ${m[1]}`;
+}
 
 // A question in a pane: a dialog the agent's CLI put up and is waiting on (a tool that wants a
 // person's yes, a permission prompt), read from what the pane shows, never from colors.
@@ -552,12 +592,12 @@ export function paneQuestionIn(rawLines) {
 // The agent's input box, from the line with its prompt mark: a rule right above it, and a rule under
 // it and whatever of a long draft wrapped onto more lines. What is typed in it, or null when that
 // line is not an input box.
-export function inputBoxAt(lines, i) {
+export function inputBoxAt(lines, i, most = 12) {
   let a = i - 1;
   while (a >= 0 && !lines[a].trim()) a--;
   if (a < 0 || !ANY_RULE.test(lines[a])) return null;
   const words = [lines[i].trim().slice(1).trim()];
-  for (let b = i + 1; b < lines.length && b <= i + 12; b++) {
+  for (let b = i + 1; b < lines.length && b <= i + most; b++) {
     if (ANY_RULE.test(lines[b])) return words.join('');
     if (lines[b].trim()) words.push(lines[b].trim());
   }
