@@ -900,8 +900,8 @@ export const recurringChores = Object.freeze({
     return { runs, open, due, slot: s.slot, due_since: dueSince, next: s.next, overdue, stuck, held, mode, state };
   },
   // the started line: as the supervisor, detector recurring, for the slot it was due for
-  logStart(name, slot, ref, how) {
-    return appendLog({ type: 'observation', source: 'recurring', kind: 'recurring-run', subject: `recurring:${name}`, detector: 'recurring', severity: 0, valence: 0, detail: `${name}: started for ${slot} (${how})`, source_key: `recurring:${name}:${slot}:started:${ref}`, run: { status: 'started', slot, ref } }, 'supervisor');
+  startLine(name, slot, ref, how) {
+    return { type: 'observation', source: 'recurring', kind: 'recurring-run', subject: `recurring:${name}`, detector: 'recurring', severity: 0, valence: 0, detail: `${name}: started for ${slot} (${how})`, source_key: `recurring:${name}:${slot}:started:${ref}`, run: { status: 'started', slot, ref } };
   },
   // a live chores ticket of this job's that no started line names: a start cut short after writing it
   // (before its line). The next start takes it up rather than write a second.

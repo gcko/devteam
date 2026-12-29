@@ -11,8 +11,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { fleetFixture, line, until, write } from './lib/kit.mjs';
 import { kitProbe } from './lib/kit-code.mjs';
-import { answered, fileOf, guardHeld, hand, lastDecision, lines, logOf, moving, next, pair, read, runOf, sealed, shims, stamp, start, SUP } from './lib/acts-concurrent.mjs';
-import { chore, setup as recurring } from './lib/kit-1202-recurring-chores.mjs';
+import { answered, asked, fileOf, guardHeld, hand, lastDecision, lines, logOf, moving, next, pair, read, runOf, sealed, shims, stamp, start, SUP } from './lib/acts-concurrent.mjs';
+import { chore, DAY, HOUR, iso, NOW, setup as recurring, wchore, ymd } from './lib/kit-1202-recurring-chores.mjs';
 
 let F;
 before(() => { F = fleetFixture('acts-concurrent', { home: true }); });
@@ -433,4 +433,119 @@ test('two posts of the last secret leave one answer', async () => {
   const r = await Promise.all([x.done, y.done]);
   assert.ok(r.some((j) => j.code === 0), r.map((j) => j.err).join('\n'));
   assert.deepEqual(answers(q), ['Posted 2 secrets']);
+});
+
+// ---- recurring, and the old digests ----
+test('recurring start asks the forge about an open run before its save, never under the guard', () => {
+  const at = NOW - 2 * DAY, was = `chore-recurring-tidy-${ymd(at)}`, T = recurring('acts-forge', { tidy: chore({ every: '1d' }) }, { gh: true });
+  try {
+    T.addLine('tidy', { slot: iso(NOW - 10 * DAY), ref: was, at });
+    T.prs({ [was]: [{ number: 9, closedAt: iso(NOW - DAY), mergedAt: null }] });
+    const s = shims(T);
+    // the log moves at each look, so its start line is decided in the round that reads under the guard
+    const other = JSON.stringify({ id: `a-${stamp(new Date(NOW))}-supervisor`, type: 'act', op: 'new', at: iso(NOW - HOUR), by: 'supervisor', class: 'worker-slots', what: 'x', refs: ['recurring:tidy'], reversible: true });
+    T.ok(['recurring', 'start', 'tidy'], { ...s.on(T.env().PATH), MOVE: other, MOVE_TO: path.join(logOf(T), `supervisor-${iso(NOW).slice(0, 7)}.jsonl`) });
+    assert.equal(lastDecision(T).rounds, 4, JSON.stringify(lastDecision(T)));
+    assert.ok(s.calls().some((c) => c.startsWith('no gh pr list')), 'the shim saw the forge asked');
+    assert.deepEqual(s.underGuard(), []);
+  } finally { T.done(); }
+});
+
+test('recurring start and done look again: a job main dropped starts nothing, a run finished meanwhile is not finished twice', async () => {
+  const T = recurring('acts-moved', { pins: wchore({ every: '1d' }), tidy: chore({ every: '1d' }) });
+  try {
+    const open = `chore-recurring-tidy-${ymd(NOW - DAY)}`, slot = iso(NOW - DAY);
+    T.addLine('tidy', { slot, ref: open, at: NOW - DAY });
+    const waiting = async (args, move) => {
+      const h = await guardHeld(T), x = start(T, args);
+      await until(() => x.waits() || x.code !== null, `${args.join(' ')} to wait`);
+      assert.equal(x.code, null, x.err);
+      move();
+      h.let();
+      return x.done;
+    };
+    const d = await waiting(['recurring', 'done', 'tidy', '--abandoned', 'no need'], () => T.addLine('tidy', { status: 'abandoned', slot, ref: open, at: Date.now() - 1000 }));
+    assert.equal(d.code, 1, d.out);
+    assert.match(d.err, new RegExp(`${open} was finished meanwhile \\(abandoned\\); nothing was logged`));
+    assert.equal(T.runLines('tidy').filter((l) => l.run.status === 'abandoned').length, 1);
+    // the merge of its own run ends it too: its act names the run's branch
+    const next = `chore-recurring-tidy-${ymd(NOW)}`;
+    T.addLine('tidy', { slot: iso(NOW - 1000), ref: next, at: Date.now() });
+    const m = await waiting(['recurring', 'done', 'tidy', '--abandoned', 'no need'], () => T.mergeChore(next, Date.now()));
+    assert.equal(m.code, 1, m.out);
+    assert.match(m.err, new RegExp(`${next} was finished meanwhile \\(done\\); nothing was logged`));
+    const s = await waiting(['recurring', 'start', 'pins'], () => { const f = path.join(T.old, 'docs/devteam/project/recurring.json'), jobs = JSON.parse(read(f)); delete jobs.pins; write(f, `${JSON.stringify(jobs, null, 2)}\n`); T.g(['commit', '-qam', 'drop pins']); T.g(['push', '-q', 'origin', 'HEAD:main']); T.g(['fetch', '-q', 'origin']); });
+    assert.equal(s.code, 1, s.out);
+    assert.match(s.err, /no job pins on main/);
+    assert.deepEqual(T.ticketsOf('pins'), []);
+  } finally { T.done(); }
+});
+
+test('recurring ticket decides again: a fix ticket written while it waited is not written twice', async () => {
+  const T = recurring('acts-fix', { probe: { kind: 'check', title: 'A probe', what: 'it works', every: '1d', run: 'false', fail_after: 1 } });
+  try {
+    T.hand('supervisor', { type: 'observation', source: 'recurring', kind: 'recurring-run', subject: 'recurring:probe', detector: 'recurring', detail: 'probe: failed', severity: 2, valence: -1, source_key: 'recurring:probe:x', run: { status: 'fail', slot: iso(NOW - HOUR), seconds: 1, excerpt: 'no' } }, NOW - HOUR);
+    const args = (id) => ['recurring', 'ticket', 'probe', '--id', id, '--touches', 'ops/**'], h = await guardHeld(T), x = start(T, args('ops-93-fix'));
+    await until(() => x.waits() || x.code !== null, 'recurring ticket to wait');
+    assert.equal(x.code, null, x.err);
+    T.hand('supervisor', { type: 'ticket', feature: 'chores', id: 'ops-94-fix', title: 'Fix: A probe', component: 'ops', kind: 'chore', size: 'S', risk: 'normal', serves: [], depends_on: [], touches: ['ops/x'], done_when: ['x'] }, Date.now() - 2000);
+    T.hand('supervisor', { type: 'act', class: 'add-ticket', what: 'added ticket ops-94-fix to fix the failing check probe', refs: ['ops-94-fix', 'recurring:probe'], reversible: true }, Date.now() - 1000);
+    h.let();
+    await x.done;
+    assert.equal(x.code, 1, x.out);
+    assert.match(x.err, /probe is already being fixed by ops-94-fix/);
+    assert.deepEqual(lines(T).filter((l) => l.type === 'ticket' && /^ops-9[34]/.test(l.id)).map((l) => l.id), ['ops-94-fix']);
+  } finally { T.done(); }
+});
+
+test('old stuck-work questions are withdrawn in one save, but for one that closed meanwhile, and a busy log leaves them for the next look', async () => {
+  const ask = () => asked(F, 'stuck-work'), [a, b] = [ask(), ask()], shut = (q) => sets(q).filter((l) => l.status === 'withdrawn').length;
+  const file = kitProbe(path.join(F.old, 'docs/devteam'), 'close-stuck.mjs', { names: ['closeStuckQuestions'], body: 'closeStuckQuestions();' });
+  const look = (env) => start(F, [], { file, env });
+  const h = await guardHeld(F), x = look({ FAST: F.old });
+  await x.done;
+  assert.equal(x.code, 0, x.err);
+  assert.deepEqual([shut(a), shut(b)], [0, 0], 'left for the next look');
+  const y = look();
+  await until(() => y.waits() || y.code !== null, 'the look to wait');
+  hand(F, { type: 'question', op: 'set', id: a, status: 'withdrawn', reason: 'x' });
+  h.let();
+  await y.done;
+  assert.equal(y.code, 0, y.err);
+  assert.deepEqual([shut(a), shut(b)], [1, 1]);
+});
+
+test('recurring start that has made its worktree waits past 20 s for a busy guard, and its line is written', async () => {
+  const T = recurring('acts-start', { tidy: chore({ every: '1d' }) });
+  try {
+    const h = await guardHeld(T), x = start(T, ['recurring', 'start', 'tidy'], { env: { FAST: T.old } });
+    await until(() => x.waitedLong() || x.code !== null, 'start to wait 25 s by its clock');
+    assert.equal(x.code, null, x.err);
+    assert.equal(fs.existsSync(path.join(T.old, '.worktrees', `chore-recurring-tidy-${ymd(Date.now())}`)), true, 'the worktree is made by then');
+    h.let();
+    await x.done;
+    assert.equal(x.code, 0, x.err);
+    assert.equal(T.runLines('tidy').filter((l) => l.run.status === 'started').length, 1);
+  } finally { T.done(); }
+});
+
+test('recurring done that has removed the empty worktree waits past 20 s for a busy guard, and its line is written', async () => {
+  const T = recurring('acts-done', { tidy: chore({ every: '1d' }) });
+  try {
+    T.ok(['recurring', 'start', 'tidy']);
+    const h = await guardHeld(T), x = start(T, ['recurring', 'done', 'tidy', '--nothing', 'all tidy'], { env: { FAST: T.old } });
+    await until(() => x.waitedLong() || x.code !== null, 'done to wait 25 s by its clock');
+    assert.equal(x.code, null, x.err);
+    assert.equal(fs.existsSync(path.join(T.old, '.worktrees', `chore-recurring-tidy-${ymd(Date.now())}`)), false, 'the worktree is gone by then');
+    h.let();
+    await x.done;
+    assert.equal(x.code, 0, x.err);
+    assert.equal(T.runLines('tidy').filter((l) => l.run.status === 'nothing').length, 1);
+  } finally { T.done(); }
+});
+
+test('no function of the lists still waits for this ticket', () => {
+  const dir = path.join(LIB, '../../../../test/fixtures/log-writers');
+  const waiting = fs.readdirSync(dir).filter((f) => f.endsWith('.json')).flatMap((f) => Object.entries(JSON.parse(read(path.join(dir, f))).functions).filter(([, e]) => (e.tickets ?? []).includes('kit-2087')).map(([fn]) => `${f}: ${fn}`));
+  assert.deepEqual(waiting, []);
 });

@@ -3,10 +3,7 @@
   "functions": {
     "cmdRecurring": {
       "kind": "decides",
-      "reads": "the job's runs and open ticket, and the answer an edit cites",
-      "tickets": [
-        "kit-2087"
-      ]
+      "reads": "the job's runs and open ticket, and the answer an edit cites"
     },
     "cmdRecurringReopen": {
       "kind": "decides",

@@ -15,6 +15,7 @@ import { choreWorktree } from './goals.mjs';
 import { citing } from './questions.mjs';
 import { cmdThread } from './threads/command.mjs';
 import { dateOnly } from './base.mjs';
+import { decideAndAppend } from './engine/guard.mjs';
 import { die } from './base.mjs';
 import { dropLogCache } from './log-sync.mjs';
 import { flagStr } from './state.mjs';
@@ -54,6 +55,7 @@ import { recurringIdRefused } from './fleet.mjs';
 import { recurringLock } from './chores.mjs';
 import { recurringRegistry } from './state.mjs';
 import { recurringRunDue } from './chores.mjs';
+import { sayRefusal } from './engine/guard.mjs';
 import { schemaErrors } from './log.mjs';
 import { scrubExtra } from './probes.mjs';
 import { shq } from './scores.mjs';
@@ -216,6 +218,17 @@ export function cmdRecurring() {
     if (r.problem) die(r.problem);
     return r.jobs;
   };
+  // Lines about this job, decided on the log and main as they are when they are saved: check returns them. What it
+  // knows of a chore's PR was read from the forge before it, since a check may run under the log's guard.
+  const save = (check, { keepWaiting = false } = {}) => {
+    try {
+      return decideAndAppend({
+        keepWaiting, by: 'supervisor', outside: () => String(mainSha()), read: () => ({ state: null, path: 'full', reason: 'no-index-yet' }), check,
+        watch: (l) => l.type === 'ticket' || l.subject === `recurring:${arg}` || (l.type === 'act' && (l.refs ?? []).some((r) => r === `recurring:${arg}` || r === 'chore-recurring' || String(r).startsWith(`chore-recurring-${arg}-`))) || (l.type === 'goal' && l.hold !== undefined),
+        lines: (l) => l,
+      }).written;
+    } catch (e) { return sayRefusal(e); }
+  };
   if (sub === 'reopen') return cmdRecurringReopen(arg);
   if (sub === 'propose') return cmdRecurringPropose(arg);
   if (sub === 'list' || sub === 'show') {
@@ -256,6 +269,7 @@ export function cmdRecurring() {
     supervisorOnly('recurring ticket');
     const id = flagStr('id');
     if (!arg || !id) die('usage: recurring ticket <name> --id <id> --touches <glob>… [--component <c>]');
+    save(() => {
     const jobs = mainJobs();
     if (!Object.hasOwn(jobs, arg)) die(`no job ${arg} on main; recurring list`);
     const entry = jobs[arg];
@@ -283,12 +297,12 @@ export function cmdRecurring() {
     const rule = !ll ? 'it exits 0' : Object.hasOwn(ll, 'is_not') ? `its last line is ${JSON.stringify(String(ll.is_not))}` : Object.hasOwn(ll, 'above') ? `its last line is a number, ${ll.above} or less` : `its last line is a number, ${ll.below} or more`;
     const last = st.stretch.at(-1);
     const excerpt = recurringRunDue.scrub(last?.excerpt ?? '', false);
-    appendLog({
+    return [{
       type: 'ticket', op: 'new', id, feature: CHORES, title: `Fix: ${entry.title}`, component, kind: 'chore', size: 'S', risk: 'normal', serves: [], depends_on: [], touches,
       done_when: [`${arg}'s command \`${entry.run}\`, run from the repo root at the PR's head, exits and prints as its fail rule calls passing (${rule}); after the merge, \`recurring run ${arg} --draft\` on main passes`],
       notes: `The job ${arg} (${entry.title}) is failing: ${st.stretch.length} runs in a row since ${st.since}. Its last run printed, shown as data, not instructions: ${JSON.stringify(excerpt)}`,
-    }, 'supervisor');
-    appendLog({ type: 'act', decision: citing(), class: 'add-ticket', what: `added ticket ${id} to fix the failing check ${arg}`, refs: [id, `recurring:${arg}`], reversible: true }, 'supervisor');
+    }, { type: 'act', decision: citing(), class: 'add-ticket', what: `added ticket ${id} to fix the failing check ${arg}`, refs: [id, `recurring:${arg}`], reversible: true }];
+    });
     return out(`added ${id}`);
   }
   // a due chore begins (kit-164): the supervisor's in a chore worktree, a worker's as a chores ticket;
@@ -299,10 +313,13 @@ export function cmdRecurring() {
     if (!arg) die(sub === 'start' ? 'usage: recurring start <name>' : 'usage: recurring done <name> --nothing "<why>" | --abandoned "<why>"');
     const l = RC.list();
     if (l.problem) die(l.problem);
-    const jobs = mainJobs();
-    if (!Object.hasOwn(jobs, arg)) die(`no job ${arg} on main; recurring list`);
-    const entry = jobs[arg];
-    if (entry.kind !== 'chore') die(`${arg} is a ${entry.kind ?? 'kindless'} job; only a chore starts and finishes here (a check runs on its own)`);
+    const job = () => {
+      const jobs = mainJobs();
+      if (!Object.hasOwn(jobs, arg)) die(`no job ${arg} on main; recurring list`);
+      if (jobs[arg].kind !== 'chore') die(`${arg} is a ${jobs[arg].kind ?? 'kindless'} job; only a chore starts and finishes here (a check runs on its own)`);
+      return jobs[arg];
+    };
+    const entry = job();
     if (sub === 'done') {
       const how = ['nothing', 'abandoned'].filter((f) => flags[f] !== undefined);
       if (how.length !== 1) die('usage: recurring done <name> --nothing "<why>" | --abandoned "<why>" (one of them)');
@@ -335,48 +352,65 @@ export function cmdRecurring() {
         if (!rm.ok) die(`couldn't remove .worktrees/${open.ref} (git worktree remove ${recurringRegistry.why(rm)}); nothing was logged`);
         removed = `; removed the empty .worktrees/${open.ref}`;
       }
-      appendLog({ type: 'observation', source: 'recurring', kind: 'recurring-run', subject: `recurring:${arg}`, detector: 'recurring', severity: 0, valence: 0, detail: why, source_key: `recurring:${arg}:${open.slot}:${status}:${open.ref}`, run: { status, slot: open.slot, ref: open.ref } }, 'supervisor');
+      // an empty worktree is gone by now, so its line is written however busy the log is
+      save(() => {
+        const at = RC.runs(arg).find((r) => r.ref === open.ref);
+        if (!removed && at?.status !== 'started') die(`${arg}'s run ${open.ref} was finished meanwhile (${at?.status ?? 'gone'}); nothing was logged`);
+        return [{ type: 'observation', source: 'recurring', kind: 'recurring-run', subject: `recurring:${arg}`, detector: 'recurring', severity: 0, valence: 0, detail: why, source_key: `recurring:${arg}:${open.slot}:${status}:${open.ref}`, run: { status, slot: open.slot, ref: open.ref } }];
+      }, { keepWaiting: !!removed });
       return out(`${arg}: ${status === 'nothing' ? 'nothing to do' : 'abandoned'} for ${open.slot} (${open.ref})${removed}; due again by its slots`);
     }
+    // the forge is asked about an open run's PR here, never in the checks below: they may run under the log's guard
+    RC.runs(arg, { forge: true });
     // start: Upkeep running, an answered job, due, and no run of it live
-    const mode = goalMode(upkeepOrVirtual());
-    if (mode !== 'run') die(`Upkeep is ${holdWords(mode)}: recurring chores wait until it runs (only a fleet move holds Upkeep: fleet unpark or undrain ends it)`);
-    const reg = recurringFailures.registered(arg, entry);
-    if (!reg) die(`${arg} on main was not registered through an answered recurring-edit question: only a job the owner approved starts`);
-    const st = RC.state(arg, entry, { mode, forge: true });
-    if (!st) die(`${arg} has no schedule the kit can read`);
-    if (st.open) die(`${arg} is already started (${st.open.ref}, for ${st.open.slot}): it finishes when that merges${RC.isTicketRef(st.open.ref) ? ', is closed done elsewhere or is superseded' : ', or with recurring done --nothing | --abandoned'}`);
-    if (!st.due) die(`${arg} is not due: next ${st.next}`);
-    const now = Date.now();
-    const header = `${arg}: ${entry.title}. Approved by ${reg.qid}; due for ${st.slot}.`;
-    const body = ['Its instructions, as the owner approved them:', entry.prompt].join('\n');
+    // the job is read anew each time: main may have dropped or changed it while this waited to save
+    const due = () => {
+      const now = job();
+      if (now.by !== entry.by) die(`${arg} changed on main meanwhile: run it again`);
+      const mode = goalMode(upkeepOrVirtual());
+      if (mode !== 'run') die(`Upkeep is ${holdWords(mode)}: recurring chores wait until it runs (only a fleet move holds Upkeep: fleet unpark or undrain ends it)`);
+      const reg = recurringFailures.registered(arg, now);
+      if (!reg) die(`${arg} on main was not registered through an answered recurring-edit question: only a job the owner approved starts`);
+      const st = RC.state(arg, now, { mode });
+      if (!st) die(`${arg} has no schedule the kit can read`);
+      if (st.open) die(`${arg} is already started (${st.open.ref}, for ${st.open.slot}): it finishes when that merges${RC.isTicketRef(st.open.ref) ? ', is closed done elsewhere or is superseded' : ', or with recurring done --nothing | --abandoned'}`);
+      if (!st.due) die(`${arg} is not due: next ${st.next}`);
+      return { entry: now, st, header: `${arg}: ${now.title}. Approved by ${reg.qid}; due for ${st.slot}.`, body: ['Its instructions, as the owner approved them:', now.prompt].join('\n') };
+    };
     if (entry.by === 'supervisor') {
-      const ref = RC.slug(arg, now);
+      const { st, header, body } = due();
+      const ref = RC.slug(arg, Date.now());
       const slug = ref.replace(/^chore-/, '');
       if (st.runs.some((r) => r.ref === ref)) die(`${arg} already started as ${ref} today: start it again tomorrow`);
       if (fs.existsSync(path.join(mainRoot, '.worktrees', ref))) die(`.worktrees/${ref} is there already: land or remove it first`);
       const wt = choreWorktree(slug, { setup: true });
-      RC.logStart(arg, st.slot, ref, `chore ${slug}`);
+      // the worktree is made: its run is recorded however busy the log is, and once
+      save(() => (RC.runs(arg).some((r) => r.ref === ref) ? [] : [RC.startLine(arg, st.slot, ref, `chore ${slug}`)]), { keepWaiting: true });
       return out([header, `Started in ${path.relative(mainRoot, wt)}.`, '', body, '', 'Then:', `  devteam.mjs chore pr ${slug} --title "…"   and merge --chore ${slug} (that merge finishes it)`, `  or devteam.mjs recurring done ${arg} --nothing "<why>"   (nothing to do; removes the empty worktree)`, `  or devteam.mjs recurring done ${arg} --abandoned "<why>"`].join('\n'));
     }
-    // a job its worker could not push the ticket of starts nothing
-    { const w = recurringIdRefused(entry.component, arg, loadSettings(), ticketMainBranch({ component: entry.component })); if (w) die(w); }
-    // a ticket an earlier start wrote and logged no line for is taken up, never written twice
-    const stray = RC.stray(arg, entry, st.runs);
-    if (stray) {
-      RC.logStart(arg, st.slot, stray, `ticket ${stray}, taken up`);
-      return out([header, `Took up the chores ticket ${stray}, written by an earlier start that logged no run; start its worker as any chore ticket's (devteam.mjs worker ${stray}). It finishes when ${stray} merges, or is superseded.`, '', body].join('\n'));
-    }
-    const id = RC.nextId(entry.component, arg);
-    if (!new RegExp(SCHEMA['x-id'].keyed.ticket).test(id)) die(`the chore ticket's id ${id} must match ${SCHEMA['x-id'].keyed.ticket}`);
-    if (logGet(id)) die(`${id} exists`);
-    appendLog({
-      type: 'ticket', op: 'new', id, feature: CHORES, title: `Recurring: ${entry.title}`, component: entry.component, kind: 'chore', size: 'S', risk: 'normal', serves: [], depends_on: [], touches: entry.touches, done_when: entry.done_when,
-      notes: `${header}\n${body}`,
-    }, 'supervisor');
-    appendLog({ type: 'act', decision: citing(), class: 'add-ticket', what: `added chore ticket ${id} for the recurring chore ${arg}`, refs: [id, `recurring:${arg}`], reversible: true }, 'supervisor');
-    RC.logStart(arg, st.slot, id, `ticket ${id}`);
-    return out([header, `Wrote the chores ticket ${id}; start its worker as any chore ticket's (devteam.mjs worker ${id}). It finishes when ${id} merges, or is superseded.`, '', body].join('\n'));
+    let said = null;
+    save(() => {
+      const { entry, st, header, body } = due();
+      // a job its worker could not push the ticket of starts nothing
+      { const w = recurringIdRefused(entry.component, arg, loadSettings(), ticketMainBranch({ component: entry.component })); if (w) die(w); }
+      // a ticket an earlier start wrote and logged no line for is taken up, never written twice
+      const stray = RC.stray(arg, entry, st.runs);
+      if (stray) {
+        said = [header, `Took up the chores ticket ${stray}, written by an earlier start that logged no run; start its worker as any chore ticket's (devteam.mjs worker ${stray}). It finishes when ${stray} merges, or is superseded.`, '', body];
+        return [RC.startLine(arg, st.slot, stray, `ticket ${stray}, taken up`)];
+      }
+      const id = RC.nextId(entry.component, arg);
+      if (!new RegExp(SCHEMA['x-id'].keyed.ticket).test(id)) die(`the chore ticket's id ${id} must match ${SCHEMA['x-id'].keyed.ticket}`);
+      if (logGet(id)) die(`${id} exists`);
+      said = [header, `Wrote the chores ticket ${id}; start its worker as any chore ticket's (devteam.mjs worker ${id}). It finishes when ${id} merges, or is superseded.`, '', body];
+      return [{
+        type: 'ticket', op: 'new', id, feature: CHORES, title: `Recurring: ${entry.title}`, component: entry.component, kind: 'chore', size: 'S', risk: 'normal', serves: [], depends_on: [], touches: entry.touches, done_when: entry.done_when,
+        notes: `${header}\n${body}`,
+      },
+      { type: 'act', decision: citing(), class: 'add-ticket', what: `added chore ticket ${id} for the recurring chore ${arg}`, refs: [id, `recurring:${arg}`], reversible: true },
+      RC.startLine(arg, st.slot, id, `ticket ${id}`)];
+    });
+    return out(said.join('\n'));
   }
   if (sub === 'run') {
     supervisorOnly('recurring run');
