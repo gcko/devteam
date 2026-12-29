@@ -72,9 +72,8 @@ const engineDir = () => path.join(runDir, 'cache', 'engine');
 // lesson's scope is held to. Another of either is another index.
 const indexKey = () => sha256(`${threadLinesKitKey()}\0${JSON.stringify(ownerOnlyClasses())}`).slice(0, 16);
 // A constitution that is no JSON ends a command that reads it. The full replay may not need to, so here that is an
-// error like any other. The settings, which it does need, are read first: their refusal still ends the command.
+// error like any other, and so are the settings where the full replay needs none (engineRead).
 function ownerOnlyClasses() {
-  loadSettings();
   const was = dieThrows;
   setDieThrows(true);
   try { return ladder().owner_only; } finally { setDieThrows(was); }
@@ -96,7 +95,7 @@ function dropIndex(dir) {
   try { fs.renameSync(dir, to); } catch { return; }
   try { fs.rmSync(to, { recursive: true, force: true }); } catch {}
 }
-function openIndex(sqlite, used) {
+function openIndex(sqlite, used, build) {
   if (!sqlite?.DatabaseSync) throw noIndex('no-sqlite');
   let smoke;
   try {
@@ -109,6 +108,7 @@ function openIndex(sqlite, used) {
     if (smoke.prepare('SELECT n FROM t WHERE k = ?').get('é\u{1F642}')?.n !== 2 ** 40) throw noIndex('smoke-failed');
   } catch (e) { throw e.indexReason ? e : noIndex('smoke-failed'); } finally { try { smoke?.close(); } catch {} }
   if (!indexDir()) {
+    if (!build) throw noIndex('no-index-yet');
     fs.mkdirSync(path.dirname(engineDir()), { recursive: true });
     fs.mkdirSync(path.join(engineDir(), `${indexKey()}-${crypto.randomBytes(4).toString('hex')}`), { recursive: true, mode: 0o700 });
     for (const g of [...indexDirs(), ...indexDirs(GONE_DIR)]) {
@@ -278,8 +278,9 @@ function indexWriter(db, sha, stats) {
         lastAt = at;
         hash.update(bytes.subarray(at, nl + 1));
         at = nl + 1;
-        // a long file lands in parts, each with its place and no stat, so no reader takes it for whole
-        if (++held >= BATCH && at < bytes.length) { putRow(name, '', blob, kind, at, n, hash.copy().digest('hex'), lastLine(), ''); w.commit(); w.begin(); if (q.file.get(name)?.read !== at) throw noIndex('locked'); }
+        // a long file lands in parts, each with its place and no stat, so no reader takes it for whole. Another
+        // process may go on from there, or read a last line with no newline, which leaves the place and gives the stat
+        if (++held >= BATCH && at < bytes.length) { putRow(name, '', blob, kind, at, n, hash.copy().digest('hex'), lastLine(), ''); w.commit(); w.begin(); const r = q.file.get(name); if (r?.read !== at || r.stat !== '') throw noIndex('locked'); }
       }
       const read = at, lines = n, end = lastLine();
       // a last line with no newline is read as the full replay reads it, and read again next time
@@ -462,9 +463,11 @@ const indexAnswer = (objects, ask) => ({
   records: new Map(ask.ids.filter((id) => objects.has(id)).map((id) => [id, objects.get(id)])),
   threads: new Map(ask.subjects.map((k) => [k, [...objects.values()].filter((o) => o.type === 'thread' && isObj(o.subject) && subjectKey(o.subject) === k)])),
 });
-function fromIndex(ask, sqlite, stats, used) {
-  const db = openIndex(sqlite, used);
+function fromIndex(ask, sqlite, stats, used, build) {
+  const db = openIndex(sqlite, used, build);
   try {
+    // no commit is named until a first build is whole
+    if (!build && !db.prepare('SELECT sha FROM main').get()) throw noIndex('no-index-yet');
     for (let round = 0; round < ROUNDS; round++) {
       const view = survey(db);
       let work, copies = null, read = null;
@@ -496,11 +499,22 @@ function fromIndex(ask, sqlite, stats, used) {
 // order they were made, path: 'index' | 'full', reason, stats: { parsed, replayed } }. On path 'full' reason says why,
 // in the contract's words, and the records are the process's own fold (readLog): a caller that needs the log as
 // it is now, and may have folded before, drops that first (dropLogCache).
-export function engineRead({ ids = [], subjects = [] } = {}, { sqlite = loadSqlite() } = {}) {
+// build: false reads only an index that has been built once, since building takes longer than the full replay.
+export function engineRead({ ids = [], subjects = [] } = {}, { sqlite = loadSqlite(), build = true } = {}) {
+  // The full replay of a project in a repo needs the settings: what they refuse is refused here as there, thrown or
+  // said, and never taken for an index that failed.
+  if (projectInRepo) loadSettings();
   const ask = { ids: [...new Set(ids)], subjects: [...new Set(subjects)] };
   const stats = { parsed: 0, replayed: 0 }, used = { dir: null };
   let reason;
-  try { return { ...fromIndex(ask, sqlite, stats, used), path: 'index', reason: null, stats }; } catch (e) { reason = whyNoIndex(e); }
+  try { return { ...fromIndex(ask, sqlite, stats, used, build), path: 'index', reason: null, stats }; } catch (e) { reason = whyNoIndex(e); }
   if (used.dir && (reason === 'corrupt' || reason === 'mismatch')) dropIndex(used.dir);
   return { ...indexAnswer(readLog().objects, ask), path: 'full', reason, stats };
+}
+// Builds the index, or brings it up to the log, for the next read: after a command's reply, so nobody waits for it.
+export function buildIndex() {
+  const used = { dir: null };
+  try { fromIndex({ ids: [], subjects: [] }, loadSqlite(), { parsed: 0, replayed: 0 }, used, true); } catch (e) {
+    if (used.dir && ['corrupt', 'mismatch'].includes(whyNoIndex(e))) dropIndex(used.dir);
+  }
 }
