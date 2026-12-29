@@ -22,8 +22,11 @@ export default function View() {
   return (
     <>
       <section id="library" data-page="library">
-        <div id="lib-top" hidden></div>
-        <div className="cards" id="lib-grid"></div>
+        <div id="lib-tabs"></div>
+        <div id="lib-pane" role="tabpanel">
+          <div id="lib-top" hidden></div>
+          <div className="cards" id="lib-grid"></div>
+        </div>
       </section>
       <LibraryClient />
     </>

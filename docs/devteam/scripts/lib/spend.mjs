@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { LAUNCH_ACT } from './accounts.mjs';
 import { activeWorker } from './graph.mjs';
 import { answerOfBound } from './answers.mjs';
 import { appendLog } from './log-sync.mjs';
@@ -28,6 +29,7 @@ import { features } from './graph.mjs';
 import { fleetMode } from './holds.mjs';
 import { foldLog } from './log-sync.mjs';
 import { gateCmd } from './sessions.mjs';
+import { harnesses } from './harness.mjs';
 import { here } from './state.mjs';
 import { instructionOf } from './answers.mjs';
 import { isActive } from './graph.mjs';
@@ -639,11 +641,15 @@ export function poolPoints(recs, end) {
   for (const r of recs) { if (r.at > end) continue; const b = Math.floor(r.at / POOL_REC_BUCKET_MS) * POOL_REC_BUCKET_MS; if (b >= first && b <= last) m.set(b, (m.get(b) ?? 0) + poolNew(r)); }
   return [...m].filter(([, n]) => n > 0).sort((a, b) => a[0] - b[0]).map(([b, n]) => ({ at: poolIso(b), new: n }));
 }
-// The harness a worker runs, as the kit tells it (agent_command), and whether anything reads it.
+// Why nothing was read: the harness a worker runs, and whether anything reads it. Its launch says which
+// (s.launched, from poolRecord), else agent_command.
 export function poolReason(s, spend) {
   const cmd = String(s.agent_command ?? '');
   const harness = /^claude(\s|$)/.test(cmd) ? 'claude-code' : /^codex(\s|$)/.test(cmd) ? 'codex' : null;
-  if (harness && (s.usage_sources ?? []).includes(harness)) return 'no-record';
+  // a launch that names its harness is judged by the source its entry says reads it. Only a source in
+  // usage_sources is read (measuredSpend)
+  const source = s.launched ? s.launched.usage : harness;
+  if (source && (s.usage_sources ?? []).includes(source)) return 'no-record';
   if (!s.usage_command) return 'no-reader';
   return spend.usage_command === 'failed' ? 'command-failed' : 'no-record';
 }
@@ -720,6 +726,18 @@ export function poolRecord(now = Date.now()) {
   const inHour = (r) => r.at > hourStart && r.at <= now;
   const byTicket = (role) => { const m = new Map(); for (const r of spend.recs) if (r.role === role) (m.get(r.who) ?? m.set(r.who, []).get(r.who)).push(r); return m; };
   const own = byTicket('worker'), reviews = byTicket('reviewer');
+  // the harness each worker's last launch names (the log is read in time order), as { usage }: its
+  // entry's (harness@1), null for one the table doesn't hold. A launch that names none leaves the
+  // project's own settings to say
+  const table = harnesses(), launched = new Map();
+  for (const a of logObjects('act')) {
+    const m = a.class === 'worker-slots' ? LAUNCH_ACT.exec(String(a.what)) : null;
+    if (m?.[1] === 'worker') launched.set(m[2], a.harness?.name);
+  }
+  const settingsFor = (id) => {
+    const name = launched.get(id);
+    return typeof name === 'string' ? { ...s, launched: { usage: Object.hasOwn(table, name) ? table[name].usage : null } } : s;
+  };
   const listed = [...ts.values()].filter(countsAsWorker).map((t) => ({ t, since: poolSince(t.id) ?? now })).sort((a, b) => a.since - b.since || a.t.id.localeCompare(b.t.id)).slice(0, 60);
   const listedIds = new Set(listed.map((x) => x.t.id));
   // the goal a record of the hour is charged to: a ticket's first goal; a planner's first, from its
@@ -744,7 +762,7 @@ export function poolRecord(now = Date.now()) {
   const workers = listed.map(({ t, since }) => {
     const g = goalIndex.get(goalOfTicket(t.id));
     const title = poolTitle(t.title);
-    return { name: t.id, ...(title ? { title } : {}), ...(g !== undefined ? { goal: g } : {}), ...(workerState(t.id)?.phase ? { phase: workerState(t.id).phase } : {}), since: poolIso(since), tokens: poolTokens(own.get(t.id) ?? [], reviews.get(t.id) ?? [], { since, end: now, hour: true, s, spend }) };
+    return { name: t.id, ...(title ? { title } : {}), ...(g !== undefined ? { goal: g } : {}), ...(workerState(t.id)?.phase ? { phase: workerState(t.id).phase } : {}), since: poolIso(since), tokens: poolTokens(own.get(t.id) ?? [], reviews.get(t.id) ?? [], { since, end: now, hour: true, s: settingsFor(t.id), spend }) };
   });
   const other = poolHour(hour.filter((r) => !((r.role === 'worker' || r.role === 'reviewer') && listedIds.has(r.who))));
   const prev = poolPrevious();
@@ -752,7 +770,7 @@ export function poolRecord(now = Date.now()) {
     const t = ts.get(id);
     const title = poolTitle(t?.title);
     const since = poolSince(id) ?? at;
-    return { name: id, ...(title ? { title } : {}), left_at: poolIso(at), why, tokens: poolTokens(own.get(id) ?? [], reviews.get(id) ?? [], { since, end: at, hour: false, s, spend }) };
+    return { name: id, ...(title ? { title } : {}), left_at: poolIso(at), why, tokens: poolTokens(own.get(id) ?? [], reviews.get(id) ?? [], { since, end: at, hour: false, s: settingsFor(id), spend }) };
   });
   const cap = typeof s.max_active_tickets === 'number' && s.max_active_tickets > 0 ? s.max_active_tickets : undefined;
   return { v: 1, at: poolIso(now), hour_end: poolIso(now), ...(cap !== undefined ? { cap } : {}), ready: poolReady(ts), planners: plannerSlots(planners()), goals, workers, recent, other };

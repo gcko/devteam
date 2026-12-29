@@ -94,6 +94,7 @@ import { cmdTimeline } from './dashboard/data.mjs';
 import { cmdTrust } from './trust.mjs';
 import { cmdUndrain } from './fleet.mjs';
 import { cmdUnread } from './sessions.mjs';
+import { cmdUpdate } from './merge.mjs';
 import { cmdValidate } from './panes.mjs';
 import { cmdWait } from './remediation.mjs';
 import { cmdWaits } from './holds.mjs';
@@ -142,6 +143,7 @@ export const HELP_CHECKS = `Checks and merging (quality.md)
   merge <ticket-id> | merge --plan <feature> | merge --chore <slug> [--approved qid [qid …]] [--decision d-id] [--no-gates] [--dry-run]   supervisor: verify, run gates at the head, merge, log the act
   merge <ticket-id> --landed [--dry-run]   supervisor: a ticket merged outside merge (a merge commit of its exact head on its repo's main, nothing else in it): every check and gate at that head, onto the main it landed on; lands nothing, logs its merge act only if all pass; refuses records in home not landed yet, and a merge that moves a submodule pointer: no check reaches the code behind a submodule (make that repo a linked repo component with records "home"); allowed while the repo's merges are held (merge hold): it lands nothing
   merge hold <repo> --reason r [--until <ISO time with Z or an offset>|<n>h] | merge release <repo> [--reason r]   (--dry-run on either says what it would do and writes nothing)   supervisor: hold a repo's ticket merges on purpose (a freeze of main for a scheduled run), at most 48 h (the default); holds renewed back to back count as one run (a new hold within 3 h of the last one's release or end, with no ticket merged there between, carries it on; a corrected hold still counts), and metrics raises merge-hold-long once a run passes 48 h; its merge line reads HELD with the reason, not STALLED, and merge <ticket-id> there is refused until release or the end, after which a stuck line reads STALLED again. <repo>: home or a repo link
+  update <ticket-id>              its worker, or the supervisor while that worker is at awaiting-word or merging or has ended: merge main into the ticket's branch in its own worktree and push (records in home: that branch too); a conflict changes nothing and is one message to the worker naming the files and parts
   review-worktree <ticket-id> <sha> [--name suffix] | review-worktree --remove <path>   a final reviewer's detached worktree at exactly that sha, seeded like a worker's
   package pin <tag> | install [--version v] [--into dir] | status [--json]   the kit as an npm package, pinned on main
                                   pin <tag>: write the pin pair for that release (docs/devteam/package.json and package-lock.json) into this checkout, one of home's; it is main's pin once it lands
@@ -211,7 +213,7 @@ export const HELP_LOG = `The log
   remediate <action> --decision d-… [--to <release>]   run a reviewed remediation from settings (production-remediation; a rollback across a production migration needs the owner's own answer)`;
 export const HELP_DASHBOARD = `Dashboard and releases
   dashboard [--port p] [--host h] | dashboard-data | notes <from-tag> [<to>] [--repo <link>]
-  box-pins verify [--release vX.Y.Z] | check [--json] | bump --release vX.Y.Z [--dry-run]  (each [--dockerfile p])   in the kit's own checkout: the box image's tool pins in cloud/Dockerfile (Claude Code, claude-swap, gh, ttyd, mise, uv). verify checks them and the release stamp offline; check says which are behind upstream (exit 1 stale, 3 some unknown, 0 none, 2 no file or one that doesn't verify); bump moves every tool not held (a "# hold: <reason>" line above its _VERSION ARG) to its latest, with sums from the downloaded assets, and stamps the release. Only the top package of the npm and PyPI tools is pinned: their dependencies resolve when the image is built
+  box-pins verify [--release vX.Y.Z] | check [--json] | bump --release vX.Y.Z [--dry-run]  (each [--dockerfile p])   in the kit's own checkout: the box image's tool pins in cloud/Dockerfile (Claude Code, claude-swap, ccswap, Codex, OpenCode, gh, ttyd, mise, uv). verify checks them and the release stamp offline; check says which are behind upstream (exit 1 stale, 3 some unknown, 0 none, 2 no file or one that doesn't verify); bump moves every tool not held (a "# hold: <reason>" line above its _VERSION ARG) to its latest, with sums from the downloaded assets (npm's own sha512 for Claude Code, Codex and OpenCode), and stamps the release. Of claude-swap only the top package is pinned: its dependencies resolve when the image is built; ccswap's list of packages and sums is written by hand
   box-pins installed   inside the box image: each tool's version, asked at its path in the image (never through PATH), against DEVTEAM_BOX_TOOLS
   hub [--release vX.Y.Z]   the machine's hub alone, on 127.0.0.1:4320, retrying while anything holds it; logs to ~/.devteam/hub-<port>.log (the box's boot runs it from the image's kit with the image's release)`;
 /* helpSections end */
@@ -237,7 +239,7 @@ export const COMMANDS_GRAPH = {
   feature: cmdFeature, ticket: cmdTicket, components: cmdComponents, link: cmdLink, links: cmdLinks, artifact: cmdArtifact, artifacts: cmdArtifacts, canvas: cmdCanvas, preview: cmdPreview, validate: cmdValidate, waves: cmdWaves, graph: cmdGraph, waits: cmdWaits, ready: cmdReady, status: cmdStatus, moves: cmdMoves, roadmap: cmdRoadmap,
 };
 export const COMMANDS_CHECKS = {
-  'check-ticket': cmdCheckTicket, 'check-pr': cmdCheckPr, merge: cmdMerge, 'review-worktree': cmdReviewWorktree, package: cmdPackage,
+  'check-ticket': cmdCheckTicket, 'check-pr': cmdCheckPr, merge: cmdMerge, update: cmdUpdate, 'review-worktree': cmdReviewWorktree, package: cmdPackage,
 };
 export const COMMANDS_SESSIONS = {
   phase: cmdPhase, gate: cmdGate, selfcheck: cmdSelfcheck, 'test-proof': cmdTestProof, send: cmdSend, messages: cmdMessages, 'stop-ok': cmdStopOk, 'prune-scratch': cmdPruneScratch,

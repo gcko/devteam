@@ -219,6 +219,8 @@ test('presence A26: on changed the open thread and, in the viewer, the artifact\
     const p = await page(t, `http://127.0.0.1:${fr.port}/#overview`);
     await shows(p, "typeof DATA !== 'undefined' && !!DATA", 'the first data drawn');
     await live(p);
+    // a page busy as changed lands: the read goes out 60 ms after presChanged ran, and the 3 s count from the read
+    await p.ev('void presence.onChanged(() => { const end = Date.now() + 60; while (Date.now() < end); })');
     // nothing of this page's own in flight, and the 3 s window since its last changed long gone
     await sleep(3500);
     const mark = await p.ev('window.__fetches.length');
@@ -235,6 +237,32 @@ test('presence A26: on changed the open thread and, in the viewer, the artifact\
     assert.ok(reads[0].at >= t0, 'the first read came after the first changed');
     for (let i = 1; i < reads.length; i++) assert.ok(reads[i].at - reads[i - 1].at >= 2990, `reads ${i - 1} and ${i} ${reads[i].at - reads[i - 1].at} ms apart (at least 3 s): ${J(reads.map((x) => x.at - t0))}`);
     assert.ok(reads.length >= 2, 'the read at the window\'s end came');
+  });
+
+  await t.test('A26d: a changed while a read is in flight: its read waits for that one, and the 3 s count from when it goes out', async () => {
+    const p = await page(t, `http://127.0.0.1:${fr.port}/#overview`);
+    await shows(p, "typeof DATA !== 'undefined' && !!DATA", 'the first data drawn');
+    await live(p);
+    await until(() => p.ev('loading === null'), 'no /api/data read in flight');
+    await sleep(3500);
+    // the next /api/data read is answered only once the test lets it go
+    await p.ev(`(() => { const f = window.fetch; let held = false; window.fetch = function (u, ...a) { const r = f.call(this, u, ...a); if (held || new URL(String(u?.url ?? u), location.href).pathname !== '/api/data') return r; held = true; return new Promise((go) => { window.__letGo = () => go(r); }); }; })()`);
+    await p.ev('void load()');
+    await until(() => p.ev("typeof window.__letGo === 'function'"), 'a read in flight, held');
+    const mark = await p.ev('window.__fetches.length');
+    const data = async () => (await fetchesSince(p, mark)).filter((x) => x.path === '/api/data');
+    // the page's own count of the changed it has handled
+    await p.ev('void (window.__changed = 0, presence.onChanged(() => { window.__changed++; }))');
+    fake.changed();
+    await until(() => p.ev('window.__changed >= 1'), 'the first changed handled', 10000);
+    await sleep(1000);
+    assert.equal((await data()).length, 0, 'no second read while one is in flight');
+    await p.ev('window.__letGo()');
+    await until(async () => (await data()).length >= 1, 'the read the changed asked for, once the held one landed', 10000);
+    fake.changed();
+    await until(async () => (await data()).length >= 2, "the read at the window's end", 15000);
+    const reads = await data();
+    assert.ok(reads[1].at - reads[0].at >= 2990, `reads 0 and 1 ${reads[1].at - reads[0].at} ms apart (at least 3 s)`);
   });
 });
 
