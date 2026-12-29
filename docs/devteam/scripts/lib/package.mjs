@@ -44,7 +44,8 @@ import { writerClass } from './log.mjs';
 // dashboard and launcher step keeps:
 // - Settings. package_name (default @sanctuarycomputer/devteam) is an owner
 //   setting. Every check reads package_name and upstream_repo from main's committed settings
-//   (settingsAt(main)), never from a PR's head or loadSettings().
+//   (settingsAt(main)), never from a PR's head or loadSettings(). package pin, package install and merge
+//   of a changed pin read them through settingsRead(main), and stop when that read fails.
 // - The pin pair. docs/devteam/package.json and docs/devteam/package-lock.json are packagePinPair's output
 //   for the release's own pack (kit-install@2), byte for byte. layout is the pack's devteam.layout (1
 //   or 2), read, never guessed: a pack without one is refused, and so is one that disagrees with the

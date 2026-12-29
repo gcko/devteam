@@ -192,6 +192,11 @@ test('N7 a read of main\'s settings that fails stops pin, --into and merge of a 
   assert.notEqual(m.status, 0, `N7 merge refuses the changed pin (${m.out})`);
   assert.match(m.out, named, 'N7 merge names the read');
   assert.equal(fetched(), 0, 'N7 nothing was fetched');
+  // a launcher sync with main's own pair changes no pin, so it needs no such read
+  const J = await instance('n7-own', { mainPin: { ...pairOf('1.0.0') }, mainBase: TAG });
+  const own = J.dt([...sync(J, 'v1.0.0', { pin: undefined }).args, '--approved', J.answered(), '--dry-run'], failingReads('show'));
+  assert.equal(own.status, 0, `N7 main's own pair: merge goes on (${own.out})`);
+  assert.match(own.out, /pin: \S+ \(layout 2\) is its GitHub release's, with its provenance; it installs before the merge/, 'N7 and is verified in full');
   const outside = path.join(scratch('outside'), 'project');
   fs.cpSync(path.join(I.root, 'docs/devteam/project'), outside, { recursive: true });
   const dirs = [0, 1].map(() => path.join(scratch('into'), 'kit'));
