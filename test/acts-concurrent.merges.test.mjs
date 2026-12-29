@@ -3,8 +3,10 @@
 // decision another command took over before its push.
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { multiFixture, until } from './lib/kit.mjs';
-import { answered, lines, pairs, sameAsToday, start, SUP } from './lib/acts-concurrent.mjs';
+import fs from 'node:fs';
+import path from 'node:path';
+import { multiFixture, until, write } from './lib/kit.mjs';
+import { answered, fileOf, lines, moving, next, pairs, read, sameAsToday, start, SUP, takeOver } from './lib/acts-concurrent.mjs';
 
 const ACT = /already approved an act/, CLASS = /was asked in class/;
 const ON_ANSWER = [['merge', 'merge', null], ['merge', 'act', ACT], ['merge', 'decide', ACT], ['merge', 'link', CLASS], ['merge', 'goal', CLASS], ['merge', 'chore', CLASS]];
@@ -32,4 +34,42 @@ test('a command that waited reads the log again: under a decision the owner corr
   assert.deepEqual(held(), [], 'the ticket is held under a corrected decision');
   assert.equal(y.code, 1, y.out);
   assert.match(y.err, new RegExp(`${d} was corrected \\(not this one\\); decide again`));
+});
+
+test('a merge by push whose answer another command took over pushes nothing, and writes no act', async () => {
+  const ref = P.mergeable(next()), q = answered(F, 'merge-word'), tip = () => F.g(['ls-remote', 'origin', 'refs/heads/main'], F.old).split(/\s/)[0], was = tip();
+  const x = start(F, ['merge', '--chore', ref.replace(/^chore-/, ''), '--approved', q], { hold: true });
+  await until(() => x.begun() || x.code !== null, 'merge to begin');
+  takeOver(F, `answer-${q}`);
+  x.go();
+  await x.done;
+  assert.equal(x.code, 1, x.out);
+  assert.match(x.err + x.out, /another command took over q-\S+ while this one ran, so nothing more was done: run it again/);
+  assert.equal(tip(), was, 'main did not move');
+  assert.equal(lines(F).filter((l) => l.type === 'act' && l.approved_by === q).length, 0);
+});
+
+test("a landed chore merge says its approval could not be checked again when the log was too busy, leaves that out of an act it would make too long, and names observe when no act can be written", async () => {
+  const mark = path.join(F.base, 'pushed'), bare = F.g(['remote', 'get-url', '--push', 'origin'], F.old), hook = path.join(bare, 'hooks/post-receive'), sup = fileOf(F, 'supervisor'), kitLog = path.join(F.old, 'docs/devteam/scripts/lib/log.mjs'), was = read(kitLog);
+  const ref = [1, 2, 3].map(() => P.mergeable(next())), other = answered(F, 'scope-cut');
+  const onPush = (sh) => { write(hook, `#!/bin/sh\n${sh}\n`); fs.chmodSync(hook, 0o755); };
+  const merge = (r) => { const q = answered(F, 'merge-word'); fs.rmSync(mark, { force: true }); return start(F, ['merge', '--chore', r.replace(/^chore-/, ''), '--approved', q], { env: moving(F, mark, { type: 'question', id: other, blocks: [] }) }).done.then((x) => ({ x, act: lines(F).find((l) => l.type === 'act' && l.approved_by === q) })); };
+  try {
+    onPush(`touch '${mark}'`);
+    const a = await merge(ref[0]), SAID = '; warning: the log was too busy to check its approval again as this was saved';
+    assert.equal(a.x.code, 0, a.x.err);
+    assert.ok(a.act.what.endsWith(SAID), a.act.what);
+    // room for the act and half the warning
+    write(kitLog, was.replace('export const LINE_MAX = 4096;', `export const LINE_MAX = ${Buffer.byteLength(JSON.stringify(a.act)) - 40};`));
+    const b = await merge(ref[1]);
+    write(kitLog, was);
+    assert.equal(b.x.code, 0, b.x.err);
+    assert.doesNotMatch(b.act.what, /warning/);
+    assert.ok(b.x.err.includes(`merged${SAID}`), b.x.err);
+    onPush(`chmod 444 '${sup}'`);
+    const c = await merge(ref[2]);
+    assert.equal(c.x.code, 1, c.x.out);
+    assert.match(c.x.err, new RegExp(`${ref[2]} at \\w+ is on main, with no act in the log: no command logs it later, so record it by hand: observe --subject project --kind note --detail "merged ${ref[2]} at`));
+    assert.equal(c.act, undefined);
+  } finally { fs.rmSync(hook, { force: true }); fs.chmodSync(sup, 0o644); write(kitLog, was); }
 });

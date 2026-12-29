@@ -4,10 +4,7 @@
     "cmdMerge": {
       "kind": "decides",
       "reads": "the reviews, rulings and holds on the branch, the answer it cites and what that approved before, and whether its landing is recorded",
-      "lock": "landed",
-      "tickets": [
-        "kit-2087"
-      ]
+      "lock": "landed"
     }
   }
 }
