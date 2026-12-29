@@ -28,7 +28,7 @@ export function wirePresence(w: { [k: string]: Loose }) {
 /* presence-client start */
 // ---- the presence client (dashboard-shell@6 §11, presence@1): who else is here ----
 // a page's one tab key (presence@1 §5); its filters are never a tab
-export const PRESENCE_TABS: Loose = { goals: 'gt', loop: 'lt', sensors: 'st', progress: 'pt' };
+export const PRESENCE_TABS: Loose = { goals: 'gt', loop: 'lt', sensors: 'st', progress: 'pt', library: 'lb' };
 // h: and the first 16 hex of the SHA-256 of s's UTF-8 bytes, both by hand: synchronous, and an empty vm has no
 // TextEncoder (a lone surrogate is U+FFFD, as TextEncoder and Buffer write it)
 export const presenceHash: Loose = (() => {

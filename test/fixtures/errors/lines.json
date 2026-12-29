@@ -1,0 +1,366 @@
+[
+  {
+    "line": {
+      "v": 1,
+      "at": "2026-12-28T10:00:00.000Z",
+      "kind": "page-error",
+      "app": "dashboard",
+      "kit": "v0.132.0",
+      "view": "board",
+      "class": "TypeError",
+      "message": "Cannot read properties of undefined (reading 'title')",
+      "frames": [
+        {
+          "file": "apps/dashboard/src/views/board/rows.ts",
+          "line": 41,
+          "fn": "paintRow"
+        },
+        {
+          "file": "other"
+        }
+      ],
+      "count": 3,
+      "seen_at": "2026-12-28T09:59:58.500Z"
+    },
+    "level": "error",
+    "fingerprint": "crash:02815c0af5902c8e"
+  },
+  {
+    "line": {
+      "v": 1,
+      "at": "2026-12-28T10:00:00.000Z",
+      "kind": "page-error",
+      "app": "dashboard",
+      "kit": "v0.132.0",
+      "view": "other",
+      "class": "Error",
+      "withheld": true,
+      "count": 1,
+      "seen_at": "2026-12-28T10:00:00.000Z"
+    },
+    "level": "error",
+    "fingerprint": "crash:199da4d8003fecb1"
+  },
+  {
+    "line": {
+      "v": 1,
+      "at": "2026-12-28T10:00:00.000Z",
+      "kind": "unhandled-rejection",
+      "app": "hub",
+      "kit": "v0.132.0",
+      "view": "overview",
+      "class": "AbortError",
+      "message": "signal is aborted without reason",
+      "count": 1,
+      "seen_at": "2026-12-28T10:00:00.000Z"
+    },
+    "level": "error",
+    "fingerprint": "crash:5d3cf1749b3e7c86"
+  },
+  {
+    "line": {
+      "v": 1,
+      "at": "2026-12-28T10:00:00.000Z",
+      "kind": "failed-read",
+      "app": "dashboard",
+      "kit": "v0.132.0",
+      "view": "overview",
+      "route": "/api/recent",
+      "status": 500,
+      "count": 1,
+      "seen_at": "2026-12-28T10:00:00.000Z"
+    },
+    "level": "error",
+    "fingerprint": "read:762f3831e51f3b92"
+  },
+  {
+    "line": {
+      "v": 1,
+      "at": "2026-12-28T10:00:00.000Z",
+      "kind": "failed-read",
+      "app": "dashboard",
+      "kit": "v0.132.0",
+      "view": "board",
+      "route": "/api/peek",
+      "status": 400,
+      "count": 1,
+      "seen_at": "2026-12-28T10:00:00.000Z"
+    },
+    "level": "error",
+    "fingerprint": "read:749f6d6d616e953a"
+  },
+  {
+    "line": {
+      "v": 1,
+      "at": "2026-12-28T10:00:00.000Z",
+      "kind": "failed-read",
+      "app": "dashboard",
+      "kit": "v0.132.0",
+      "view": "board",
+      "route": "/api/peek",
+      "status": 404,
+      "count": 1,
+      "seen_at": "2026-12-28T10:00:00.000Z"
+    },
+    "level": "warning",
+    "fingerprint": "read:cbbf4da4276f3179"
+  },
+  {
+    "line": {
+      "v": 1,
+      "at": "2026-12-28T10:00:00.000Z",
+      "kind": "failed-read",
+      "app": "hub",
+      "kit": "v0.132.0",
+      "view": "overview",
+      "route": "/instances.json",
+      "why": "not-json",
+      "count": 1,
+      "seen_at": "2026-12-28T10:00:00.000Z"
+    },
+    "level": "error",
+    "fingerprint": "read:bdd149122c9d0670"
+  },
+  {
+    "line": {
+      "v": 1,
+      "at": "2026-12-28T10:00:00.000Z",
+      "kind": "failed-read",
+      "app": "hub",
+      "kit": "v0.132.0",
+      "view": "overview",
+      "route": "/instances.json",
+      "why": "net",
+      "count": 1,
+      "seen_at": "2026-12-28T10:00:00.000Z"
+    },
+    "level": "warning",
+    "fingerprint": "read:1f3f5d1db57fca8a"
+  },
+  {
+    "line": {
+      "v": 1,
+      "at": "2026-12-28T10:00:00.000Z",
+      "kind": "failed-read",
+      "app": "dashboard",
+      "kit": "v0.132.0",
+      "view": "overview",
+      "route": "/api/data",
+      "why": "timeout",
+      "count": 1,
+      "seen_at": "2026-12-28T10:00:00.000Z"
+    },
+    "level": "error",
+    "fingerprint": "read:58f16f50d7ecac88"
+  },
+  {
+    "line": {
+      "v": 1,
+      "at": "2026-12-28T10:00:00.000Z",
+      "kind": "failed-read",
+      "app": "dashboard",
+      "kit": "v0.132.0",
+      "view": "overview",
+      "route": "/api/data",
+      "why": "net",
+      "count": 1,
+      "seen_at": "2026-12-28T10:00:00.000Z"
+    },
+    "level": "warning",
+    "fingerprint": "read:85abbf5af410c4cb"
+  },
+  {
+    "line": {
+      "v": 1,
+      "at": "2026-12-28T10:00:00.000Z",
+      "kind": "failed-read",
+      "app": "dashboard",
+      "kit": "v0.132.0",
+      "old_tab": true,
+      "view": "goals",
+      "route": "/_next/*",
+      "why": "net",
+      "count": 1,
+      "seen_at": "2026-12-28T10:00:00.000Z"
+    },
+    "level": "warning",
+    "fingerprint": "read:d978f712fa68885a"
+  },
+  {
+    "line": {
+      "v": 1,
+      "at": "2026-12-28T10:00:00.000Z",
+      "kind": "page-error",
+      "app": "dashboard",
+      "kit": "v0.132.0",
+      "old_tab": true,
+      "view": "goals",
+      "class": "TypeError",
+      "message": "title.map is not a function",
+      "count": 1,
+      "seen_at": "2026-12-28T10:00:00.000Z"
+    },
+    "level": "warning",
+    "fingerprint": "crash:23092fd1ae6d71ce"
+  },
+  {
+    "line": {
+      "v": 1,
+      "at": "2026-12-28T10:00:00.000Z",
+      "kind": "failed-read",
+      "app": "dashboard",
+      "kit": "v0.132.0",
+      "old_tab": true,
+      "view": "goals",
+      "route": "/api/data",
+      "status": 500,
+      "count": 1,
+      "seen_at": "2026-12-28T10:00:00.000Z"
+    },
+    "level": "error",
+    "fingerprint": "read:9990248ea1ab46a8"
+  },
+  {
+    "line": {
+      "v": 1,
+      "at": "2026-12-28T10:00:00.000Z",
+      "kind": "gateway",
+      "app": "gateway",
+      "kit": "v0.132.0",
+      "view": "overview",
+      "route": "/api/data",
+      "status": 503,
+      "why": "state-unreadable",
+      "count": 1,
+      "seen_at": "2026-12-28T10:00:00.000Z"
+    },
+    "level": "error",
+    "fingerprint": "gateway:bac96fbb4eb37f95"
+  },
+  {
+    "line": {
+      "v": 1,
+      "at": "2026-12-28T10:00:00.000Z",
+      "kind": "gateway",
+      "app": "gateway",
+      "kit": "v0.132.0",
+      "view": "overview",
+      "route": "/api/data",
+      "status": 502,
+      "why": "instance-down",
+      "for_s": 30,
+      "count": 1,
+      "seen_at": "2026-12-28T10:00:00.000Z"
+    },
+    "level": "warning",
+    "fingerprint": "gateway:610b956177ea8153"
+  },
+  {
+    "line": {
+      "v": 1,
+      "at": "2026-12-28T10:00:00.000Z",
+      "kind": "gateway",
+      "app": "gateway",
+      "kit": "v0.132.0",
+      "view": "overview",
+      "route": "/api/data",
+      "status": 502,
+      "why": "instance-down",
+      "for_s": 120,
+      "count": 12,
+      "seen_at": "2026-12-28T10:00:00.000Z"
+    },
+    "level": "error",
+    "fingerprint": "gateway:610b956177ea8153"
+  },
+  {
+    "line": {
+      "v": 1,
+      "at": "2026-12-28T10:00:00.000Z",
+      "kind": "gateway",
+      "app": "gateway",
+      "kit": "v0.132.0",
+      "view": "preview",
+      "route": "/api/view",
+      "status": 503,
+      "why": "preview-down",
+      "count": 1,
+      "seen_at": "2026-12-28T10:00:00.000Z"
+    },
+    "level": "warning",
+    "fingerprint": "gateway:89ce597483243f25"
+  },
+  {
+    "line": {
+      "v": 1,
+      "at": "2026-12-28T10:00:00.000Z",
+      "kind": "server-error",
+      "app": "dashboard",
+      "kit": "v0.132.0",
+      "class": "TypeError",
+      "message": "title.map is not a function",
+      "frames": [
+        {
+          "file": "docs/devteam/scripts/lib/dashboard/routes.mjs",
+          "line": 655,
+          "fn": "dashRoutesFiles"
+        }
+      ],
+      "route": "/api/file",
+      "count": 1,
+      "seen_at": "2026-12-28T10:00:00.000Z"
+    },
+    "level": "error",
+    "fingerprint": "crash:3cfa7485525a4219"
+  },
+  {
+    "line": {
+      "v": 1,
+      "at": "2026-12-28T10:00:00.000Z",
+      "kind": "server-error",
+      "app": "hub",
+      "kit": "v0.132.0",
+      "class": "Error",
+      "message": "ENOENT: no such file or directory, …",
+      "route": "/instances.json",
+      "count": 1,
+      "seen_at": "2026-12-28T10:00:00.000Z"
+    },
+    "level": "error",
+    "fingerprint": "crash:9479c7e44c8d77ca"
+  },
+  {
+    "line": {
+      "v": 1,
+      "at": "2026-12-28T10:00:00.000Z",
+      "kind": "start",
+      "app": "dashboard",
+      "kit": "v0.132.0"
+    },
+    "level": null,
+    "fingerprint": null
+  },
+  {
+    "line": {
+      "v": 1,
+      "at": "2026-12-28T10:00:00.000Z",
+      "kind": "start",
+      "app": "hub",
+      "kit": "v0.132.0",
+      "image": "v0.131.0"
+    },
+    "level": null,
+    "fingerprint": null
+  },
+  {
+    "line": {
+      "v": 1,
+      "at": "2026-12-28T10:00:00.000Z",
+      "kind": "stop",
+      "app": "dashboard",
+      "kit": "v0.132.0"
+    },
+    "level": null,
+    "fingerprint": null
+  }
+]

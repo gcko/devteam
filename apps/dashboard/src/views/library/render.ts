@@ -1,15 +1,15 @@
 // kit-1002: the Library page (index.html's library lines after the peek-artifacts block, up to library-thumbs):
 // renderLibrary, which draws #lib-top and the grid card by card.
-import { LIB_PV_BADGE, canPublish, libArchBadge, libForRefs, libGo, libLinkLoc, libPubBadge, libPubWords, libThumb, libWtLink, libraryItems, libraryKeep, previewHere, previewState, previewUrl, publicHere, publicLinks, publicState } from '../../lib/library-items';
+import { LIB_PV_BADGE, canPublish, libArchBadge, libArchWords, libForRefs, libGo, libLinkLoc, libPubBadge, libPubWords, libThumb, libWtLink, libraryItems, libraryKeep, previewHere, previewState, previewUrl, publicHere, publicLinks, publicState } from '../../lib/library-items';
 import { flash, unflash } from '../../shared/flash/flash';
 import { filtersNow } from '../board';
 import { peekFor } from '../peeks';
-import { empty, esc, subj } from '../shell';
+import { empty, esc, subj, tabBar } from '../shell';
 import { $ } from '../shell/page';
 import { shell } from '../shell/state';
 import { artViewer, pvViewer } from '../viewer';
 import { artHref, fileHref, linkify, menuOf, when } from '../words';
-import { artRemotePing } from './boot';
+import { ARCHIVING, artRemotePing } from './boot';
 import { libraryState } from './state';
 import { thumbsWatch } from './thumbs';
 import { avBarPoll } from './versions';
@@ -21,7 +21,22 @@ type Loose = any;
 
 // renderLibrary's Edit listener is on the grid (index.html's renderLibrary.canvasWired)
 let canvasWired = false;
-// The Library (kit-92): one .cards grid of libraryItems kept by the page's Kind and Goal filters, in kind order;
+export const LIB_TABS = [{ id: 'current', label: 'Library' }, { id: 'archived', label: 'Archived' }];
+// The Library's bar (tabBar, its panel #lib-pane), Archived with how many it holds before any filter (none: no count),
+// written only when its HTML changed, the focus kept on its tab (as Progress's pgBar)
+function libBar(tab: string, archived: number): void {
+  const box: Loose = $('lib-tabs');
+  const html = tabBar({ tabs: LIB_TABS.map((t) => (t.id === 'archived' ? { ...t, count: archived || null } : t)), selected: tab, panel: 'lib-pane' });
+  if (box.__html !== html) {
+    const had = box.contains(document.activeElement) ? (document.activeElement as Loose).closest('[data-tab]')?.dataset.tab : null;
+    box.__html = html;
+    box.innerHTML = html;
+    box.querySelector('[role=tablist]')?.setAttribute('aria-label', 'Library views');
+    if (had) box.querySelector(`[data-tab="${had}"]`)?.focus();
+  }
+  $('lib-pane')!.setAttribute('aria-labelledby', `tab-lib-pane-${tab}`);
+}
+// The Library (kit-92): one .cards grid of the tab's libraryItems kept by the page's Kind and Goal filters, in kind order;
 // above it, only when there is something to say, #lib-top: where publishing happens, or one confirm for every
 // published artifact not live on this box, the notice for a box whose gateway doesn't serve previews, and,
 // when the last fetch of origin failed, that drafts from other machines may be out of date (kit-750).
@@ -145,6 +160,18 @@ export function renderLibrary(lib: Loose) {
       const note = items && x.art.at !== 'main' ? '<span class="small muted lib-menu-note">Acts on main\'s version, not the draft shown.</span>' : '';
       return items ? `<div class="lib-menu-pub">${items}${note}</div>` : '';
     })();
+    // ⋯'s Archive or Restore (kit-2186), last: only on a card that shows the landed artifact, disabled while the one
+    // pressed is on its way (archiveTo, boot.ts); a draft's says when it can be archived
+    const archMenu = (() => {
+      if (!x.art) return '';
+      const say = (words: string) => `<span class="small muted">${words}</span>`;
+      const slug = esc(x.art.slug), off = ARCHIVING.has(x.art.slug) ? ' disabled' : '';
+      const live = ps?.state === 'public' || ps?.state === 'published';
+      const items = x.art.at !== 'main' ? say('A draft can be archived once it lands.')
+        : x.archived ? `<button class="ghost" data-lib-restore="${slug}"${off}>Restore</button>`
+        : `<button class="ghost" data-lib-archive="${slug}"${off}>Archive</button>${say(`Moves it to the Archived tab. Nothing is deleted${live ? ', and its public link keeps working' : ''}.`)}`;
+      return `<div class="lib-menu-arch">${items}</div>`;
+    })();
     const said = x.art ? subj('artifact', x.art.slug, x.art.title || x.art.slug) : x.preview ? subj('preview', x.preview.name, x.title) : '';
     // publish details (libPubWords) and the span a refused Forget writes to; Make public (a restore) is in ⋯ (kit-751)
     const pub = !ps?.rec ? '' : `<div class="lib-pub small">${libPubWords(ps).filter(Boolean).join(' · ')}<span class="err" id="e-pub-${esc(x.landed.slug)}"></span></div>`;
@@ -160,19 +187,24 @@ export function renderLibrary(lib: Loose) {
     // a worktree draft here that hides the same slug pushed from another machine (kit-750: local wins)
     const alsoRemote = x.art?.remote_branches?.length ? `<div class="lib-meta small muted">Also pushed from another machine on ${x.art.remote_branches.map((b: Loose) => `<code>${esc(b)}</code>`).join(', ')}; this machine's worktree is shown.</div>` : '';
     return `<div class="card lib-card" data-lib-id="${esc(x.id)}" data-kind="${esc(x.kind)}"${p ? ` data-preview="${esc(p.name)}"` : ''}${said}>`
-      + `<div class="card-head"><i class="icon-${k.icon}" aria-hidden="true"></i>${title}${badges}${copy}${x.canvasEdit ? `<button class="ghost" data-canvas-edit="${esc(x.art.slug)}">Edit</button>` : ''}${open}${menuOf(x.id, [], `lib/${x.id}`, pubMenu)}</div>`
+      + `<div class="card-head"><i class="icon-${k.icon}" aria-hidden="true"></i>${title}${badges}${copy}${x.canvasEdit ? `<button class="ghost" data-canvas-edit="${esc(x.art.slug)}">Edit</button>` : ''}${open}${menuOf(x.id, [], `lib/${x.id}`, pubMenu + archMenu)}</div>`
       + libThumb(x, pvHere)
-      + `<div class="lib-body">${x.summary ? `<div class="lib-sum">${esc(x.summary)}</div>` : ''}${pub}${details}${meta ? `<div class="lib-meta small muted">${meta}</div>` : ''}${alsoRemote}</div></div>`;
+      + `<div class="lib-body">${x.summary ? `<div class="lib-sum">${esc(x.summary)}</div>` : ''}${pub}${details}${meta ? `<div class="lib-meta small muted">${meta}</div>` : ''}${x.archived ? `<div class="lib-meta small muted">${esc(libArchWords(x.archived))}</div>` : ''}${alsoRemote}</div></div>`;
   };
-  const f = filtersNow('library');
+  const f: Loose = filtersNow('library');
+  const arch = f.lb === 'archived';
+  const all = items.filter((x: Loose) => !!x.archived === arch).length; // the tab's own items, before any filter
+  libBar(arch ? 'archived' : 'current', items.filter((x: Loose) => x.archived).length);
   const cards = items.filter((x: Loose) => libraryKeep(x, f)).map((x: Loose) => [x.id, libraryCard(x)]);
   const grid = $('lib-grid');
-  const html = cards.map(([, h]: Loose) => h).join('');
+  // no card: the tab holds nothing, or its filters keep none of it
+  const none = all ? empty('Nothing matches these filters.') : arch ? empty('Nothing archived. Archive a page from the menu on its card.') : empty('None');
+  const html = cards.map(([, h]: Loose) => h).join('') || none;
   // written only when it changes; then patched card by card, so an unchanged card keeps its node (its live frame,
   // its open ⋯) and a changed one is replaced, its ⋯ opened again if it was open
   if ((grid as Loose)!._libHtml === html && grid!.childElementCount) return void avBarPoll();
   (grid as Loose)!._libHtml = html;
-  if (!cards.length) grid!.innerHTML = empty('None');
+  if (!cards.length) grid!.innerHTML = none;
   else {
     const was = new Map([...grid!.querySelectorAll(':scope > .lib-card')].map((el: Loose) => [el.dataset.libId, el]));
     for (const el of [...grid!.children]) if (!el.classList.contains('lib-card')) el.remove();

@@ -28,6 +28,7 @@ const CLOCKS = {
   'observe-metrics-overdue': ['no spend line and no metrics observation for 37 h (the last at 2026-12-01T10:00:00.000Z)', 'no spend line and no metrics observation for 90 h (the last at 2026-12-01T10:00:00.000Z)'],
   'owner-unread': ['unread over 10 minutes, the oldest u-1', 'unread over 10 minutes, the oldest u-1'],
   'park-unsettled': ['parked 3 min ago (cause x)', 'parked 400 min ago (cause x)'],
+  'capacity-wait': ['has waited for room for 25h: load 28', 'has waited for room for 300h: load 28'],
   'recurring-stale': ['no run in 2 day(s) of grace', 'no run in 2 day(s) of grace'],
   'recurring-stuck': ['stuck past 1 day(s)', 'stuck past 1 day(s)'],
   'release-due': ['waiting 2 h', 'waiting 26 h'],

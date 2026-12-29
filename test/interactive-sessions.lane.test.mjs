@@ -280,7 +280,8 @@ test('IT-2 lane: a shift-click in the viewer, sent from the composer through the
   };
   // A Shift+click on sel, pressed once, drafts a thread on want.
   // redraw: the page's data is drawn again between the press and its release, as a poll that lands there draws it.
-  // The press holds it (kit-1484), so the card pressed is still there for the click; the release then lets it be drawn.
+  // The press holds it (kit-1484), so the card pressed is still there for the click; then the thread's field,
+  // which the click focused, holds it until the focus leaves (kit-2183).
   // Once the page counts the press, it is kept newly made until its release, so a slow runner can't outlast PRESS_HOLD.
   const shiftOn = async (sel, want, { redraw = false } = {}) => {
     await soon(`!!document.querySelector(${J(sel)})?.getClientRects().length`, `${sel} drawn`);
@@ -301,7 +302,10 @@ test('IT-2 lane: a shift-click in the viewer, sent from the composer through the
     await soon(want, `the Shift+click on ${sel} drafts its thread${mid ? ` (the redraw mid-press: ${J(mid)})` : ''}`);
     if (!redraw) return;
     assert.deepEqual(mid, { held: true, there: true }, 'the redraw mid-press was held, the pressed card left in place');
-    await soon('PRESSED === 0 && !window.__pressed.isConnected', 'the release ends the hold, and the page draws again');
+    await soon("PRESSED === 0 && document.activeElement?.id === 'tl-c-text'", "the press over, the focus in the thread's field");
+    assert.equal(await p.ev('window.__pressed.isConnected'), true, "the redraw waits for the thread's field");
+    await p.ev('document.activeElement.blur(); void 0');
+    await soon('!window.__pressed.isConnected', 'the focus gone, the page draws again');
     assert.ok(await p.ev(want), "the redraw after the press leaves the draft on the card");
   };
   const lineOf = (u) => typed().split(/\r\n|\r|\n/).find((l) => l.includes(u.text));

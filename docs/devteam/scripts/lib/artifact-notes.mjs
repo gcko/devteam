@@ -84,25 +84,30 @@ import { viaWords } from './dashboard/data.mjs';
 import { warn } from './base.mjs';
 import { withLock } from './log.mjs';
 /* imports end */
-// A landed entry whose log object says archived carries archived {at, by, goal} (kit-934): read from
-// the log on every call, never kept in the landed cache or in artifact.json. A draft never carries it.
+// A landed entry whose log object says archived carries archived {at, by, goal, via} (kit-934, kit-2184):
+// read from the log on every call, never kept in the landed cache or in artifact.json. A draft never
+// carries it.
 export const allArtifacts = () => {
   const l = landedArtifacts();
   const rec = archiveRecords();
-  return [...l.map((a) => { const r = rec.get(a.slug); return r?.archived ? { ...a, archived: { at: r.at, by: r.by, goal: r.goal } } : a; }), ...draftArtifacts(l)];
+  return [...l.map((a) => { const r = rec.get(a.slug); return r?.archived ? { ...a, archived: { at: r.at, by: r.by, goal: r.goal, via: r.via } } : a; }), ...draftArtifacts(l)];
 };
 // ----- archiving: a met goal's Library items leave the Library, and nothing is deleted (kit-934) -----
 // Each slug's artifact object (log type artifact, id artifact:<slug>), folded like any object: the
 // newest set of a field wins, unless a higher-ranked writer (the owner) set it. Only the owner and the
 // supervisor write the type (the schema's authority table, checked on every read). Per slug: whether it
 // is archived, who last set archived and when (its last applied update carrying it, else its creation),
-// and the goal it was archived for (or null).
+// the goal it was archived for (or null), and via, how it was set (artifact-archive@1 §3): owner, by the
+// owner; else goal, when it has one; else cleanup, when that line's reason is the cleanup job's, `cleanup `
+// and the decision's id; else supervisor.
 export function archiveRecords() {
   const m = new Map();
   for (const o of logObjects('artifact')) {
     if (typeof o.id !== 'string' || !o.id.startsWith('artifact:')) continue;
     const u = [...(o.updates ?? [])].reverse().find((x) => 'archived' in x);
-    m.set(o.id.slice('artifact:'.length), { archived: o.archived === true, at: u?.at ?? o.created_at, by: u?.by ?? o.created_by, goal: o.goal ?? null });
+    const by = u?.by ?? o.created_by, goal = o.goal ?? null;
+    const via = by === 'owner' ? 'owner' : goal ? 'goal' : /^cleanup d-\d{8}-\d{9}-[a-z0-9]+(-[a-z0-9]+)*$/.test((u ?? o).reason ?? '') ? 'cleanup' : 'supervisor';
+    m.set(o.id.slice('artifact:'.length), { archived: o.archived === true, at: u?.at ?? o.created_at, by, goal, via });
   }
   return m;
 }
@@ -565,6 +570,8 @@ export function cmdArtifact() {
     const reason = flags.reason === undefined ? null : (flagStr('reason') ?? '').replace(UNSAFE_TEXT_ALL, ' ').replace(/\s+/g, ' ').trim() || null;
     if (reason && Buffer.byteLength(reason) > 500) die(`--reason is at most 500 bytes; this one is ${Buffer.byteLength(reason)}`);
     const landed = landedArtifacts();
+    const un = landed.unread;
+    if (un && !landed.some((a) => a.slug === slugName) && (un.slugs?.includes(slugName) ?? true)) die(`${slugName}: could not read main (${un.why}), so whether it is there isn't known; nothing was changed. Try again once git can read main`);
     if (!landed.some((a) => a.slug === slugName)) die(draftArtifacts(landed).some((a) => a.slug === slugName) ? `${slugName} is a draft; only a landed artifact is archived` : `${slugName}: no artifact by that name on main`);
     const want = sub === 'archive';
     const id = `artifact:${slugName}`;

@@ -102,6 +102,9 @@ async function openThreadsPage(t, name) {
 // The thread layer in Chrome, on a project of its own: aiming (this task), the card (Task 11), the
 // pins and the dock (Task 12), questions and resolving (Task 13). One page; the subtests run in order.
 const NOT_DELIVERED_37 = 'Not delivered: no supervisor terminal took it. The supervisor sees it only when it next checks; it last checked 37 min ago.';
+// The supervisor's last check, set so the card says 37 min for the next 55 s, however slow the runner: the card
+// rounds to the nearest minute, so it says 37 from 36 min 30 s to 37 min 30 s (kit-2286).
+const lastChecked37 = (F) => fs.writeFileSync(path.join(F.old, 'docs/devteam/run/host-claim.json'), JSON.stringify({ checked: Date.now() - 36 * 60000 - 35000 }));
 test("threads on the dashboard page: Shift and point, the card, the pins and the dock (part 1 of 8: pointing, the card, the first send, the reply)", { skip: canDrive ? false : 'needs Chrome and a Node with WebSocket', timeout: 300000 }, async (t) => {
   const { F, Q0, p, soon, still, click, goalSel, shown, threads } = await openThreadsPage(t, 'threads-page-1');
   let T;
@@ -215,8 +218,7 @@ test("threads on the dashboard page: Shift and point, the card, the pins and the
   });
 
   await t.test('Ctrl+Enter sends the first words: a thread on the goal, its turn in the card, the draft cleared', async () => {
-    // the supervisor last checked 37 minutes ago (and 20 s, for a slow runner: the card rounds)
-    fs.writeFileSync(path.join(F.old, 'docs/devteam/run/host-claim.json'), JSON.stringify({ checked: Date.now() - 37 * 60000 - 20000 }));
+    lastChecked37(F);
     await p.type('Narrow this to the EU launch');
     // a read of the threads begun before the send, answering after it: the card must stay the thread's
     await p.ev(`window.__threadsRead = false; window.__threadsLanded = false; window.__threadsHold = new Promise((r) => { window.__threadsLet = r; }); tlRefresh(); void 0`);
@@ -238,7 +240,7 @@ test("threads on the dashboard page: Shift and point, the card, the pins and the
   });
 
   await t.test("after a reload only the server's record knows the turn missed, and the card still says so", async () => {
-    fs.writeFileSync(path.join(F.old, 'docs/devteam/run/host-claim.json'), JSON.stringify({ checked: Date.now() - 37 * 60000 - 20000 }));
+    lastChecked37(F);
     await p.ev(`location.hash = '#talk/${T}'; window.__beforeReload = true`);
     await p.send('Page.reload');
     await soon(`!window.__beforeReload && typeof TL !== 'undefined' && TL.have > 0 && ${shown('tl-card')} && document.getElementById('tl-card').dataset.key === '${T}'`, 'the card again, after a reload');
@@ -246,16 +248,19 @@ test("threads on the dashboard page: Shift and point, the card, the pins and the
     await soon(`document.getElementById('tl-c-state').textContent === ${JSON.stringify(NOT_DELIVERED_37)}`, "the server's record and last check");
   });
 
-  await t.test('the page refreshes while the owner writes in the card: the layer holds no redraw', async () => {
+  await t.test('the page waits while the owner writes in the card, and is redrawn when the focus leaves', async () => {
     await p.ev("document.getElementById('tl-c-text').focus()");
     await p.type('half a thought');
     const polls = await p.ev('window.__polls');
-    // Goals draws only what changed (kit-90): its last drawing forgotten, as a change would, so the next poll redraws the card
+    // Goals draws only what changed (kit-90): its last drawing forgotten, as a change would, so the next draw redraws the card
     await p.ev(`window.__g = document.querySelector('${goalSel}'); GOALS_HTML = ''; void 0`);
-    await soon(`window.__polls >= ${polls + 2} && !window.__g.isConnected`, 'polls landing and the goal card redrawn');
+    await soon(`window.__polls >= ${polls + 2}`, 'polls landing');
+    await p.ev('new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(1))))');
+    assert.equal(await p.ev('window.__g.isConnected'), true, 'the goal card not redrawn under the typing');
     assert.equal(await p.ev(`document.activeElement.id`), 'tl-c-text');
     assert.equal(await p.ev(`document.getElementById('tl-c-text').value`), 'half a thought', 'the draft untouched');
-    await p.ev(`(() => { const ta = document.getElementById('tl-c-text'); ta.value = ''; ta.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+    await p.ev(`(() => { const ta = document.getElementById('tl-c-text'); ta.value = ''; ta.dispatchEvent(new Event('input', { bubbles: true })); ta.blur(); })()`);
+    await soon('!window.__g.isConnected', 'the goal card redrawn once the focus left');
   });
 
   await t.test("the supervisor's reply shows in the open card within two polls", async (st) => {

@@ -26,6 +26,8 @@ import { appendLog } from './log-sync.mjs';
 import { asList } from './state.mjs';
 import { backgroundWork } from './panes.mjs';
 import { byTime } from './log-sync.mjs';
+import { capacityWait } from './acks.mjs';
+import { capacityWords } from './acks.mjs';
 import { causeWords } from './fleet.mjs';
 import { citing } from './questions.mjs';
 import { claimFit } from './graph.mjs';
@@ -168,6 +170,7 @@ import { ticketBranchRef } from './repos.mjs';
 import { ticketMainBranch } from './fleet.mjs';
 import { ticketMoves } from './next-moves.mjs';
 import { ticketReviews } from './reviews.mjs';
+import { ticketWait } from './acks.mjs';
 import { tickets } from './graph.mjs';
 import { tmuxSession } from './base.mjs';
 import { tmuxTarget } from './base.mjs';
@@ -265,7 +268,7 @@ export function startableNow(ready, activeIds, ts, settings) {
   const prio = effectivePriorities(ts);
   const sevOf = (t) => { const inc = t.kind === 'fix' ? incidentOfTicket(t.id) : null; return inc ? incidentSeverity(inc) : 0; };
   const full = (t) => componentsOf(t).some((c) => activeIds.filter((x) => componentsOf(ts.get(x)).includes(c)).length >= capOf(settings.max_active_per_component));
-  return ready.filter((t) => !overlapsActive(t, activeIds, ts).length && !full(t)).map((t) => ({ id: t.id, kind: t.kind, severity: sevOf(t), priority: prio.get(t.id)?.priority, t })).sort(readyOrderBy(ts)).map((x) => x.t);
+  return ready.filter((t) => !overlapsActive(t, activeIds, ts).length && !full(t) && !capacityWait(t.id)).map((t) => ({ id: t.id, kind: t.kind, severity: sevOf(t), priority: prio.get(t.id)?.priority, t })).sort(readyOrderBy(ts)).map((x) => x.t);
 }
 // The goals that can hold anything: live goals and Upkeep.
 export const holdableGoals = () => [upkeepOrVirtual(), ...logObjects('goal').filter((g) => !['met', 'abandoned'].includes(g.status))];
@@ -522,7 +525,7 @@ export function holdFindings(add, settings) {
         }
       }
     }
-    if (parkedNow && ['run', 'drain'].includes(mode) && !draining()) add('medium', 'parked-under-run', s.name, `parked, and its goal is ${holdWords(mode)} again`, `${s.role} ${s.id} --resume${mode === 'drain' ? ' (a draining goal finishes what it started)' : ''}`);
+    if (parkedNow && ['run', 'drain'].includes(mode) && !draining() && !capacityWait(s.name)) add('medium', 'parked-under-run', s.name, `parked, and its goal is ${holdWords(mode)} again`, `${s.role} ${s.id} --resume${mode === 'drain' ? ' (a draining goal finishes what it started)' : ''}`);
   }
   const ts = tickets();
   const providers = contractProviders(ts);
@@ -601,14 +604,14 @@ export function holdFindings(add, settings) {
     if (v.mode === 'park' && !v.fleet && days >= (settings.hold_review_days ?? 14)) add('low', 'held-long', name, `parked for ${Math.floor(days)} days${v.reason ? ` (${v.reason})` : ''}`, 'ask the owner whether to run it again or let it go (an owner-decision question)');
   }
 }
-export function notSchedulable(t) {
-  if (workerState(t.id)?.phase === 'parked') return 'parked';
+export function notSchedulable(t, { down = true } = {}) { // down: false looks past parked and ended, for what else stops it
+  if (down && workerState(t.id)?.phase === 'parked') return 'parked';
   const b = ticketBranchRef(t.id);
   // only finals that still hold: a CHANGES, or finals a later change voided, leave it to its own move
   if (b && ticketReviews(t.id, { ref: b }).some((r) => r.stage === 'final') && finalsHold(t)) return 'in review';
   // ended since its last launch: down on purpose, so listed and never offered or auto-started. One whose
   // launch never ran (stoppedLaunch) is started as a new one. A hold or its goal's is said first (readyData)
-  if (!isHeld(t) && ticketMode(t) === 'run' && workerState(t.id)?.phase && !stoppedLaunch(t.id) && heldSessionEnded(`worker:${t.id}`)) return 'ended';
+  if (down && !isHeld(t) && ticketMode(t) === 'run' && workerState(t.id)?.phase && !stoppedLaunch(t.id) && heldSessionEnded(`worker:${t.id}`)) return 'ended';
   // a ticket in a repo this machine can't read waits; link-unreachable says how to fix it
   const name = repoOfTicketLink(t);
   if (!repoReadable(name)) return 'repo unreachable';
@@ -772,15 +775,16 @@ export function cmdReady() {
   const ts = tickets();
   const { rows, held, waiting, active, starting, perComponent, sessions, settings: s } = readyData({ planAhead: !!flags['plan-ahead'] });
   // both caps read the same way: a positive number is a cap, anything else (null, 0) is none
+  const roomOf = (id) => { const w = capacityWait(id); return w ? `  (${capacityWords(w)})` : ''; };
   const capped = (r) => componentsOf(r).some((c) => (perComponent[c] ?? 0) >= capOf(s.max_active_per_component));
   if (flags.json) return json({ ready: rows, held, waiting, active, starting, thread_sessions: sessions, active_per_component: perComponent, caps: { max_active_tickets: s.max_active_tickets, max_active_per_component: s.max_active_per_component, incident_slots: s.incident_slots } });
   out(`active workers: ${active.length + sessions}/${capWords(s.max_active_tickets)}${sessions ? ` (${plural(sessions, 'live thread session')} among them)` : ''}${s.incident_slots && incidentList().some((p) => p.status !== 'resolved') ? ` (+${s.incident_slots} for fix tickets)` : ''}`);
   for (const id of starting) out(`starting   ${id}  (its worker is setting up${startsInFlight().some((f) => f.id === id && f.by === AUTO_START_FOR) ? `, started by the kit's auto-start` : ''}: it counts as running)`);
   for (const r of rows.filter((x) => x.incident)) out(`fix first  ${r.id}  (incident ${r.incident}, severity ${r.severity})`);
   for (const h of held) { const hf = ts.get(h.id).held_for; const hu = ts.get(h.id).held_until; out(`held       ${h.id}  (${h.held}${Array.isArray(hf) && hf.length ? `; for ${hf.join(', ')}` : ''}${hu ? `, until ${hu}` : ''})`); }
-  for (const w of waiting) out(`${w.why.padEnd(10)} ${w.id}  (no new worker: ${w.why === 'parked' ? 'resume it with `worker <id> --resume` when its ruling and its goal allow' : w.why.startsWith('goal ') ? 'its goal is on hold (goal hold)' : w.why === 'unowned files' ? 'main has files no component line owns; a chore PR that extends a line clears it (components check)' : w.why === 'repo unreachable' ? 'its repo has no checkout here, or the wrong one (links; link-unreachable)' : w.why === 'ended' ? 'its worker was ended; `worker <id>` starts it again when it is wanted' : 'merge or answer its review'})`);
+  for (const w of waiting) out(`${w.why.padEnd(10)} ${w.id}  (no new worker: ${w.why === 'parked' ? 'resume it with `worker <id> --resume` when its ruling and its goal allow' : w.why.startsWith('goal ') ? 'its goal is on hold (goal hold)' : w.why === 'unowned files' ? 'main has files no component line owns; a chore PR that extends a line clears it (components check)' : w.why === 'repo unreachable' ? 'its repo has no checkout here, or the wrong one (links; link-unreachable)' : w.why === 'ended' ? 'its worker was ended; `worker <id>` starts it again when it is wanted' : 'merge or answer its review'})${roomOf(w.id)}`);
   if (!rows.length) return out('nothing ready');
-  for (const r of rows) out(`${r.mode.padEnd(10)} ${r.id}  (${r.kind}, ${r.size}, ${r.risk})${r.blocks ? `  (blocks p${r.blocks.priority})` : ''}${r.overlaps_active ? `  (touches overlap ${r.overlaps_active.join(', ')}: start it once that merges)` : ''}${capped(r) ? '  (component at cap)' : ''}`);
+  for (const r of rows) out(`${r.mode.padEnd(10)} ${r.id}  (${r.kind}, ${r.size}, ${r.risk})${r.blocks ? `  (blocks p${r.blocks.priority})` : ''}${r.overlaps_active ? `  (touches overlap ${r.overlaps_active.join(', ')}: start it once that merges)` : ''}${capped(r) ? '  (component at cap)' : ''}${roomOf(r.id)}`);
 }
 
 // An open edge's class (graphShape's why): real when the plan says it uses the dependency's output
@@ -1261,8 +1265,8 @@ export function cmdStatus() {
   // a ticket in its repo's merge line (mergeLines) carries its place, so a stall audit reading the JSON
   // tells one queued, or held by a merge hold, from a stuck session, as the text's flag does
   // (owed: the text reads WAITING ON SUPERVISOR TO MERGE, its turn and its worker silent past stale)
-  const lineOf = (r) => {
-    const q = mergeLines().get(r.id);
+  const lineOf = (row) => {
+    const q = mergeLines().get(row.id), room = q ? null : capacityWait(row.id), r = room ? { ...row, waits_for_room: room } : row;
     if (!q) return r;
     const owed = / WAITING ON SUPERVISOR /.test(mergeLineStatus(q, r.minutes_silent > loadSettings().stale_after_minutes));
     return { ...r, merge_line: { repo: q.repo, n: q.n, of: q.of, stopped: q.stopped, owed, fixed: q.fixed, confirming: !!q.confirming, ...(q.hold && !q.hold.ended ? { hold: { id: q.hold.id, reason: q.hold.reason, until: q.hold.until } } : {}) } };
@@ -1293,17 +1297,18 @@ export function cmdStatus() {
     // in its repo's merge line (mergeLines); alone in it, it waits on the supervisor like any other
     const q = mergeLines().get(r.id);
     const line = q ? mergeLineStatus(q, r.minutes_silent > stale) : null;
+    const room = q ? null : capacityWait(r.id);
     // a session at another account's dialog (kit-1486) is no prompt to answer: nothing should answer it.
     // Its line is the dialog's heading or the notice; with the heading clipped it is an account line
     // ("Started as <email>"), so anything but the heading's words reads as the heading, never an account.
     const accountLine = (l) => (/^This session belongs to another account\b/.test(l) ? l : 'This session belongs to another account');
     const waitsAt = r.waiting?.kind === 'account' ? ` AT ANOTHER ACCOUNT'S DIALOG (nothing answers it: accounts-tick starts it fresh; by hand, worker ${r.id} --end --reason "<why>", then worker ${r.id}): ${accountLine(r.waiting.line)}` : r.waiting ? ` WAITING ON A ${r.waiting.kind === 'limit' ? 'USAGE LIMIT' : 'PROMPT'}: ${r.waiting.line}` : '';
-    const flag = r.waiting ? waitsAt : held ? ` HELD: ${held}` : line !== null ? line : isStale ? ' STALE' : waiting && r.minutes_silent > stale ? waitsOn : r.minutes_silent > stale && !['done', 'parked'].includes(r.phase) && !r.merge_sha && !r.not_started && backgroundWork(r.id, r.minutes_silent) ? ` WORKING IN THE BACKGROUND: ${backgroundWork(r.id, r.minutes_silent)}` : '';
-    const shown = r.not_started && !held && !r.waiting ? '  [not started: no window or worktree]' : `  [${r.phase}${r.task ? ` ${r.task}` : ''}, ${r.minutes_silent}m${flag}]`;
+    const flag = r.waiting ? waitsAt : held ? ` HELD: ${held}` : line !== null ? line : room ? ` ${capacityWords(room)}` : isStale ? ' STALE' : waiting && r.minutes_silent > stale ? waitsOn : r.minutes_silent > stale && !['done', 'parked'].includes(r.phase) && !r.merge_sha && !r.not_started && backgroundWork(r.id, r.minutes_silent) ? ` WORKING IN THE BACKGROUND: ${backgroundWork(r.id, r.minutes_silent)}` : '';
+    const shown = !r.phase ? (room ? `  [${capacityWords(room)}]` : '') : r.not_started && !held && !room && !r.waiting ? '  [not started: no window or worktree]' : `  [${r.phase}${r.task ? ` ${r.task}` : ''}, ${r.minutes_silent}m${flag}]`;
     // suspended while it waits (suspend_idle_minutes): its agent is down on purpose
     const asleep = r.phase && !r.merge_sha && !r.not_started && sessionSuspended(r.id) ? '  [suspended: a line sent to it resumes it]' : '';
     const elsewhere = r.done_elsewhere ? `  [done elsewhere: ${r.done_elsewhere.commit.slice(0, 12)}${r.done_elsewhere.pr ? ` (#${r.done_elsewhere.pr})` : ''}: ${r.done_elsewhere.why}]` : '';
-    out(`${r.stage.padEnd(18)} ${r.id}${r.phase && !r.done_elsewhere ? shown : ''}${asleep}${elsewhere}${r.dropped ? `  [dropped: ${r.dropped.why}]` : ''}${r.records_landed ? `  [${RECORDS_ONLY_FIX(r.id)}]` : ''}${r.components ? `  (${r.components.join(', ')})` : ''}`);
+    out(`${r.stage.padEnd(18)} ${r.id}${r.done_elsewhere ? '' : shown}${asleep}${elsewhere}${r.dropped ? `  [dropped: ${r.dropped.why}]` : ''}${r.records_landed ? `  [${RECORDS_ONLY_FIX(r.id)}]` : ''}${r.components ? `  (${r.components.join(', ')})` : ''}`);
   }
   // each repo whose merges the supervisor holds on purpose (merge hold), or whose hold ended unreleased
   for (const h of holds) out(`${'merge hold'.padEnd(18)} ${h.repo}  [${mergeHoldWords(h)}]`);
@@ -1492,6 +1497,7 @@ export function cmdTicket() {
   if (sub === 'done-elsewhere') return ticketDoneElsewhere(id);
   if (sub === 'drop') return ticketDrop(id);
   if (sub === 'judge') return judge();
+  if (sub === 'wait') return ticketWait(id);
   if (sub === 'add' || sub === 'set') { judgedGuard(); dependsWhyGuard(id); }
   if (sub !== 'hold' && sub !== 'release') return graphEdit('ticket', SCHEMA['x-id'].keyed.ticket);
   if (!id) die(sub === 'hold' ? 'usage: ticket hold <id> --reason "<why>" --for <cause>… [--until <YYYY-MM-DD>] [--whole "<why>"]' : 'usage: ticket release <id> [--reason "<why>"]');

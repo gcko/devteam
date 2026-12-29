@@ -1,38 +1,37 @@
 /* imports start */
 import fs from 'node:fs';
-import { GOAL_MET_CHECK_CHOICES } from './goals.mjs';
-import { GOAL_MET_CHOICES } from './goals.mjs';
+import path from 'node:path';
 import { LINE_MAX } from './log.mjs';
 import { OUTCOME_MAX } from './threads.mjs';
-import { OWNER_ACTION_CHOICES } from './log-sync.mjs';
 import { OWNER_ACTS } from './links.mjs';
-import { OWNER_WORDS_MAX } from './log-sync.mjs';
+import { REPLY_FD } from './state.mjs';
 import { SCHEMA } from './state.mjs';
 import { STUCK_CLASS } from './move-findings.mjs';
 import { TURN_ID } from './threads.mjs';
 import { UNSAFE_TEXT } from './links.mjs';
 import { UNSAFE_TEXT_ALL } from './links.mjs';
-import { acceptReviewResult } from './review-pages.mjs';
 import { ackFromAnswer } from './acks.mjs';
 import { acksList } from './acks.mjs';
+import { afterReply } from './engine/answer.mjs';
+import { answerChecks } from './engine/answer.mjs';
+import { answerRead } from './engine/answer.mjs';
 import { appendLog } from './log-sync.mjs';
-import { appendWords } from './log-sync.mjs';
-import { artifactLinksMoved } from './log-sync.mjs';
+import { artifactLinkNow } from './log-sync.mjs';
 import { byTime } from './log-sync.mjs';
 import { capBytes } from './threads.mjs';
 import { checkLine } from './log.mjs';
 import { citing } from './questions.mjs';
+import { decideAndAppend } from './engine/guard.mjs';
+import { decideOnRead } from './engine/answer.mjs';
 import { defaultGap } from './questions.mjs';
 import { die } from './base.mjs';
-import { dropLogCache } from './log-sync.mjs';
+import { dieThrows } from './base.mjs';
 import { droppedPaths } from './sessions.mjs';
 import { droppedWords } from './sessions.mjs';
 import { filesFlag } from './hub/operator.mjs';
-import { flagNum } from './state.mjs';
 import { flagStr } from './state.mjs';
 import { flags } from './state.mjs';
 import { goalMetApply } from './goals.mjs';
-import { goalMetPlan } from './goals.mjs';
 import { grantTurnWhy } from './dashboard/data.mjs';
 import { grantWordsWhy } from './dashboard/data.mjs';
 import { hashHolds } from './log-sync.mjs';
@@ -40,13 +39,14 @@ import { idsFlag } from './decide.mjs';
 import { inInbox } from './decide.mjs';
 import { inboxRanks } from './questions.mjs';
 import { isObj } from './canvas-command.mjs';
-import { ladder } from './links.mjs';
 import { lineFits } from './log-sync.mjs';
+import { loadSettings } from './settings.mjs';
 import { logFileFor } from './log.mjs';
 import { logGet } from './log-sync.mjs';
 import { logLineFor } from './log-sync.mjs';
 import { logObjects } from './log-sync.mjs';
 import { logWriter } from './log.mjs';
+import { mainSha } from './log.mjs';
 import { markThreadWorking } from './threads.mjs';
 import { markedRead } from './log-sync.mjs';
 import { nameThere } from './log-sync.mjs';
@@ -57,7 +57,6 @@ import { nudgeSupervisor } from './sessions.mjs';
 import { openQuestion } from './decide.mjs';
 import { out } from './base.mjs';
 import { ownerAnswerOf } from './log-sync.mjs';
-import { ownerChannel } from './log.mjs';
 import { ownerTurnProofProblem } from './sessions.mjs';
 import { ownerWriter } from './log.mjs';
 import { ownerWroteSince } from './log-sync.mjs';
@@ -66,6 +65,7 @@ import { pendingOwnerWords } from './log-sync.mjs';
 import { pendingTurns } from './log-sync.mjs';
 import { pendingWhere } from './log-sync.mjs';
 import { pickedLabel } from './decide.mjs';
+import { pinnedArtifact } from './log-sync.mjs';
 import { planFeature } from './log.mjs';
 import { plannerQuestionMoved } from './log-sync.mjs';
 import { plannerSeen } from './log-sync.mjs';
@@ -75,21 +75,22 @@ import { plural } from './questions.mjs';
 import { positional } from './state.mjs';
 import { proofBody } from './hub/operator.mjs';
 import { questionAbout } from './questions.mjs';
+import { questionThreadsRead } from './engine/answer.mjs';
 import { questionView } from './log-sync.mjs';
 import { questions } from './log-sync.mjs';
 import { ratingFlags } from './decide.mjs';
 import { ratingWarnings } from './decide.mjs';
 import { readLog } from './log-sync.mjs';
-import { recurringRegistry } from './state.mjs';
 import { redactClaimLinks } from './log-sync.mjs';
 import { remediationDenied } from './remediation.mjs';
 import { remediationDeniedWords } from './remediation.mjs';
 import { rest } from './state.mjs';
 import { reviewDraftFile } from './lens.mjs';
-import { sameAnswer } from './questions.mjs';
 import { sawOpen } from './log-sync.mjs';
+import { sayRefusal } from './engine/guard.mjs';
 import { seenPlaces } from './log-sync.mjs';
 import { sessionLive } from './responder.mjs';
+import { setDieThrows } from './base.mjs';
 import { settleChecks } from './decide.mjs';
 import { spentOn } from './log-sync.mjs';
 import { subjectIds } from './threads.mjs';
@@ -104,9 +105,8 @@ import { turnPos } from './log-sync.mjs';
 import { turnUses } from './threads.mjs';
 import { uncapped } from './threads.mjs';
 import { warn } from './base.mjs';
-import { wordsLines } from './log-sync.mjs';
+import { wholeLog } from './engine/answer.mjs';
 import { wordsStdin } from './base.mjs';
-import { wordsTooLong } from './log-sync.mjs';
 import { writerClass } from './log.mjs';
 /* imports end */
 /* turnClause start */
@@ -554,6 +554,52 @@ export function tellAsker(id, line) {
   if (sessionLive(w) !== null) return `${w} isn't at work: relay this to it when it runs again (send ${w} "…" --kind answer)`;
   return nudgeSupervisor(line, null, w) === false ? `${w}'s window didn't take it: relay this to it when it runs again (send ${w} "…" --kind answer)` : `typed into ${w}'s pane`;
 }
+// ---- deciding on a question under the log's guard (log-engine@1 §4) ----
+// What a decision on question id rests on, as decideAndAppend asks for it: the read, what else it looks at, and
+// which lines that land meanwhile make it decide again. heard: it rests on what the owner has said or not said
+// too (a default, words from chat or a turn), so whatever the owner writes anywhere counts; turn: the turn it cites.
+function decisionOn(id, { heard = false, turn = null, load = wholeLog } = {}) {
+  let links = []; // the artifacts it links, known once it is read: the first look then reads once more
+  return {
+    outside: () => [String(mainSha()), JSON.stringify(loadSettings()), heard ? JSON.stringify(plannerSeen()) : '', ...links.map((l) => JSON.stringify(artifactLinkNow(l)))].join('\n'),
+    read: () => {
+      const { objects, path, reason } = load();
+      const q = objects.get(id);
+      const v = q?.type === 'question' ? questionView(q) : null;
+      links = (v?.links ?? []).filter(pinnedArtifact);
+      const threads = new Set([...objects.values()].filter((o) => o.type === 'thread' && o.subject?.ref === `question:${id}`).map((o) => o.id));
+      return { state: { on: new Set([id, v?.goal, v?.ticket, ...(v?.settles ?? [])].filter(Boolean)), threads, objects }, path, reason };
+    },
+    watch: (l, { on, threads }) => on.has(l.id) || (l.type === 'thread' && (threads.has(l.id) || l.subject?.ref === `question:${id}`))
+      || (heard && writerClass(l.by) === 'owner' && ['turn', 'thread', 'question'].includes(l.type)) || (!!turn && JSON.stringify(l).includes(turn)),
+  };
+}
+// The question while it can still be answered, defaulted or withdrawn; else a refusal that says what stands on it.
+export function openStill(id, okStatuses) {
+  const q = logGet(id);
+  const v = q?.type === 'question' ? questionView(q) : null;
+  if (!v || okStatuses.includes(v.status)) return openQuestion(id, okStatuses);
+  const what = v.status === 'withdrawn' ? q.updates.filter((u) => u.status === 'withdrawn').pop()?.reason : v.answer;
+  const words = [...String(what ?? '').replace(/\s+/g, ' ').trim()];
+  return die(`${id} is already ${v.status}${words.length ? `: "${words.length > 200 ? `${words.slice(0, 200).join('')}…` : words.join('')}"` : ''} (${v.status === 'withdrawn' ? 'the supervisor' : v.status === 'defaulted' ? 'its default' : 'the owner'}, ${v.answered_at})`);
+}
+// What decideAndAppend threw, with nothing saved: said once the guard is let go.
+const notSaved = (e) => (e?.code === 'failed' ? die(e.message) : sayRefusal(e));
+// The line that decides is on disk, so the command has saved, whatever fails after it: each step that did is named.
+const STEP_WORDS = { rule: 'its standing rule', acks: 'setting its finding aside, which the owner can still do with ack --owner', 'goal-met': "the goal's own lines", 'thread-resolve': 'its thread', 'tell-asker': 'telling who waits on it', act: 'the act that records it', draft: 'removing its saved draft', held: 'saying which other question its turn holds' };
+// It goes on the reply too when a page asked: the page is sent only that, and an exit of 0 says all is well.
+function sayMissing(id, what, missing) {
+  if (!missing.length) return;
+  const words = `${id}'s ${what} is saved. Not done after it: ${missing.map((m) => `${m.step} (${STEP_WORDS[m.step]}${m.why ? `: ${m.why}` : ''})`).join('; ')}`;
+  warn(words);
+  if (REPLY_FD !== null) out(words);
+}
+// A step after the save, which a refusal or an error in it never turns into "not saved".
+function afterSave(step, missing, fn) {
+  const was = dieThrows;
+  setDieThrows(true);
+  try { return fn(); } catch (e) { missing.push({ step, why: e?.message ?? String(e) }); return null; } finally { setDieThrows(was); }
+}
 // The owner answers (terminal, dashboard or, through the supervisor, chat). The supervisor may only
 // apply a default or withdraw.
 export function cmdAnswer() {
@@ -631,47 +677,62 @@ export function cmdAnswer() {
   if (!id || (!restWords.length && !flags.defaulted && !reviewResult && !decline && !picks && flags.files === undefined)) die('usage: answer <qid> "<answer>" [--files <json>] [--autonomy 1|2|3 [--scope s]] [--rule "<standing rule>" [--rule-scope s]]   |   answer <qid> --review-result <file|-> [--files <json>]   |   answer <qid> "<why>" --decline [--files <json>]   |   answer <qid> "<answer>" --from-chat --said "<owner\'s words>" [--autonomy n] [--rule "<standing rule>"]   |   answer <qid> "<answer>" --from-turn <u-id> [--said "<whole clauses>" [--at <n>] [--seen-turn <u-id>]] [--autonomy n] [--rule "<standing rule>"] [--rebind "<why>"]   |   answer <qid> ["<words>"] --choice "<label>"   |   answer <qid> "<words>" --in-words   |   answer <qid> --defaulted [--seen-turn <u-id>]   (supervisor)   |   answer <qid> --read "<label>" --cite "<words>" --class <class>   (supervisor)   |   answer <qid> --not-answer <u-id>   (supervisor)   |   answer <qid> --unrebind   (owner)');
   if (flags.defaulted) {
     supervisorOnly('answer --defaulted');
-    const v = openQuestion(id);
-    if (!v.default) die(`${id} has no default to apply`);
-    // planner-asks-1: nor what the owner wrote since a planner asked, in the question's thread or the
-    // planner's own, which may be their answer: read it and record it (--from-turn), or say you read it
-    // and it isn't one (--seen-turn <their newest turn there>)
     const seenTurn = flagStr('seen-turn');
-    // a planner's default waits the whole window ask gives any clarification (plannerDefaultWait) from
-    // when the supervisor's kit first saw the question, whatever deadline its line gives
-    if (writerClass(logGet(id)?.created_by) === 'planner') {
-      const moved = plannerQuestionMoved(id);
-      if (moved && plannerSeen().q[id]) die(moved);
-      const seen = plannerWaitFrom(id);
-      const wait = plannerWaitOf(id);
-      if (!(Date.now() - seen >= wait)) die(`${id} is a planner's question first seen here ${Number.isFinite(seen) ? new Date(seen).toISOString() : 'just now'}: its default waits ${wait >= 3600000 ? plural(+(wait / 3600000).toFixed(1), "hour") : plural(Math.round(wait / 60000), "minute")} from then (question_default_after_hours, at least 15 minutes), whatever deadline its line gives`);
-    }
-    // a default fires at its deadline, not before, and only where it could fire when asked (defaultGap); a planner's, from first sight, said above
-    { const why = defaultGap(v, new Date().toISOString()); if (why) die(why); }
-    // round 22: never while their chip turn is pending. (Round 24, final W N4: checked before the default's line, not under
-    // one lock: the owner's turn goes to their own log file under its lock and this line to the supervisor's, and no lock
-    // spans both, as for a card answer. A chip turn sent in between lands after the default and is labelled "not used"
-    // for it; correct is the way back.)
-    { const why = pendingDefaultWhy(id); if (why) die(why); }
-    { const u = unreadOwnerWords(v); const spent = u && logGet(u.thread)?.subject?.ref === `question:${id}` ? turnUses(readLog().objects).whole.get(u.id) : null; if (u && spent) die(`the owner wrote in ${id}'s own thread ${u.thread} (${u.id}) since ${id} was asked, and it may be their answer to ${id} too, though it was recorded as ${spent.id}'s and one turn settles one question: ask them there about ${id} and record their reply, ${nameThere(id, u.thread)}; or withdraw it; a turn in the question's own thread is never passed over`);
-      // round 28 (final AE F1): a turn --from-turn would refuse for this question (written with no chip, or with another
-      // question's) is never advised as the record: the supervisor names the question there and records the reply to that
-      const own = u && logGet(u.thread)?.subject?.ref === `question:${id}`;
-      if (u && own && boundElsewhere(u, id)) die(`the owner wrote in ${u.thread} (${u.id}) since ${id} was asked, and it may be their answer: read it (thread show ${u.thread}). It is in ${id}'s own thread, and their write there ${u.planner_named ? `answered ${u.planner_named} (its chip), not ${id}` : `answered no question (it carried no chip, or one the kit couldn't bind)`}, so it isn't recorded for ${id} as it stands${u.planner_named ? ` (unless it answers ${id} after all: answer ${id} "<their answer>" --from-turn ${u.id} --rebind "<why>")` : ''}: ask them there about ${id} and record their reply, ${nameThere(id, u.thread)}; or withdraw it; a turn in the question's own thread is never passed over`);
-      if (u) die(`the owner wrote in ${u.thread} (${u.id}) since ${id} was asked, and it may be their answer: read it (thread show ${u.thread}); record it with answer ${id} "<their answer>" --from-turn ${u.id}, or, ${own ? `if it isn't one, ask them there, ${nameThere(id, u.thread)}: a turn in the question's own thread is never passed over` : `if it isn't one, apply the default with --seen-turn ${u.id}`}`); }
-    // a default never overrides the owner's later no on the same remediation and target
-    if (v.class === 'production-remediation') {
-      const rem = (v.blocks ?? []).find((b) => b.startsWith('remediation:'));
-      const rel = (v.blocks ?? []).find((b) => b.startsWith('release:')) ?? null;
-      const denied = rem ? remediationDenied(v, rem, rel) : null;
-      if (denied) die(remediationDeniedWords(rem.slice('remediation:'.length), rel, denied));
-    }
-    appendLog({ type: 'question', op: 'set', id, status: 'defaulted' }, 'supervisor');
+    // decided again when anything the owner wrote, or any line on the question, lands before it is saved: the
+    // owner's lines and this one go to different files, and the log's guard spans both (log-engine@1)
+    const due = (v, now) => {
+      if (writerClass(logGet(id)?.created_by) === 'planner') {
+        const seen = plannerWaitFrom(id);
+        const wait = plannerWaitOf(id);
+        if (!(now - seen >= wait)) die(`${id} is a planner's question first seen here ${Number.isFinite(seen) ? new Date(seen).toISOString() : 'just now'}: its default waits ${wait >= 3600000 ? plural(+(wait / 3600000).toFixed(1), "hour") : plural(Math.round(wait / 60000), "minute")} from then (question_default_after_hours, at least 15 minutes), whatever deadline its line gives`);
+      }
+      // a default fires at its deadline, not before, and only where it could fire when asked (defaultGap); a planner's, from first sight, said above
+      const why = defaultGap(v, new Date(now).toISOString());
+      if (why) die(why);
+    };
+    const check = () => {
+      const v = openStill(id, ['open']);
+      if (!v.default) die(`${id} has no default to apply`);
+      // planner-asks-1: nor what the owner wrote since a planner asked, in the question's thread or the
+      // planner's own, which may be their answer: read it and record it (--from-turn), or say you read it
+      // and it isn't one (--seen-turn <their newest turn there>)
+      // a planner's default waits the whole window ask gives any clarification (plannerDefaultWait) from
+      // when the supervisor's kit first saw the question, whatever deadline its line gives
+      if (writerClass(logGet(id)?.created_by) === 'planner') {
+        const moved = plannerQuestionMoved(id);
+        if (moved && plannerSeen().q[id]) die(moved);
+      }
+      due(v, Date.now());
+      // round 22: never while their chip turn is pending.
+      { const why = pendingDefaultWhy(id); if (why) die(why); }
+      { const u = unreadOwnerWords(v); const spent = u && logGet(u.thread)?.subject?.ref === `question:${id}` ? turnUses(readLog().objects).whole.get(u.id) : null; if (u && spent) die(`the owner wrote in ${id}'s own thread ${u.thread} (${u.id}) since ${id} was asked, and it may be their answer to ${id} too, though it was recorded as ${spent.id}'s and one turn settles one question: ask them there about ${id} and record their reply, ${nameThere(id, u.thread)}; or withdraw it; a turn in the question's own thread is never passed over`);
+        // round 28 (final AE F1): a turn --from-turn would refuse for this question (written with no chip, or with another
+        // question's) is never advised as the record: the supervisor names the question there and records the reply to that
+        const own = u && logGet(u.thread)?.subject?.ref === `question:${id}`;
+        if (u && own && boundElsewhere(u, id)) die(`the owner wrote in ${u.thread} (${u.id}) since ${id} was asked, and it may be their answer: read it (thread show ${u.thread}). It is in ${id}'s own thread, and their write there ${u.planner_named ? `answered ${u.planner_named} (its chip), not ${id}` : `answered no question (it carried no chip, or one the kit couldn't bind)`}, so it isn't recorded for ${id} as it stands${u.planner_named ? ` (unless it answers ${id} after all: answer ${id} "<their answer>" --from-turn ${u.id} --rebind "<why>")` : ''}: ask them there about ${id} and record their reply, ${nameThere(id, u.thread)}; or withdraw it; a turn in the question's own thread is never passed over`);
+        if (u) die(`the owner wrote in ${u.thread} (${u.id}) since ${id} was asked, and it may be their answer: read it (thread show ${u.thread}); record it with answer ${id} "<their answer>" --from-turn ${u.id}, or, ${own ? `if it isn't one, ask them there, ${nameThere(id, u.thread)}: a turn in the question's own thread is never passed over` : `if it isn't one, apply the default with --seen-turn ${u.id}`}`); }
+      // a default never overrides the owner's later no on the same remediation and target
+      if (v.class === 'production-remediation') {
+        const rem = (v.blocks ?? []).find((b) => b.startsWith('remediation:'));
+        const rel = (v.blocks ?? []).find((b) => b.startsWith('release:')) ?? null;
+        const denied = rem ? remediationDenied(v, rem, rel) : null;
+        if (denied) die(remediationDeniedWords(rem.slice('remediation:'.length), rel, denied));
+      }
+      return v;
+    };
+    let v, r;
     // the owner's turn read as no answer (--seen-turn) is kept on the act, so the claim can be checked
-    appendLog({ type: 'act', class: 'apply-default', what: `applied the default to ${id}: ${v.default}${seenTurn ? ` (read the owner's ${seenTurn}: not an answer)` : ''}`, refs: seenTurn ? [id, seenTurn] : [id], reversible: true }, 'supervisor');
+    try {
+      r = decideAndAppend({ ...decisionOn(id, { heard: true }), check: () => (v = check()), lines: (d, now) => {
+        due(d, now);
+        return [{ type: 'question', op: 'set', id, status: 'defaulted' }, { type: 'act', class: 'apply-default', what: `applied the default to ${id}: ${d.default}${seenTurn ? ` (read the owner's ${seenTurn}: not an answer)` : ''}`, refs: seenTurn ? [id, seenTurn] : [id], reversible: true }];
+      }, by: 'supervisor' });
+    } catch (e) { return notSaved(e); }
+    const missing = r.missing.map(() => ({ step: 'act', why: r.why }));
     out(`defaulted ${id}: ${v.default}`);
-    const told = tellAsker(id, `[devteam answer ${id} defaulted] the owner didn't answer by the deadline, so its default stands; read it with: devteam.mjs questions --id ${id}`);
-    return told ? out(told) : undefined;
+    const told = afterSave('tell-asker', missing, () => tellAsker(id, `[devteam answer ${id} defaulted] the owner didn't answer by the deadline, so its default stands; read it with: devteam.mjs questions --id ${id}`));
+    if (told) out(told);
+    return sayMissing(id, 'default', missing);
   }
   // --from-chat: the owner said it in the supervisor's own session, and that carries the same
   // weight as answering in the Inbox, for every question and everything that reads an answer. The
@@ -684,135 +745,68 @@ export function cmdAnswer() {
   if (!fromTurn) for (const k of ['at', 'seen-turn']) if (flags[k] !== undefined) die(`answer --${k} goes with --from-turn <u-id> --said`);
   const { by } = fromChat || fromTurn ? ownerWriter(null, { heard: true }) : ownerWriter();
   const files = filesFlag();
-  // round 11 (U1): an answered detail question takes the owner's new answer, act or no act
-  { const q0 = logGet(id ?? ''); const v0 = q0?.type === 'question' ? questionView(q0) : null; if (v0?.detail && v0.status === 'answered') return detailReanswer(v0, { by, fromChat, fromTurn, files, typed: restWords.join(' ').trim(), picks }); }
-  const v = openQuestion(id, ['open', 'defaulted']);
-  // a job change takes only the owner's own Yes: never words the supervisor records from chat, and
-  // from a turn only when the owner's words there start with it (final-11b F1)
-  // an --acks question takes only the owner's own answer: their pick on the card, or their own terminal
-  // (ownerSaysYes). From chat or a thread the supervisor would type the Yes over the owner's words.
-  if ((fromChat || fromTurn) && acksList(v.acks).length) die(`${id} asks the owner to set ${acksList(v.acks).map((a) => `${a.kind} ${a.subject}`).join(', ')} aside: only their own answer does, never one recorded from ${fromChat ? 'chat' : 'a thread'}; the owner answers it in the card (or answer ${id} --choice Yes|No in their own terminal)`);
-  if (fromChat && v.class === 'recurring-edit') die(`${id} is a recurring-edit question: only the owner's own Yes approves a job change, never words recorded from chat; the owner answers it in the card, or says Yes in its thread (answer --from-turn)`);
-  // and only a whole owner turn newer than the question: a clause (--said) may sit in a No, or in a
-  // turn written before the question about something else (final-12b F1)
-  if (fromTurn && v.class === 'recurring-edit' && flags.said !== undefined) die(`${id} is a recurring-edit question: only a whole owner turn newer than the question approves a job change, never a clause of one (--said); the owner says Yes in its thread, then answer ${id} "Yes" --from-turn <that turn>`);
-  // An owner-action's card posts the label it offers as the choice (kit-1694): Done or Can't right now, in either
-  // spelling, whether or not the question listed them (one asked without --choices lists none). It is the
-  // label exactly as sent, never words: compared with OWNER_ACTION_CHOICES by equality. A secrets question's
-  // card offers only Can't right now (posting is its Done), so only that is taken there.
-  const oaChoice = picks && v.kind === 'owner-action' ? (() => {
-    const c = OWNER_ACTION_CHOICES.find((x) => x.labels.includes(flagStr('choice')));
-    return c && (!(v.secrets ?? []).length || c.outcome === 'defer') ? { label: flagStr('choice'), outcome: c.outcome } : null;
-  })() : null;
-  if (pickFlag) {
-    const own = v.kind === 'review' ? 'a review' : v.kind === 'goal-approval' ? 'a goal approval' : (v.secrets ?? []).length && !oaChoice ? 'a secrets question' : null;
-    if (own) die(`answer --${pickFlag}: ${id} is ${own}, answered its own way, not by a pick or words alone`);
-  }
-  const picked = oaChoice ? oaChoice.label : picks ? pickedLabel(v, flagStr('choice')) : undefined;
-  // a goal-met answer marks the goal met or not, so it is a pick, never words to read
-  const gmChecks = v.class === 'goal-met' && (v.labels ?? []).includes(GOAL_MET_CHECK_CHOICES[2].label);
-  if (inWords && v.class === 'goal-met') die(`${id} is a goal-met question: pick Yes or No${gmChecks ? ', or A hand check failed' : ''} (answer ${id} ["<words>"] --choice ${gmChecks ? 'Yes|No|"A hand check failed"' : 'Yes|No'})`);
-  if (fromTurn && v.kind === 'review') die(`${id} is a review: its answer is the owner's result, which a turn can't carry`);
-  const turn = fromTurn ? turnAnswer('answer', v) : null;
-  if (turn && v.class === 'recurring-edit' && !recurringRegistry.saysYes(turn.said)) die(`--from-turn ${turn.turn}: ${id} is a recurring-edit question, and the owner's words there don't start with Yes ("${String(turn.said).slice(0, 80)}"): only the owner's own Yes approves a job change; ask back in its thread`);
-  // and never once the owner has written anything after it in its thread: their later words may take
-  // it back ("Wait, no"), so the Yes is shown again and their next turn taken (final-14b F3). Any
-  // later owner line counts, whatever it answers or binds (d-20261121-072341505-supervisor, final-16b
-  // F1 to F4, final-17b F1): recurringRegistry.laterOwner. So each recurring-edit answer is recorded
-  // before the next question is shown.
-  if (turn && v.class === 'recurring-edit') {
-    const u = logGet(turn.turn);
-    const what = u ? recurringRegistry.laterOwner(u) : null;
-    if (what) die(`--from-turn ${turn.turn}: ${id} is a recurring-edit question, and the owner wrote again after that turn (${what}): their later words may take the Yes back; show it again (thread reply <t-id> "…" --refs question:${id}) and take their next turn; record each recurring-edit answer before you show the next question`);
-  }
-  // and only the owner's very next turn after the supervisor's turn that shows it, so a Yes said to
-  // another question, in a turn or in plain words, or after a No, binds nothing (final-13b F1, final-14b F1)
-  { const why = turn && v.class === 'recurring-edit' ? recurringRegistry.turnBinds(logGet(turn.turn), id) : null; if (why) die(`--from-turn ${turn.turn}: ${id} is a recurring-edit question, and that turn isn't the owner's first right after your turn that shows it (${why}): only the owner's Yes right after the question approves a job change; show it again (thread reply <t-id> "…" --refs question:${id}) and take their next turn`); }
-  // a credential question has two answers: the token posted, or don't use this sensor
-  if (v.sensor && !/^don['’]?t use this sensor\s*$/i.test(restWords.join(' ').trim())) die(`${id} asks for a sensor's token: post it (dashboard, or devteam.mjs secret post ${id}), or answer "Don't use this sensor". Any other answer would close it with neither`);
-  if (flagStr('seen') && flagStr('seen') !== v.hash) die(`${id} changed since you saw it; reload and read it again before you answer`);
-  { const moved = artifactLinksMoved(v); if (moved) die(moved); }
-  if (v.kind === 'goal-approval') die(`${id} approves a goal on its design: the owner answers it with goal decide ${v.goal} approve|refine|let-go [--notes "…"] (or on the dashboard)${fromChat ? `; from chat, goal decide ${v.goal} <verdict> --from-chat --said "<the owner's words>"` : fromTurn ? `; from a thread, goal decide ${v.goal} <verdict> --from-turn <u-id>` : ''}`);
-  // A review is answered by the owner's own process with its result, or sent back with a reason;
-  // never in free text, wherever it comes from (a result file carries the rows, and chat can't).
-  if (v.kind === 'review' || reviewResult || decline) {
-    if (v.kind !== 'review') die(`--review-result and --decline answer a review question; ${id} is ${v.kind}`);
-    if (v.status !== 'open') die(`${id} is already ${v.status}`);
-    if (reviewResult && decline) die('a review is answered with --review-result or sent back with --decline, not both');
-    if (!reviewResult && !decline) die(`${id} is a review: answer it with its result (answer ${id} --review-result <file|->) or send it back (answer ${id} "<why>" --decline)`);
-    if (reviewResult && restWords.length) die('answer --review-result takes no text: the result is the answer');
-    if (decline && !restWords.join(' ').trim()) die(`answer ${id} "<why>" --decline: say why it goes back`);
-  }
-  // files alone (no words, no pick): the log needs words, so the answer names the count, as the
-  // pane line does (droppedWords)
-  const typed = restWords.join(' ').trim() || (files?.length && !picked ? `${plural(files.length, 'file')} dropped` : '');
-  // a pick is written as the set spells it, with the owner's words after it
-  const answer = picked ? (typed ? `${picked} — ${typed}` : picked) : typed;
-  let autonomy;
-  if (flags.autonomy !== undefined) {
-    const def = ladder().classes[v.class];
-    if (!def) die(`${id} has no ladder class, so it carries no autonomy direction`);
-    const rung = flagNum('autonomy');
-    if (![1, 2, 3].includes(rung)) die('--autonomy is 1 (ask), 2 (ask with a default) or 3 (act and report)');
-    if (rung > def.ceiling) die(`${v.class} has a ceiling of rung ${def.ceiling} (constitution.md)`);
-    autonomy = { class: v.class, rung, scope: flagStr('scope') ?? null };
-  }
-  const reviewFields = reviewResult ? acceptReviewResult(v, reviewResult, fromChat ? 'chat' : ownerChannel()) : decline ? { answer: `Sent back: ${answer}`, declined: true } : {};
-  // a goal-met question is answered Yes or No, so a near-yes can't pass for a no
-  if (v.class === 'goal-met' && v.met && !(gmChecks ? GOAL_MET_CHECK_CHOICES : GOAL_MET_CHOICES).some((c) => sameAnswer(answer, c.label))) die(`${id} is answered Yes or No${gmChecks ? ', or A hand check failed (it lists hand checks; a note may follow " — ")' : ' (a note may follow " — ")'}`);
-  const setLine = { type: 'question', op: 'set', id, answer, ...(pickFlag ? { choice: picked ?? null } : {}), autonomy, standing_rule: flagStr('rule'), ...reviewFields, ...(fromChat ? { channel: 'chat', said: flagStr('said').trim() } : turn ? { channel: 'thread', said: turn.said, turn: turn.turn, said_at: turn.said_at, answer_seen: turn.answer_seen, rebind: turn.rebind } : {}), files };
-  // the owner's words are kept whole however long (wordsLines): what can still be too long is what
-  // sits beside them on the line, each named in the owner's terms
-  if (Buffer.byteLength(answer) > OWNER_WORDS_MAX) die(wordsTooLong(Buffer.byteLength(answer)));
-  const plan = wordsLines(setLine, by, 'answer');
-  // from chat or a thread, the owner's words are on the line twice (the answer, and said verbatim), and only the
-  // answer goes into parts: that is the honest reason, and where a long answer is kept whole
-  const saidOn = typeof setLine.said === 'string' && setLine.said ? Buffer.byteLength(setLine.said) : 0;
-  if (!plan && !files && saidOn > LINE_MAX / 2) die(`${id} could not be answered from ${fromChat ? 'chat' : 'a thread'}: the owner's words as said (${saidOn.toLocaleString('en-US')} bytes) go on the answer's line whole, and one line holds at most ${LINE_MAX.toLocaleString('en-US')} bytes; nothing was saved. Ask the owner to answer on the dashboard or in their own terminal, where an answer of any length is kept whole.`);
-  if (!plan) die(files ? 'That has too many files, or files with names too long, to keep with one answer: attach fewer files (your words are kept whatever their length).' : flagStr('rule') ? 'The standing rule is too long to keep beside this answer: shorten the rule (your answer itself is kept whatever its length).' : `${id} could not be answered: the line beside your words is too long to keep (${picked ? 'the choice picked' : 'what else the answer carries'}); nothing was saved.`);
-  // a goal-met yes reads a repo or prod check again first: a failed check writes only its
-  // owner-action-failed observation (runMeasureCheck), and the question stays open
-  const metPlan = v.class === 'goal-met' ? goalMetPlan(v, answer) : null;
-  appendWords(plan, by);
-  const metNote = metPlan ? goalMetApply(v, metPlan, by, fromChat ? { channel: 'chat' } : turn ? { channel: 'thread' } : {}) : null;
+  let d, r;
+  try {
+    const check = answerChecks({ id, by, fromChat, fromTurn, picks, inWords, pickFlag, restWords, files, reviewResult, decline });
+    const told = fromChat || fromTurn;
+    r = decideOnRead((load) => decideAndAppend({ ...decisionOn(id, { heard: told, turn: flagStr('from-turn') ?? null, load }), by, check: (state) => (d = check(state)), lines: () => {
+      if (d.again) return [];
+      d.keep?.(); // the review's result, on disk before the answer that names its hash, and never before the answer is sure
+      return [...d.plan.parts, d.plan.line, ...(d.rule ? [d.rule] : []), ...d.threads.flatMap((t) => t.lines)];
+    } }), told ? null : () => answerRead(id));
+  } catch (e) { return notSaved(e); }
+  if (d.again) return detailReanswer(d.again, { by, fromChat, fromTurn, files, typed: restWords.join(' ').trim(), picks });
+  const { v, turn, reviewFields, settled, asker, metPlan } = d;
+  // a long answer's parts mean nothing without the line that names them
+  if (r.missing.includes(d.plan.line)) die(`${id} could not be answered: only a part of your words was written (${r.why}), which counts for nothing; send the answer again`);
+  const missing = [];
+  if (d.rule && r.missing.includes(d.rule)) missing.push({ step: 'rule', why: r.why });
+  const metNote = metPlan ? afterSave('goal-met', missing, () => {
+    try { return goalMetApply(v, metPlan, by, fromChat ? { channel: 'chat' } : turn ? { channel: 'thread' } : {}); } catch (e) {
+      // its lines are written, and only the archiving after them failed: the goal is met, and says so
+      if (!metPlan.g || logGet(metPlan.g.id)?.status !== 'met') throw e;
+      return `${metPlan.g.id} is met, but the Library items drawn for it were not all archived (${e.message}): artifact archive <slug> does the rest`;
+    }
+  }) : null;
   // an --acks question: the owner's Yes sets each finding it names aside (ackFromAnswer). The answer stands
-  // whatever happens here, so a failure is a warning.
-  let ackNote = null;
-  if (acksList(v.acks).length) try { ackNote = ackFromAnswer(id, by); } catch (e) { warn(`${id} is answered, but its finding wasn't set aside (${e.message}); the owner can still run ack --owner`); }
-  if (v.kind === 'review') fs.rmSync(reviewDraftFile(id), { force: true });
-  // A standing rule applies where the owner says (--rule-scope), else where the question says its
-  // rule would apply (ask --rule-scope; the dashboard shows it next to the rule field), else the
-  // whole project.
-  if (flagStr('rule')) appendLog({ type: 'knowledge', kind: 'preference', statement: flagStr('rule'), scope: flagStr('rule-scope') ?? v.rule_scope ?? 'project', status: 'accepted', confidence: 1, evidence: [id], channel: fromChat ? 'chat' : turn ? 'thread' : undefined }, by);
-  // The answer this question said would settle others: the supervisor withdraws each (its own act).
-  // with a pick recorded, the pick decides it: words alone settle nothing
-  const settles = pickFlag ? !!picked && sameAnswer(picked, v.settles_if) : sameAnswer(answer, v.settles_if);
-  const settled = settles ? v.settles.filter((s) => { const x = logGet(s); return x?.type === 'question' && questionView(x).status === 'open'; }) : [];
+  // whatever happens here; the owner can still run ack --owner.
+  const ackNote = acksList(v.acks).length ? afterSave('acks', missing, () => ackFromAnswer(id, by)) : null;
+  if (v.kind === 'review') afterSave('draft', missing, () => fs.rmSync(reviewDraftFile(id), { force: true }));
+  if (d.threads.some((t) => t.lines.some((l) => r.missing.includes(l)))) missing.push({ step: 'thread-resolve', why: r.why });
+  // the supervisor is told what is missing with the answer, since a page's owner sees only that it was saved
+  const undone = missing.length ? `not done after it: ${missing.map((m) => `${m.step} (${STEP_WORDS[m.step]})`).join(', ')}` : '';
   const settledNote = settled.length ? `it settles ${plural(settled.length, 'open question')} (${settled.join(', ')}): withdraw each with withdraw <qid> --reason "settled by the owner's answer to ${id}"` : '';
   // planner-asks-1: a planner's own clarification is answered into the planner's pane while it is at
   // work, with no relay; the supervisor reads it in unread, as every owner line. What it settles is the
   // supervisor's to withdraw, so that note goes to the supervisor. A planner not live: the supervisor,
   // as ever, which relays it.
-  const asker = logGet(id)?.created_by;
-  const toPlanner = writerClass(asker) === 'planner' && sessionLive(asker) === null ? asker : null;
-  // review 15 F: a planner not at work: the supervisor is told it is the planner's, to relay
-  const relay = writerClass(asker) === 'planner' && !toPlanner ? `; ${asker} asked it and isn't at work: relay this to it when it runs again (send ${asker} "…" --kind answer)` : '';
-  if (!fromChat && !turn) nudgeSupervisor(`[devteam answer ${id} from owner] read it with: devteam.mjs questions --id ${id}${relay}${metNote ? `; ${metNote}` : ''}${ackNote ? `; ${ackNote}` : ''}${settledNote && !toPlanner ? `; ${settledNote}` : ''}${droppedWords(files)}`, droppedPaths(files), toPlanner);
-  if (!fromChat && !turn && toPlanner && settledNote) nudgeSupervisor(`[devteam answer ${id} from owner, typed to ${toPlanner}] ${settledNote}`);
-  // recorded by the supervisor from chat or a turn: the planner still needs it
-  const told = fromChat || turn ? tellAsker(id, `[devteam answer ${id} from owner, recorded by the supervisor] read it with: devteam.mjs questions --id ${id}`) : null;
+  const tell = () => {
+    const toPlanner = writerClass(asker) === 'planner' && sessionLive(asker) === null ? asker : null;
+    // review 15 F: a planner not at work: the supervisor is told it is the planner's, to relay
+    const relay = writerClass(asker) === 'planner' && !toPlanner ? `; ${asker} asked it and isn't at work: relay this to it when it runs again (send ${asker} "…" --kind answer)` : '';
+    if (!fromChat && !turn) nudgeSupervisor(`[devteam answer ${id} from owner] read it with: devteam.mjs questions --id ${id}${relay}${metNote ? `; ${metNote}` : ''}${ackNote ? `; ${ackNote}` : ''}${settledNote && !toPlanner ? `; ${settledNote}` : ''}${undone && !toPlanner ? `; ${undone}` : ''}${droppedWords(files)}`, droppedPaths(files), toPlanner);
+    if (!fromChat && !turn && toPlanner && (settledNote || undone)) nudgeSupervisor(`[devteam answer ${id} from owner, typed to ${toPlanner}] ${[settledNote, undone].filter(Boolean).join('; ')}`);
+    // recorded by the supervisor from chat or a turn: the planner still needs it
+    return fromChat || turn ? tellAsker(id, `[devteam answer ${id} from owner, recorded by the supervisor] read it with: devteam.mjs questions --id ${id}`) : null;
+  };
+  // whether a planner is at work is read from the whole log, so the owner has their reply first
+  const after = !fromChat && !turn && writerClass(asker) === 'planner';
+  const told = after ? null : afterSave('tell-asker', missing, tell);
   out(`${decline ? 'sent back' : 'answered'} ${id}${fromChat ? ' (from chat; listed on the dashboard for the owner to check)' : turn ? ` (from ${turn.turn}; listed on the dashboard for the owner to check)` : reviewFields.result ? `: ${reviewFields.answer} (result sha256 ${reviewFields.result.sha256.slice(0, 12)})` : ''}`);
   if (metNote) out(metNote);
   if (ackNote) out(ackNote);
   if (settledNote && (fromChat || turn)) out(settledNote);
   // round 27 (final AC N1): a whole record from a turn in another open planner question's own thread: that turn still holds
   // it (unreadOwnerWords), so the supervisor is told now, not a window later at --defaulted
-  if (turn) for (const [q1, ps] of pendingTurns()) if (q1 !== id && ps.some((p) => p.id === turn.turn && spentOn(p, q1) === id) && questionView(logGet(q1)).status === 'open') out(`${turn.turn} is in ${q1}'s own thread (${logGet(turn.turn).thread}), so ${q1}'s answer may be in it too, and it holds ${q1}'s default; one turn settles one question: ask them there about ${q1} and record their reply, ${nameThere(q1, logGet(turn.turn).thread)}`);
+  if (turn) afterSave('held', missing, () => { for (const [q1, ps] of pendingTurns()) if (q1 !== id && ps.some((p) => p.id === turn.turn && spentOn(p, q1) === id) && questionView(logGet(q1)).status === 'open') out(`${turn.turn} is in ${q1}'s own thread (${logGet(turn.turn).thread}), so ${q1}'s answer may be in it too, and it holds ${q1}'s default; one turn settles one question: ask them there about ${q1} and record their reply, ${nameThere(q1, logGet(turn.turn).thread)}`); });
   if (told) out(told);
-  // the owner's own answer resolves the question's thread; the supervisor's record of the owner's
-  // turn there proposes it; chat, a default and a review sent back leave it open (kit-720)
-  if (turn) resolveQuestionThreads(id, null, 'supervisor', { turn: { id: turn.turn, thread: logGet(turn.turn)?.thread, said: turn.said } });
-  else if (!fromChat && !decline) resolveQuestionThreads(id, setLine.answer, by);
+  sayThreads(id, d.threads, r, turn);
+  sayMissing(id, 'answer', missing);
+  afterReply(() => {
+    const late = [];
+    if (after) afterSave('tell-asker', late, tell);
+    sayMissing(id, 'answer', late);
+  }, r);
 }
 // Round 11 (U1): the owner's new answer to an answered detail question (the card's answer box, their
 // terminal, or their words the supervisor records from a thread turn or chat), at any time, act or no
@@ -873,7 +867,7 @@ export function detailReanswer(v, { by, fromChat, fromTurn, files, typed, picks 
 // the owner's alone (threadOwner): the owner's Accept resolves it. Every line is checked before
 // anything is written, and a thread whose lines the log would refuse is left open with a warning:
 // the answer is already written, and it stands.
-export function resolveQuestionThreads(qid, answer, by, { turn = null } = {}) {
+export function questionThreadLines(qid, answer, by, { turn = null, objects = readLog().objects } = {}) {
   const ell = '…';
   const flat = (s) => redactClaimLinks(String(s ?? '')).replace(UNSAFE_TEXT_ALL, ' ').replace(/\s+/g, ' ').trim();
   // a cut can make a claim link match again, and appendLog's own redaction would then take it past
@@ -894,47 +888,67 @@ export function resolveQuestionThreads(qid, answer, by, { turn = null } = {}) {
     if (Buffer.byteLength(text) > LINE_MAX) errs.push(`the line is over ${LINE_MAX} bytes`);
     return errs.length ? errs.join('; ') : null;
   };
-  dropLogCache();
   const ref = `question:${qid}`;
-  const open = threadViews(readLog().objects).filter((v) => v.status === 'open' && v.subject?.kind === 'item' && v.subject.ref === ref && (!turn || v.id === turn.thread));
-  for (const v of open) {
+  const open = threadViews(objects).filter((v) => v.status === 'open' && v.subject?.kind === 'item' && v.subject.ref === ref && (!turn || v.id === turn.thread));
+  return open.map((v) => {
     // an answer that already says Answered (a review's result) isn't said twice
     const outcome = cut(turn ? `Answered in thread: ${turn.said}` : /^Answered: /.test(String(answer)) ? String(answer) : `Answered: ${answer}`);
     const lines = turn ? [[{ type: 'thread', op: 'set', id: v.id, ready: { outcome, at: nowIso() } }, 'supervisor']]
       : [[{ type: 'thread', op: 'set', id: v.id, status: 'resolved', outcome: outcome || null }, by], [{ type: 'observation', source: 'owner', subject: `thread:${v.id}`, kind: 'thread-resolved', detail: outcome || 'resolved', refs: [v.id, ...subjectIds(v.subject)] }, by]];
-    const why = (UNSAFE_TEXT.test(outcome) ? 'the outcome is not one line of plain text' : Buffer.byteLength(outcome) > OUTCOME_MAX ? `the outcome is over ${OUTCOME_MAX} bytes` : null) ?? lines.map(([f, w]) => refusal(f, w)).find(Boolean);
-    if (why) { warn(`${v.id} stays open (${why}); ${qid} is answered, so ${turn ? 'propose it yourself (thread ready)' : 'resolve it by hand (thread resolve)'}`); continue; }
-    // still open as it is written: a resolve since the read is the owner's, and stands
-    dropLogCache();
-    if (logGet(v.id)?.status === 'resolved') continue;
-    // a thrown file error (die exits, and isn't caught) is a warning too: the answer stands
-    try { for (const [f, w] of lines) appendLog(f, w); } catch (e) { warn(`${v.id}: its lines were not all written (${e.code ?? e.message}); ${qid} is answered, so check the thread (thread show ${v.id}) and ${turn ? 'propose it yourself (thread ready)' : 'resolve it by hand (thread resolve)'}`); continue; }
+    const why = (UNSAFE_TEXT.test(outcome) ? 'the outcome is not one line of plain text' : Buffer.byteLength(outcome) > OUTCOME_MAX ? `the outcome is over ${OUTCOME_MAX} bytes` : null) ?? lines.map(([f, w]) => refusal(f, w)).find(Boolean) ?? null;
+    return { id: v.id, outcome, why, lines: why ? [] : lines };
+  });
+}
+// What became of each thread of questionThreadLines, once its lines are written or missing.
+function sayThreads(qid, threads, { missing, why }, turn) {
+  for (const t of threads) {
+    const byHand = turn ? 'propose it yourself (thread ready)' : 'resolve it by hand (thread resolve)';
+    if (t.why) { warn(`${t.id} stays open (${t.why}); ${qid} is answered, so ${byHand}`); continue; }
+    if (t.lines.some((l) => missing.includes(l))) { warn(`${t.id}: its lines were not all written (${why}); ${qid} is answered, so check the thread (thread show ${t.id}) and ${byHand}`); continue; }
     // the thread's turn is settled, as thread resolve and thread ready clear it (spoke)
-    try { markThreadWorking(v.id, null); } catch {}
-    out(turn ? `proposed resolving ${v.id}: ${outcome} (the owner's Accept resolves it)` : `resolved ${v.id}: ${outcome}`);
+    try { markThreadWorking(t.id, null); } catch {}
+    out(turn ? `proposed resolving ${t.id}: ${t.outcome} (the owner's Accept resolves it)` : `resolved ${t.id}: ${t.outcome}`);
   }
+}
+// The same for an answer another command has saved (a goal decided, a secret posted): the threads still open as
+// they are written, since a resolve since the read is the owner's, and stands.
+export function resolveQuestionThreads(qid, answer, by, { turn = null } = {}) {
+  let threads = [], r;
+  try {
+    r = decideOnRead((load) => decideAndAppend({ ...decisionOn(qid, { load }), by, check: ({ objects }) => (threads = questionThreadLines(qid, answer, by, { turn, objects })), lines: () => threads.flatMap((t) => t.lines) }), turn || writerClass(by) !== 'owner' ? null : () => questionThreadsRead(qid));
+  } catch (e) { return warn(`${qid} is answered, but its thread wasn't ${turn ? 'proposed' : 'resolved'} (${e.message}): ${turn ? 'propose it yourself (thread ready)' : 'resolve it by hand (thread resolve)'}`); }
+  sayThreads(qid, threads, r, turn);
 }
 export function cmdWithdraw() {
   const [id] = positional;
   if (!id) die('usage: withdraw <qid> [--reason r]');
   supervisorOnly('withdraw');
-  if (openQuestion(id).class === STUCK_CLASS) die(`${id} is an older kit's stuck-work question: the kit withdraws it itself on the next metrics run; move that work instead`);
-  // round 25 (final Y N2): a planner's question closes over the owner's turns sent with its chip that nothing was recorded
-  // from, as a default would; it isn't refused (the question goes), but never silently: they are named here and on the
-  // act, so the withdrawal is a reading of them, and the supervisor answers the owner where they wrote
-  // (round 27, final AC N2: and over a turn in its own thread recorded as another question's answer, which held it)
-  const ps = writerClass(logGet(id)?.created_by) === 'planner' ? pendingTurns().get(id) ?? [] : [];
-  const chip = ps.filter((p) => !spentOn(p, id));
-  const how = (picked) => (chip.length === ps.length ? picked : `${chip.length ? `${picked} or ` : ''}in its own thread`);
-  const unread = ps.length ? ` over what the owner wrote ${how('with its chip')}, never recorded${chip.length < ps.length ? ' for it' : ''}: ${pendingWhere(ps, id)}` : '';
-  appendLog({ type: 'question', op: 'set', id, status: 'withdrawn', reason: flagStr('reason') }, 'supervisor');
+  let ps, chip, how, unread, r;
+  const check = () => {
+    if (openStill(id, ['open']).class === STUCK_CLASS) die(`${id} is an older kit's stuck-work question: the kit withdraws it itself on the next metrics run; move that work instead`);
+    // round 25 (final Y N2): a planner's question closes over the owner's turns sent with its chip that nothing was recorded
+    // from, as a default would; it isn't refused (the question goes), but never silently: they are named here and on the
+    // act, so the withdrawal is a reading of them, and the supervisor answers the owner where they wrote
+    // (round 27, final AC N2: and over a turn in its own thread recorded as another question's answer, which held it)
+    ps = writerClass(logGet(id)?.created_by) === 'planner' ? pendingTurns().get(id) ?? [] : [];
+    chip = ps.filter((p) => !spentOn(p, id));
+    how = (picked) => (chip.length === ps.length ? picked : `${chip.length ? `${picked} or ` : ''}in its own thread`);
+    unread = ps.length ? ` over what the owner wrote ${how('with its chip')}, never recorded${chip.length < ps.length ? ' for it' : ''}: ${pendingWhere(ps, id)}` : '';
+  };
   // (round 26, final AB N1: the act is the owner's to read, on its page and in History: their words and where, never a
   // thread's or a turn's id, and apart from the supervisor's reason; the ids stay in refs, which the page names by words)
-  const said = ps.length ? `; it closed over what you wrote ${how('with it picked')}, never recorded${chip.length < ps.length ? ' for it' : ''}: ${pendingOwnerWords(ps, id)}` : '';
-  appendLog({ type: 'act', decision: citing(), class: 'withdraw-question', what: `withdrew ${id}${flagStr('reason') ? `: ${flagStr('reason')}` : ''}${said}`, refs: [id, ...ps.map((p) => p.id)], reversible: true }, 'supervisor');
+  try {
+    r = decideAndAppend({ ...decisionOn(id, { heard: true }), check: () => {
+      check();
+      const said = ps.length ? `; it closed over what you wrote ${how('with it picked')}, never recorded${chip.length < ps.length ? ' for it' : ''}: ${pendingOwnerWords(ps, id)}` : '';
+      return [{ type: 'question', op: 'set', id, status: 'withdrawn', reason: flagStr('reason') }, { type: 'act', decision: citing(), class: 'withdraw-question', what: `withdrew ${id}${flagStr('reason') ? `: ${flagStr('reason')}` : ''}${said}`, refs: [id, ...ps.map((p) => p.id)], reversible: true }];
+    }, lines: (d) => d, by: 'supervisor' });
+  } catch (e) { return notSaved(e); }
+  const missing = r.missing.map(() => ({ step: 'act', why: r.why }));
   out(`withdrew ${id}${unread ? `${unread}. ${chip.length ? `${chip.length < ps.length ? 'Each sent with its chip' : 'Each'} now shows "not used for ${id}"; read` : 'Read'} ${ps.length > 1 ? 'each' : 'it'} (thread show ${[...new Set(ps.map((p) => p.thread))].join(', thread show ')}) and tell them there that ${id} was withdrawn and ${ps.length > 1 ? 'those words weren\'t' : 'their words weren\'t'} used for it` : ''}`);
-  const told = tellAsker(id, `[devteam question ${id} withdrawn by the supervisor] it won't be answered; read why with: devteam.mjs questions --id ${id}`);
+  const told = afterSave('tell-asker', missing, () => tellAsker(id, `[devteam question ${id} withdrawn by the supervisor] it won't be answered; read why with: devteam.mjs questions --id ${id}`));
   if (told) out(told);
+  sayMissing(id, 'withdrawal', missing);
 }
 // rate: the supervisor rates an open question again (its stake, its urgency, what it settles). One
 // set line; the order is computed from it on the next read. --settles adds to what it settles.

@@ -9,7 +9,9 @@ import { RUNG } from './links.mjs';
 import { SESSION_WRITER } from './log.mjs';
 import { SKIP_CI_MARK } from './world-model.mjs';
 import { SUPERVISOR_LINK_CLASSES } from './links.mjs';
+import { UNSAFE_TEXT_ALL } from './links.mjs';
 import { appendLog } from './log-sync.mjs';
+import { byTime } from './log-sync.mjs';
 import { checkPr } from './check-ticket.mjs';
 import { choreOutside } from './reviews.mjs';
 import { choreSlug } from './goals.mjs';
@@ -17,14 +19,17 @@ import { ciFixApproval } from './pr-checks.mjs';
 import { citing } from './questions.mjs';
 import { cmdMergeHold } from './world-model.mjs';
 import { componentsOf } from './graph.mjs';
+import { correctionOf } from './log-sync.mjs';
 import { covered } from './observe.mjs';
+import { decideAndAppend } from './engine/guard.mjs';
 import { decisionFor } from './questions.mjs';
 import { deployingFiles } from './world-model.mjs';
 import { detachedWorktree } from './pr-checks.mjs';
 import { die } from './base.mjs';
-import { dropLogCache } from './log-sync.mjs';
 import { execFileSync } from 'node:child_process';
 import { fetchMain } from './log-sync.mjs';
+import { fileParts } from './graph.mjs';
+import { firstLine } from './reviews.mjs';
 import { flagStr } from './state.mjs';
 import { flags } from './state.mjs';
 import { forgeCheckFails } from './world-model.mjs';
@@ -43,6 +48,7 @@ import { graphField } from './spend.mjs';
 import { graphGate } from './spend.mjs';
 import { graphScope } from './spend.mjs';
 import { graphState } from './spend.mjs';
+import { heldSessionEnded } from './panes.mjs';
 import { holdWords } from './holds.mjs';
 import { isKitFile } from './links.mjs';
 import { isObj } from './canvas-command.mjs';
@@ -51,9 +57,13 @@ import { keepTests } from './spend.mjs';
 import { kitFileClass } from './links.mjs';
 import { ladder } from './links.mjs';
 import { landRecords } from './world-model.mjs';
+import { landedSha } from './graph.mjs';
+import { leafWords } from './graph.mjs';
+import { lineFits } from './log-sync.mjs';
 import { loadSettings } from './settings.mjs';
 import { logGet } from './log-sync.mjs';
 import { logObjects } from './log-sync.mjs';
+import { logWriter } from './log.mjs';
 import { mainRef } from './log.mjs';
 import { mainRoot } from './state.mjs';
 import { mainSha } from './log.mjs';
@@ -81,9 +91,12 @@ import { pushedFromOwnerFails } from './world-model.mjs';
 import { questionView } from './log-sync.mjs';
 import { readJunit } from './spend.mjs';
 import { recordsHomeSetting } from './repos.mjs';
+import { recordsInHome } from './repos.mjs';
 import { recordsInHomeId } from './repos.mjs';
+import { recordsWorktreePath } from './sessions.mjs';
 import { recurringBindingFails } from './recurring.mjs';
 import { recurringRegistry } from './state.mjs';
+import { redactUrl } from './links.mjs';
 import { registryActFails } from './check-ticket.mjs';
 import { releaseAnswerGap } from './world-model.mjs';
 import { remediationBindingFails } from './check-ticket.mjs';
@@ -95,21 +108,27 @@ import { runDir } from './state.mjs';
 import { rungFor } from './trust.mjs';
 import { secretStores } from './secrets.mjs';
 import { secretsAllowlistApproval } from './pr-checks.mjs';
+import { sendLine } from './sessions.mjs';
 import { sessionChecksMissing } from './world-model.mjs';
 import { sessionQueueFails } from './world-model.mjs';
 import { sessionRepoCi } from './world-model.mjs';
 import { sessionWallFails } from './world-model.mjs';
 import { setMainLogCache } from './repos.mjs';
 import { settingsAt } from './settings.mjs';
+import { shq } from './scores.mjs';
 import { slug } from './base.mjs';
 import { spawnSync } from 'node:child_process';
+import { spendLost } from './engine/guard.mjs';
+import { supervisorOnly } from './log.mjs';
 import { ticketMode } from './holds.mjs';
 import { tickets } from './graph.mjs';
+import { tmuxWindowNames } from './next-moves.mjs';
 import { tuningBindingFails } from './check-ticket.mjs';
 import { upkeepOrVirtual } from './holds.mjs';
 import { upstreamSyncApproval } from './pr-checks.mjs';
 import { warn } from './base.mjs';
 import { withLock } from './log.mjs';
+import { workerState } from './graph.mjs';
 import { worldFileFails } from './pr-checks.mjs';
 /* imports end */
 export function cmdMerge() {
@@ -145,6 +164,7 @@ export function cmdMerge() {
   const held = id && !dry && !landedOutside ? mergeHoldOf(R.name) : null;
   if (held && !held.ended) die(`${R.name}'s merges are held until ${held.until.slice(0, 16)}Z: ${held.reason}. Merge once it ends, or lift it first: merge release ${R.name}`);
   const viaGit = S.forge === 'git';
+  const typedPr = ['title', 'body-file'].filter((k) => flagStr(k)).map((k) => ` --${k} ${shq(flagStr(k))}`).join('');
   if (viaGit && !flagStr('title') && !flagStr('body-file')) {
     // The PR, with no forge: run/pr/<branch>.md in home's run/ (ticket ids are unique across
     // repos), a '# <title>' line then the body (worker.md §8).
@@ -295,6 +315,13 @@ export function cmdMerge() {
   // A chore PR that changes files outside project/ (the agent config, the forge config) carries an
   // owner answer; real kit files need it in a kit class (KIT_CLASSES). project/ files are the supervisor's.
   let approved = flagStr('approved') ?? null;
+  // the answer and the decision this merge rests on, as its checks below read them
+  const restsOn = () => {
+    const d = flagStr('decision') ? logGet(flagStr('decision')) : null;
+    const said = (q) => { const v = q?.startsWith('q-') && logGet(q)?.type === 'question' ? questionView(logGet(q)) : null; return v && [v.status, v.answer, v.label, v.answered_at]; };
+    return [[approved, said(approved)], [d?.approved_by, said(d?.approved_by)], [d?.id, d && correctionOf(d)?.at]].map(([on, v]) => [on, JSON.stringify(v ?? null)]);
+  };
+  const rested = restsOn();
   let standing = null;
   // gates this PR adds as the supervisor's own call (gateAdditions): run at its head below, and
   // logged as their own gate-add act once it lands
@@ -658,21 +685,50 @@ export function cmdMerge() {
   // landed), then the code. A code landing that fails after them leaves home with the records, their
   // own act logged, and the link without the code and no act for it; merge again re-checks and lands
   // only the code.
+  // What has landed is recorded however long the log is busy, and nothing drops its line (log-engine@1 §5): an
+  // answer or decision that changed since the checks adds a warning to an act (rests). It returns the line, or
+  // null, said aloud, when it can't be written at all.
+  // once: for --landed, which has done nothing itself: looked at with the rest, and it may still refuse.
+  const record = (l, { rests = false, once = null } = {}) => {
+    let warning = '';
+    try {
+      const r = decideAndAppend({
+        keepWaiting: !once, by: 'supervisor', outside: () => '',
+        read: () => ({ state: rests ? restsOn() : rested, path: 'full', reason: 'no-index-yet' }),
+        check: (now) => { once?.(); return [...new Set(now.filter(([, v], i) => v !== rested[i][1]).map(([on]) => on))].join(' and '); }, // what changed
+        watch: (x) => (rests && ['question', 'decision'].includes(x.type)) || (!!once && x.type === 'act'),
+        lines: (changed, _, unchecked) => {
+          warning = !rests ? '' : changed ? `; warning: ${changed} changed while this ${once ? 'was checked' : 'landed'}` : unchecked ? '; warning: the log was too busy to check its approval again as this was saved' : '';
+          const said = { ...l, ...(l.what ? { what: `${l.what}${warning}` } : {}) };
+          return [warning && !lineFits(said, 'supervisor') ? l : said]; // a warning never costs the line
+        },
+      });
+      if (warning) warn(`merged${warning}`);
+      return r.written[0];
+    } catch (e) {
+      if (once) die(e?.message ?? String(e));
+      warn(`this landed, but its line could not be written (${e?.message ?? e}): ${String(l.what ?? l.detail).slice(0, 400)}`);
+      return null;
+    }
+  };
   // records adopted above (recOwn): their act, now that every check passed
   if (recOwn) {
-    const ra = appendLog({ type: 'act', class: 'merge-word', what: `merged home's ticket/${id} at ${rec.sha}: the records of ${id}, ahead of its code in ${R.name}`, refs: [], reversible: false }, 'supervisor');
-    out(`the records of ${id} at ${rec.sha.slice(0, 12)} are on home's ${repo('home').settings.main_branch} in the kit's own records merge ${recOwn.tip.slice(0, 12)}: logged their landing (${ra.id})`);
+    const ra = record({ type: 'act', class: 'merge-word', what: `merged home's ticket/${id} at ${rec.sha}: the records of ${id}, ahead of its code in ${R.name}`, refs: [], reversible: false });
+    out(`the records of ${id} at ${rec.sha.slice(0, 12)} are on home's ${repo('home').settings.main_branch} in the kit's own records merge ${recOwn.tip.slice(0, 12)}: ${ra ? `logged their landing (${ra.id})` : 'their landing is still not in the log'}`);
   }
-  const rerun = `merge ${id ? id : plan ? `--plan ${plan}` : sessionT ? `--session ${sessionT}` : `--chore ${chore}`}${approved ? ` --approved ${approved}` : ''}`;
+  const given = `${approved ? ` --approved ${approved}` : ''}${flagStr('decision') ? ` --decision ${flagStr('decision')}` : ''}${flags.force ? ' --force' : ''}${flags['no-gates'] ? ' --no-gates' : ''}${typedPr}`;
+  const rerun = `merge ${id ? id : plan ? `--plan ${plan}` : sessionT ? `--session ${sessionT}` : `--chore ${chore}`}${given}`;
   if (rec && !rec.landed) {
+    const lost = spendLost();
+    if (lost) die(lost);
     const why = landRecords(id, rec, R.name);
     if (why?.maybe) die(`the records of ${id} may have landed in home (${why.maybe}): run ${rerun} again; it recognises the kit's own records merge and logs their act, or lands them`);
     if (why) die(`the records of ${id} did not land in home (${why}); nothing landed: verify from the start`);
     // Its own act, logged as it lands: the merge it made on home's main is named by what merge did,
     // never inferred from git later (a subject, a tree or a parent is anything anyone can push). No
     // refs: the ticket isn't merged until its code lands (merged-without-merge reads merge-word refs).
-    const ra = appendLog({ type: 'act', class: 'merge-word', what: `merged home's ticket/${id} at ${rec.sha}: the records of ${id}, ahead of its code in ${R.name}`, refs: [], reversible: false }, 'supervisor');
-    out(`landed the records of ${id} at ${rec.sha.slice(0, 12)} in home (${ra.id})`);
+    const ra = record({ type: 'act', class: 'merge-word', what: `merged home's ticket/${id} at ${rec.sha}: the records of ${id}, ahead of its code in ${R.name}`, refs: [], reversible: false });
+    out(`landed the records of ${id} at ${rec.sha.slice(0, 12)} in home (${ra?.id ?? 'not in the log'})`);
   }
   // The code lands onto the main the checks judged (kit-162): what they cleared holds only there.
   // A fetch that fails or times out can't tell: it refuses, never clears (T3-1). The landing's git
@@ -714,6 +770,8 @@ export function cmdMerge() {
         // the merge's own sha, before its push: the only landing a rerun adopts (final-15 F1)
         const noted = recurringRegistry.recordLanding(recurringRegistry.landingFile(R.name, branch, sha), head, checkedMain);
         if (noted) return `couldn't record the landing merge ${head.slice(0, 12)} before its push (${noted}); nothing pushed`;
+        const lost = spendLost();
+        if (lost) return lost;
         // the checked commit, by sha: never HEAD, read again at push time (final-11 F5)
         const pushed = recurringRegistry.git([...noHooks, 'push', '--quiet', '--no-verify', `--force-with-lease=${mainBranch}:${checkedMain}`, 'origin', `${head}:refs/heads/${mainBranch}`], { cwd: wt });
         if (!pushed.ok) {
@@ -737,7 +795,7 @@ export function cmdMerge() {
     // 60 + 3 x 15 + 2 x 2 = 109 s on gh (with records in home, 218 s for both landings' gh calls).
     // The git fetches are apart: moved()'s is bounded (recurringRegistry.git, 120 s), the one after
     // landing is too (kit-791: 120 s, 240 s with records in home)
-    const gone = moved();
+    const gone = moved() ?? spendLost();
     if (gone) return gone;
     const merged = R.gh(['pr', 'merge', String(pr.number), `--${S.merge_method}`, ...(S.merge_admin === true ? ['--admin'] : []), '--match-head-commit', sha], ghMerge);
     if (merged !== null) return null;
@@ -772,33 +830,40 @@ export function cmdMerge() {
   // when it began) log one act, and the second is refused
   const landedLock = relanded?.outside ? path.join(runDir, 'landings', encodeURIComponent(R.name), `landed-${encodeURIComponent(id)}`) : null;
   if (landedLock) fs.mkdirSync(path.dirname(landedLock), { recursive: true });
-  const logAct = (fn) => (landedLock ? withLock(landedLock, () => {
-    dropLogCache();
+  const once = landedLock ? () => {
     const had = logObjects('act').find((a) => a.class === cls && String(a.what ?? '').startsWith(`merged ${branch} at ${sha}`) && (a.repo ?? null) === (onR.repo ?? null));
     if (had) die(`${branch}${inR} at ${sha.slice(0, 12)}: another run logged its landing meanwhile (${had.id}); nothing logged`);
-    return fn();
-  }) : fn());
+  } : null;
+  const logAct = (fn) => (landedLock ? withLock(landedLock, fn) : fn());
   // A release-production decision is carried out by the release act, never by the merge act.
-  const act = logAct(() => appendLog({ type: 'act', decision: releaseDecision ? undefined : citing(), class: cls, what: `merged ${branch} at ${sha}${rec ? `; records at ${rec.sha} in home` : ''}${relanded?.outside ? `; landed outside merge in ${relanded.tip.slice(0, 12)}, every check run after (merge --landed)` : ''}${['park', 'let-go'].includes(heldBy) ? ` while its goal is ${holdWords(heldBy)}, with --force` : jobsForced ? ` while its goal is ${jobsForced}, with --force` : ''}${standing?.tag ? ` (upstream ${standing.tag} at ${standing.tagSha}, verbatim${standing.policy ? ', under settings.upstream_sync "adopt"' : ''})` : standing ? ` (${standing.what}, under the owner's standing rule)` : ''}${coveredNotes.map((n) => `; ${n}`).join('')}${pinned?.pin ? `; pin ${pinned.pin.name}@${pinned.pin.version} ${pinned.pin.integrity}` : ''}`, refs: id ? [id] : plan ? [plan] : sessionT ? [`session-${sessionT}`] : [`chore-${chore}`], reversible: false, approved_by: approved ?? standing?.rule?.id ?? undefined, ...onR }, 'supervisor'));
+  const act = logAct(() => record({ type: 'act', decision: releaseDecision ? undefined : citing(), class: cls, what: `merged ${branch} at ${sha}${rec ? `; records at ${rec.sha} in home` : ''}${relanded?.outside ? `; landed outside merge in ${relanded.tip.slice(0, 12)}, every check run after (merge --landed)` : ''}${['park', 'let-go'].includes(heldBy) ? ` while its goal is ${holdWords(heldBy)}, with --force` : jobsForced ? ` while its goal is ${jobsForced}, with --force` : ''}${standing?.tag ? ` (upstream ${standing.tag} at ${standing.tagSha}, verbatim${standing.policy ? ', under settings.upstream_sync "adopt"' : ''})` : standing ? ` (${standing.what}, under the owner's standing rule)` : ''}${coveredNotes.map((n) => `; ${n}`).join('')}${pinned?.pin ? `; pin ${pinned.pin.name}@${pinned.pin.version} ${pinned.pin.integrity}` : ''}`, refs: id ? [id] : plan ? [plan] : sessionT ? [`session-${sessionT}`] : [`chore-${chore}`], reversible: false, approved_by: approved ?? standing?.rule?.id ?? undefined, ...onR }, { rests: true, once }));
+  if (!act) {
+    // the way back keeps the answer's one use (log-engine@1 §5): a landing merge of the exact head is logged by merge
+    // --landed, the kit's own while main ends in it by the same merge; a squash or a rebase by no command
+    const on = [approved, flagStr('decision')].filter(Boolean).join(' and ');
+    const byHand = `record it by hand: observe --subject project --kind note --detail "merged ${branch} at ${sha.slice(0, 12)}${on ? ` on ${on}` : ''}, its act not written"${on ? ` (${on} is used by it: carry out nothing else on it)` : ''}`;
+    const after = [gateAdds?.length && 'its new gate', tuned.length && 'the signal tuning it carries out', release && 'its release', pinned?.pin && "the pin's install"].filter(Boolean);
+    die(`${branch}${inR} at ${sha.slice(0, 12)} is on ${mainBranch}, with no act in the log: ${id && (viaGit || S.merge_method === 'merge') ? `merge ${id} --landed${given} checks it where it landed and logs its act` : !id && viaGit ? `run ${rerun} again now: while ${mainBranch} still ends in that merge, it logs its act; once ${mainBranch} has moved on, ${byHand}` : `no command logs it later, so ${byHand}`}${after.length ? `. Not done or logged yet either: ${after.join(', ')}` : ''}`);
+  }
   // Adding a gate is the supervisor's own act (constitutional gate-add), recorded apart from the merge
   // so the owner sees each new check in the act feed and can correct it.
   if (gateAdds?.length) {
-    const ga = appendLog({ type: 'act', class: 'gate-add', what: `added gate${gateAdds.length > 1 ? 's' : ''} ${gateAdds.map(([n, spec]) => `${n} (${JSON.stringify(typeof spec === 'string' ? spec : spec.cmd).slice(0, 200)})`).join(', ')} to settings.gates by merging ${branch} at ${sha}`, refs: [...act.refs, act.id], reversible: false }, 'supervisor');
-    out(`added gate${gateAdds.length > 1 ? 's' : ''} ${gateAdds.map(([n]) => n).join(', ')} (${ga.id})`);
+    const ga = record({ type: 'act', class: 'gate-add', what: `added gate${gateAdds.length > 1 ? 's' : ''} ${gateAdds.map(([n, spec]) => `${n} (${JSON.stringify(typeof spec === 'string' ? spec : spec.cmd).slice(0, 200)})`).join(', ')} to settings.gates by merging ${branch} at ${sha}`, refs: [...act.refs, act.id], reversible: false });
+    out(`added gate${gateAdds.length > 1 ? 's' : ''} ${gateAdds.map(([n]) => n).join(', ')} (${ga?.id ?? 'not in the log'})`);
   }
   for (const d of tuned) {
-    const ta = appendLog({ type: 'act', class: 'signal-tuning', decision: d.id, what: `changed ${d.tuning.key} as ${d.id} decided, by merging ${branch} at ${sha}`, refs: [...act.refs, act.id], reversible: true }, 'supervisor');
-    out(`carried out ${d.id}: ${d.tuning.key} (${ta.id})`);
+    const ta = record({ type: 'act', class: 'signal-tuning', decision: d.id, what: `changed ${d.tuning.key} as ${d.id} decided, by merging ${branch} at ${sha}`, refs: [...act.refs, act.id], reversible: true });
+    out(`carried out ${d.id}: ${d.tuning.key} (${ta?.id ?? 'not in the log'})`);
   }
   if (release) {
-    const rel = appendLog({ type: 'act', class: 'release-production', decision: release.decision, rung: release.rung, what: `released ${release.target}${inR} to production by merging ${branch} at ${sha} (release: merge)`, refs: [release.target, act.id], reversible: false, ...onR }, 'supervisor');
-    out(`released ${release.target}${inR} to production (${rel.id})`);
+    const rel = record({ type: 'act', class: 'release-production', decision: release.decision, rung: release.rung, what: `released ${release.target}${inR} to production by merging ${branch} at ${sha} (release: merge)`, refs: [release.target, act.id], reversible: false, ...onR });
+    out(`released ${release.target}${inR} to production (${rel?.id ?? 'not in the log'})`);
   }
   // The pin after the merge: main's pin installed (layout 1: verified, unused; layout 2: current switched
   // to the folder installed before), best effort: a failure is a finding and the merge stays done.
   if (pinned?.pin) {
     const p = pinned.pin;
-    const note = (kind, detail, key) => appendLog({ type: 'observation', source: 'supervisor', subject: `package:v${p.version}`, kind, detail: detail.slice(0, 900), severity: kind === 'package-pinned' ? 1 : 2, valence: kind === 'package-pinned' ? 1 : -1, source_key: `package-merge:${sha}:${key}`, refs: [act.id] }, 'supervisor');
+    const note = (kind, detail, key) => record({ type: 'observation', source: 'supervisor', subject: `package:v${p.version}`, kind, detail: detail.slice(0, 900), severity: kind === 'package-pinned' ? 1 : 2, valence: kind === 'package-pinned' ? 1 : -1, source_key: `package-merge:${sha}:${key}`, refs: [act.id] });
     for (const s of pinned.skips) note('package-pin-skipped', `merge of ${branch} at ${sha.slice(0, 12)}: the pin check of ${p.name}@${p.version} was skipped (${s.cause}): ${s.why}`, s.cause);
     const i = fetched.ok ? pkgRun(['install']) : { exit: 1, line: `not run: the fetch of ${mainBranch} after the landing failed` };
     if (i.exit === 0) { out(`pin: ${i.line}`); note('package-pinned', `merge of ${branch} at ${sha.slice(0, 12)}: ${i.line}`, 'installed'); } else {
@@ -841,6 +906,145 @@ export function outsideLanding(R, main, sha) {
   const want = m.out.trim().split('\n')[0];
   if (!have || have !== want) return { no: `${merge.slice(0, 12)}'s tree (${have.slice(0, 12) || 'unread'}) is not the merge of its parents (${want.slice(0, 12)}): it landed changes of its own beside the head, which no check read` };
   return { merge, onto };
+}
+// update <id> (kit-2128): main merged into the ticket's branch, on this machine, in the ticket's own
+// worktree, and pushed; with records in home, home's ticket/<id> the same way. Every check comes first
+// and a conflict is found with git merge-tree, which writes no file, so a refusal or a conflict leaves
+// the worktrees as they were. Only merges git makes are pushed, never the worker's own commits, whose push
+// is theirs (the repo's pre-push hook runs there and not here). The merge is git's own with the landing merge's flags and no hook, so
+// verdictHolds, which redoes it, keeps an approval as it keeps one across the forge's update. A
+// conflict is one kit message to the worker: its sha is the main that didn't merge, and ticketMoves
+// owes the supervisor a move from it while no worker is live and the branch lacks that main.
+export function cmdUpdate() {
+  const [id, ...more] = positional;
+  if (!id || more.length) die('usage: update <ticket-id>   (merge main into its branch, in its own worktree, and push)');
+  const t = tickets().get(id) ?? die(`no ticket ${id}`);
+  // its own worker at any time; the supervisor only while that worker waits or has ended
+  if (['supervisor', 'planner'].includes(process.env.DEVTEAM_ROLE) || logWriter() !== id) {
+    supervisorOnly(`update ${id}`);
+    const phase = workerState(id)?.phase ?? null;
+    if (!['awaiting-word', 'merging'].includes(phase) && !(heldSessionEnded(`worker:${id}`) && !tmuxWindowNames()?.has(id))) die(`update ${id}: its worker is at ${phase ?? 'no phase yet'}, and may be writing there. It runs update itself; you may once it is at awaiting-word or merging, or has ended and its window is closed`);
+  }
+  if (landedSha(id)) die(`${id} is on main already: nothing to update`);
+  const same = '; nothing changed';
+  const g = (args, cwd) => recurringRegistry.git(['-c', 'core.hooksPath=/dev/null', ...args], { cwd });
+  // git's reason: the rejection or the error, not the "To <url>" line a refused push opens with
+  const why = (r) => { const ls = String(r.err ?? '').split('\n'); return r.timedOut ? 'timed out' : redactUrl((ls.find((x) => /\[(?:remote )?rejected\]/.test(x)) ?? ls.find((x) => /^(?:error|fatal):/.test(x)) ?? firstLine(r.err)).trim()) || `exit ${r.status}`; };
+  const R = repoOfTicket(t);
+  const legs = [{ R, wt: path.join(mainRoot, '.worktrees', id), name: `ticket/${id}${R.name === 'home' ? '' : ` in ${R.name}`}` }];
+  if (recordsInHome(t)) legs.push({ R: repo('home'), wt: recordsWorktreePath(id), name: `home's ticket/${id} (its records)` });
+  for (const l of legs) {
+    const at = (args) => { const r = g(args, l.wt); return r.ok ? r.out.trim() : null; };
+    const holds = (a, b) => at(['merge-base', '--is-ancestor', a, b]) !== null;
+    const no = (words) => die(`update ${id}: ${l.name}: ${words}${same}`);
+    const mb = l.R.settings.main_branch;
+    if (l.R.settings.merge_method === 'rebase') no(`merge_method is rebase, which takes no merge of ${mb} on a branch: rebase it onto ${mb} instead`);
+    if (!fs.existsSync(path.join(l.wt, '.git'))) no(`its worktree ${l.wt} is gone: run worker ${id} --resume, which makes it again`);
+    const own = at(['rev-parse', '--absolute-git-dir']) ?? no(`git can't read its worktree ${l.wt}`);
+    const midway = [['MERGE_HEAD', 'a merge'], ['CHERRY_PICK_HEAD', 'a cherry-pick'], ['REVERT_HEAD', 'a revert'], ['rebase-merge', 'a rebase'], ['rebase-apply', 'a rebase'], ['index.lock', 'another git command']].find(([f]) => fs.existsSync(path.join(own, f)));
+    if (midway) no(`${midway[1]} is under way in ${l.wt}${midway[0] === 'index.lock' ? ', or was killed there and left index.lock' : ''}: finish or abort it first`);
+    if (at(['symbolic-ref', '-q', 'HEAD']) !== `refs/heads/ticket/${id}`) no(`${l.wt} is not on ticket/${id}: check it out there first`);
+    const dirt = at(['--no-optional-locks', 'status', '--porcelain', '--untracked-files=normal', '--ignore-submodules=none']) ?? no(`git status failed in ${l.wt}`);
+    if (dirt) no(`${l.wt} has uncommitted changes (${dirt.split('\n').length} path(s)): commit them, or drop them if a merge that was stopped halfway left them`);
+    l.before = at(['rev-parse', 'HEAD']);
+    // main and the branch as origin has them now; with no remote, the local main
+    l.remote = at(['config', '--get', 'remote.origin.url']) !== null;
+    if (l.remote) {
+      const refs = [mb, `ticket/${id}`];
+      const seen = g(['ls-remote', 'origin', ...refs.map((b) => `refs/heads/${b}`)], l.wt);
+      if (!seen.ok) no(`couldn't read origin (${why(seen)})`);
+      const tips = new Map(seen.out.split('\n').filter(Boolean).map((x) => x.split('\t').reverse()));
+      [l.main, l.there = null] = refs.map((b) => tips.get(`refs/heads/${b}`));
+      if (!l.main) no(`origin has no ${mb}`);
+      const f = g(['fetch', '--quiet', 'origin', ...refs.filter((b) => tips.has(`refs/heads/${b}`)).map((b) => `+refs/heads/${b}:refs/remotes/origin/${b}`)], l.wt);
+      if (!f.ok) no(`couldn't fetch origin (${why(f)})`);
+      if (l.there && !holds(l.there, l.before)) no(`origin's branch at ${l.there.slice(0, 12)} has commits the worktree lacks: bring them in first (git merge ${holds(l.before, l.there) ? '--ff-only ' : ''}origin/ticket/${id}, there)`);
+      // what origin lacks must be merges an earlier run made and couldn't push, each exactly git's own of a
+      // main: anything else is the worker's work, which its own push sends
+      let c = l.before;
+      while (c !== l.there && !holds(c, l.main)) {
+        const [a, b, more] = (at(['rev-list', '--parents', '-n', '1', c]) ?? '').split(' ').slice(1);
+        const r = b && !more && holds(b, l.main) ? g([...recurringRegistry.MERGE_FLAGS, 'merge-tree', '--write-tree', '--no-messages', a, b], l.wt) : null;
+        if (!r?.ok || r.out.split('\n')[0].trim() !== at(['rev-parse', `${c}^{tree}`])) no(`${c.slice(0, 12)} is not on origin, and update pushes only the merges it makes: push the branch first (git push origin ticket/${id}, there)`);
+        c = a;
+      }
+    } else l.main = at(['rev-parse', '--verify', '--quiet', `refs/heads/${mb}^{commit}`]) ?? no(`there is no remote, and no local ${mb}`);
+    if (holds(l.main, l.before)) continue;
+    l.ff = holds(l.before, l.main); // no commit of its own yet
+    // the merge, worked out with no file written: the tree it makes, or the files in conflict
+    const m = g([...recurringRegistry.MERGE_FLAGS, '-c', 'merge.conflictStyle=merge', 'merge-tree', '--write-tree', '-z', '--name-only', '--no-messages', l.before, l.main], l.wt);
+    if (m.timedOut || ![0, 1].includes(m.status)) no(`git merge-tree ${m.timedOut ? 'timed out' : `failed (${why(m)}); it needs git 2.38 or newer`}`);
+    const [tree, ...files] = m.out.split('\0').filter(Boolean);
+    if (m.status === 0) {
+      l.tree = tree;
+      // what the merge writes over must be what git status can see: a file git ignores where main now has one,
+      // or a changed file marked assume-unchanged or skip-worktree, would be lost without a word
+      // (names compared as git prints them, so one that is no UTF-8 matches itself)
+      const list = (args) => { const r = g(args, l.wt); return r.ok ? r.out.split('\0').filter(Boolean) : no(`git ${args[0]} failed in ${l.wt}`); };
+      const unwatched = new Set(list(['ls-files', '-v', '-z']).filter((x) => /^[a-zS] /.test(x)).map((x) => x.slice(2)));
+      const loose = new Set(list(['ls-files', '--others', '-z']).map((x) => x.replace(/\/$/, '')));
+      const above = (f) => f.split('/').map((_, n, xs) => xs.slice(0, n).join('/')).slice(1);
+      const holding = new Set([...loose].flatMap(above));
+      const onDisk = (f) => f.includes('\uFFFD') || !!fs.lstatSync(path.join(l.wt, f), { throwIfNoEntry: false });
+      const raw = list(['diff-tree', '-r', '-z', '--raw', '--no-renames', '--ignore-submodules=none', l.before, tree]);
+      const paths = raw.filter((_, n) => n % 2);
+      // a merge doesn't take a submodule's checkout along, and can delete it: that one is the worker's to do
+      const subs = paths.filter((f, n) => /^:(?:160000 \d{6}|\d{6} 160000) /.test(raw[2 * n]) && onDisk(`${f}/.git`));
+      if (subs.length) no(`${mb} changes the submodule ${subs.join(', ').replace(UNSAFE_TEXT_ALL, '?')}, which is checked out in ${l.wt}, and update leaves submodules alone: save what you need in it, then merge ${mb} there yourself (git merge ${l.main.slice(0, 12)}), which leaves its folder behind or deletes it: update the submodule, or remove the folder if ${mb} dropped it, and push`);
+      const lost = paths.filter((f) => (unwatched.has(f) && onDisk(f)) || loose.has(f) || holding.has(f) || above(f).some((p) => loose.has(p)));
+      if (lost.length) no(`${mb} changes ${lost.slice(0, 5).join(', ').replace(UNSAFE_TEXT_ALL, '?')}${lost.length > 5 ? ` and ${lost.length - 5} more` : ''}, and what is there in ${l.wt} is ignored by git, or marked assume-unchanged or skip-worktree, so merging would write over it unseen: move it away or unmark it first`);
+      continue;
+    }
+    // a file's parts in conflict: each hunk's lines on either side, as the parts of the file with that side taken
+    const partsOf = (file) => {
+      const names = new Set();
+      const lines = (at(['cat-file', 'blob', `${tree}:${file}`]) ?? '').split('\n');
+      for (const side of [0, 1]) {
+        const text = [], hit = [];
+        let open = null;
+        for (const x of lines) {
+          if (open === null && /^<{7,} /.test(x) && x.includes(l.before)) open = 0;
+          else if (open === 0 && /^={7,}\r?$/.test(x)) open = 1;
+          else if (open === 1 && /^>{7,} /.test(x) && x.includes(l.main)) open = null;
+          else if (open === null || open === side) { text.push(x); if (open !== null) hit.push(text.length); }
+        }
+        const P = fileParts(text.join('\n'), file);
+        if (P.places.size) for (const i of hit) if (P.owner[i]) names.add(leafWords(P.owner[i]));
+      }
+      return names.size ? `${file} (${[...names].join(', ')})` : file;
+    };
+    const named = files.map((f) => partsOf(f).replace(UNSAFE_TEXT_ALL, '?'));
+    const head = `Update conflict: ${mb} at ${l.main.slice(0, 12)} and ${l.name} both change `;
+    const tail = `. Nothing was merged. In ${path.relative(mainRoot, l.wt)}: git merge ${l.main.slice(0, 12)}, resolve, run the gates, commit and push.`;
+    // a message is 600 characters at most: as many files as fit, and how many more
+    let n = named.length;
+    const list = () => `${named.slice(0, n).join('; ')}${n < named.length ? `${n ? '; and ' : ''}${named.length - n} ${n ? 'more ' : ''}file(s)` : ''}`;
+    while (n && `${head}${list()}${tail}`.length > 600) n--;
+    const text = `${head}${list()}${tail}`;
+    const told = logObjects('message').filter((x) => x.kit === true && x.to === id && String(x.text).startsWith('Update conflict: ')).sort(byTime).at(-1);
+    if (told?.sha !== l.main || told.text !== text) sendLine({ to: id, kind: 'info', text, sha: l.main, from: logWriter(), ticket: id, kit: true });
+    die(`${text}${n < named.length ? `\nAll of them:\n${named.join('\n')}` : ''}`);
+  }
+  for (const l of legs) {
+    const ran = (args) => g(args, l.wt);
+    const read = (args) => { const r = ran(args); return r.ok ? r.out.trim() : null; };
+    const mb = l.R.settings.main_branch;
+    let head = l.before;
+    if (l.tree) {
+      const m = ran([...recurringRegistry.MERGE_FLAGS, '-c', `branch.ticket/${id}.mergeOptions=`, 'merge', '--no-autostash', '--no-edit', '--quiet', ...(l.ff ? ['--ff-only'] : ['--no-ff', '-m', `Merge branch '${mb}' into ticket/${id}`]), l.main]);
+      head = read(['rev-parse', 'HEAD']);
+      // nothing is undone from here on: what is there now may be the worker's, begun since the checks
+      if (!m.ok) die(`update ${id}: ${l.name}: git merge ${why(m)}; nothing committed or pushed there${read(['rev-parse', '--verify', '--quiet', 'MERGE_HEAD']) ? ', but a merge is open there now: finish it, or drop it with git merge --abort if nobody there is at work on it' : read(['--no-optional-locks', 'status', '--porcelain']) === '' ? '' : ', but it has changes now, from a merge stopped halfway or from someone at work there: see git status before the next run'}`);
+      // exactly git's merge of the two, or an approval would not outlive it (verdictHolds)
+      if (l.ff ? head !== l.main : read(['rev-list', '--parents', '-n', '1', head]) !== `${head} ${l.before} ${l.main}` || read(['rev-parse', `${head}^{tree}`]) !== l.tree) die(`update ${id}: ${l.name}: the merge is not the one git makes of ${l.before.slice(0, 12)} and ${l.main.slice(0, 12)} (someone committed there meanwhile, or git's config changes how it merges): ${String(head).slice(0, 12)} is left as it is there, and not pushed`);
+    }
+    const did = l.tree ? `merged ${mb} at ${l.main.slice(0, 12)} into ${l.name}: ${head}` : `${l.name} holds ${mb} at ${l.main.slice(0, 12)} already: ${head}`;
+    if (!l.remote) { out(`${did}; no remote, so nothing pushed`); continue; }
+    if (l.there === head || (!l.there && read(['merge-base', '--is-ancestor', head, l.main]) !== null)) { out(did); continue; }
+    const p = ran(['push', '--quiet', '--no-verify', '--no-follow-tags', '--recurse-submodules=no', 'origin', `${head}:refs/heads/ticket/${id}`]);
+    if (!p.ok) die(`${did}; the push ${p.timedOut ? 'timed out' : `was refused (${why(p)})`}: it is committed here and not on origin. Run update ${id} again`);
+    out(`${did}; pushed`);
+  }
 }
 // ===== 7. trust =====
 

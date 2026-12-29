@@ -10,11 +10,6 @@
       "kind": "decides",
       "reads": "the marks already made for each stretch of failing runs",
       "reason": "Two passes at once can mark one stretch twice under one key, and a reader takes the first."
-    },
-    "recurringChores": {
-      "kind": "passes",
-      "why": "Its caller found the job due and names the slot.",
-      "method": "logStart"
     }
   }
 }

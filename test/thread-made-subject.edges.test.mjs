@@ -65,13 +65,13 @@ test('A6d: an --after-parts --made refused under the lock keeps the partial, and
 });
 
 // plan-1 F3: guards 1.3-1.7 run again under the subject lock. A preload stops the --made reply just before it takes
-// the lock, past every check it makes before; the owner writes meanwhile; then it goes on, and is refused, writing nothing.
+// the lock (its numbered hold comes first, in log-holds/thread-subject), past every check it makes before; the owner writes meanwhile; then it goes on, and is refused, writing nothing.
 const GATE = `const fs = require('node:fs');
 const path = require('node:path');
 const mk = fs.mkdirSync;
 let held = false;
 fs.mkdirSync = function (p, ...a) {
-  if (!held && path.basename(String(p)) === 'thread-subject.lock') {
+  if (!held && /^thread-subject(\\.lock)?$/.test(path.basename(String(p)))) {
     held = true;
     fs.writeFileSync(process.env.DT_TEST_GATE + '-at', '');
     while (!fs.existsSync(process.env.DT_TEST_GATE + '-go')) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);

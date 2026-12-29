@@ -23,6 +23,7 @@ import { correctionOf } from '../log-sync.mjs';
 import { diskEntries } from '../artifacts.mjs';
 import { draftDirOk } from '../artifacts.mjs';
 import { draftWorktree } from '../artifacts.mjs';
+import { errorTake } from '../failures.mjs';
 import { execFile } from 'node:child_process';
 import { fingerprint } from '../artifacts.mjs';
 import { git } from '../base.mjs';
@@ -41,6 +42,7 @@ import { ownKitVersion } from '../hub/health-room.mjs';
 import { packageStatus } from '../package.mjs';
 import { portFree } from './data.mjs';
 import { redactUrl } from '../links.mjs';
+import { requestGrant } from './data.mjs';
 import { requestPerson } from './data.mjs';
 import { runPath } from '../state.mjs';
 import { sha256 } from '../lens.mjs';
@@ -488,11 +490,19 @@ export function serveAppFiles(folder, base, req, res, policyFor) {
   }
   return answer(200, headers, body);
 }
-// The dashboard's route for a page's own file that no route group took (servePageAsset), GET and
-// HEAD only, before dashRoutesOwner, which answers every POST /api/<name> and the 404 for everything
+// The dashboard's route for a page's own file that no route group took (servePageAsset), to a GET or a
+// HEAD, before dashRoutesOwner, which answers every other POST /api/<name> and the 404 for everything
 // else. A plain function, not an async dashRoutes* group, so it sits here with the seam, outside the
 // dashboardRoutes region; the route loop awaits what it returns all the same.
+// And POST /api/page-error, a page's report of its own error (errors@1 §2), taken here because it is no
+// owner action: it runs no command, changes nothing /api/data shows, and its refusal is no failed send.
+// The guards are D.canvasPost's, then the computer's mark, as dashRoutesOwner holds a failed send's report.
 export function dashRoutesApp(D, req, res, q) {
+  if (req.method === 'POST' && q.u.pathname === '/api/page-error') {
+    const refused = D.canvasPost(req, q) || (requestGrant(req)?.bad ? 400 : null);
+    if (refused) { D.send(res, refused, 'text/plain; charset=utf-8', '', { connection: 'close' }); return req.resume(); }
+    return errorTake('dashboard', req).then(({ status, error }) => D.send(res, status, 'application/json', error ? JSON.stringify({ error }) : ''));
+  }
   if (req.method !== 'GET' && req.method !== 'HEAD') return DASH_NEXT;
   return servePageAsset(req, res, 'dashboard');
 }
@@ -726,6 +736,61 @@ export function canvasPageRoutes(D, req, res, q) {
     return buf ? ok(buf) : no(404);
   }
 }
+// POST /api/artifact/archive?slug= (artifact-archive@1 §2, kit-2184): the Library's Archive and Restore,
+// the route form of `artifact archive|restore <slug> --owner`, run as the request's person. canvasRoutes
+// guards only /api/canvas/, so this calls the same guard itself, before it reads the body. Statuses in
+// order: another method 404, the guard's 403 or 415, a computer's grant 403, a body over 1 KB 413, one
+// that isn't an object with a boolean archived 400, a slug no artifact can have 404 none, a press on
+// that slug still running 409 busy; then the child (120 s): 200 { ok, archived }, 404 none when main has
+// no such artifact, else 409 failed. Who pressed and what the child said go to the dashboard's log, never
+// to the page. The slugs running are kept on the function.
+function libraryArchiveRoute(D, req, res, q) {
+  const busy = (libraryArchiveRoute.busy ??= new Set());
+  const MAX = 1024;
+  const WORDS = {
+    none: "This artifact isn't on main, so it can't be archived or restored.",
+    busy: 'This artifact is being archived or restored already. Try again in a moment.',
+    failed: "That didn't go through. Reload the page to see where this artifact is now.",
+  };
+  const no = (status) => { D.send(res, status, 'text/plain; charset=utf-8', '', { connection: 'close' }); req.resume(); };
+  const refuse = (status, why) => D.send(res, status, 'application/json', JSON.stringify({ why, words: WORDS[why] }));
+  if (req.method !== 'POST') return no(404);
+  const guarded = D.canvasPost(req, q);
+  if (guarded) return no(guarded);
+  // a computer's sign-in posts to threads only (hub-grant@1 §7), as dashRoutesOwner holds it
+  if (req.headers['x-devteam-grant'] !== undefined) return no(403);
+  // the body, as canvasLibraryRoutes reads its own: null past MAX, undefined when the request broke off
+  const read = new Promise((resolve) => {
+    const parts = [];
+    let n = 0;
+    req.on('data', (c) => { n += c.length; if (n > MAX) { parts.length = 0; resolve(null); } else parts.push(c); });
+    req.on('end', () => resolve(Buffer.concat(parts)));
+    req.on('error', () => resolve(undefined));
+  });
+  return read.then(async (body) => {
+    if (body === undefined) return;
+    if (body === null) return no(413);
+    let v;
+    try { v = JSON.parse(body.toString('utf8')); } catch { return no(400); }
+    if (!isObj(v) || typeof v.archived !== 'boolean') return no(400);
+    const slug = q.u.searchParams.get('slug') ?? '';
+    if (!/^[a-z][a-z0-9]*(-[a-z0-9]+)*$/.test(slug)) return refuse(404, 'none');
+    if (busy.has(slug)) return refuse(409, 'busy');
+    busy.add(slug);
+    try {
+      const verb = v.archived ? 'archive' : 'restore';
+      const person = requestPerson(req); // well formed: the guard read the same header
+      const r = await D.runAction(['artifact', verb, slug, '--owner'], { person, timeout: 120000 });
+      // the kept /api/data build is stale now, as after any owner action (canvasLibraryRoutes)
+      D.dataEpoch += 1; D.actedEpoch = D.dataEpoch;
+      const lines = (r.stderr ?? '').split('\n').filter(Boolean);
+      D.log(`artifact ${verb} ${slug}${person ? ` (${person.id})` : ''}: ${r.ok ? 'done' : lines.join(' | ')}`);
+      if (r.ok) return D.send(res, 200, 'application/json', JSON.stringify({ ok: true, archived: v.archived }));
+      const err = lines.filter((l) => !l.startsWith('devteam: warning:')).join(' | ');
+      return /no artifact by that name on main|is a draft; only a landed artifact/.test(err) ? refuse(404, 'none') : refuse(409, 'failed');
+    } finally { busy.delete(slug); }
+  });
+}
 // POST /api/canvas/edit?slug= (canvas@1 §8, kit-665): the Library's Edit, the route form of `canvas
 // edit <slug> --owner`, run as the request's person. It runs after canvasRoutes, whose owner-action
 // guard every POST here passed (host, origin, relay mark, person, View: 403; not JSON: 415), and
@@ -739,6 +804,7 @@ export function canvasPageRoutes(D, req, res, q) {
 // One at a time per slug: the slugs running are kept on the function. A plain function outside the
 // dashboardRoutes region, as canvasRoutes.
 export function canvasLibraryRoutes(D, req, res, q) {
+  if (q.u.pathname === '/api/artifact/archive') return libraryArchiveRoute(D, req, res, q);
   if (q.u.pathname !== '/api/canvas/edit') return DASH_NEXT;
   const busy = (canvasLibraryRoutes.busy ??= new Set());
   const SLUG = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/;

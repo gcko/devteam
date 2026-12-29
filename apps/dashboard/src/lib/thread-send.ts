@@ -116,18 +116,35 @@ export function tlSend() {
   const within = (n: Loose, lo: Loose, hi: Loose) => Math.min(hi, Math.max(lo, Math.round(n)));
   const frame = f ? { frame: { w: within(f.clientWidth, 320, 3840), h: within(f.clientHeight, 240, 2160), hash: viewerState.TS.hash ?? '' } } : {};
   let taken: Loose = null;
-  // kit-1614 E2: a Send on its way past 5 s says how long, in the note under the composer, while the card is its
-  // thread's and it is the oldest of that thread's Sends still on their way; gone once the server answers
-  const SLOW = 'Still sending: ';
-  const tick = () => {
-    const el = tlEl('e-tl'), card = tlEl('tl-card');
+  // kit-2179: words set here fire no input event, so the field is measured again for them (cbGrow, the page's global,
+  // reached as unflash is below). A field its bar hides now (the resolve side, a question) is measured as it shows.
+  const grow = (box: Loose) => {
+    const { cbGrow } = globalThis as Loose;
+    if (!cbGrow) return;
+    if (box.scrollHeight) return void cbGrow(box);
+    const shows = new ResizeObserver(() => { if (box.scrollHeight) { shows.disconnect(); cbGrow(box); } });
+    shows.observe(box);
+  };
+  // kit-1614 E2: a Send on its way past 5 s says how long (p.slow), in the chat's line below the last turn (kit-2266,
+  // tlCardBody's), while the card is its thread's and it is the oldest of that thread's Sends still on their way; the
+  // line is "Sending…" again once the server answers, until a read shows the turn. Once a read shows the
+  // newest turn the line is no longer .own but the wait line's, and nothing is written over it, answered or not. With a
+  // second Send behind it the count stays the first one's, whose command the server hasn't answered
+  const line = (words: Loose) => {
+    const box = tlEl('tl-c-turns'), el = box?.querySelector('.tl-wait.own'), card = tlEl('tl-card');
     if (!el || !card || card.hidden || (card.dataset.key !== p.thread && card.dataset.key !== p.real)) return;
     if (threadsPanelState.TL.pend.find((x: Loose) => !x.confirmed && x.turn && tPendId(x) === tPendId(p)) !== p) return;
-    const s = Math.floor((Date.now() - p.since) / 1000);
-    if (s < 5 || (el.textContent && !el.textContent.startsWith(SLOW))) return;
-    el.textContent = `${SLOW}${s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${s % 60} s`} so far. The server hasn't answered yet.`;
+    el.textContent = words;
+    // longer words may take another line: a chat at its end stays there
+    if (threadsPanelState.TL.follow) box.scrollTop = box.scrollHeight;
   };
-  const untick = () => { if (!p.tick) return; clearInterval(p.tick); p.tick = 0; const el = tlEl('e-tl'); if (el?.textContent.startsWith(SLOW)) el.textContent = ''; };
+  const tick = () => {
+    const s = Math.floor((Date.now() - p.since) / 1000);
+    if (s < 5) return;
+    p.slow = `Still sending: ${s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${s % 60} s`} so far. The server hasn't answered yet.`;
+    line(p.slow);
+  };
+  const untick = () => { if (!p.tick) return; clearInterval(p.tick); p.tick = 0; if (p.slow) { p.slow = null; line('Sending…'); } };
   // the server named the thread (p.real): what was kept under the page's own id goes to it, once; by the command's
   // answer (onOk), or for a new thread by a threads read that shows it first (tlAdoptStarted, p.adopt)
   const toReal = () => {
@@ -168,6 +185,7 @@ export function tlSend() {
       if (typeof setInterval === 'function') p.tick = setInterval(tick, 1000);
       lsDel(tlDraftKey(key));
       ta.value = '';
+      grow(ta);
       tlBytes();
       // fix 18 (final K F3): the chip is held while the words are on their way, spent only once the server takes
       // them; a new thread's chip state goes with it to its pending id
@@ -198,7 +216,7 @@ export function tlSend() {
       tlDraw();
       const box = tlEl('tl-c-text');
       // after the words an earlier refusal put back, never over them
-      if (box && text) { box.value = box.value.trim() ? `${box.value}\n${text}` : text; tlDraftSet(tlEl('tl-card').dataset.key, box.value); tlBytes(); }
+      if (box && text) { box.value = box.value.trim() ? `${box.value}\n${text}` : text; tlDraftSet(tlEl('tl-card').dataset.key, box.value); grow(box); tlBytes(); }
       // the files come back with the words, into the box they go to; a new thread's, with any dropped while it
       // was pending (under its pending key) after them. With the card closed (hidden, no key) they go back under
       // the key they were taken from (its thread's id once a pending one was named), where its box will draw them.

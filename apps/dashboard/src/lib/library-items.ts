@@ -139,8 +139,7 @@ export const publicLinks = (me: Loose) => ({
 /* library-items start */
 // The Library's items, pure: /api/data in, one card item per thing out, in kind order. Uses only its
 // arguments; the page passes its own href helpers and previewState in ctx, so none is copied here.
-// Each kind: [value, label, Lucide icon], in the grid's order. Archived (kit-936) is a pseudo-kind no item has:
-// picked in the Kind filter it shows only the archived items, whatever their kind (libraryKeep).
+// Each kind: [value, label, Lucide icon], in the grid's order.
 // A ref's goals: goal:<id> itself, ticket:<id> and a bare ticket id (a session) through its feature,
 // feature:<id> to the goals the roadmap gives it, plan-<feature> (a planner's session) by its feature
 // and its planner row; [] for anything else.
@@ -204,7 +203,7 @@ export function libraryItems(data: Loose, now: Loose, ctx: Loose) {
       href: art.error ? null : ctx.artHref(slug, art.at), tab: ctx.artViewer(slug, art.at),
       summary: art.error ? null : art.summary ?? null, goals: goals(art.for), at: art.at, art, landed, drafts,
       preview: null, pstate: null, review: null, link: null, host: null, error: art.error ?? null,
-      // the landed row's archived {at, by, goal} (kit-934), only with no draft of its own: a draft shows as today
+      // the landed row's archived {at, by, goal, via} (kit-934, artifact-archive@1), only with no draft of its own: a draft shows as today
       archived: !drafts.length && landed?.archived ? landed.archived : null,
     });
   }
@@ -236,11 +235,14 @@ export function libraryItems(data: Loose, now: Loose, ctx: Loose) {
   }
   return libraryState.LIB_KINDS.flatMap(([k]: Loose) => by[k]);
 }
-// The Kind and Goal filters: an item with no goal is kept only when no goal is picked. An archived item is kept
-// only under Kind Archived, which keeps nothing else (kit-936).
-export const libraryKeep = (item: Loose, { kind, goal }: Loose = {}) => (kind === 'archived' ? !!item.archived : !item.archived && (!kind || item.kind === kind)) && (!goal || item.goals.includes(goal));
+// The tab shown and the Kind and Goal filters: the Archived tab (lb: archived, kit-2185) keeps only archived items, the
+// Library tab none of them; an item with no goal is kept only when no goal is picked.
+export const libraryKeep = (item: Loose, { kind, goal, lb }: Loose = {}) => !!item.archived === (lb === 'archived') && (!kind || item.kind === kind) && (!goal || item.goals.includes(goal));
 // an archived item's badge, on its card and in a peek's Artifacts list; '' for any other
 export const libArchBadge = (x: Loose) => (x?.archived ? '<span class="badge lib-arch">Archived</span>' : '');
+// how an archived item was archived, by its via (artifact-archive@1 §3; one this page doesn't know reads as supervisor), and when
+const LIB_VIA: { [via: string]: string } = { owner: 'Archived by hand', goal: 'Archived when its goal was met', cleanup: 'Archived by the cleanup job', supervisor: 'Archived by the supervisor' };
+export const libArchWords = (a: Loose) => `${Object.hasOwn(LIB_VIA, a.via) ? LIB_VIA[a.via] : LIB_VIA.supervisor}, ${when(a.at)}`;
 // An item's words as HTML, one copy for its card (renderLibrary) and its peek (openLib); these call the page's
 // helpers (esc, linkify, flink, ticketMap, when, artSrc, previewUrl) when called, so the block still loads alone.
 // a preview's state badge

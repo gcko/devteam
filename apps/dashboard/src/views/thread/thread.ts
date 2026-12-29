@@ -194,6 +194,25 @@ export function tlCardBody(t: Loose) {
   // seen only when the owner can see it: a reply landing in a hidden tab still gets its dot
   if (t && document.visibilityState === 'visible') tlSeen(t);
   const turns = tlEl('tl-c-turns');
+  // the chat follows its newest turn until the owner scrolls back from the end, and again once they return to it
+  // (kit-2178). Only a scroll changes that: the bar growing, a window resized or the panel showing the card changes the
+  // chat's height, and it is then put at its end again, unless a turn is marked. A scroll event that finds the chat
+  // where it was last put, or in a box of a new size, is the page's own, not the owner's
+  const TLF = threadsPanelState.TL as Loose;
+  const sized = () => `${turns!.clientWidth}x${turns!.clientHeight}`;
+  const toEnd = () => { turns!.scrollTop = turns!.scrollHeight; TLF.followAt = turns!.scrollTop; };
+  const look = () => {
+    if (TLF.followEl !== turns || !turns!.clientHeight || sized() !== TLF.followBox || (TLF.follow && turns!.scrollTop === TLF.followAt)) return;
+    TLF.follow = turns!.scrollHeight - turns!.scrollTop - turns!.clientHeight <= 24;
+  };
+  if (TLF.followEl !== turns) {
+    TLF.followEl = turns;
+    TLF.follow = true;
+    turns!.addEventListener('scroll', look, { passive: true });
+    TLF.followSize?.disconnect();
+    TLF.followSize = typeof ResizeObserver === 'function' ? new ResizeObserver(() => { TLF.followBox = sized(); if (TLF.follow && MARK.id === null) toEnd(); }) : null;
+    TLF.followSize?.observe(turns);
+  }
   const sig = JSON.stringify([t, s, title, qv, qa?.id ?? null, !!t && tlTyping(t), (t?.questions || []).map((q: Loose) => [q.id, ((shell.DATA as Loose)?.questions || []).some((x: Loose) => x.id === q.id), !!dataAnswered(q.id), attachmentsState.ANSWERED.has(q.id), attachmentsState.REFUSED.get(q.id)?.n ?? null, ((shell.DATA as Loose)?.questions || []).find((x: Loose) => x.id === q.id)?.links_moved ?? null, oaSig(((shell.DATA as Loose)?.questions || []).find((x: Loose) => x.id === q.id))])]);
   if (sig !== threadsPanelState.TL.sig && !turns!.contains(document.activeElement)) {
     threadsPanelState.TL.sig = sig;
@@ -209,20 +228,51 @@ export function tlCardBody(t: Loose) {
     // (a live proposal on a question's thread: its last turn, the supervisor's)
     // a marked turn keeps its place in the box through a redraw (kit-270): no jump to the newest
     const mk = MARK.el && turns!.contains(MARK.el) && headU() === MARK.id ? MARK.el.getBoundingClientRect().top - turns!.getBoundingClientRect().top : null;
+    look(); // a scroll's event comes with the next frame: this redraw may be before it
+    // this page's own Send shows itself, once; sent again after a refusal, it is a new entry and shows again
+    const own = threadsPanelState.TL.pend.at(-1);
+    if (t && own?.turn && !own.shown && [own.thread, own.real].includes(t.id)) { own.shown = true; TLF.follow = true; }
+    const at = turns!.scrollTop;
     turns!.innerHTML = t ? tlTurns(t, !qv) + (qv && live ? `<div class="tl-turn supervisor qv-prop"><div class="tl-text">Proposed: ${esc(tlProposal(t).outcome)}</div><div class="meta">Supervisor</div></div>` : '') : '';
     const box = tlEl('tl-c-text');
     if (box) (box as Loose).placeholder = qv ? 'Ask the supervisor about this question…' : check ? 'Not yet? Say what is still wrong' : live ? 'Not yet? Tell the supervisor what’s missing…' : t?.turns?.length ? 'Reply' : 'Message';
     const back = mk !== null ? turns!.querySelector(`.tl-turn[data-u="${CSS.escape(MARK.id)}"]`) : null;
     if (back) turns!.scrollTop += back.getBoundingClientRect().top - turns!.getBoundingClientRect().top - mk!;
-    else turns!.scrollTop = turns!.scrollHeight;
+    else if (TLF.follow) toEnd();
+    else turns!.scrollTop = at;
   }
   tlMarkU();
   // each bubble's age, as of now, with no redraw of the chat
   for (const a of turns!.querySelectorAll('[data-age]') as Loose) { const w = thAgo(a.dataset.age) || 'now'; if (a.textContent !== w) a.textContent = w; }
   // how the page's last Send here went, only while the newest turn is that Send's: one sent since from elsewhere has its own (kit-1528)
   const typed = t && t.turns?.at(-1)?.client === (threadsPanelState.TL as Loose).typedFor?.[t.id] ? threadsPanelState.TL.typed[t.id] : undefined;
-  const said = !t ? '' : t.status === 'resolved' ? `Resolved${t.outcome ? `: ${t.outcome}` : ''}. Writing reopens it.` : tCardState(t, Date.now(), typed === 'held' && !askShown() ? true : typed, threadsPanelState.TL.pane) ?? '';
-  const line = said;
+  const sent = typed === 'held' && !askShown() ? true : typed;
+  // the wait line, below the last turn and above a reply being written; kept current here, with no redraw of the chat
+  const wait = t && t.status !== 'resolved' ? tCardState(t, Date.now(), sent, threadsPanelState.TL.pane, undefined, undefined, threadsPanelState.TL.threads) : null;
+  const said = !t ? '' : t.status === 'resolved' ? `Resolved${t.outcome ? `: ${t.outcome}` : ''}. Writing reopens it.` : tCardState(t, Date.now(), sent, threadsPanelState.TL.pane) ?? '';
+  // the same place says a Send is on its way, past 5 s for how long (tlSend's p.slow), or that the thread's own agent
+  // doesn't have the words yet (kit-2266), until the wait line has words for that too
+  const sending = !!t?.turns?.at(-1)?.pending, held = !sending && /^Held for /.test(said);
+  const slow = sending ? threadsPanelState.TL.pend.find((x: Loose) => !x.confirmed && x.turn && (x.real ?? x.firstOf?.real ?? x.thread) === t.id)?.slow : null;
+  const words = sending ? slow ?? 'Sending…' : wait ?? (held ? said : null);
+  const was = turns!.querySelector('.tl-wait');
+  if ((was?.textContent ?? null) !== words) {
+    if (!words) was!.remove();
+    else {
+      const el = was ?? document.createElement('div');
+      el.className = `tl-wait small muted${sending ? ' own' : ''}`;
+      el.textContent = words;
+      if (!was) turns!.insertBefore(el, turns!.querySelector('[data-tl-partial], .tl-typing, .tl-unfinished'));
+    }
+    if (TLF.follow && MARK.id === null) toEnd();
+  }
+  const line = held ? '' : said;
+  // the hold is read out from a live region that stays as the chat is redrawn (#tl-c-said), written only when it changes
+  const region = tlEl('tl-c-said'), aloud = held && !wait ? said : '';
+  if (region && region.textContent !== aloud) region.textContent = aloud;
+  // Send turns into a spinner while the newest turn is on its way; it still takes a press, which waits its turn
+  const send = bar.querySelector('[data-tl-send]');
+  if (send && send.classList.contains('sending') !== sending) { send.classList.toggle('sending', sending); send.setAttribute('aria-busy', String(sending)); }
   // a live region: written only when the words change, so a poll with the same stage announces nothing
   const state = tlEl('tl-c-state');
   if (state!.textContent !== line) state!.textContent = line;

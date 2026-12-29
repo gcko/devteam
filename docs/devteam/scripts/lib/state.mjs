@@ -205,7 +205,7 @@ export const realPathMade = (p) => { let a = p; const rest = []; while (!fs.exis
 // What run/ holds that the kit made and rebuilds (or that is this machine's alone by nature);
 // anything else in it was put there by hand and doesn't move. A writer names its file through
 // runPath where it defines the path, so the list can't fall behind the files.
-export const RUN_KNOWN = new Set(['session-account', 'log', 'prompts', 'questions', 'sent', 'cache', 'agent', 'pr', 'supervisor-pane', 'supervisor-pane-role', 'wait-since', 'owner-cursor.json', 'tmux-session', 'dashboard-port', 'dashboard.log', 'supervisor-prompt.txt', 'previews', 'held', 'held-locks', 'browser', 'canvas', 'canvas-token', 'action-failures.jsonl', 'action-failures.jsonl.1', '.DS_Store']);
+export const RUN_KNOWN = new Set(['session-account', 'log', 'log-guard', 'log-holds', 'log-rebuild-unfinished', 'prompts', 'questions', 'sent', 'cache', 'agent', 'pr', 'supervisor-pane', 'supervisor-pane-role', 'wait-since', 'owner-cursor.json', 'tmux-session', 'dashboard-port', 'dashboard.log', 'supervisor-prompt.txt', 'previews', 'held', 'held-locks', 'browser', 'canvas', 'canvas-token', 'action-failures.jsonl', 'action-failures.jsonl.1', '.DS_Store']);
 export const runPath = (name) => { RUN_KNOWN.add(name); return path.join(runDir, name); };
 export let LINKS_LOCAL;
 export let projectRoot;

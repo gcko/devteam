@@ -93,7 +93,7 @@ A command that needs its own lock around more than one save takes it before the 
 | `watch(line, state)` | returns whether a line added since the read could change the decision |
 | `lines(decided, now, unchecked)` | returns the lines to write, the deciding one first, all in one hold; an empty list when there is nothing left to write. `unchecked` is true only for one that has acted, after its fourth round (below). It runs under the guard and reads nothing. `now` is the clock, read there: a decision that rests on a deadline compares it here, and throws a refusal when it doesn't hold |
 
-It returns `{ written, missing, path, reason, rounds }`: the lines on disk, and those that aren't, in order, because one failed or the hold was lost (one that has acted loses none to a lost hold). With an empty list from `lines`, both are empty, and that is no error. It speaks only of its own lines. It throws when it had a line to write and wrote none: the refusal of `check` or `lines`, or an error whose `code` is `busy` (it waited too long, or lost the hold before the first line) or `failed`.
+It returns `{ written, missing, path, reason, rounds }`: the lines on disk, and those that aren't, in order, because one failed or the hold was lost (one that has acted loses none to a lost hold). With an empty list from `lines`, both are empty, and that is no error. It speaks only of its own lines. It also returns `why`: what stopped the first missing line, as a file error's code (`ENOSPC`), else the error's words, or that the hold was lost. It is for the message that names the step, and no code reads it. It is null when nothing is missing. It throws when it had a line to write and wrote none: the refusal of `check` or `lines`, or an error whose `code` is `busy` (it waited too long, or lost the hold before the first line) or `failed`.
 
 1. Note where each log file ends and take `outside()`, then `read()`, then `check()`, all before the guard.
 2. Take the guard. Look at every line added since that note, in every log file, and take `outside()` again.
@@ -220,7 +220,7 @@ A save can leave several `guard` lines, one each time it asks for the guard; a r
 
 - `outcome`: `saved`, its lines were written; `nothing`, it was held and let go with nothing to write (something moved, or a refusal); `timeout`, it was never held; `failed`, a line could not be written or the hold was lost, whether or not some lines were.
 - `wait_ms` runs from asking for the guard to holding it; `write_ms` from the first line's write to the last one's sync; `held_ms` from holding to releasing. `read_ms` and `check_ms` add up every round. `start_ms` runs from the server taking the request to the command running, `reply_ms` from taking the request to sending the reply.
-- `reason` is null when `path` is `index`. When it is `full`, one of: `not-plain` (a kind of answer the index doesn't serve), `no-index-yet` (a command that has no index path), `no-sqlite`, `old-sqlite`, `smoke-failed`, `locked`, `corrupt`, `mismatch`, `checkout-ahead`, `error`.
+- `reason` is null when `path` is `index`. When it is `full`, one of: `not-plain` (a kind of answer the index doesn't serve), `no-index-yet` (a command that has no index path, or no index built yet), `no-sqlite`, `old-sqlite`, `smoke-failed`, `locked`, `corrupt`, `mismatch`, `checkout-ahead`, `error`.
 - `metrics` reads them. A `held_ms` over 2000, and a `read_ms` over 45000 with `path` `full`, are each a finding.
 
 ## 10. The fake

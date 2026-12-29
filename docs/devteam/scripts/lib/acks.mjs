@@ -7,18 +7,31 @@ import { appendLog } from './log-sync.mjs';
 import { argv } from './state.mjs';
 import { asList } from './state.mjs';
 import { byTime } from './log-sync.mjs';
+import { citing } from './questions.mjs';
 import { collectMetrics } from './metrics-collect.mjs';
+import { command } from './state.mjs';
+import { countsAsWorker } from './graph.mjs';
 import { die } from './base.mjs';
 import { dropLogCache } from './log-sync.mjs';
 import { fitRefs } from './questions.mjs';
 import { flagNum } from './state.mjs';
 import { flagStr } from './state.mjs';
 import { flags } from './state.mjs';
+import { heldByMap } from './questions.mjs';
+import { idsAwaitingReply } from './holds.mjs';
+import { isActive } from './graph.mjs';
+import { isHeld } from './graph.mjs';
 import { isObj } from './canvas-command.mjs';
+import { isoOf } from './next-moves.mjs';
+import { landedSha } from './graph.mjs';
+import { lastLaunches } from './accounts.mjs';
 import { logGet } from './log-sync.mjs';
 import { logObjects } from './log-sync.mjs';
 import { memo } from './graph.mjs';
 import { moveSetting } from './next-moves.mjs';
+import { notSchedulable } from './holds.mjs';
+import { out } from './base.mjs';
+import { overlapsActive } from './holds.mjs';
 import { parseArgs } from './state.mjs';
 import { plural } from './questions.mjs';
 import { questionView } from './log-sync.mjs';
@@ -27,7 +40,12 @@ import { readJson } from './base.mjs';
 import { rest } from './state.mjs';
 import { sameAnswer } from './questions.mjs';
 import { shq } from './scores.mjs';
+import { startsInFlight } from './hub/health-room.mjs';
+import { supervisorOnly } from './log.mjs';
+import { ticketMode } from './holds.mjs';
 import { tickets } from './graph.mjs';
+import { workerState } from './graph.mjs';
+import { workersActive } from './holds.mjs';
 import { writeJson } from './base.mjs';
 import { writerClass } from './log.mjs';
 /* imports end */
@@ -319,4 +337,77 @@ export function ackFromAnswer(id, by) {
     if (days === Infinity) return `${line.id}: ${what} set aside until what it says changes or it grows more severe (no end date)`;
     return `${line.id}: ${what} set aside for ${days} day(s), until ${new Date(Date.parse(line.at) + days * DAY).toISOString().slice(0, 10)}, or until what it says changes or it grows more severe`;
   }).join('; ');
+}
+// A wait for room (kit-2268): a ready ticket the supervisor doesn't start yet because the machine is loaded or
+// its share of workers is full. ticket wait <id> --for capacity --reason "<why>" records it as an act, which the
+// ticket's next launch (made or resumed) ends by itself: nothing clears it by hand. For CAPACITY_WAIT_HOURS it is
+// a valid wait; past that the ticket is owed again, by one finding (capacity-wait). The act's class is a hold's,
+// never worker-slots: auto-start reads those as the supervisor moving sessions, and would stand back.
+export const CAPACITY_WAIT_HOURS = 24;
+const WAIT_ACT = /^ticket (\S+) waits for room: (.+)$/;
+// Each ticket's wait since its last launch: the newest reason, and since when, from its first record, so saying
+// it again renews the reason and never the 24 h. Once per read of the log.
+const capacityLines = () => memo('capacity-waits', () => {
+  const waits = new Map();
+  const launches = lastLaunches();
+  for (const a of logObjects('act').filter((x) => x.class === 'replan-within-feature' && x.created_by === 'supervisor').sort(byTime)) {
+    const m = WAIT_ACT.exec(String(a.what ?? ''));
+    const at = m ? Date.parse(a.created_at) : NaN;
+    if (!Number.isFinite(at) || launches.get(m[1])?.at >= at) continue;
+    waits.set(m[1], { reason: m[2], since: waits.get(m[1])?.since ?? at });
+  }
+  return waits;
+});
+// What else keeps a ticket from starting, in words, or null: with one of these it doesn't wait for room.
+function otherWait(t) {
+  if (!isActive(t)) return 'is closed';
+  if (landedSha(t.id)) return 'is merged';
+  const phase = workerState(t.id)?.phase;
+  if (['done', 'merging'].includes(phase)) return `is ${phase}: it waits for its merge, not on room`;
+  if (isHeld(t)) return 'is held: its hold says why it waits';
+  if (ticketMode(t) !== 'run') return 'is on a goal that is on hold';
+  const open = (t.depends_on ?? []).filter((d) => !landedSha(d));
+  if (open.length) return `waits on ${open.join(', ')}, not on room`;
+  const stop = notSchedulable(t, { down: false });
+  if (stop) return `can't start for another reason: ${stop}`;
+  const beside = overlapsActive(t, memo('capacity-waits-active', () => workersActive().active), tickets());
+  return beside.length ? `waits on ${beside.join(', ')}, whose touches overlap its own, not on room` : null;
+}
+// The wait in force on a ticket, or null: { reason, since (ISO), waited_hours, over }. Only room keeps it: a ticket
+// with another cause (otherWait), or waiting on the owner or on your reply, waits on that.
+export function capacityWait(id) {
+  const w = capacityLines().get(id);
+  const t = w && tickets().get(id);
+  if (!t || otherWait(t)) return null;
+  if (memo('capacity-waits-owner', heldByMap).has(id) || memo('capacity-waits-asked', idsAwaitingReply).has(id)) return null;
+  const waited = (Date.now() - w.since) / 3600000;
+  return { reason: w.reason, since: isoOf(w.since), waited_hours: Math.floor(waited), over: waited >= CAPACITY_WAIT_HOURS };
+}
+// In words, for status and ready
+export const capacityWords = (w) => `${w.over ? `WAITED FOR ROOM OVER ${CAPACITY_WAIT_HOURS} H` : 'WAITS FOR ROOM'}: ${w.reason} (${w.waited_hours} h)`;
+// Its next move: quiet in the queue for room, then the start, owed, which the finding covers
+export function capacityMove(id, w, resume) {
+  if (!w.over) return { move: 'waits-for-slot', words: `Waits for room for a worker slot: ${w.reason}`, holder: 'supervisor', quiet: 'queue', since: w.since };
+  return { move: 'start-worker', words: `Start its worker: it has waited for room over ${CAPACITY_WAIT_HOURS} h (${w.reason})`, holder: 'supervisor', since: Date.parse(w.since) + CAPACITY_WAIT_HOURS * 3600000, command: `worker ${id}${resume ? ' --resume' : ''}`, covered_by: [{ kind: 'capacity-wait', subject: id }], owedNow: true };
+}
+export function capacityFindings(add) {
+  for (const id of capacityLines().keys()) {
+    const w = capacityWait(id);
+    if (w?.over) add('high', 'capacity-wait', id, `has waited for room for ${w.waited_hours}h: ${w.reason}`, `start it (worker ${id}), or hold it naming what it waits on (ticket hold ${id} --for <cause>… --reason "<why>")`);
+  }
+}
+// ticket wait <id> --for capacity --reason "<why>": the supervisor records one.
+export function ticketWait(id) {
+  supervisorOnly('ticket wait');
+  const usage = 'usage: ticket wait <id> --for capacity --reason "<what there is no room for: the load, a full share of workers>"';
+  if (!id) die(usage);
+  const t = tickets().get(id);
+  if (!t) die(`no ticket ${id}`);
+  if (flagStr('for')?.trim() !== 'capacity') die(`ticket wait records a wait for room only (--for capacity); for anything else, ticket hold ${id} --for <cause>…; ${usage}`);
+  const reason = flagStr('reason')?.trim();
+  if (!reason || reason.length > 300 || /[\n\r]/.test(reason)) die(`--reason is one line of 1 to 300 characters; ${usage}`);
+  const why = countsAsWorker(t) || startsInFlight().some((f) => f.id === id) ? 'has a worker' : otherWait(t);
+  if (why) die(`${id} ${why}`);
+  appendLog({ type: 'act', decision: citing(), class: 'replan-within-feature', what: `ticket ${id} waits for room: ${reason}`, refs: [id], reversible: true }, 'supervisor');
+  out(`${id} waits for room: ${reason} (its start ends the wait; past ${CAPACITY_WAIT_HOURS} h it is a finding)`);
 }

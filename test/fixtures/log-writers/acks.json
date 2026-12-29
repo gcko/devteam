@@ -5,6 +5,11 @@
       "kind": "decides",
       "reads": "the answer to the question, and whether each finding it names still stands as asked",
       "reason": "It runs after the answer's own line, as one of its later steps, and only sets a finding aside. An answer replaced meanwhile leaves a finding quiet that metrics raises again when it changes. A retry checks that the answer still stands (§8)."
+    },
+    "ticketWait": {
+      "kind": "decides",
+      "reads": "whether the ticket has a worker, or another cause that keeps it from starting",
+      "reason": "The wait is read again each time it is shown, and gives way to a launch or another cause that lands beside it. A second wait renews the reason, and only the supervisor may."
     }
   }
 }
