@@ -3,10 +3,11 @@
 // decision another command took over before its push.
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { multiFixture, until, write } from './lib/kit.mjs';
-import { answered, fileOf, lines, moving, next, pairs, read, sameAsToday, shims, start, SUP } from './lib/acts-concurrent.mjs';
+import { answered, fileOf, lines, moving, next, pairs, read, runOf, sameAsToday, shims, start, SUP } from './lib/acts-concurrent.mjs';
 
 const ACT = /already approved an act/, CLASS = /was asked in class/;
 const ON_ANSWER = [['merge', 'merge', null], ['merge', 'act', ACT], ['merge', 'decide', ACT], ['merge', 'link', CLASS], ['merge', 'goal', CLASS], ['merge', 'chore', CLASS]];
@@ -51,7 +52,7 @@ test("a landed chore merge says its approval could not be checked again when the
   const gate = (wt) => { const f = path.join(wt, 'docs/devteam/project/settings.md'), was = read(f), now = was.replace('"gates": {}', '"gates": {"lint": "true"}'); assert.notEqual(now, was); write(f, now); };
   const ref = [undefined, undefined, gate].map((change) => P.mergeable(next(), change)), other = answered(F, 'scope-cut');
   const onPush = (sh) => { write(hook, `#!/bin/sh\n${sh}\n`); fs.chmodSync(hook, 0o755); };
-  const merge = (r, d = null) => { const q = d?.q ?? answered(F, 'merge-word'); fs.rmSync(mark, { force: true }); return start(F, ['merge', '--chore', r.replace(/^chore-/, ''), ...(d ? ['--decision', d.id] : ['--approved', q])], { env: moving(F, mark, { type: 'question', id: other, blocks: [] }) }).done.then((x) => ({ x, act: lines(F).find((l) => l.type === 'act' && (d ? l.decision === d.id : l.approved_by === q)) })); };
+  const merge = (r, d = null, more = []) => { const q = d?.q ?? answered(F, 'merge-word'); fs.rmSync(mark, { force: true }); return start(F, ['merge', '--chore', r.replace(/^chore-/, ''), ...(d ? ['--decision', d.id] : ['--approved', q]), ...more], { env: moving(F, mark, { type: 'question', id: other, blocks: [] }) }).done.then((x) => ({ x, act: lines(F).find((l) => l.type === 'act' && (d ? l.decision === d.id : l.approved_by === q)) })); };
   try {
     onPush(`touch '${mark}'`);
     const a = await merge(ref[0]), SAID = '; warning: the log was too busy to check its approval again as this was saved';
@@ -66,13 +67,18 @@ test("a landed chore merge says its approval could not be checked again when the
     assert.ok(b.x.err.includes(`merged${SAID}`), b.x.err);
     const q = answered(F, 'merge-word'), d = { q, id: F.okIn(F.old, ['decide', '--class', 'merge-word', '--approved', q, '--refs', ref[2], '--', 'land it'], SUP).split('\n')[0].trim() };
     onPush(`chmod 444 '${sup}'`);
-    const c = await merge(ref[2], d);
+    // its PR's words typed, in place of the file: the way back needs them again
+    const pr = path.join(runOf(F), `pr/${ref[2]}.md`), body = path.join(F.base, "body it's.md");
+    write(body, read(pr).split('\n').slice(2).join('\n'));
+    fs.rmSync(pr);
+    const c = await merge(ref[2], d, ['--force', '--no-gates', '--title', `${ref[2]}: it's "work"`, '--body-file', body]);
     assert.equal(c.x.code, 1, c.x.out);
-    assert.match(c.x.err, new RegExp(`${ref[2]} at \\w+ is on main, with no act in the log: run (merge --chore \\S+ --decision ${d.id}) again now: .*record it by hand: observe --subject project --kind note --detail "merged ${ref[2]} at \\w+ on ${d.id}, its act not written".*Not done or logged yet either: its new gate`));
+    assert.match(c.x.err, new RegExp(`${ref[2]} at \\w+ is on main, with no act in the log: run (merge --chore \\S+ --decision ${d.id} --force --no-gates --title '.*' --body-file '.*') again now: .*record it by hand: observe --subject project --kind note --detail "merged ${ref[2]} at \\w+ on ${d.id}, its act not written".*Not done or logged yet either: its new gate`));
     assert.equal(c.act, undefined);
     // and the way back it names works
     fs.chmodSync(sup, 0o644);
-    const back = await start(F, /run (merge --chore .*) again now/.exec(c.x.err)[1].split(' ')).done;
+    const typed = execFileSync('sh', ['-c', `printf '%s\\n' ${/run (merge --chore .*) again now/.exec(c.x.err)[1]}`], { encoding: 'utf8' }).trimEnd().split('\n');
+    const back = await start(F, typed).done;
     assert.equal(back.code, 0, back.err);
     assert.equal(lines(F).filter((l) => l.type === 'act' && l.decision === d.id).length, 1, back.out);
     assert.equal(lines(F).filter((l) => l.type === 'act' && l.class === 'gate-add').length, 1, back.out);

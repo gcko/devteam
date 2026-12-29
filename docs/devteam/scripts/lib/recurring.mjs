@@ -416,7 +416,7 @@ export function cmdRecurring() {
       RC.startLine(arg, st.slot, id, `ticket ${id}`)];
     });
     out(said.join('\n'));
-    return unsaved(missing, `its ticket is saved, but not ${missing.map((l) => (l.type === 'act' ? 'the act that added it' : 'its started run')).join(' or ')}: run recurring start ${arg} again before its worker starts, which takes the ticket up and logs the run`);
+    return unsaved(missing, `its ticket is saved, but not ${missing.map((l) => (l.type === 'act' ? 'the act that added it' : 'its started run')).join(' or ')}: run recurring start ${arg} again before its worker starts, which takes the ticket up and logs the run${missing.filter((l) => l.type === 'act').map((l) => `, and log the act that added it: act --class ${l.class} --refs ${l.refs.join(' ')} -- "${l.what}"`).join('')}`);
   }
   if (sub === 'run') {
     supervisorOnly('recurring run');

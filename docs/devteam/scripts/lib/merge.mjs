@@ -115,6 +115,7 @@ import { sessionRepoCi } from './world-model.mjs';
 import { sessionWallFails } from './world-model.mjs';
 import { setMainLogCache } from './repos.mjs';
 import { settingsAt } from './settings.mjs';
+import { shq } from './scores.mjs';
 import { slug } from './base.mjs';
 import { spawnSync } from 'node:child_process';
 import { spendLost } from './engine/guard.mjs';
@@ -163,6 +164,7 @@ export function cmdMerge() {
   const held = id && !dry && !landedOutside ? mergeHoldOf(R.name) : null;
   if (held && !held.ended) die(`${R.name}'s merges are held until ${held.until.slice(0, 16)}Z: ${held.reason}. Merge once it ends, or lift it first: merge release ${R.name}`);
   const viaGit = S.forge === 'git';
+  const typedPr = ['title', 'body-file'].filter((k) => flagStr(k)).map((k) => ` --${k} ${shq(flagStr(k))}`).join('');
   if (viaGit && !flagStr('title') && !flagStr('body-file')) {
     // The PR, with no forge: run/pr/<branch>.md in home's run/ (ticket ids are unique across
     // repos), a '# <title>' line then the body (worker.md §8).
@@ -714,7 +716,7 @@ export function cmdMerge() {
     const ra = record({ type: 'act', class: 'merge-word', what: `merged home's ticket/${id} at ${rec.sha}: the records of ${id}, ahead of its code in ${R.name}`, refs: [], reversible: false });
     out(`the records of ${id} at ${rec.sha.slice(0, 12)} are on home's ${repo('home').settings.main_branch} in the kit's own records merge ${recOwn.tip.slice(0, 12)}: ${ra ? `logged their landing (${ra.id})` : 'their landing is still not in the log'}`);
   }
-  const given = `${approved ? ` --approved ${approved}` : ''}${flagStr('decision') ? ` --decision ${flagStr('decision')}` : ''}${flags.force ? ' --force' : ''}`;
+  const given = `${approved ? ` --approved ${approved}` : ''}${flagStr('decision') ? ` --decision ${flagStr('decision')}` : ''}${flags.force ? ' --force' : ''}${flags['no-gates'] ? ' --no-gates' : ''}${typedPr}`;
   const rerun = `merge ${id ? id : plan ? `--plan ${plan}` : sessionT ? `--session ${sessionT}` : `--chore ${chore}`}${given}`;
   if (rec && !rec.landed) {
     const lost = spendLost();

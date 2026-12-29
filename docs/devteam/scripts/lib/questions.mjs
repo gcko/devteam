@@ -644,6 +644,7 @@ export function cmdDecide() {
 }
 
 export function cmdAct() {
+  supervisorOnly('act'); // before main or the settings are read, which may warn
   // what an act rests on in the log: what was approved, corrected or judged before, the records it names, and, for a
   // draft, its self-checks
   const settles = (l) => ['act', 'decision', 'question', 'knowledge', 'ticket', 'feature', 'goal'].includes(l.type) || (l.type === 'phase' && !!l.selfcheck) || (l.type === 'observation' && flags.signal !== undefined);
@@ -671,7 +672,6 @@ export function draftedAct() {
   if (decision && (flagStr('approved') || flagStr('scope'))) die(`an act carrying out ${decision.id} takes its scope and approval from it; pass no --scope or --approved`);
   const cls = decision?.class ?? flagStr('class');
   if (!cls || !what) die('usage: act --decision d-… [--signal <key|o-id>…] -- "<what you did>"   |   act --class c [--scope s] [--approved qid|kid] [--refs ids] [--signal <key|o-id>…] [--irreversible] [--no-selfcheck "<why>" (approve-spec|plan)] -- "<what you did>"   (without --decision the act is its own decision)');
-  supervisorOnly('act');
   const signals = signalsFlag();
   if (flags['no-selfcheck'] !== undefined && !['approve-spec', 'approve-plan'].includes(cls)) die('--no-selfcheck goes with approve-spec and approve-plan only');
   // --repo: the repo link the act was about (a release, staging, production), when not home

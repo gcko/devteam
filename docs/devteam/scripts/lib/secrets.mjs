@@ -772,7 +772,7 @@ export function postSecretsNow(id, v, declared, posted, todo, values, by, copied
         if (why) warn(why);
         return [{ type: 'question', op: 'set', id, secrets_posted: all, ...(complete ? { answer: `Posted ${all.length} secret${all.length > 1 ? 's' : ''}` } : {}) },
           // the owner's line has no field for a warning, so the kit's own note is saved with it
-          ...(why ? [[{ type: 'observation', source: 'supervisor', subject: 'project', kind: 'note', detail: `warning: ${why}`, refs: [id] }, 'supervisor']] : [])];
+          ...(why ? [[{ type: 'observation', source: 'supervisor', subject: 'project', kind: 'owner-action-failed', detail: `warning: ${why}`, refs: [id] }, 'supervisor']] : [])];
       },
     }); } catch (e) {
       let was = null; // the log can't be read either: what is said is still that it is stored

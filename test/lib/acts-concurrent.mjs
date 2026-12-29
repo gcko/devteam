@@ -33,7 +33,7 @@ export const answered = (F, cls, more = {}, answer = 'Yes') => {
 // pause polls at 50; ANY_WAIT marks both), and, with -long, one that has waited 25 s by its clock. FAST: the time since
 // boot runs 60 times as fast, once that file is there; with EASE only until that -long mark, or on a slow machine each
 // hold it takes after its wait looks lost. STEP: each wait for a hold also counts as a second, however slow
-// the machine. OLD: once that file is there, the next hold of the guard this
+// the machine. UPMORE: the machine has been up that many seconds longer, for a hold older than a new machine is. OLD: once that file is there, the next hold of the guard this
 // process takes is found 40 s old at its first write, as after the machine slept. SETTLE: the command's promise, put off
 // by DEVTEAM_TEST_HOOK_DEFER, settles once that file is there. FOLDS: each read of the whole log
 // (DEVTEAM_TEST_FOLD_TRACE) is noted there with whether this process held the guard. BUSY: once that file is there, a
@@ -45,7 +45,7 @@ const PRE = `import fs from 'node:fs';
 import os from 'node:os';
 const E = process.env;
 const up = os.uptime, guard = E.GUARD;
-let t0 = null, slept = 0, since = null, eased = null;
+let t0 = null, slept = +(E.UPMORE ?? 0), since = null, eased = null;
 os.uptime = () => { if (E.FAST && t0 === null && fs.existsSync(E.FAST)) t0 = Date.now(); return up() + slept + (eased ?? (t0 === null ? 0 : ((Date.now() - t0) / 1000) * 59)); };
 const w = Atomics.wait;
 Atomics.wait = (a, i, v, t) => { if (E.STEP && t < 50) slept += 1; if (E.WAITS && (t < 50 || E.ANY_WAIT)) { fs.writeFileSync(E.WAITS, ''); since ??= os.uptime(); if (os.uptime() - since > 25) { if (E.EASE && t0 !== null) eased ??= ((Date.now() - t0) / 1000) * 59; fs.writeFileSync(E.WAITS + '-long', ''); } } return w(a, i, v, t); };

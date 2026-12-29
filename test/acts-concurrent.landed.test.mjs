@@ -149,10 +149,10 @@ test("a landed merge whose act can't be written names merge --landed, which writ
   fs.appendFileSync(path.join(F.base, 'gh-stand-in/merge.sh'), `chmod 444 '${log}'\n`);
   try {
     let x;
-    try { x = await start(F, ['merge', id, '--approved', q], { env: gh.env }).done; } finally { fs.chmodSync(log, 0o644); }
+    try { x = await start(F, ['merge', id, '--approved', q, '--no-gates'], { env: gh.env }).done; } finally { fs.chmodSync(log, 0o644); }
     assert.equal(x.code, 1, x.out);
     const said = /is on trunk, with no act in the log: (merge \S+ --landed.*) checks it where it landed and logs its act/.exec(x.err);
-    assert.equal(said?.[1], `merge ${id} --landed --approved ${q}`, x.err);
+    assert.equal(said?.[1], `merge ${id} --landed --approved ${q} --no-gates`, x.err);
     assert.equal(words(F).length, 0);
     const h = await guardHeld(F), y = start(F, said[1].split(' '), { env: gh.env });
     await until(() => y.waits() || y.code !== null, 'merge --landed to wait');

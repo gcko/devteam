@@ -124,10 +124,10 @@ test('act looks again for a self-check, for a signal when it names one, and for 
 test("a holder of an answer that can't be seen is waited for at 9 minutes, and passed after 10", async () => {
   const h = await guardHeld(F), dir = path.join(runOf(F), 'log-guard'), top = fs.readdirSync(dir).filter((f) => /^\d+$/.test(f)).sort((a, b) => b - a)[0], mine = JSON.parse(read(path.join(dir, top)));
   h.let();
-  const by = (q, minutes) => { const d = path.join(runOf(F), 'log-holds', `answer-${q}`); fs.mkdirSync(d, { recursive: true }); write(path.join(d, '1'), JSON.stringify({ ...mine, ns: 'another', up: os.uptime() - minutes * 60, command: 'act' })); };
+  const by = (q, minutes) => { const d = path.join(runOf(F), 'log-holds', `answer-${q}`); fs.mkdirSync(d, { recursive: true }); write(path.join(d, '1'), JSON.stringify({ ...mine, ns: 'another', up: os.uptime() + 3600 - minutes * 60, command: 'act' })); };
   const [q, r] = [answered(F, 'scope-cut'), answered(F, 'scope-cut')];
   by(q, 9); by(r, 10.1); // the 45 s x waits leave 15 s for a slow machine
-  const x = await start(F, cut(q, 'x'), { env: { STEP: '1' } }).done, y = await start(F, cut(r, 'x')).done;
+  const x = await start(F, cut(q, 'x'), { env: { STEP: '1', UPMORE: '3600' } }).done, y = await start(F, cut(r, 'x'), { env: { UPMORE: '3600' } }).done;
   assert.equal(x.code, 1, x.out);
   assert.match(x.err, /only waiting for another command that uses the same answer/);
   assert.equal(y.code, 0, y.err);
@@ -329,7 +329,7 @@ test("a remediation whose act can't be written says it ran and how to record it,
     let x;
     try { x = await start(F, args(d)).done; } finally { fs.chmodSync(log, 0o644); }
     assert.equal(x.code, 1, x.out);
-    assert.match(x.err, /restart-web ran \(ok\), but its act could not be written \(.*\): record it by hand, observe --subject project --kind note --detail "[^]*restarted by the script/);
+    assert.match(x.err, /restart-web ran \(ok\), but its act could not be written \(.*\): record it by hand, observe --subject project --kind note --detail "[^]*untrusted production data [^\n]*\nrestarted by the script/);
     assert.equal(read(ran), 'x');
     const again = await start(F, args(d)).done;
     assert.equal(again.code, 1, again.out);
@@ -629,11 +629,15 @@ test('a recurring ticket or start whose later lines could not be saved says so, 
     const s = await run(['recurring', 'start', 'pins'], full);
     assert.equal(s.code, 1, s.out);
     assert.match(s.err, /its ticket is saved, but not the act that added it or its started run: run recurring start pins again before its worker starts/);
+    const [, t, log] = /, and log the act that added it: act --class add-ticket --refs (\S+ recurring:pins) -- "(.*)"/.exec(s.err) ?? assert.fail(s.err);
     assert.equal(T.runLines('pins').length, 0);
     const again = await run(['recurring', 'start', 'pins']);
     assert.equal(again.code, 0, again.err);
     assert.equal(T.ticketsOf('pins').length, 1);
     assert.equal(T.runLines('pins').length, 1);
+    const added = await run(['act', '--class', 'add-ticket', '--refs', ...t.split(' '), '--', log]);
+    assert.equal(added.code, 0, added.err);
+    assert.equal(acts(T.ticketsOf('pins')[0].id ?? t.split(' ')[0]), 1);
   } finally { T.done(); }
 });
 
@@ -687,6 +691,8 @@ test('recurring done that has removed the empty worktree waits past 20 s for a b
     await until(() => x.waitedLong() || x.code !== null, 'done to wait 25 s by its clock');
     assert.equal(x.code, null, x.err);
     assert.deepEqual(made(T, 'tidy'), [], 'the worktree is gone by then');
+    // its line is written even if main drops the job now
+    write(path.join(T.old, 'docs/devteam/project/recurring.json'), '{}\n'); T.g(['commit', '-qam', 'no jobs']); T.g(['push', '-q', 'origin', 'HEAD:main']); T.g(['fetch', '-q', 'origin']);
     h.let();
     await x.done;
     assert.equal(x.code, 0, x.err);
