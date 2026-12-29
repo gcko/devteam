@@ -14,14 +14,18 @@ const CRASH = { status: 'error', how: 'ended by SIGSEGV' };
 const TAKEN = { status: 'error', how: 'taken over from runner 123' };
 const exit = (code, status = code ? 'fail' : 'pass') => ({ status, how: `exit ${code}`, exit: code });
 
-// a run's line as the runner writes it, started at ms: { status, how, exit? }
-const ran = (F, name, ms, { status, how, exit: code }) => F.hand('supervisor', {
+// a run's line as the runner writes it, started at ms: { status, how, exit?, again? }, again for a second
+// result in the slot of the run an hour before
+const ran = (F, name, ms, { status, how, exit: code, again }) => F.hand('supervisor', {
   type: 'observation', source: 'recurring', kind: 'recurring-run', subject: `recurring:${name}`, detector: 'recurring', severity: 0, valence: 0,
   detail: how.startsWith('taken') ? `${name}: error (${how})` : `${name}: ${status} in 0s (${how})`, source_key: `recurring:${name}:${iso(ms)}:1`,
-  run: { status, slot: iso(ms), seconds: 0, ...(code === undefined ? {} : { exit: code }), excerpt: '' },
+  run: { status, slot: iso(again ? ms - HOUR : ms), seconds: 0, ...(code === undefined ? {} : { exit: code }), excerpt: '' },
 }, ms);
 // a check's runs an hour apart, the last `ago` before now
-const runs = (F, name, list, ago = HOUR / 2) => list.forEach((r, i) => ran(F, name, Date.now() - ago - (list.length - 1 - i) * HOUR, r));
+const runs = (F, name, list, ago = HOUR / 2) => {
+  const last = Date.now() - ago;
+  list.forEach((r, i) => ran(F, name, last - (list.length - 1 - i) * HOUR, r));
+};
 // hours from the check's last run line to its next slot
 const gap = (F, all, name) => (Date.parse(all.find((c) => c.name === name).next) - Date.parse(F.obs('recurring-run', name).at(-1).at)) / HOUR;
 
@@ -34,6 +38,7 @@ const CASES = {
   four: ['a fourth kill', [TIMEOUT, TIMEOUT, TIMEOUT, STOP], 24],
   'taken-over': ['three kills, then a run whose runner stopped', [STOP, STOP, STOP, TAKEN], 24],
   two: ['two kills', [exit(1), TIMEOUT, STOP], 12],
+  'one-slot': ['three kills, two of them in one slot', [STOP, { ...STOP, again: true }, STOP], 12],
   broken: ['three kills with a finish between', [STOP, STOP, exit(1), STOP], 12],
   'runner-gone': ['two kills and a run whose runner stopped', [STOP, TAKEN, STOP], 12],
   passed: ['three kills, then a pass', [STOP, STOP, STOP, exit(0)], 12],
