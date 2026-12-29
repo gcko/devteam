@@ -5,8 +5,9 @@
 // whenever it ended unclean: thousands a day on a busy machine. The scratch folder is a dtr- folder in
 // the shared temp dir or, where that path is too long for tmux's socket paths, in its nearest short
 // ancestor, then /tmp (scratchParent). lib/kit.mjs imports this first and removes the folder as the
-// process exits, after its tmux server; a file killed outright leaves it, and the next file run on its
-// own there removes it (sweep). Under the runner (DEVTEAM_TEST_SHARED_TMP set) it does nothing.
+// process exits, after its tmux server; a file killed outright leaves it, and a later file run on
+// its own there removes it, once it is an hour old (sweep). Under the runner
+// (DEVTEAM_TEST_SHARED_TMP set) it does nothing.
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -47,7 +48,10 @@ function ownerLives(line) {
 // where that can't be read (macOS).
 function named(dir) {
   const found = new Set();
-  const add = (p) => { if (p?.startsWith(`${dir}/`)) found.add(p.slice(dir.length + 1).split('/')[0]); };
+  // dir by its real path too, which is how /proc gives a working folder
+  const roots = [dir];
+  try { roots.push(fs.realpathSync(dir)); } catch {}
+  const add = (p) => { for (const r of roots) if (p?.startsWith(`${r}/`)) found.add(p.slice(r.length + 1).split('/')[0]); };
   let pids;
   try { pids = fs.readdirSync('/proc').filter((n) => /^\d+$/.test(n)); } catch { return null; }
   if (!pids.length) return null;

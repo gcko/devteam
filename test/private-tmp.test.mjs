@@ -132,8 +132,9 @@ test('a killed run\'s folder is removed an hour on by the next run; one in use i
       server = Number(r.stdout.trim());
       assert.ok(server, r.stderr);
     }
-    ago(live.dir, 2); ago(dead.dir, 2);
     const linux = process.platform === 'linux';
+    assert.match(fs.readFileSync(path.join(live.dir, '.dtr-owner'), 'utf8'), linux ? new RegExp(`^${live.k.pid} \\d+$`) : new RegExp(`^${live.k.pid}$`), 'its owner: the pid and, on Linux, when it started');
+    ago(live.dir, 2); ago(dead.dir, 2);
     const unowned = made('dtr-NoOwn1', 2), old = made('dtr-NoOwn2', 25), named = made('dtr-NoOwn3', 25), reused = made('dtr-Reuse1', 2, `${process.pid} 1`);
     const worked = made('dtr-NoOwn4', 25), theirs = made('dtr-Other1', 2, '1'), unread = made('dtr-Unread', 25);
     fs.mkdirSync(path.join(unread, '.dtr-owner')); ago(unread, 25);
@@ -172,6 +173,9 @@ test('a killed run\'s folder is removed an hour on by the next run; one in use i
     assert.equal(there(fresh.dir), true, 'out of time: left for the next run');
     sweep(shared);
     assert.equal(there(fresh.dir), false, 'an hour old now: removed');
+    const again = path.join(shared, 'again'); fs.symlinkSync(shared, again);
+    sweep(again);
+    assert.equal(there(worked), true, 'reached by a symlink, a process works in it: left');
     if (hasTmux) { // a tmux server killed outright leaves its socket: tmux refuses, then says no server runs there
       const d = made('dtr-Stale1', 2, String(dead.k.pid));
       const e = { ...process.env, TMUX_TMPDIR: path.join(d, 'dt-tmux-Stale1') };
