@@ -4,10 +4,7 @@
     "closeStuckQuestions": {
       "kind": "decides",
       "reads": "which stuck-question digests are open",
-      "lock": "stuck-digest",
-      "tickets": [
-        "kit-2087"
-      ]
+      "lock": "stuck-digest"
     }
   }
 }

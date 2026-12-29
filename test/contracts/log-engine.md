@@ -220,7 +220,7 @@ A save can leave several `guard` lines, one each time it asks for the guard; a r
 
 - `outcome`: `saved`, its lines were written; `nothing`, it was held and let go with nothing to write (something moved, or a refusal); `timeout`, it was never held; `failed`, a line could not be written or the hold was lost, whether or not some lines were.
 - `wait_ms` runs from asking for the guard to holding it; `write_ms` from the first line's write to the last one's sync; `held_ms` from holding to releasing. `read_ms` and `check_ms` add up every round. `start_ms` runs from the server taking the request to the command running, `reply_ms` from taking the request to sending the reply.
-- `reason` is null when `path` is `index`. When it is `full`, one of: `not-plain` (a kind of answer the index doesn't serve), `no-index-yet` (a command that has no index path), `no-sqlite`, `old-sqlite`, `smoke-failed`, `locked`, `corrupt`, `mismatch`, `checkout-ahead`, `error`.
+- `reason` is null when `path` is `index`. When it is `full`, one of: `not-plain` (a kind of answer the index doesn't serve), `no-index-yet` (a command that has no index path, or no index built yet), `no-sqlite`, `old-sqlite`, `smoke-failed`, `locked`, `corrupt`, `mismatch`, `checkout-ahead`, `error`.
 - `metrics` reads them. A `held_ms` over 2000, and a `read_ms` over 45000 with `path` `full`, are each a finding.
 
 ## 10. The fake

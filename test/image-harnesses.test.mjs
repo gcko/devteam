@@ -315,20 +315,40 @@ test('B3 the build stops on a cache left by the kit\'s install step, the last th
   }
 });
 
-// Nothing of the kit runs ccswap itself, but for `box-pins installed` asking its version: only the launcher does, when a person has moved the accounts to it
-// (a release may hold logins only once it has been read). Every line of the kit's code that names it is
-// one of these; a new one is a person's decision, made here.
-test('K1 the kit\'s code never calls ccswap, but for box-pins asking its version', () => {
+// Nothing of the kit runs ccswap itself but `box-pins installed`, which asks its version, and `machine accounts`,
+// which moves the accounts to it: that asks the version, then lists the accounts. Else only the launcher does,
+// once they are moved (a release may hold logins only once it has been read). Every line of the kit's code that
+// names it is one of these; a new one is a person's decision, made here.
+test('K1 the kit\'s code never calls ccswap, but for box-pins asking its version and machine accounts listing', () => {
   const allowed = {
     'docs/devteam/scripts/lib/box-pins.mjs': [/^ {2}\{ name: 'ccswap', prefix: 'CCSWAP', source: 'pypi', pkg: 'ccswap', run: \['ccswap', '--version'\], parse: firstVersion \},$/],
     'docs/devteam/scripts/lib/harness.mjs': [/^ {2}accounts: \['ccswap\\'s name for the provider', harnessWords, true\],$/],
     'docs/devteam/scripts/lib/help.mjs': [/^ {2}box-pins verify /],
+    'docs/devteam/scripts/lib/recover.mjs': [/^export const machineUsage = '/],
   };
+  const ACCOUNTS = 'docs/devteam/scripts/lib/accounts.mjs';
   const root = path.join(here, '..');
   const files = ['docs/devteam/scripts', 'apps/hub/src', 'apps/dashboard/src', 'cloud'].flatMap((d) => fs.readdirSync(path.join(root, d), { recursive: true, withFileTypes: true })
     .filter((e) => e.isFile() && /\.(?:mjs|cjs|js|ts|tsx|sh)$/.test(e.name)).map((e) => path.relative(root, path.join(e.parentPath ?? e.path, e.name))));
-  assert.ok(files.length > 100 && Object.keys(allowed).every((f) => files.includes(f)), 'the kit\'s code was read');
-  const named = files.flatMap((f) => fs.readFileSync(path.join(root, f), 'utf8').split('\n').filter((l) => /ccswap/i.test(l) && !/^\s*(?:\/\/|\*|\/\*)/.test(l) && !allowed[f]?.some((re) => re.test(l))).map((l) => `${f}: ${l.trim().slice(0, 160)}`));
+  assert.ok(files.length > 100 && [...Object.keys(allowed), ACCOUNTS].every((f) => files.includes(f)), 'the kit\'s code was read');
+  const read = (f) => fs.readFileSync(path.join(root, f), 'utf8');
+  // the move's own function: each line of it that names a tool's or the launcher's path, or one of the helpers
+  // below that run a program, is one of these, and they only ask a tool its version and list the accounts
+  const [move] = /^export function accountsMove\([\s\S]*?^\}$/m.exec(read(ACCOUNTS)) ?? assert.fail('no accountsMove');
+  const runs = /\b(?:TOOLS|LAUNCHER|findCswap)\b|\/opt\/|\b(?:runCswap|call|switchAccount|leaveFullAccount|rotateAccounts|cswapAccounts|sendLine|typeNow|typeQuietLine)\b|\b(?:tmux|git)\(|\bsh\(|\bspawn|(?<!\.)\bexec|\bexec(?:File|Sync)/;
+  assert.deepEqual(move.split('\n').map((l) => l.trim()).filter((l) => runs.test(l) && !l.startsWith('//')), [
+    "const TOOLS = { 'claude-swap': '/opt/claude-swap/bin/cswap', ccswap: '/opt/ccswap/bin/ccswap' };",
+    "const LAUNCHER = '/usr/local/bin/cswap';",
+    'if (!Object.hasOwn(TOOLS, to)) die(usage, 2);',
+    "const isLauncher = (f) => { try { return fs.realpathSync(f) === fs.realpathSync(LAUNCHER) && fs.readFileSync(f, 'utf8').includes('accounts-tool'); } catch { return false; } };",
+    "return [...new Set([LAUNCHER, ...found, ...(v?.includes('/') ? [v] : [])])].filter((f) => !isLauncher(f));",
+    "const r = runCswap(TOOLS[tool], ['--version']);",
+    "if (r.status !== 0) die(`${tool} doesn't run (${TOOLS[tool]}: ${r.error?.code ?? `exit ${r.status}`}); nothing was changed`);",
+    'const call = (tool, args) => { hold(); return runCswap(TOOLS[tool], args); };',
+    "const r = call(tool, ['list', '--json', ...(tool === 'ccswap' ? ['--provider', 'claude'] : [])]);",
+    "const OURS = new Set([...Object.values(TOOLS), ...['cswap', 'claude-swap', 'ccswap'].map((n) => path.join(path.dirname(LAUNCHER), n))]);",
+  ]);
+  const named = files.flatMap((f) => (f === ACCOUNTS ? read(f).replace(move, () => '') : read(f)).split('\n').filter((l) => /ccswap/i.test(l) && !/^\s*(?:\/\/|\*|\/\*)/.test(l) && !allowed[f]?.some((re) => re.test(l))).map((l) => `${f}: ${l.trim().slice(0, 160)}`));
   assert.deepEqual(named, []);
   // in the Dockerfile: its install, its launcher, the pins and the build's check, and nowhere else (the boot, the box's commands)
   const rest = [/^RUN <<'EOF'\nset -e\nexport UV_NO_CACHE=1\ncat > \/tmp\/ccswap\.txt[\s\S]*?\nEOF$/m, /^COPY --chmod=755 <<'EOF' \/usr\/local\/bin\/cswap\n[\s\S]*?\nEOF$/m, /^ARG CCSWAP_VERSION=.*$/m, /^ENV CCSWAP_TELEMETRY=0$/m, /^ +DEVTEAM_BOX_TOOLS="[\s\S]*?\nRUN <<'EOF'\n[\s\S]*?\nEOF$/m]
