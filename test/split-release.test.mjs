@@ -181,8 +181,8 @@ const REL = '.github/workflows/release.yml';
 const DEP = '.github/workflows/box-deploy.yml';
 const step = (job, name) => job.steps.find((s) => s.name === name);
 const RELEASE_ONLY = "github.event_name == 'release' && github.repository == 'sanctuarycomputer/devteam' && !github.event.release.prerelease";
-// the tree's deploy (kit-1051): after assets, and after npm unless npm was skipped (NPM_PUBLISH unset)
-const DEPLOY_IF = `\${{ !cancelled() && needs.assets.result == 'success' && (needs.npm.result == 'success' || needs.npm.result == 'skipped') && ${RELEASE_ONLY} }}`;
+// the tree's deploy: after assets, on a full release (Actions skips a job whose need failed or was skipped)
+const DEPLOY_IF = RELEASE_ONLY;
 // main's box-deploy lines for a minor that fails its stamp check (kit-1051, ruling m-20261128-145147414):
 // a released tag is never moved, so it is fixed forward with the next minor
 const MAIN_STAMP_LINES = [
@@ -248,11 +248,11 @@ exit 0
   assert.deepEqual(fs.readdirSync(temp), ['apps'], 'S2 nothing else is staged');
 });
 
-test('S3 release.yml\'s check and publish jobs stage the apps with --apps; deploy calls box-deploy.yml after assets and npm (DEPLOY_IF), on a full release only, passing the hook; the triggers are kept', { skip: driftSkip('release-yml.patch') }, () => {
+test('S3 release.yml\'s check and publish jobs stage the apps with --apps; deploy calls box-deploy.yml after assets (DEPLOY_IF), on a full release only, passing the hook; the triggers are kept', { skip: driftSkip('release-yml.patch') }, () => {
   applied('release-yml.patch');
   const w = yaml(head.read(REL));
   // in a split tree there is no main's file: the triggers are stated, and the tree's copies of
-  // release-workflow.pack's W1, W3 and W4 pin publish, assets and npm step by step
+  // release-workflow.pack's W1 and W3 pin publish and assets step by step, and W4 that no job publishes to npm
   const was = SPLIT_TREE ? null : yaml(show(REL));
   if (SPLIT_TREE) assert.deepEqual(w.on, { release: { types: ['published'] }, pull_request: { paths: [REL, DEP, 'package.json', 'apps/**', 'test/release/**'] } }, 'S3 the triggers: a published release, and a pull request that changes the release files');
   else {
@@ -273,40 +273,22 @@ test('S3 release.yml\'s check and publish jobs stage the apps with --apps; deplo
   const dep = w.jobs.deploy;
   assert.ok(dep, 'S3 a deploy job');
   assert.equal(dep.uses, './.github/workflows/box-deploy.yml', 'S3 deploy calls box-deploy.yml from this commit');
-  assert.deepEqual(dep.needs, ['assets', 'npm'], 'S3 deploy runs after assets, and npm');
-  assert.equal(dep.if, DEPLOY_IF, 'S3 deploy runs after assets succeeds and npm succeeds or is skipped, on a full release in this repository');
+  assert.deepEqual([].concat(dep.needs), ['assets'], 'S3 deploy runs after assets');
+  assert.equal(dep.if, DEPLOY_IF, 'S3 deploy runs on a full release in this repository');
   assert.deepEqual(dep.permissions, { contents: 'read', actions: 'read' }, 'S3 the called job gets what box-deploy needs, no more');
   assert.deepEqual(dep.secrets, { RENDER_DEPLOY_HOOK: '${{ secrets.RENDER_DEPLOY_HOOK }}' }, 'S3 the hook passed by name, nothing inherited');
   assert.equal(dep.steps, undefined, 'S3 deploy has no steps of its own');
   assert.equal(dep['runs-on'], undefined, 'S3 deploy has no runner of its own');
   assert.equal(w.jobs.publish.environment, 'npm-publish', 'S3 publish is still in npm-publish');
-  assert.deepEqual(Object.keys(w.jobs).sort(), ['assets', 'build', 'check', 'deploy', 'npm', 'publish'], 'S3 the jobs');
+  assert.deepEqual(Object.keys(w.jobs).sort(), ['assets', 'build', 'check', 'deploy', 'publish'], 'S3 the jobs, none of them npm\'s');
   if (SPLIT_TREE) return;
-  // the tree keeps main's three release jobs: assets and npm as they are, publish but for the apps
+  // the tree keeps main's release jobs: assets as it is, publish but for the apps
   assert.deepEqual(w.jobs.assets, was.jobs.assets, 'S3 the tree keeps main\'s assets job');
-  assert.deepEqual(w.jobs.npm, was.jobs.npm, 'S3 the tree keeps main\'s npm job');
   const noApps = (steps) => steps.filter((s) => s.with?.pattern !== 'apps').map((s) => (s.run ? { ...s, run: s.run.replace(' --apps "$RUNNER_TEMP/apps"', '') } : s));
   const { steps: ps, ...pRest } = w.jobs.publish;
   const { steps: ps0, ...pRest0 } = was.jobs.publish;
   assert.deepEqual(pRest, pRest0, 'S3 publish\'s rights, environment and outputs are main\'s');
   assert.deepEqual(noApps(ps), ps0, 'S3 publish\'s steps are main\'s, but for the apps');
-});
-
-test('S3b the tree\'s deploy if is true exactly when assets succeeded and npm succeeded or was skipped', { skip: driftSkip('release-yml.patch') }, () => {
-  applied('release-yml.patch');
-  const cond = yaml(head.read(REL)).jobs.deploy.if;
-  const evaluate = (assets, npm, cancelled) => {
-    const m = /^\$\{\{ (.*) \}\}$/.exec(cond);
-    assert.ok(m, `S3b the if is one expression: ${cond}`);
-    const js = m[1].replace(/!cancelled\(\)/g, String(!cancelled)).replace(/needs\.(assets|npm)\.result/g, (_, j) => JSON.stringify(j === 'assets' ? assets : npm))
-      .replace(/github\.event_name/g, '"release"').replace(/github\.repository/g, '"sanctuarycomputer/devteam"').replace(/github\.event\.release\.prerelease/g, 'false').replaceAll("'", '"').replace(/==/g, '===');
-    assert.doesNotMatch(js, /[a-z_]+\.[a-z_]/i, `S3b nothing left unread: ${js}`);
-    return Function(`return (${js});`)();
-  };
-  const R = ['success', 'skipped', 'failure', 'cancelled'];
-  for (const a of R) for (const n of R) for (const c of [false, true]) {
-    assert.equal(evaluate(a, n, c), !c && a === 'success' && (n === 'success' || n === 'skipped'), `S3b assets ${a}, npm ${n}${c ? ', the run cancelled' : ''}`);
-  }
 });
 
 test('S4 box-deploy.yml takes workflow_call only, and a patch\'s minor is read from box-deploy.yml\'s runs and release.yml\'s deploy jobs; its step otherwise keeps every line', { skip: driftSkip('box-deploy-yml.patch') }, () => {

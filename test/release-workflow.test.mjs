@@ -1,5 +1,5 @@
 // kit-954: the root package.json, .github/workflows/release.yml and test/release/package-check.mjs, the
-// check release.yml's publish job runs before it publishes the kit to npm. Checks are numbered as in the
+// check release.yml's publish job runs before it signs the kit's package. Checks are numbered as in the
 // ticket's spec (R1 to R15, and R7b).
 // The split tree's copy (kit-1777): the package is layout 2, so each test states the command (the bin), the
 // apps built at the root (the apps artifact, --apps) and the deploy job, under main's test names.
@@ -48,7 +48,7 @@ test('R2 release.yml runs on release: published, only a full release in sanctuar
 
 test('R3 on a pull_request the publish job is skipped and check runs the same package check', () => {
   const w = wf();
-  assert.deepEqual(Object.keys(w.jobs).sort(), ['assets', 'build', 'check', 'deploy', 'npm', 'publish'], 'R3 the jobs');
+  assert.deepEqual(Object.keys(w.jobs).sort(), ['assets', 'build', 'check', 'deploy', 'publish'], 'R3 the jobs');
   assert.match(w.jobs.publish.if, /^github\.event_name == 'release' && /, 'R3 publish runs only on a release');
   assert.equal(w.jobs.check.if, "github.event_name == 'pull_request'", 'R3 check runs only on a PR');
   assert.equal(w.jobs.check.needs, 'build', 'R3 check needs build');
@@ -57,15 +57,15 @@ test('R3 on a pull_request the publish job is skipped and check runs the same pa
   assert.match(runs(w.jobs.check), /^node test\/release\/package-check\.mjs --tag v0\.0\.0 --tree HEAD --apps "\$RUNNER_TEMP\/apps" --out "\$RUNNER_TEMP\/pack" --min-npm 11\.5\.1$/m, 'R3 check runs package-check, staging the apps');
   assert.match(runs(w.jobs.check), /cat "\$RUNNER_TEMP\/pack\/files\.txt"; echo '```'; \} >> "\$GITHUB_STEP_SUMMARY"/, 'R3 the packed file list in the summary');
   assert.deepEqual(w.jobs.check.steps, CHECK_STEPS, 'R3 the check job\'s steps, exactly');
-  // the deploy job: box-deploy.yml called after assets, and after npm unless npm was skipped, on a full release
+  // the deploy job: box-deploy.yml called after assets, on a full release
   const d = w.jobs.deploy;
   assert.deepEqual(d, {
-    if: `\${{ !cancelled() && needs.assets.result == 'success' && (needs.npm.result == 'success' || needs.npm.result == 'skipped') && ${RELEASE_ONLY} }}`,
-    needs: ['assets', 'npm'],
+    if: RELEASE_ONLY,
+    needs: 'assets',
     permissions: { contents: 'read', actions: 'read' },
     uses: './.github/workflows/box-deploy.yml',
     secrets: { RENDER_DEPLOY_HOOK: '${{ secrets.RENDER_DEPLOY_HOOK }}' },
-  }, 'R3 deploy calls box-deploy.yml after assets and npm, on a full release here, passing only the hook');
+  }, 'R3 deploy calls box-deploy.yml after assets, on a full release here, passing only the hook');
 });
 
 test('R4 build: contents: read only, no secrets, builds each apps/<app>/ once with npm ci --ignore-scripts and npm run build, uploads only out/', () => {
