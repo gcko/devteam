@@ -1637,7 +1637,7 @@ export function accountsMove(to, { approved = null } = {}) {
   const COPIED = ['sequence.json', 'settings.json', 'settings.local.json', 'autoswitch_state.json'];
   const stop = (why) => { throw new Error(why); };
   const nap = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-  const jsonAt = (file) => { try { return JSON.parse(readText(file)); } catch (e) { if (e.code === 'ENOENT') return null; return stop(`${file} can't be read (${e.message})`); } };
+  const jsonAt = (file, fatal = false) => { try { return readText(file) === null ? null : JSON.parse(new TextDecoder('utf-8', { fatal, ignoreBOM: true }).decode(fs.readFileSync(file))); } catch (e) { if (e.code === 'ENOENT') return null; return stop(`${file} can't be read (${e.message})`); } };
   const wordNow = () => { try { return fs.readFileSync(word, 'utf8').split('\n')[0].trim(); } catch { return ''; } };
   const inUse = () => (wordNow() === 'ccswap' ? 'ccswap' : 'claude-swap');
   const name = (a) => `account ${a.number}${a.alias ? ` (${a.alias})` : ''}`;
@@ -1795,7 +1795,8 @@ export function accountsMove(to, { approved = null } = {}) {
       const unread = old.filter((a) => a.usageStatus !== 'ok' && !none.includes(a));
       if (unread.length) stop(`claude-swap couldn't read ${unread.map((a) => `${name(a)}: ${a.usageError ?? a.usageStatus}`).join(', ')}`);
       // as claude-swap reads it: settings.local.json over settings.json, key by key
-      const [main, local] = ['settings.json', 'settings.local.json'].map((f) => jsonAt(path.join(root, f))?.autoswitch?.strategy), strategy = local ?? main;
+      const [main, local] = ['settings.json', 'settings.local.json'].map((f) => jsonAt(path.join(root, f), true)?.autoswitch);
+      const strategy = (local === undefined ? main : isObj(main) && isObj(local) ? { ...main, ...local } : local)?.strategy;
       const ignored = [...policies(seq).map((p) => p.say), ...(['weekly-first', 'priority-consume-first'].includes(strategy) ? [`the ${strategy} strategy`] : [])];
       // short whatever the settings are: a question may have 300 characters, its context as much as a log line holds
       const ask = "Move this box's Claude accounts to ccswap? It ignores the settings listed below, so it would choose accounts differently.";

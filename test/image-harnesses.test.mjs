@@ -335,7 +335,7 @@ test('K1 the kit\'s code never calls ccswap, but for box-pins asking its version
   // the move's own function: each line of it that names a tool's or the launcher's path, or one of the helpers
   // below that run a program, is one of these, and they only ask a tool its version and list the accounts
   const [move] = /^export function accountsMove\([\s\S]*?^\}$/m.exec(read(ACCOUNTS)) ?? assert.fail('no accountsMove');
-  const runs = /\b(?:TOOLS|LAUNCHER|findCswap)\b|\/opt\/|\b(?:runCswap|call|switchAccount|leaveFullAccount|rotateAccounts|cswapAccounts|sendLine|typeNow)\b|\b(?:tmux|git)\(|\bsh\(|\bspawn|(?<!\.)\bexec|\bexec(?:File|Sync)/;
+  const runs = /\b(?:TOOLS|LAUNCHER|findCswap)\b|\/opt\/|\b(?:runCswap|call|switchAccount|leaveFullAccount|rotateAccounts|cswapAccounts|sendLine|typeNow|typeQuietLine)\b|\b(?:tmux|git)\(|\bsh\(|\bspawn|(?<!\.)\bexec|\bexec(?:File|Sync)/;
   assert.deepEqual(move.split('\n').map((l) => l.trim()).filter((l) => runs.test(l) && !l.startsWith('//')), [
     "const TOOLS = { 'claude-swap': '/opt/claude-swap/bin/cswap', ccswap: '/opt/ccswap/bin/ccswap' };",
     "const LAUNCHER = '/usr/local/bin/cswap';",

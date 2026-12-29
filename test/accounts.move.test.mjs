@@ -229,8 +229,10 @@ test('A5 what ccswap ignores stops it, listed, unless a question the owner answe
   refused(/account 2's priority, 2; the weekly-first strategy\. Ask the owner/);
   write(main, '{"schemaVersion":1}'); write(local, was);
   refused(/account 2's priority, 2; the priority-consume-first strategy\. Ask the owner/);
-  write(local, 'torn {');
-  refused(/settings\.local\.json can't be read/);
+  // one it can't read it drops whole, and a section or a strategy of null hides the other file's
+  for (const torn of ['torn {', Buffer.from('{"autoswitch":{"strategy":"best"},"x":"\xff"}', 'latin1')]) { write(local, torn); refused(/settings\.local\.json can't be read/); }
+  write(main, was);
+  for (const none of ['{"autoswitch":null}', '{"autoswitch":{"strategy":null}}']) { write(local, none); refused(/account 2's priority, 2\. Ask the owner/); }
   write(main, was); fs.rmSync(local);
   refused(/no such question/, {}, '--approved', 'q-20260101-000000000-supervisor');
   const q = asked();
