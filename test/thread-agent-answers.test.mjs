@@ -29,6 +29,8 @@ const CASES = {
   'the agent\'s first reply came after a later turn to the supervisor': [['owner', 'agent'], ['owner', 'supervisor'], ['agent']],
   'the owner wrote to the supervisor after the reply': [['owner', 'agent'], ['agent'], ['owner', 'supervisor']],
   'a ticket\'s worker replied': [['owner', 'supervisor'], ['owner', WORKER], [WORKER]],
+  'the owner wrote to the agent, and a ticket\'s worker spoke': [['owner', 'supervisor'], ['owner', 'agent'], [WORKER]],
+  'the owner wrote to the agent, and the responder spoke': [['owner', 'supervisor'], ['owner', 'agent'], ['responder']],
 };
 const ANSWERED = Object.keys(CASES).slice(0, 3);
 const OWED = Object.keys(CASES).slice(3);
@@ -60,6 +62,11 @@ test('the tick and the waiting list', async (t) => {
   for (const name of OWED) await t.test(`thread-waiting is raised: ${name}`, () => {
     assert.ok(on(T[name]).includes('thread-waiting'), `the thread's findings: ${on(T[name]).join(', ') || 'none'}`);
     assert.ok(listed.includes(`${T[name]} [open, waiting on the supervisor]`), `listed as the supervisor's:\n${listed}`);
+  });
+  await t.test('the supervisor\'s plain reply is refused once the agent has replied, and taken while nobody has', () => {
+    const reply = (name) => ['thread', 'reply', T[name], 'I have it too'];
+    assert.match(F.fails(reply('the agent replied'), { DEVTEAM_ROLE: 'supervisor' }), /is waiting on you \(no owner turn owed.*--refs/s);
+    F.sup(reply('nobody replied'));
   });
 });
 
