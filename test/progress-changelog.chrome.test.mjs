@@ -2,6 +2,7 @@
 // patched in the page (boardFixture, with each merged ticket's PR and a changelog): the tabs and the address (pt),
 // Show maintenance (maint) as a pressed page-bar button, Unreleased above the releases, a merge that lands popping
 // into the feed with no reload, its age ticking and its fresh tint. Skipped where Chrome can't run.
+// What fits at each width, and the rows that stay put: progress-changelog.chrome.layout.test.mjs (kit-2299).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { canDrive } from './lib/chrome.mjs';

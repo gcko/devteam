@@ -4,6 +4,8 @@
 // when the rule leaves settings or after 7 days without data, never opens one twice (the log is read
 // before an open), holds a revenue sensor's lines out of the log, and shares a 2 s budget. The pass's clock
 // and an evaluation's cost are the test's (DEVTEAM_TEST_WATCH_NOW, DEVTEAM_TEST_WATCH_EVAL_MS).
+// The revenue gate's tests are in detector-episodes.gate.test.mjs, those that read the log back in
+// detector-episodes.log.test.mjs (kit-2299).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

@@ -49,7 +49,8 @@ after(async () => {
   if (SERVER.base) fs.rmSync(SERVER.base, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 async function fileServer() {
-  if (!SERVER.base) {
+  if (!SERVER.env) { // set last: a start that fails is made again for the next test
+    if (SERVER.base) fs.rmSync(SERVER.base, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     const base = SERVER.base = fs.mkdtempSync(path.join(os.tmpdir(), 'devteam-changelog-'));
     SERVER.root = bareProject(base, 'changelog');
     const env = { ...process.env, HOME: base, DEVTEAM_HUB_PORT: String(PORTS + 52), DEVTEAM_PORT_BASE: String(PORTS + 53), CLAUDE_CONFIG_DIR: path.join(base, 'claude'), CODEX_HOME: path.join(base, 'codex') };

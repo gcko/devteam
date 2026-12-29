@@ -1,6 +1,8 @@
 // An artifact's versions in one list (kit-947): one entry per distinct page content, keyed by its
 // fingerprint, ordered strictly by time, newest first, each dated by the change that made it; a
 // draft that only copies main's landed or an earlier version is no version and no Library draft.
+// The Library's and the viewer's side is in artifact-versions-order.library.test.mjs, pages deleted on main in
+// artifact-versions-order.deleted.test.mjs (kit-2299).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

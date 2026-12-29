@@ -14,7 +14,8 @@ beforeEach(() => new Promise((r) => { setImmediate(r); }));
 // file's time when each test had its own. Each setup() hands it out as it was built: run/ (the log, the caches) is
 // put back whole, and the fleet's host claims (refs/devteam/, here and at its origin) are dropped. A test that left
 // HEAD, another ref, a worktree or the names git status lists (ignored files too) changed costs a new build. Not
-// compared: .git/config, the content of ignored files outside run/, and HOME, which a file's tests always shared.
+// compared: .git/config, the content of ignored files outside run/, HOME, which a file's tests always shared, and the
+// fixture's own home/ (Claude's and Codex's config) and tmux folder, which they share since kit-2299.
 // The fixture goes after the file's last test, so a test's own done() does nothing.
 const FILE = { F: null };
 const RUN = 'docs/devteam/run';

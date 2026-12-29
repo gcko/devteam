@@ -3,6 +3,7 @@
 // log is ignored on read (an old fleet pause on it reads as a pause, and an old undo never strands it); a fleet park or drain that is a pause leaves Upkeep running (its
 // duties keep their schedule) while the fleet still reads as parked; only a move (--move) holds it, and
 // fleet status won't say "ready to move" while it runs. Undoing the move puts it back to running.
+// The rest, by subject (kit-2299): the .bound, .chain, .over-pause and .findings files beside this one.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
