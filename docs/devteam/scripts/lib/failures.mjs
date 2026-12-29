@@ -1026,7 +1026,7 @@ export const errorKitOf = (app) => errorApp(app).kit ?? errorServer.kit;
 export function errorServe(name) {
   errorServer.name = name;
   process.on('exit', (code) => { if (code === 0) for (const app of Object.keys(errorServer.apps)) errorStopped(app); });
-  errorKnownLoad();
+  errorOwnLoad().then(() => errorKnownLoad()); // in this order: a file is known only once its frames can be named
   errorServer.kit = errorKit();
   errorServer.tick = Date.now();
   errorServer.timer = setInterval(errorTick, ERROR_TICK_MS);
@@ -1069,20 +1069,18 @@ export function errorStopped(app) {
   appendError(errorFileOf(app), errorLine({ kind: 'stop', app, kit: errorKitOf(app) }));
 }
 // ----- what it threw -----
-// a stack's frames, after its message (which could read like one)
-export function errorStack(stack, said = '') {
+// a stack's frames, after its message (which could read like one), each by errorOwnFrame; one it can't tell is left out
+export function errorStack(stack, said = '', own = errorOwn) {
   if (typeof stack !== 'string') return undefined;
   const i = typeof said === 'string' && said ? stack.indexOf(said) : -1;
   const frames = [];
-  let base = kitDir;
-  try { base = fs.realpathSync(kitDir); } catch {}
   for (const l of stack.slice(i < 0 ? 0 : i + said.length).split('\n')) {
     const m = l.length < 1000 && /^\s+at (?:async )?(?:(.*) \()?(.+?):(\d+):\d+\)?$/.exec(l);
     if (!m) continue;
     let file = m[2];
     try { if (file.startsWith('file:')) file = fileURLToPath(file.split('?')[0]); } catch {}
-    frames.push({ file: path.isAbsolute(file) ? `docs/devteam/${path.relative(base, file).split(path.sep).join('/')}` : 'other', line: Number(m[3]), fn: m[1] });
-    if (frames.length === 20) break;
+    const frame = path.isAbsolute(file) ? errorOwnFrame(file, Number(m[3]), m[1], own) : { file: 'other' };
+    if (frame && frames.push(frame) === 20) break;
   }
   return frames;
 }
@@ -1187,3 +1185,73 @@ export async function errorTake(app, req, raw = null) {
   return { status: 500, error: 'the report could not be kept' };
 }
 /* errors-server end */
+/* errors-own-frames start */
+// ===== a server's own frames: the module, the top-level name and the line =====
+// cli.mjs runs lib/ as one joined file, named by a hash, so a server's stack has that file's name and its lines. The
+// join gives each top-level name once and leaves only the import lines out, at a module's top. So a line of it is in
+// the top-level declaration above it, that name is one module's, and the line is as far below the name there. A frame
+// of a module itself (DEVTEAM_ONE_FILE=off) is named by the same rule, so one bug has one fingerprint either way.
+// Where each name stands is read once, as a server starts: later its joined file may be trimmed from the cache, and
+// a module may have changed under it.
+export const ERROR_JOINED = /[\\/]devteam[\\/]one[\\/]([0-9a-f]{64})\.mjs$/;
+// a declaration at the start of a line. Nothing else in lib/ begins one, a template's text included
+// (test/errors-own-frames.test.mjs holds every module to it).
+export const ERROR_DECLARED = /^(?:export )?(?:async )?(?:function\b ?\*?|(?:class|const|let|var)\b)[ \t]*[{[]?[ \t]*([A-Za-z_$][\w$]*)/gm;
+// a file's path → { lines: how many it has, names: [{ line, name, file, at }] by line }: a declaration on that line,
+// which is line at of the module file
+export const errorOwn = new Map();
+export let errorOwnLoading = null;
+export const errorOwnLoad = () => (errorOwnLoading ??= errorOwnRead(kitDir, errorRunning()).then((read) => { for (const [f, x] of read) errorOwn.set(f, x); }, () => {}));
+// the file this code runs from: the joined one, or this module
+export function errorRunning() {
+  try { return fileURLToPath(/(file:.+?):\d+:\d+\)?$/m.exec(new Error().stack)[1].split('?')[0]); } catch { return ''; }
+}
+export async function errorOwnRead(dir, running) {
+  const own = new Map();
+  const copy = (s) => Buffer.from(s).toString(); // a part of a text keeps all of it in memory, here 6 MB
+  const names = new Map(); // a name → its place in the modules that were joined
+  const index = (text, place) => {
+    const x = { lines: 1, names: [] };
+    let from = 0;
+    const count = (to) => { for (let i = text.indexOf('\n', from); i >= 0 && i < to; i = text.indexOf('\n', from)) { x.lines++; from = i + 1; } };
+    for (const m of text.matchAll(ERROR_DECLARED)) {
+      count(m.index);
+      const name = copy(m[1]);
+      x.names.push({ line: x.lines, name, ...place(name, x.lines) });
+    }
+    count(Infinity);
+    return x;
+  };
+  // a byte a character: names are ASCII
+  const read = (f) => fs.promises.readFile(f, 'latin1').catch(() => null);
+  const key = ERROR_JOINED.exec(running)?.[1];
+  const joined = key ? await read(running) : null;
+  const [, second, third = ''] = copy((joined ?? '').slice(0, 20000)).split('\n', 3); // its key, and the modules it was joined from
+  if (key && second !== `// key ${key}`) return own;
+  const scripts = path.join(await fs.promises.realpath(dir), 'scripts');
+  const modules = key ? third.match(/(?<= )lib\/\S+\.mjs/g) ?? [] : [];
+  const walk = async (d) => { for (const e of await fs.promises.readdir(path.join(scripts, d), { withFileTypes: true })) { if (e.isDirectory()) await walk(`${d}/${e.name}`); else if (e.name.endsWith('.mjs')) modules.push(`${d}/${e.name}`); } };
+  if (!key) await walk('lib');
+  for (const m of modules) {
+    const text = await read(path.join(scripts, m));
+    if (text === null) continue;
+    const x = index(text, (name, at) => { const p = { file: `docs/devteam/scripts/${m}`, at }; names.set(name, p); return p; });
+    if (!key) own.set(path.join(scripts, m), x);
+  }
+  // a name no module has now keeps its place, so that no line below it is taken for the name above
+  if (key) own.set(running, index(joined, (name) => names.get(name) ?? { file: null, at: 0 }));
+  errorKnownAdd({ names: names.keys() }); // errorCodeNames misses a few
+  return own;
+}
+// a frame (its file's absolute path, line and name) as the kit's { file, line, fn }, or null for one of the joined
+// file that can't be told
+export function errorOwnFrame(file, line, fn, own = errorOwn) {
+  const x = own.get(file);
+  const at = line <= x?.lines ? x.names.findLast((n) => n.line <= line) : undefined;
+  if (at?.file) return { file: at.file, line: at.at + line - at.line, fn: at.name };
+  if (ERROR_JOINED.test(file)) return null;
+  let base = kitDir;
+  try { base = fs.realpathSync(kitDir); } catch {}
+  return { file: `docs/devteam/${path.relative(base, file).split(path.sep).join('/')}`, line, fn };
+}
+/* errors-own-frames end */
