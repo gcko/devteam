@@ -27,21 +27,22 @@ import { spawnSync } from 'node:child_process';
 /* imports end */
 // ===== box-pins: the box image's tool pins (cloud/Dockerfile) =====
 // The pins are kit-47's ARGs, one per line just above the layer that installs the tool: <P>_VERSION,
-// and for a downloaded binary <P>_SHA256_X86_64 and <P>_SHA256_AARCH64; a `# hold: <reason>` line
+// for a downloaded binary <P>_SHA256_X86_64 and <P>_SHA256_AARCH64, and for an npm tool npm's integrity
+// of its package, <P>_SHA512, and of its build for each arch, <P>_SHA512_X86_64 and <P>_SHA512_AARCH64; a `# hold: <reason>` line
 // right above a _VERSION ARG holds that tool. Late in the file, ARG DEVTEAM_RELEASE stamps the kit
 // release and ENV DEVTEAM_BOX_TOOLS names every tool's version for the gateway and box-status. The
-// table says where each tool comes from and how the image reports it (`installed`). Only the top
-// package of the npm and PyPI tools is pinned: their dependencies resolve when the image is built.
+// table says where each tool comes from and how the image reports it (`installed`). Of claude-swap
+// only the top package is pinned: its dependencies resolve when the image is built.
 export const bareVersion = (v) => String(v).replace(/^v/, '');
 export const firstVersion = (o) => /(?<![\w.])v?(\d+(?:\.\d+)+)/.exec(o)?.[1] ?? null;
 export const BOX_TOOLS = [
-  { name: 'claude-code', prefix: 'CLAUDE_CODE', source: 'npm', pkg: '@anthropic-ai/claude-code', run: ['claude', '--version'], parse: firstVersion },
+  { name: 'claude-code', prefix: 'CLAUDE_CODE', source: 'npm', pkg: '@anthropic-ai/claude-code', builds: { x86_64: (v) => ['@anthropic-ai/claude-code-linux-x64', v], aarch64: (v) => ['@anthropic-ai/claude-code-linux-arm64', v] }, run: ['claude', '--version'], parse: firstVersion },
   // the image installs claude-swap with UV_TOOL_DIR set only inside its RUN, so `uv tool list` finds it only there
   { name: 'claude-swap', prefix: 'CLAUDE_SWAP', source: 'pypi', pkg: 'claude-swap', run: ['uv', 'tool', 'list'], env: { UV_TOOL_DIR: '/opt/uv/tools' }, parse: (o) => /^claude-swap\s+v?(\d+(?:\.\d+)+)/m.exec(o)?.[1] ?? null },
   // the image installs ccswap from a list of every package it comes with, each at a version and sha256
   { name: 'ccswap', prefix: 'CCSWAP', source: 'pypi', pkg: 'ccswap', run: ['ccswap', '--version'], parse: firstVersion },
-  { name: 'codex', prefix: 'CODEX', source: 'npm', pkg: '@openai/codex', run: ['codex', '--version'], parse: firstVersion },
-  { name: 'opencode', prefix: 'OPENCODE', source: 'npm', pkg: '@opencode/cli', run: ['opencode', '--version'], parse: firstVersion },
+  { name: 'codex', prefix: 'CODEX', source: 'npm', pkg: '@openai/codex', builds: { x86_64: (v) => ['@openai/codex', `${v}-linux-x64`], aarch64: (v) => ['@openai/codex', `${v}-linux-arm64`] }, run: ['codex', '--version'], parse: firstVersion },
+  { name: 'opencode', prefix: 'OPENCODE', source: 'npm', pkg: '@opencode/cli', builds: { x86_64: (v) => ['@opencode/cli-linux-x64', v], aarch64: (v) => ['@opencode/cli-linux-arm64', v] }, run: ['opencode', '--version'], parse: firstVersion },
   // asset names as each tool's RUN downloads them, from the pin as the ARG holds it
   { name: 'gh', prefix: 'GH', source: 'github', repo: 'cli/cli', assets: { x86_64: (v) => `gh_${bareVersion(v)}_linux_amd64.tar.gz`, aarch64: (v) => `gh_${bareVersion(v)}_linux_arm64.tar.gz` }, run: ['gh', '--version'], parse: firstVersion },
   { name: 'ttyd', prefix: 'TTYD', source: 'github', repo: 'tsl0922/ttyd', assets: { x86_64: () => 'ttyd.x86_64', aarch64: () => 'ttyd.aarch64' }, run: ['ttyd', '--version'], parse: firstVersion },
@@ -49,6 +50,13 @@ export const BOX_TOOLS = [
   { name: 'uv', prefix: 'UV', source: 'github', repo: 'astral-sh/uv', assets: { x86_64: () => 'uv-x86_64-unknown-linux-gnu.tar.gz', aarch64: () => 'uv-aarch64-unknown-linux-gnu.tar.gz' }, run: ['uv', '--version'], parse: firstVersion },
 ];
 export const BOX_ARCHES = { x86_64: 'X86_64', aarch64: 'AARCH64' };
+// npm's integrity of one package, and the ARG of each of a tool's sums: its assets' by arch, or an npm
+// tool's own package's (all) and its builds' by arch
+const INTEGRITY = /^sha512-[A-Za-z0-9+/]{86}==$/;
+function sumArgs({ prefix, builds, assets }) {
+  const each = (sum) => Object.fromEntries(Object.entries(BOX_ARCHES).map(([arch, suffix]) => [arch, `${prefix}_${sum}_${suffix}`]));
+  return builds ? { all: `${prefix}_SHA512`, ...each('SHA512') } : assets ? each('SHA256') : {};
+}
 // what came off the network (or out of a file) goes to a terminal only when it is plainly a version
 export const safe = (s) => (/^[\w.+-]{1,64}$/.test(String(s ?? '')) ? String(s) : '?');
 export const versionParts = (v) => (/^v?\d+(\.\d+)+$/.test(String(v ?? '')) ? bareVersion(v).split('.').map(Number) : null);
@@ -83,8 +91,8 @@ export function readPins(text) {
       // a pin that isn't a plain version can't be compared with upstream, so check and bump would never move it
       else if (!versionParts(p.version)) problems.push(`${tool.name}'s ${tool.prefix}_VERSION ${safe(p.version)} is not a plain version`);
     }
-    for (const [arch, suffix] of Object.entries(tool.assets ? BOX_ARCHES : {})) {
-      const name = `${tool.prefix}_SHA256_${suffix}`;
+    for (const arch of Object.keys(sumArgs(tool))) {
+      const name = sumArgs(tool)[arch];
       const s = argLines(name);
       s.forEach((i) => pinLines.add(i));
       if (!s.length) problems.push(`${tool.name} has no ${name}`);
@@ -92,7 +100,7 @@ export function readPins(text) {
       else {
         p.sumLines[arch] = s[0];
         p.sums[arch] = lines[s[0]].slice(`ARG ${name}=`.length);
-        if (!/^[0-9a-f]{64}$/.test(p.sums[arch])) problems.push(`${name} is not 64 lowercase hex`);
+        if (tool.builds ? !INTEGRITY.test(p.sums[arch]) : !/^[0-9a-f]{64}$/.test(p.sums[arch])) problems.push(`${name} is not ${tool.builds ? 'an npm sha512 integrity' : '64 lowercase hex'}`);
       }
     }
     return p;
@@ -124,7 +132,7 @@ export function readPins(text) {
   const strays = (re, say) => lines.forEach((l, i) => { const m = !pinLines.has(i) && !HOLD_LIKE.test(l) && re.exec(l); if (m) problems.push(`${say} is written outside its ARG (line ${i + 1}: ${around(l, m)})`); });
   for (const p of tools) {
     if (p.version) strays(new RegExp(`(?<![\\d.])${escapeRe(bareVersion(p.version))}(?!\\.?\\d)`), `${p.tool.name}'s version ${safe(p.version)}`);
-    for (const [arch, sum] of Object.entries(p.sums)) if (sum) strays(new RegExp(`(?<![0-9a-fA-F])${escapeRe(sum)}(?![0-9a-fA-F])`), `${p.tool.name}'s ${p.tool.prefix}_SHA256_${BOX_ARCHES[arch]} sum`);
+    for (const [arch, sum] of Object.entries(p.sums)) if (sum) strays(new RegExp(`(?<![0-9a-fA-F])${escapeRe(sum)}(?![0-9a-fA-F])`), `${p.tool.name}'s ${sumArgs(p.tool)[arch]} sum`);
   }
   // the ENV the gateway, box-status and `installed` read: exactly every tool's pin, each once
   const env = lines.flatMap((l) => { const m = /^\s*(?:ENV\s+)?DEVTEAM_BOX_TOOLS="([^"]*)"/.exec(l); return m ? [m[1]] : []; });
@@ -235,12 +243,17 @@ export async function bumpPins(pins, release) {
         if (!asset) throw new Error(`no asset ${safe(nameOf(version))} in release ${safe(latest.version)}`);
         sums[arch] = await assetSum(asset);
       }
+      for (const [arch, [pkg, v]] of Object.entries(p.tool.builds ? { all: [p.tool.pkg, version], ...Object.fromEntries(Object.entries(p.tool.builds).map(([a, of]) => [a, of(version)])) } : {})) {
+        const m = await upstreamJson(`${pinsBase('DEVTEAM_PINS_NPM', 'https://registry.npmjs.org')}/${pkg.replace('/', '%2f')}/${v}`);
+        if (m?.version !== v || !INTEGRITY.test(m.dist?.integrity)) throw new Error(`npm gives no sha512 integrity for ${pkg}@${safe(v)}`);
+        sums[arch] = m.dist.integrity;
+      }
       return { p, version, sums };
     } catch (e) { throw new Error(`${p.tool.name}: ${e.message}`); }
   }));
   for (const m of moves.filter(Boolean)) {
     set(m.p.versionLine, `${m.p.tool.prefix}_VERSION`, m.p.version, m.version);
-    for (const [arch, sum] of Object.entries(m.sums)) set(m.p.sumLines[arch], `${m.p.tool.prefix}_SHA256_${BOX_ARCHES[arch]}`, m.p.sums[arch], sum);
+    for (const [arch, sum] of Object.entries(m.sums)) set(m.p.sumLines[arch], sumArgs(m.p.tool)[arch], m.p.sums[arch], sum);
   }
   set(pins.releaseLine, 'DEVTEAM_RELEASE', pins.release, release);
   return { text: lines.join('\n'), changes, held: pins.tools.filter((p) => p.hold).map((p) => ({ name: p.tool.name, reason: p.hold })) };
@@ -288,7 +301,7 @@ export const IMAGE_RUNS = {
     'uploadsOnBox', 'laptopUploadsDir', 'uploadsRoot', 'droppedFileProblem', 'FILES_MAX', 'FILES_PATH_MAX', 'attachedFiles', 'UPLOAD_IMAGES', 'uploadType', 'serveLaptopUpload',
     'UPLOAD_REQUEST_MS', 'UPLOAD_BODY_MS', 'uploadLimits', 'uploadRootOk', 'sweepLaptopUploads', 'uploadsReceiving', 'receiveLaptopUpload',
     // box-pins (installed runs in the image; verify, check and bump beside it)
-    'firstVersion', 'BOX_TOOLS', 'BOX_ARCHES', 'pinForm', 'escapeRe', 'HOLD_LIKE', 'readPins', 'pinsFile', 'releaseFlag', 'pinsBase', 'timedOut', 'unreachable', 'upstreamJson', 'notRelease', 'latestOf', 'holdText',
+    'firstVersion', 'BOX_TOOLS', 'BOX_ARCHES', 'INTEGRITY', 'sumArgs', 'pinForm', 'escapeRe', 'HOLD_LIKE', 'readPins', 'pinsFile', 'releaseFlag', 'pinsBase', 'timedOut', 'unreachable', 'upstreamJson', 'notRelease', 'latestOf', 'holdText',
     'checkPins', 'pinsCheckLine', 'assetSum', 'bumpPins', 'BOX_PINS_USAGE',
     // the guards that let the image's commands run outside a project: the machineWide expression,
     // and the DEVTEAM_RUN guard in realPathMade's part, which repeats that list (the helpers homeAt
@@ -622,7 +635,8 @@ export async function cmdBoxPins() {
     const again = readPins(bumped.text);
     if (again.release !== release) again.problems.push(`DEVTEAM_RELEASE is ${safe(again.release)}, not ${release}`);
     if (again.problems.length) die(`box-pins bump: the result would not verify (${again.problems.join('; ')}); nothing written`);
-    for (const c of bumped.changes) out(`${c.arg} ${safe(c.from)} -> ${safe(c.to)}`);
+    const shown = (s) => (INTEGRITY.test(s) ? s : safe(s));
+    for (const c of bumped.changes) out(`${c.arg} ${shown(c.from)} -> ${shown(c.to)}`);
     for (const h of bumped.held) out(`held ${h.name}: ${holdText(h.reason)}`);
     if (flags['dry-run']) return out('--dry-run: nothing written');
     if (bumped.text === text) return out('unchanged');

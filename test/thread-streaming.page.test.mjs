@@ -117,7 +117,7 @@ test('reply streams page checks: markup as text, the dot alone, stopped writing,
   await t.test('the Inbox feed row says replying only while the dot shows', async () => {
     const { T, U } = S.thread('Feed row');
     await go(T);
-    const row = `feedThread(TL.threads.find((x) => x.id === ${J(T)}), new Map()).html.includes('Supervisor is replying…')`;
+    const row = `feedThread(TL.threads.find((x) => x.id === ${J(T)}), new Map()).html.includes('The supervisor is replying · ')`;
     for (const [what, r, says, ready] of [
       ['streaming', () => live(U, { partial: 'f1', parts: 1, part_at: new Date().toISOString() }), true, `!!${PARTIAL} && !!${DOT}`],
       ['stopped', () => live(U, { partial: 'f1', parts: 1, part_at: ago(61000) }), false, `!!${PARTIAL} && !${DOT}`],

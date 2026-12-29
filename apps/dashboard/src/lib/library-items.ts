@@ -203,7 +203,7 @@ export function libraryItems(data: Loose, now: Loose, ctx: Loose) {
       href: art.error ? null : ctx.artHref(slug, art.at), tab: ctx.artViewer(slug, art.at),
       summary: art.error ? null : art.summary ?? null, goals: goals(art.for), at: art.at, art, landed, drafts,
       preview: null, pstate: null, review: null, link: null, host: null, error: art.error ?? null,
-      // the landed row's archived {at, by, goal} (kit-934), only with no draft of its own: a draft shows as today
+      // the landed row's archived {at, by, goal, via} (kit-934, artifact-archive@1), only with no draft of its own: a draft shows as today
       archived: !drafts.length && landed?.archived ? landed.archived : null,
     });
   }
@@ -240,6 +240,9 @@ export function libraryItems(data: Loose, now: Loose, ctx: Loose) {
 export const libraryKeep = (item: Loose, { kind, goal, lb }: Loose = {}) => !!item.archived === (lb === 'archived') && (!kind || item.kind === kind) && (!goal || item.goals.includes(goal));
 // an archived item's badge, on its card and in a peek's Artifacts list; '' for any other
 export const libArchBadge = (x: Loose) => (x?.archived ? '<span class="badge lib-arch">Archived</span>' : '');
+// how an archived item was archived, by its via (artifact-archive@1 §3; one this page doesn't know reads as supervisor), and when
+const LIB_VIA: { [via: string]: string } = { owner: 'Archived by hand', goal: 'Archived when its goal was met', cleanup: 'Archived by the cleanup job', supervisor: 'Archived by the supervisor' };
+export const libArchWords = (a: Loose) => `${Object.hasOwn(LIB_VIA, a.via) ? LIB_VIA[a.via] : LIB_VIA.supervisor}, ${when(a.at)}`;
 // An item's words as HTML, one copy for its card (renderLibrary) and its peek (openLib); these call the page's
 // helpers (esc, linkify, flink, ticketMap, when, artSrc, previewUrl) when called, so the block still loads alone.
 // a preview's state badge

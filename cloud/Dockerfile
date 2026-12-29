@@ -72,7 +72,8 @@ RUN curl -fsSL --retry 5 --retry-all-errors https://www.postgresql.org/media/key
 # The box's tools, each pinned only in the ARGs just above the layer that installs it. Bumped by
 # `devteam.mjs box-pins bump` at each minor (or by hand), and redeployed with it.
 #   Names: <TOOL>_VERSION, and for a downloaded binary <TOOL>_SHA256_X86_64 and <TOOL>_SHA256_AARCH64
-#   (the release's published sha256 for each arch). One ARG per line, the value unquoted, in that
+#   (the release's published sha256 for each arch); for an agent from npm <TOOL>_SHA512, and its build's
+#   <TOOL>_SHA512_X86_64 and <TOOL>_SHA512_AARCH64 (npm's integrity). One ARG per line, the value unquoted, in that
 #   order, right above the tool's RUN; no version or sum is written anywhere else in this file, but in
 #   the list of packages ccswap comes with (box-pins refuses a tool's pin that equals one of those).
 #   To hold a tool back, put a line `# hold: <reason>` right above its _VERSION ARG: box-pins check
@@ -135,7 +136,7 @@ RUN case "$(uname -m)" in \
 # claude-swap: with it devteam rotates this box's Claude accounts on its own; its logins land in $HOME, on the volume.
 # Its programs go to a folder off the PATH: cswap and claude-swap on the PATH are the launcher below.
 ARG CLAUDE_SWAP_VERSION=1.9.0
-RUN UV_PYTHON_INSTALL_DIR=/opt/uv/python UV_TOOL_DIR=/opt/uv/tools UV_TOOL_BIN_DIR=/opt/claude-swap/bin uv tool install --python 3.12 "claude-swap==$CLAUDE_SWAP_VERSION" \
+RUN UV_NO_CACHE=1 UV_PYTHON_INSTALL_DIR=/opt/uv/python UV_TOOL_DIR=/opt/uv/tools UV_TOOL_BIN_DIR=/opt/claude-swap/bin uv tool install --python 3.12 "claude-swap==$CLAUDE_SWAP_VERSION" \
  && chmod -R a+rX /opt/uv /opt/claude-swap
 
 # ccswap, a fork of claude-swap that also knows other harnesses' accounts, over the same folder of logins.
@@ -146,6 +147,7 @@ RUN UV_PYTHON_INSTALL_DIR=/opt/uv/python UV_TOOL_DIR=/opt/uv/tools UV_TOOL_BIN_D
 ARG CCSWAP_VERSION=1.14.0
 RUN <<'EOF'
 set -e
+export UV_NO_CACHE=1
 cat > /tmp/ccswap.txt <<REQS
 ccswap==$CCSWAP_VERSION --hash=sha256:56b010bfda087a93c8df9ce9c0667d984d16eced055cc1ddfc0d7657f77efe28 --hash=sha256:dfcd8e6925191349e02580a3d13150e694c858b8cf1c93b56a27e35e075923e0
 linkify-it-py==2.2.3 --hash=sha256:6f559c39c0a40dcb935f3b1e98c7ee6c82d9f1fe6da4d17bdc7be6276b1a647f --hash=sha256:a0b0f5a80780d0898e414976c3f1aebba64247f2cdcefaa3f9565a8e1af7a767
@@ -160,7 +162,7 @@ truststore==0.10.5 --hash=sha256:30d36967ccaded5cbb38d602c433f53600036c79d502f45
 typing-extensions==4.16.0 --hash=sha256:481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8 --hash=sha256:dc983d19a509c94dba722ee6abd33940f7c05a89e243c47e907eb4db6f1a43e5
 REQS
 UV_PYTHON_INSTALL_DIR=/opt/uv/python uv venv --python 3.12 /opt/ccswap
-uv pip install --no-cache --python /opt/ccswap/bin/python --require-hashes -r /tmp/ccswap.txt
+uv pip install --python /opt/ccswap/bin/python --require-hashes -r /tmp/ccswap.txt
 rm /tmp/ccswap.txt
 chmod -R a+rX /opt/uv /opt/ccswap
 ln -s /opt/ccswap/bin/ccswap /usr/local/bin/ccswap
@@ -196,17 +198,63 @@ exec /opt/claude-swap/bin/cswap "$@"
 EOF
 RUN ln -s cswap /usr/local/bin/claude-swap
 
-# OpenCode. npm brings a build for every kind of Linux and links the right one into place; the rest go.
+# The agents that come from npm. Each is two packages, its own and the build for this machine, and each is
+# checked against its sha512 (npm's integrity, in the ARGs) before it is unpacked where npm would put it.
+# Neither npm nor a package's install script runs, so nothing unchecked is fetched and no cache is left.
+COPY --chmod=755 <<'EOF' /usr/local/sbin/npm-agent
+#!/bin/sh
+# npm-agent <package> <version> <its sha512> <its build's sha512 for x86_64> <for aarch64>
+set -eu
+umask 022
+fail() { echo "npm-agent: $*" >&2; exit 1; }
+[ $# -eq 5 ] || fail "a package, its version and three sums, not $# arguments"
+for a; do [ -n "$a" ] || fail "$1: its version or a sum is empty"; done
+pkg=$1 name=${1##*/}
+case "$(uname -m)" in
+  x86_64) arch=x64 sum=$4 ;;
+  aarch64) arch=arm64 sum=$5 ;;
+  *) fail "no $pkg for $(uname -m)" ;;
+esac
+# Codex's builds are versions of its one package; the others' are packages of their own
+case $pkg in
+  @openai/codex) build=$pkg/-/$name-$2-linux-$arch.tgz ;;
+  *) build=$pkg-linux-$arch/-/$name-linux-$arch-$2.tgz ;;
+esac
+to=/usr/local/lib/node_modules/$pkg
+get() { # <path at the registry> <sha512> <folder>
+  curl -fsSL --retry 5 --retry-all-errors -o /tmp/npm-agent.tgz "https://registry.npmjs.org/$1"
+  got=sha512-$(openssl dgst -sha512 -binary /tmp/npm-agent.tgz | openssl base64 -A)
+  [ "$got" = "$2" ] || fail "$1 is $got, not $2"
+  mkdir -p "$3"
+  tar -xzf /tmp/npm-agent.tgz --no-same-owner -C "$3" --strip-components=1
+  rm /tmp/npm-agent.tgz
+}
+get "$pkg/-/$name-$2.tgz" "$3" "$to"
+needs=$(jq -r '.dependencies // {} | keys | join(" ")' "$to/package.json")
+[ -z "$needs" ] || fail "$pkg now needs $needs, which nothing here checks"
+get "$build" "$sum" "$to/node_modules/$pkg-linux-$arch"
+chmod -R a+rX "$to"
+EOF
+
+# OpenCode. Its program is the build's, put in place as its install script would.
 # Its own update check is off (it couldn't write here anyway), as Claude Code's and Codex's are.
 ARG OPENCODE_VERSION=2.6.7
-RUN npm install -g @opencode/cli@$OPENCODE_VERSION && npm cache clean --force \
- && rm -rf /usr/local/lib/node_modules/@opencode/cli/node_modules
+ARG OPENCODE_SHA512=sha512-T+EDqxKaa84+A3nfkIGPg6V6GTpHe8lCbeSGCMDELCbX3D9B+IzOW4+i9diM8sOx45HVUWwgrtdYBTQQz3cTkA==
+ARG OPENCODE_SHA512_X86_64=sha512-4pfpm0qmYurFPWJe30ev/hw6BTub0mgdLkBgqukTsQxwOh/DIF0erJsB0mSbT6VSMJS8i/ZyHlMOQVAvSfbvRA==
+ARG OPENCODE_SHA512_AARCH64=sha512-AorHS/AjYMOe28JI/EWBVpNLf7eQSMpU8sGf8rK8SENixtiKGtYxPRGdwPvNUVtyf+5tuVgiwmmOiZdiS4K1Ug==
+RUN npm-agent @opencode/cli "$OPENCODE_VERSION" "$OPENCODE_SHA512" "$OPENCODE_SHA512_X86_64" "$OPENCODE_SHA512_AARCH64" \
+ && cd /usr/local/lib/node_modules/@opencode/cli && mv -f node_modules/@opencode/cli-linux-*/bin/opencode bin/opencode.exe && rm -r node_modules \
+ && chmod 755 bin/opencode.exe && ln -s ../lib/node_modules/@opencode/cli/bin/opencode.exe /usr/local/bin/opencode && ln -s opencode /usr/local/bin/opencode2
 ENV OPENCODE_DISABLE_AUTOUPDATE=1
 
 # Codex. Its update switches are in the machine's own config, under any a person sets in ~/.codex. The
 # background server it would start has an updater with no switch that takes, so that server is off too.
 ARG CODEX_VERSION=0.180.0
-RUN npm install -g @openai/codex@$CODEX_VERSION && npm cache clean --force
+ARG CODEX_SHA512=sha512-zzTQhaseqFwVMeOSQmZEsNfdB/WfNwntpu2AQ9LBpolgdCPJswsdPSbjqT4e4jzrUjM/bcNyCtzoVEfk3UUNXA==
+ARG CODEX_SHA512_X86_64=sha512-J4NDVus5omTCK+onN+a8KFUcXmP2ddc3FB/FPikrGQfIU5eJyMZ/5gu5bvp49+9pbbvx2YwO6VDMqmT+arcyQg==
+ARG CODEX_SHA512_AARCH64=sha512-8biBqj5XLrjfB1PKB5/WlZjKUGhQ8koRBVi5CIRwg97ZXlcd039vizJ3gOfr/3z/0sUaI+9Rx8GVEtS+fsQ5sA==
+RUN npm-agent @openai/codex "$CODEX_VERSION" "$CODEX_SHA512" "$CODEX_SHA512_X86_64" "$CODEX_SHA512_AARCH64" \
+ && chmod 755 /usr/local/lib/node_modules/@openai/codex/bin/codex.js && ln -s ../lib/node_modules/@openai/codex/bin/codex.js /usr/local/bin/codex
 # the folder first, as /opt/devteam's below: a builder may give one COPY creates the file's own mode
 RUN install -d -m 755 /etc/codex
 COPY --chmod=644 <<'EOF' /etc/codex/config.toml
@@ -217,9 +265,14 @@ in_app_updates = false
 daemon_auto_start = false
 EOF
 
-# Claude Code (its own updater can't write to /usr/local)
+# Claude Code (its own updater can't write to /usr/local), its program put in place as OpenCode's is
 ARG CLAUDE_CODE_VERSION=2.1.358
-RUN npm install -g @anthropic-ai/claude-code@$CLAUDE_CODE_VERSION && npm cache clean --force
+ARG CLAUDE_CODE_SHA512=sha512-vOhjx8df1dHH0dG1bIX7ww+xQaYmbZYbAgwHYNZzLPq78/iDfGthO9tBUbtu2sSuLacgtzAUTRrjlXWq/KfX6A==
+ARG CLAUDE_CODE_SHA512_X86_64=sha512-hJzq7K+oWwLZAe6VlpCAvk2WE3ZQKybzSveBE3a+9VD5ICQHkoc+J5wu1aiabJuTafMImHES9i9CQYI6LfF1KA==
+ARG CLAUDE_CODE_SHA512_AARCH64=sha512-Ygp6cwBQruDgABJMGuNqU9vzBke06TY2XnS6TWr+7LgQfiKSBwqrrTFmKCICdVQRZIw1+Z8OToxAMqvUq+caEg==
+RUN npm-agent @anthropic-ai/claude-code "$CLAUDE_CODE_VERSION" "$CLAUDE_CODE_SHA512" "$CLAUDE_CODE_SHA512_X86_64" "$CLAUDE_CODE_SHA512_AARCH64" \
+ && cd /usr/local/lib/node_modules/@anthropic-ai/claude-code && ln -f node_modules/@anthropic-ai/claude-code-linux-*/claude bin/claude.exe \
+ && chmod 755 bin/claude.exe && ln -s ../lib/node_modules/@anthropic-ai/claude-code/bin/claude.exe /usr/local/bin/claude
 
 # Two users. dev is the owner at the terminal, and every agent: home on the volume. gw runs only
 # the gateway and alone can read its passkeys and sessions, so no agent can add itself a way in.
@@ -1243,9 +1296,13 @@ ENV DEVTEAM_KIT_RELEASE=$DEVTEAM_RELEASE \
     DEVTEAM_BOX_TOOLS="claude-code=$CLAUDE_CODE_VERSION claude-swap=$CLAUDE_SWAP_VERSION ccswap=$CCSWAP_VERSION codex=$CODEX_VERSION opencode=$OPENCODE_VERSION gh=$GH_VERSION ttyd=$TTYD_VERSION mise=$MISE_VERSION uv=$UV_VERSION"
 
 # The build stops here unless dev, who every agent runs as, gets each tool at its pin, the launcher for
-# cswap and claude-swap, no tool it could rewrite, and Codex's update switches off. It prints the versions.
+# cswap and claude-swap, no tool it could rewrite, and Codex's update switches off, and unless the steps
+# above left no uv or npm cache (one a later step removes would still be in its layer). It prints the versions.
 RUN <<'EOF'
 set -e
+for c in /root/.cache/uv /root/.npm/_cacache; do
+  [ ! -e "$c" ] || { echo "box: a step left its cache in $c" >&2; exit 1; }
+done
 home=$(mktemp -d)
 chown dev:dev "$home"
 setpriv --reuid=dev --regid=dev --init-groups env HOME="$home" sh -e <<'DEV'
@@ -1281,13 +1338,16 @@ EOF
 # and the box runs the image's own kit. Run with no DEVTEAM_HOME and outside any repo, so the package's name
 # and upstream are the kit's own. Then root's and readable by all, gw included; a folder that can't be made so
 # is removed. After the stamp, so each stamp installs its own release (a redeploy of the same stamp may reuse
-# this layer: clear the build cache).
+# this layer: clear the build cache). The install runs npm, whose cache goes in the same layer.
 # --source github (kit-install@2): until npm is set up, the package and its signed provenance come from the
 # release's GitHub files, checked by the kit as it checks npm's (the owner's one-way door names the box);
 # there is no fallback to npm. kit-1059 takes the flag out once npm has a release.
 RUN node /opt/devteam/kit/scripts/devteam.mjs package install --version "$DEVTEAM_RELEASE" --into /opt/devteam/package --source github \
  || echo "package: not installed; the box runs the image's kit"; \
- if [ -d /opt/devteam/package ]; then { chown -R root:root /opt/devteam/package && chmod -R u=rwX,go=rX /opt/devteam/package; } || rm -rf /opt/devteam/package; fi
+ if [ -d /opt/devteam/package ]; then { chown -R root:root /opt/devteam/package && chmod -R u=rwX,go=rX /opt/devteam/package; } || rm -rf /opt/devteam/package; fi; \
+ rm -rf "${HOME:-/root}/.npm"
+# the last step that runs npm or uv is done: the build stops if either's cache is in the image
+RUN for c in /root/.cache/uv /root/.npm; do [ ! -e "$c" ] || { echo "box: a step left its cache in $c" >&2; exit 1; }; done
 
 # What the box runs (kit-package-dist's C5): /opt/devteam/cli.mjs, a link that the hub's window, the
 # minute loop and the box's commands (box-recover, box-status, box-tell, box-alert, box-thread) run. It

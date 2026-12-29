@@ -5,7 +5,6 @@
       "kind": "decides",
       "reads": "whether the question is open, its version, what it settles, its threads and, for a default or an answer from a turn, what the owner wrote since",
       "tickets": [
-        "kit-1557",
         "kit-1560",
         "kit-1561"
       ]
@@ -21,16 +20,12 @@
       "kind": "decides",
       "reads": "the threads open on the question, and the last turn in each",
       "tickets": [
-        "kit-1557",
         "kit-1560"
       ]
     },
     "cmdWithdraw": {
       "kind": "decides",
-      "reads": "whether the question is still open",
-      "tickets": [
-        "kit-1557"
-      ]
+      "reads": "whether the question is still open, and what the owner wrote to it that was never recorded"
     },
     "cmdRate": {
       "kind": "decides",

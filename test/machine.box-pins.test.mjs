@@ -21,6 +21,9 @@ const FIXED_RELEASE = 'v0.52.0';
 
 const fixedSum = (arg) => crypto.createHash('sha256').update(arg).digest('hex');
 
+// an npm integrity, made from words: a pinned one's from its ARG's name, upstream's from <package>@<version>
+const sha512 = (words) => `sha512-${crypto.createHash('sha512').update(words).digest('base64')}`;
+
 const pinsRepo = path.join(tmp, 'pins-kit');
 fs.mkdirSync(pinsRepo);
 execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: pinsRepo });
@@ -33,6 +36,7 @@ function pinsCopy(edit = (t) => t) {
   let t = cliRead(fs.readFileSync, fs, path.join(REPO, 'cloud', 'Dockerfile'), 'utf8')
     .replace(/^ARG ([A-Z_]+?)_VERSION=.*$/gm, (l, p) => (p in FIXED ? `ARG ${p}_VERSION=${FIXED[p]}` : l))
     .replace(/^ARG ([A-Z_]+_SHA256_(?:X86_64|AARCH64))=.*$/gm, (l, a) => `ARG ${a}=${fixedSum(a)}`)
+    .replace(/^ARG ([A-Z_]+_SHA512(?:_X86_64|_AARCH64)?)=.*$/gm, (l, a) => `ARG ${a}=${sha512(a)}`)
     .replace(/^ARG DEVTEAM_RELEASE=.*$/m, `ARG DEVTEAM_RELEASE=${FIXED_RELEASE}`)
     .split('\n').filter((l) => !/^\s*#\s*hold\b/i.test(l)).join('\n');
   t = edit(t);
@@ -63,7 +67,7 @@ const assetNames = (tool, tag) => ({
 const sha256 = (b) => crypto.createHash('sha256').update(b).digest('hex');
 
 async function upstream(t) {
-  const state = { npm: { '@anthropic-ai/claude-code': LATEST['claude-code'], '@openai/codex': LATEST.codex, '@opencode/cli': LATEST.opencode }, pypi: { 'claude-swap': LATEST['claude-swap'], ccswap: LATEST.ccswap }, releases: {}, assets: {}, hits: [] };
+  const state = { npm: { '@anthropic-ai/claude-code': LATEST['claude-code'], '@openai/codex': LATEST.codex, '@opencode/cli': LATEST.opencode }, pypi: { 'claude-swap': LATEST['claude-swap'], ccswap: LATEST.ccswap }, packages: {}, releases: {}, assets: {}, hits: [] };
   const srv = http.createServer((req, res) => {
     const u = new URL(req.url, 'http://x');
     state.hits.push({ path: u.pathname, headers: req.headers });
@@ -74,6 +78,8 @@ async function upstream(t) {
     if (state.hang?.(u.pathname)) return;
     if (state.stall?.(u.pathname)) { res.writeHead(200, { 'content-length': '1000' }); return res.write('part of a body'); }
     if ((m = /^\/npm\/(.+)\/latest$/.exec(u.pathname))) { const v = state.npm[decodeURIComponent(m[1])]; return v === undefined ? json({}, 404) : v.status ? json({}, v.status) : json({ version: v }); }
+    // one version of a package, with its integrity, unless the test has it answer otherwise
+    if ((m = /^\/npm\/(.+)\/([^/]+)$/.exec(u.pathname))) { const pkg = decodeURIComponent(m[1]); const at = `${pkg}@${m[2]}`; return json(state.packages[at] ?? { name: pkg, version: m[2], dist: { integrity: sha512(at) } }, state.packages[at]?.status); }
     if ((m = /^\/pypi\/pypi\/([^/]+)\/json$/.exec(u.pathname))) { const v = state.pypi[m[1]]; return v === undefined ? json({}, 404) : v.status ? json({}, v.status) : json({ info: { version: v } }); }
     if ((m = /^\/gh\/repos\/([^/]+\/[^/]+)\/releases$/.exec(u.pathname))) { const v = state.releases[m[1]]; return v === undefined ? json([], 404) : v.status ? json({}, v.status) : v.raw !== undefined ? json(v.raw) : json(v); }
     if ((m = /^\/dl\/(.+)$/.exec(u.pathname))) { res.writeHead(302, { location: `/assets/${m[1]}` }); return res.end(); }
@@ -147,6 +153,10 @@ test('box-pins verify names each problem and exits 1', () => {
   const cases = [
     [(t) => t.replace(/^(ARG TTYD_SHA256_X86_64=)\w+$/m, '$1ABC'), /TTYD_SHA256_X86_64 is not 64 lowercase hex/],
     [(t) => t.replace(/^ARG GH_SHA256_AARCH64=\w+\n/m, ''), /gh has no GH_SHA256_AARCH64/],
+    [(t) => t.replace(/^(ARG CODEX_SHA512=).*$/m, `$1${fixedSum('x')}`), /CODEX_SHA512 is not an npm sha512 integrity/],
+    [(t) => t.replace(/^(ARG OPENCODE_SHA512_X86_64=.*)==$/m, '$1'), /OPENCODE_SHA512_X86_64 is not an npm sha512 integrity/],
+    [(t) => t.replace(/^ARG CLAUDE_CODE_SHA512_AARCH64=.*\n/m, ''), /claude-code has no CLAUDE_CODE_SHA512_AARCH64/],
+    [(t) => t.replace('"$CODEX_SHA512" ', `"${sha512('CODEX_SHA512')}" `), /codex's CODEX_SHA512 sum is written outside its ARG/],
     [(t) => t.replace(/^ARG DEVTEAM_RELEASE=.*$/m, 'ARG DEVTEAM_RELEASE=0.52'), /DEVTEAM_RELEASE 0\.52 is not vX\.Y\.Z/],
   ];
   for (const [edit, re] of cases) { const r = pins(['verify', '--dockerfile', pinsCopy(edit)]); assert.equal(r.status, 1, String(re)); assert.match(r.stdout, re); }
@@ -314,6 +324,12 @@ test('box-pins bump --release v9.9.0 sets each unheld tool to latest with the as
     assert.equal(argOf(after, `${p}_SHA256_X86_64`), sha256(assetBody(tool, LATEST[tool], 0)), `${tool} x86_64`);
     assert.equal(argOf(after, `${p}_SHA256_AARCH64`), sha256(assetBody(tool, LATEST[tool], 1)), `${tool} aarch64`);
   }
+  for (const [p, own, x64, arm64] of [
+    ['CLAUDE_CODE', '@anthropic-ai/claude-code@2.1.308', '@anthropic-ai/claude-code-linux-x64@2.1.308', '@anthropic-ai/claude-code-linux-arm64@2.1.308'],
+    ['CODEX', '@openai/codex@0.181.0', '@openai/codex@0.181.0-linux-x64', '@openai/codex@0.181.0-linux-arm64'],
+    ['OPENCODE', '@opencode/cli@2.6.8', '@opencode/cli-linux-x64@2.6.8', '@opencode/cli-linux-arm64@2.6.8'],
+  ]) assert.deepEqual(['', '_X86_64', '_AARCH64'].map((s) => argOf(after, `${p}_SHA512${s}`)), [own, x64, arm64].map(sha512), `${p}'s sums moved with it`);
+  assert.ok(r.stdout.includes(`\nCODEX_SHA512 ${sha512('CODEX_SHA512')} -> ${sha512('@openai/codex@0.181.0')}\n`), 'and are printed whole');
   for (const a of ['UV_VERSION', 'UV_SHA256_X86_64', 'UV_SHA256_AARCH64']) assert.equal(argOf(after, a), argOf(before, a), `held uv keeps ${a}`);
   assert.match(after, /^# hold: 0\.13\.8 breaks claude-swap\nARG UV_VERSION=/m);
   assert.ok(!u.state.hits.some((h) => h.path.includes('astral-sh/uv')), 'nothing asked about a held tool');
@@ -360,6 +376,25 @@ test('bump writes nothing when an upstream fails, or a digest disagrees', async 
   assert.equal(n.status, 1);
   assert.match(n.stderr, /box-pins bump: claude-code: HTTP 503; nothing written/);
   assert.equal(fileSha(f), sum);
+});
+
+test('bump writes nothing when npm gives no sha512 for an agent or for one of its builds', async (t) => {
+  const u = await upstream(t);
+  const f = pinsCopy();
+  const before = fileSha(f);
+  const none = { version: '0.181.0-linux-arm64' };
+  for (const [at, answer, why] of [
+    ['@openai/codex@0.181.0-linux-arm64', { ...none, dist: {} }, 'npm gives no sha512 integrity for @openai/codex@0.181.0-linux-arm64'],
+    ['@openai/codex@0.181.0-linux-arm64', { ...none, dist: { integrity: 'sha1-2jmj7l5rSw0yVb/vlWAYkK/YBwk=' } }, 'npm gives no sha512 integrity for @openai/codex@0.181.0-linux-arm64'],
+    ['@openai/codex@0.181.0-linux-arm64', { version: '0.180.0-linux-arm64', dist: { integrity: sha512('another') } }, 'npm gives no sha512 integrity for @openai/codex@0.181.0-linux-arm64'],
+    ['@openai/codex@0.181.0', { status: 404 }, 'HTTP 404'],
+  ]) {
+    u.state.packages = { [at]: answer };
+    const r = await pinsAsync(['bump', '--release', 'v9.9.0', '--dockerfile', f], upEnv(u));
+    assert.equal(r.status, 1, r.stdout);
+    assert.ok(r.stderr.includes(`box-pins bump: codex: ${why}; nothing written`), r.stderr);
+    assert.equal(fileSha(f), before);
+  }
 });
 
 test('bump sends no token with a download', async (t) => {
@@ -464,10 +499,10 @@ test('bump writes nothing that would not verify, says a failed download in its o
   const d = await pinsAsync(['bump', '--release', 'v9.9.0', '--dockerfile', pinsCopy()], upEnv(u));
   assert.equal(d.status, 1);
   assert.match(d.stderr, /box-pins bump: uv: download of uv-x86_64-unknown-linux-gnu\.tar\.gz failed \(ECONNREFUSED\); nothing written/);
-  // a download whose body stalls after its headers: timed out
+  // a download whose body stalls after its headers: timed out (3 s, so a slow machine's npm answers, three an agent, aren't)
   u.state.releases['astral-sh/uv'] = [u.release('uv', LATEST.uv)];
   u.state.stall = (p) => p.startsWith('/assets/astral-sh/');
-  const h = await pinsAsync(['bump', '--release', 'v9.9.0', '--dockerfile', pinsCopy()], { ...upEnv(u), DEVTEAM_PINS_TIMEOUT_MS: '500' });
+  const h = await pinsAsync(['bump', '--release', 'v9.9.0', '--dockerfile', pinsCopy()], { ...upEnv(u), DEVTEAM_PINS_TIMEOUT_MS: '3000' });
   assert.equal(h.status, 1);
   assert.match(h.stderr, /box-pins bump: uv: download of .* failed \(timed out\); nothing written/);
   u.state.stall = null;
@@ -538,8 +573,8 @@ test('installed without DEVTEAM_BOX_TOOLS exits 2', () => {
   assert.match(r.stderr, /box-pins installed: DEVTEAM_BOX_TOOLS is not set \(not the box image\?\)/);
 });
 
-test('help names box-pins and says only the top package of npm and PyPI tools is pinned', () => {
+test('help names box-pins and says what is pinned of the npm tools and of claude-swap', () => {
   const r = spawnSync(process.execPath, [KIT, 'help'], { cwd: nowhere, encoding: 'utf8', env: pinsEnv() });
   assert.equal(r.status, 0, r.stderr);
-  for (const re of [/box-pins verify \[--release vX\.Y\.Z\]/, /check \[--json\]/, /bump --release vX\.Y\.Z \[--dry-run\]/, /box-pins installed/, /only the top package of the npm and PyPI tools is pinned/i]) assert.match(r.stdout, re);
+  for (const re of [/box-pins verify \[--release vX\.Y\.Z\]/, /check \[--json\]/, /bump --release vX\.Y\.Z \[--dry-run\]/, /box-pins installed/, /npm's own sha512 for Claude Code, Codex and OpenCode/, /Of claude-swap only the top package is pinned/]) assert.match(r.stdout, re);
 });
