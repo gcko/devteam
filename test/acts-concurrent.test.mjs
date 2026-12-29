@@ -533,7 +533,7 @@ test('two posts of the last secret leave one answer', async () => {
 });
 
 // ---- recurring, and the old digests ----
-for (const [job, made] of [['tidy', chore], ['pins', wchore]]) test(`recurring start asks the forge about an open run before its save, never under the guard: ${job === 'tidy' ? "the supervisor's" : "a worker's"}`, () => {
+for (const [job, made] of [['tidy', chore], ['pins', wchore]]) test(`recurring start asks the forge about an open run before its save, never under the guard: ${job === 'tidy' ? "the supervisor's" : "a worker's"}`, async () => {
   const at = NOW - 2 * DAY, was = `chore-recurring-${job}-${ymd(at)}`, T = recurring(`acts-forge-${job}`, { [job]: made({ every: '1d' }) }, { gh: true });
   try {
     T.addLine(job, { slot: iso(NOW - 10 * DAY), ref: was, at });
@@ -541,7 +541,16 @@ for (const [job, made] of [['tidy', chore], ['pins', wchore]]) test(`recurring s
     const s = shims(T);
     // the log moves at each look, so its start line is decided in the round that reads under the guard
     const other = JSON.stringify({ id: `a-${stamp(new Date(NOW))}-supervisor`, type: 'act', op: 'new', at: iso(NOW - HOUR), by: 'supervisor', class: 'worker-slots', what: 'x', refs: [`recurring:${job}`], reversible: true });
-    T.ok(['recurring', 'start', job], { ...s.on(T.env().PATH), MOVE: other, MOVE_TO: path.join(logOf(T), `supervisor-${iso(NOW).slice(0, 7)}.jsonl`) });
+    const env = { ...s.on(T.env().PATH), MOVE: other, MOVE_TO: path.join(logOf(T), `supervisor-${iso(NOW).slice(0, 7)}.jsonl`) };
+    // what the forge says can't be kept: the check has no answer, and does not ask again itself
+    const kept = path.join(runOf(T), 'recurring/prs.json');
+    fs.mkdirSync(kept, { recursive: true });
+    const x = start(T, ['recurring', 'start', job], { env });
+    assert.equal((await x.done).code, 1);
+    assert.match(x.err, new RegExp(`${job} is already started \\(${was}`));
+    assert.deepEqual([s.underGuard(), s.calls().filter((c) => c.startsWith('no gh pr list')).length], [[], 1]);
+    fs.rmdirSync(kept);
+    T.ok(['recurring', 'start', job], env);
     assert.equal(lastDecision(T).rounds, 4, JSON.stringify(lastDecision(T)));
     assert.ok(s.calls().some((c) => c.startsWith('no gh pr list')), 'the shim saw the forge asked');
     assert.deepEqual(s.underGuard(), []);
