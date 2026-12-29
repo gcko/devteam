@@ -490,8 +490,8 @@ export function serveAppFiles(folder, base, req, res, policyFor) {
   }
   return answer(200, headers, body);
 }
-// The dashboard's route for a page's own file that no route group took (servePageAsset), GET and
-// HEAD only, before dashRoutesOwner, which answers every POST /api/<name> and the 404 for everything
+// The dashboard's route for a page's own file that no route group took (servePageAsset), to a GET or a
+// HEAD, before dashRoutesOwner, which answers every other POST /api/<name> and the 404 for everything
 // else. A plain function, not an async dashRoutes* group, so it sits here with the seam, outside the
 // dashboardRoutes region; the route loop awaits what it returns all the same.
 // And POST /api/page-error, a page's report of its own error (errors@1 §2), taken here because it is no
