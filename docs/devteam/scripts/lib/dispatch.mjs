@@ -5,6 +5,7 @@ import { GIT_READ_ONLY } from './help.mjs';
 import { HELP } from './state.mjs';
 import { OPERATOR_READS } from './help.mjs';
 import { OPERATOR_SUBCOMMANDED } from './help.mjs';
+import { asList } from './state.mjs';
 import { citeTargets } from './questions.mjs';
 import { command } from './state.mjs';
 import { decisionFor } from './questions.mjs';
@@ -12,7 +13,10 @@ import { deliverNudges } from './sessions.mjs';
 import { die } from './base.mjs';
 import { flagStr } from './state.mjs';
 import { flags } from './state.mjs';
+import { freeSpends } from './engine/guard.mjs';
+import { holdSpends } from './engine/guard.mjs';
 import { hookCommandEvents } from './observe.mjs';
+import { logGet } from './log-sync.mjs';
 import { out } from './base.mjs';
 import { positional } from './state.mjs';
 import { replyNow } from './base.mjs';
@@ -21,6 +25,19 @@ import { setReviewMemo } from './reviews.mjs';
 import { supervisorOnly } from './log.mjs';
 /* imports end */
 /* dispatch start */
+// What this command uses up, as the names of its locks (log-engine@1 §5): the owner's answer it was given, or the one
+// the decision it carries out rests on, else that decision. Any command given --approved or --decision counts, so a new
+// one can't miss it; only the reads named here take none.
+export function spendNames(cmd = command, pos = positional, f = flags) {
+  if (['check-pr', 'check-ticket'].includes(cmd) || (cmd === 'merge' && f['dry-run'])) return [];
+  const cited = asList(f.approved).flatMap((x) => String(x).split(/[\s,]+/));
+  if (cmd === 'recurring' && pos[0] === 'apply') cited.push(String(pos[1] ?? ''));
+  const names = cited.filter((x) => /^q-[\w-]+$/.test(x)).map((x) => `answer-${x}`);
+  const id = asList(f.decision).join(' ');
+  const d = /^d-[\w-]+$/.test(id) ? logGet(id) : null;
+  if (d?.type === 'decision') names.push(/^q-[\w-]+$/.test(d.approved_by ?? '') ? `answer-${d.approved_by}` : `decision-${id}`);
+  return names;
+}
 export function dispatch() {
 if (!command || command === 'help' || command === '--help') out(HELP);
 else if (!COMMANDS[command]) die(`unknown command "${command}"\n${HELP}`);
@@ -28,6 +45,8 @@ else if (!COMMANDS[command]) die(`unknown command "${command}"\n${HELP}`);
 // role the kit doesn't know reads as the supervisor, so this one may only look.
 else if (process.env.DEVTEAM_ROLE === 'operator' && !['recover', 'machine', 'operator-thread'].includes(command) && !OPERATOR_READS.has(OPERATOR_SUBCOMMANDED.has(command) && positional[0] ? `${command} ${positional[0]}` : command)) die(`${command}: the operator only reads; this is for the repo's supervisor or its owner`);
 else {
+  const busy = holdSpends(spendNames());
+  if (busy) die(`${command}: only waiting for another command that uses the same ${busy.startsWith('answer-') ? 'answer' : 'decision'} (${busy.replace(/^(answer|decision)-/, '')}), which has not finished: nothing was done, and this can be run again`);
   // --decision names the decision a command's act carries out; check it before the command does anything.
   if (flags.decision !== undefined) {
     if (!flagStr('decision')) die('--decision needs a decision id (d-…)');
@@ -65,7 +84,7 @@ else {
   // done: the dashboard has its answer, then the supervisor is told
   // a command that set a failing exit code (preview start when the app died) answers from its exit
   // after a command that neither died nor set a failing exit code: the dashboard's reply, then its events
-  Promise.resolve(settled).then(() => { if (!process.exitCode) { replyNow(); hookCommandEvents('after', command); } deliverNudges(); }, (e) => die(e?.message ?? String(e)));
+  Promise.resolve(settled).finally(freeSpends).then(() => { if (!process.exitCode) { replyNow(); hookCommandEvents('after', command); } deliverNudges(); }, (e) => die(e?.message ?? String(e)));
 }
 }
 /* dispatch end */

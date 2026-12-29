@@ -1,7 +1,7 @@
 {
   "file": "test/thread-send-error-kept.test.mjs",
-  "ticket": "kit-1804-apps-port-send-id-adopt",
-  "sha256": "941a0b0ff57ddeddb9864ba8dec1ac32911127ad6de633c479f8f4b08cfdd627",
-  "source_sha256": "6bf4c874b820d562a429bb5e410767457c61621c473f6c9d7e4c50e5d7c5efd6",
-  "note": "kit-1804: the page hook stops the poll by f === window.load and knows the Send's ticker by its words (the built app renames functions). Every assert is main's, word for word."
+  "ticket": "kit-2266-thread-send-state-in-body",
+  "sha256": "96a6e1406dd216a32a1b8abd65f34343efc7c63380d9b6a8647eb2e05a29ff5e",
+  "source_sha256": "96a6e1406dd216a32a1b8abd65f34343efc7c63380d9b6a8647eb2e05a29ff5e",
+  "note": "kit-2266-thread-send-state-in-body: the \"Still sending\" note is read from the chat's line, where it was read from under the field; every other check is as it was. Before: kit-1804: the page hook stops the poll by f === window.load and knows the Send's ticker by its words (the built app renames functions). Every assert is main's, word for word."
 }

@@ -1,8 +1,8 @@
 /* imports start */
 import path from 'node:path';
 import { ackIndex } from './acks.mjs';
-import { appendLog } from './log-sync.mjs';
 import { covered } from './observe.mjs';
+import { decideAndAppend } from './engine/guard.mjs';
 import { edgeWhy } from './holds.mjs';
 import { explained } from './observe.mjs';
 import { isObj } from './canvas-command.mjs';
@@ -23,7 +23,6 @@ import { readLog } from './log-sync.mjs';
 import { readMovesCache } from './remediation.mjs';
 import { rulingHolds } from './acks.mjs';
 import { runPath } from './state.mjs';
-import { setLogCache } from './log-sync.mjs';
 import { sha256 } from './lens.mjs';
 import { tickets } from './graph.mjs';
 import { tryLock } from './log.mjs';
@@ -278,8 +277,11 @@ export function closeStuckQuestions() {
     // a dashboard and a supervisor may both get here: one writes, from the log read afresh; a run that
     // finds the lock held leaves it to the next run
     tryLock(runPath('stuck-digest'), () => {
-      setLogCache((null));
-      for (const q of open()) appendLog({ type: 'question', op: 'set', id: q.id, status: 'withdrawn', reason: STUCK_CLOSED }, 'supervisor');
+      try { decideAndAppend({
+        outside: () => '', read: () => ({ state: open().map((q) => q.id), path: 'full', reason: 'no-index-yet' }), check: (ids) => ids,
+        watch: (l, ids) => l.type === 'question' && ids.includes(l.id),
+        lines: (ids) => ids.map((id) => ({ type: 'question', op: 'set', id, status: 'withdrawn', reason: STUCK_CLOSED })), by: 'supervisor',
+      }); } catch (e) { if (e.code !== 'busy') throw e; } // the next look closes them
     });
   } catch (e) { warn(`an old stuck-work question was not closed: ${e?.message ?? e}`); } finally { process.exit = exit; }
 }

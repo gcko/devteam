@@ -321,11 +321,12 @@ test('answer leaves threads: chat, a default, a turn in another thread, a withdr
   assert.deepEqual([X.show(Tq).status, X.show(Tq).ready?.outcome], ['open', 'Answered in thread: Skip them'], 'proposed by the answer, not resolved by the post');
   assert.equal(X.resolvedObs(Tq).length, 0, 'no observation from the post');
 
-  // the same, but the post completes the question: it resolves, with the post's own words
+  // the same, and the post completes the question: the answer given meanwhile stands
   const Qv = posts('Share the passwords of the staging database');
   const Tv = X.about(Qv);
   post(Qv, ['answer', Qv, 'SUPWORDS skip them', '--from-chat', '--said', 'skip them'], { SLOW: 'one', LATER: 'two' });
-  X.resolvedBy(Tv, Qv, 'Answered: Posted 2 secrets');
+  assert.equal(X.answerLine(Qv).channel, 'chat', 'the chat answer stands');
+  X.stillOpen(Tv, 'a chat answer during a completing post');
 });
 
 test('answer stands: a thread whose lines the log would refuse stays open with a warning, the answer recorded and the command exiting 0', (t) => {
