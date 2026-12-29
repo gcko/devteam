@@ -21,7 +21,8 @@ const limit = Math.min(45, Number(option('--limit') ?? 45) || 45);
 const base = fs.mkdtempSync(path.join(os.tmpdir(), 'bm-'));
 const groups = new Set();
 const kill = (pid) => { try { process.kill(-pid, 'SIGKILL'); } catch {} };
-const clean = () => { for (const g of groups) kill(g); fs.rmSync(base, { recursive: true, force: true, maxRetries: 5 }); };
+// what a case made so that it can't be removed is said, and costs no number
+const clean = () => { for (const g of groups) kill(g); try { fs.rmSync(base, { recursive: true, force: true, maxRetries: 5 }); } catch (e) { process.stderr.write(`left behind: ${base} (${e.code})\n`); } };
 
 function run(name) {
   const file = path.join(dir, `case-${name}.mjs`);

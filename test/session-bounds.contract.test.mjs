@@ -8,7 +8,7 @@
 //   T1        the temp folder's name
 //   P1        the time it takes
 //   D1 to D3  the document
-//   M1, M2    the measure
+//   M1 to M3  the measure
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -843,6 +843,14 @@ test('D3 the document\'s fields, times and lengths are the code\'s', () => {
 
 const measure = (args = [], env = {}) => spawnSync(process.execPath, [path.join(root, 'test', 'bounds-measure.mjs'), ...args], { encoding: 'utf8', timeout: 90000, env: { ...process.env, NODE_TEST_CONTEXT: undefined, ...env } });
 
+// the process whose id is in the file ends within 5 seconds; just killed it can still be listed, as a zombie
+const gone = (file) => {
+  const pid = Number(fs.readFileSync(file, 'utf8'));
+  const is = () => { try { process.kill(pid, 0); } catch { return true; } try { return / Z /.test(fs.readFileSync(`/proc/${pid}/stat`, 'utf8')); } catch { return true; } };
+  for (let i = 0; i < 100 && !is(); i++) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+  return is();
+};
+
 test('M1 the measure counts a case that says it is bounded, and a missing, failing, silent or slow one as 0', (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bounds-measure-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -855,17 +863,13 @@ test('M1 the measure counts a case that says it is bounded, and a missing, faili
   put('temp', '');
   const pidFile = path.join(dir, 'pid');
   put('failing', `import fs from 'node:fs'; import { spawn } from 'node:child_process'; const c = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' }); fs.writeFileSync(${JSON.stringify(pidFile)}, String(c.pid)); console.log('bounded'); setInterval(() => {}, 1000);`);
-  const r = run('--limit', '3', '--why');
+  const r = run('--limit', '10', '--why');
   assert.equal(r.stdout, '1\n');
   assert.match(r.stderr, /^processes: bounded$/m);
   assert.match(r.stderr, /^memory: exit 1$/m);
   assert.match(r.stderr, /^temp: it did not say it was bounded$/m);
-  assert.match(r.stderr, /^failing: not done in 3 s$/m);
-  const pid = Number(fs.readFileSync(pidFile, 'utf8'));
-  // a process just killed can still be listed, as a zombie, until it is reaped
-  const gone = () => { try { process.kill(pid, 0); } catch { return true; } try { return / Z /.test(fs.readFileSync(`/proc/${pid}/stat`, 'utf8')); } catch { return true; } };
-  for (let i = 0; i < 100 && !gone(); i++) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
-  assert.ok(gone(), 'what a slow case started is gone too');
+  assert.match(r.stderr, /^failing: not done in 10 s$/m);
+  assert.ok(gone(pidFile), 'what a slow case started is gone too');
 });
 
 test('M2 with its own cases it prints one number, 0 while there are none, and is done in a minute', () => {
@@ -876,4 +880,35 @@ test('M2 with its own cases it prints one number, 0 while there are none, and is
   assert.match(r.stdout, /^[0-4]\n$/);
   assert.ok(Number(r.stdout) <= there.length, `${r.stdout.trim()} of the cases there: ${there.join(', ') || 'none'}`);
   assert.ok(Date.now() - t < 60000);
+});
+
+test('M3 a case has a home and a temp folder of its own and no devteam variable, runs beside the others, and leaves nothing', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bounds-measure-')), out = path.join(dir, 'out'), at = (f) => path.join(dir, f);
+  const locked = at('locked');
+  t.after(() => { if (fs.existsSync(locked)) try { fs.chmodSync(fs.readFileSync(locked, 'utf8'), 0o700); } catch {} fs.rmSync(dir, { recursive: true, force: true }); });
+  fs.mkdirSync(out);
+  const put = (name, body) => fs.writeFileSync(at(`case-${name}.mjs`), `import fs from 'node:fs'; import { spawn } from 'node:child_process'; const at = (f) => ${JSON.stringify(dir + path.sep)} + f;\n${body}`);
+  const child = (f) => `const c = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], { stdio: 'ignore' }); c.unref(); fs.writeFileSync(at('${f}'), String(c.pid));`;
+  // each of two says it only once the other runs too, so one after the other neither does
+  const both = (me, other) => `fs.writeFileSync(at('${me}'), ''); for (let i = 0; i < 100 && !fs.existsSync(at('${other}')); i++) await new Promise((r) => setTimeout(r, 100)); if (fs.existsSync(at('${other}'))) console.log('bounded');`;
+  const env = { HOME: at('home'), TMPDIR: out, DEVTEAM_HOME: at('home'), DEVTEAM_ROLE: 'supervisor' };
+  put('processes', `${child('pid')} ${both('one', 'two')}`);
+  put('memory', both('two', 'one'));
+  put('temp', "console.log('bounded'); console.log('or not');");
+  put('failing', `const { HOME, TMPDIR } = process.env, own = (d) => d.startsWith(at('out') + '/') && fs.statSync(d).isDirectory(); if (own(HOME) && own(TMPDIR) && !Object.keys(process.env).some((k) => k.startsWith('DEVTEAM_'))) console.log('bounded');`);
+  const r = measure(['--cases', dir, '--why'], env);
+  assert.deepEqual([r.status, r.stdout, r.stderr], [0, '3\n', 'processes: bounded\nmemory: bounded\ntemp: it did not say it was bounded\nfailing: bounded\n']);
+  assert.ok(gone(at('pid')), 'what a case that ended had started');
+  assert.deepEqual(fs.readdirSync(out), []);
+  // interrupted, it takes its cases and its folder with it
+  for (const c of ['memory', 'temp', 'failing']) fs.rmSync(at(`case-${c}.mjs`));
+  put('processes', `${child('pid')} setTimeout(() => {}, 60000);`);
+  fs.rmSync(at('pid'));
+  const cut = spawnSync(process.execPath, [path.join(root, 'test', 'bounds-measure.mjs'), '--cases', dir], { encoding: 'utf8', timeout: 4000, env: { ...process.env, NODE_TEST_CONTEXT: undefined, ...env } });
+  assert.deepEqual([cut.status, cut.stdout, fs.readdirSync(out)], [1, '', []]);
+  if (fs.existsSync(at('pid'))) assert.ok(gone(at('pid')), 'what the interrupted case had started');
+  // a folder that can't be removed costs no number (root can remove any)
+  put('processes', "const d = process.env.TMPDIR + '/d'; fs.mkdirSync(d); fs.writeFileSync(d + '/f', ''); fs.writeFileSync(at('locked'), d); fs.chmodSync(d, 0); console.log('bounded');");
+  const kept = measure(['--cases', dir], env);
+  assert.deepEqual([kept.status, kept.stdout], [0, '1\n'], kept.stderr);
 });
