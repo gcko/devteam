@@ -1,5 +1,5 @@
-// lib/kit.mjs gives every git a test starts pack.window=0 and core.compression=0: a fixture commits the whole
-// kit and pushes it to a throwaway origin, and compressing that was most of the fixture's CPU.
+// lib/kit.mjs puts pack.window=0 and core.compression=0 in the environment the git of a test inherits: a fixture
+// commits the whole kit and pushes it to a throwaway origin, and compressing that was most of the fixture's CPU.
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -40,14 +40,16 @@ console.log(JSON.stringify({ env: Object.fromEntries(Object.entries(process.env)
 };
 
 test('entries already in GIT_CONFIG_COUNT are kept, and the two settings come after them', () => {
-  assert.deepEqual(imported({}), {
+  const alone = {
     env: { GIT_CONFIG_COUNT: '2', GIT_CONFIG_KEY_0: 'pack.window', GIT_CONFIG_VALUE_0: '0', GIT_CONFIG_KEY_1: 'core.compression', GIT_CONFIG_VALUE_1: '0' },
     read: ['0', '0', 'unset'],
-  }, 'none given');
+  };
+  assert.deepEqual(imported({}), alone, 'none given');
   // git takes the last entry for a key, so a given pack.window gives way only to one after it
   const given = { GIT_CONFIG_KEY_0: 'devteam.given', GIT_CONFIG_VALUE_0: 'kept', GIT_CONFIG_KEY_1: 'pack.window', GIT_CONFIG_VALUE_1: '7' };
   assert.deepEqual(imported({ GIT_CONFIG_COUNT: '2', ...given }), {
     env: { GIT_CONFIG_COUNT: '4', ...given, GIT_CONFIG_KEY_2: 'pack.window', GIT_CONFIG_VALUE_2: '0', GIT_CONFIG_KEY_3: 'core.compression', GIT_CONFIG_VALUE_3: '0' },
     read: ['0', '0', 'kept'],
   }, 'two given');
+  assert.deepEqual(imported({ GIT_CONFIG_COUNT: 'x' }), alone, 'a count git would refuse');
 });
