@@ -3,7 +3,12 @@
 // viewer observer, and the viewer bar's click and Escape listeners and its observer. bootLibrary() runs them once,
 // from LibraryClient's effect. artRemotePing is index.html's const, assigned here once (render.ts reads it): null
 // until the boot.
-import { load } from '../data';
+import { flash, unflash } from '../../shared/flash/flash';
+import { pageClock } from '../board/changelog';
+import { load, redrawNow, reportFailure } from '../data';
+import { STALE, sending } from '../data/boot';
+import { OVERLAYS } from '../data/press';
+import { peekFor } from '../peeks';
 import { $ } from '../shell/page';
 import { shell } from '../shell/state';
 import { viewerState } from '../viewer/state';
@@ -17,6 +22,55 @@ type Loose = any;
 
 
 export let artRemotePing: Loose = null;
+
+// Archive and Restore on a card (kit-2186; the route, artifact-archive@1 §2). The card changes tab at once: an overlay
+// on the page's data, as press() lays one. The answer then toasts, with Undo (the other press), or takes the overlay
+// off, so the card goes back, and flashes the route's words. press() itself reads a refusal's `error`, which this
+// route doesn't send. An Undo is often pressed before any read has the first press, so data that agrees with it can be
+// older than both. So the overlay goes by the read, not by what it says: once one begun after the answer has ended, at
+// the next draw of a good read not marked stale, which has the press and anything done since. ARCHIVING: the slugs on
+// their way; a second press on one is none.
+export const ARCHIVING = new Set<string>();
+export async function archiveTo(slug: string, archived: boolean): Promise<void> {
+  if (ARCHIVING.has(slug)) return;
+  const key = `press:archive:${slug}`;
+  const isIt = (a: Loose) => a.slug === slug && a.at === 'main';
+  const as = archived ? { at: new Date().toISOString(), by: 'owner', goal: null, via: 'owner' } : undefined;
+  const ov = {
+    confirmedAt: 0,
+    data: (d: Loose) => ({ ...d, library: { ...d.library, artifacts: (d.library?.artifacts ?? []).map((a: Loose) => (isIt(a) ? { ...a, archived: as } : a)) } }),
+    agrees: () => pageClock.READ_OK && !STALE,
+  };
+  // an earlier press's, confirmed but not yet read back (an Undo pressed at once): a refusal puts that one back
+  const was = OVERLAYS.get(key);
+  ARCHIVING.add(slug);
+  OVERLAYS.set(key, ov);
+  redrawNow();
+  let words: string | null = null, status: number | undefined;
+  try {
+    const r = await sending(() => fetch(`/api/artifact/archive?slug=${encodeURIComponent(slug)}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ archived }) }));
+    status = r.status;
+    const j = await r.json().catch(() => null);
+    if (!r.ok || j?.ok !== true) words = typeof j?.words === 'string' && j.words ? j.words : `the server answered ${r.status}`;
+  } catch { words = 'no answer came back. Reload the page to see where this artifact is now.'; }
+  ARCHIVING.delete(slug);
+  if (words !== null) {
+    if (was) OVERLAYS.set(key, was);
+    else OVERLAYS.delete(key);
+  }
+  redrawNow();
+  unflash(key);
+  if (words === null) (window as Loose).toast(archived ? 'Archived' : 'Restored', { undo: { run: () => {
+    // a toast left from before a later press: the card is already where its Undo would put it
+    if (!!((shell.DATA as Loose)?.library?.artifacts ?? []).find(isIt)?.archived === archived) void archiveTo(slug, !archived);
+  } } });
+  else {
+    reportFailure({ action: 'artifact-archive', status, id: slug });
+    flash({ key, tone: 'error', clears: 'sticky', text: `Not saved: ${words}`, action: { label: 'Open', run: () => { location.hash = peekFor('lib', `artifact:${slug}`); } } });
+  }
+  await load({ force: true });
+  ov.confirmedAt = Date.now();
+}
 
 export function bootLibrary() {
 // The Library's ask of the dashboard's fetch of origin (kit-750): while the page (a viewer tab too) is
@@ -48,6 +102,11 @@ artRemotePing = (() => {
   document.addEventListener('visibilitychange', () => void tick());
   return { now() { if (Date.now() - askedAt > 10000) void tick(); }, status: () => last };
 })();
+// a card's Archive and Restore; the grid keeps its node, its cards don't
+$('lib-grid')!.addEventListener('click', (e: Loose) => {
+  const b = e.target instanceof Element ? e.target.closest('[data-lib-archive], [data-lib-restore]') : null;
+  if (b && !b.disabled) void archiveTo(b.dataset.libArchive ?? b.dataset.libRestore, b.dataset.libArchive !== undefined);
+});
 // a frame this page's frame-src refuses (on a laptop, a preview's own origin) goes at once, before Chrome's
 // error page shows in it: the blocked address's origin must be the frame's exactly
 document.addEventListener('securitypolicyviolation', (e: Loose) => {
