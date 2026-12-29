@@ -590,10 +590,16 @@ test('per-file temp and the shim', async (t) => {
 test('a shared dir too long for tmux: the scratch folder goes in its nearest short ancestor', { skip: process.platform === 'darwin' ? 'macOS keeps /tmp' : false }, async (t) => {
   const { out, env } = fixtureEnv(t);
   const base = shortShared(t), S = longIn(base);
+  // a killed runner's folder there, two hours old
+  const stale = path.join(base, 'dtr-Stale1');
+  fs.mkdirSync(stale);
+  fs.writeFileSync(path.join(stale, '.dtr-owner'), String(spawnSync(process.execPath, ['-e', '']).pid));
+  fs.utimesSync(stale, Date.now() / 1000 - 7200, Date.now() / 1000 - 7200);
   const r = await runRunner([fx('env.mjs')], { env: { ...env, DEVTEAM_TEST_SHARED_TMP: S } });
   assert.equal(r.code, 0, r.stdout + r.stderr);
   const e = readJson(path.join(out, 'env.json'));
   assert.equal(path.dirname(e.TMPDIR), base, 'beside the long path, not in /tmp');
+  assert.equal(fs.existsSync(stale), false, 'swept there, not in the long shared dir');
   assert.equal(e.shared, S);
   assert.equal(fs.existsSync(e.TMPDIR), false, 'the scratch folder is gone');
 });
@@ -693,11 +699,11 @@ test('an unset PATH gives the child no empty PATH entry', async (t) => {
 
 test('the default shared dir', async (t) => {
   const { out, env } = fixtureEnv(t);
-  const X = fresh('tmpdir');
-  t.after(() => fs.rmSync(X, { recursive: true, force: true }));
+  const X = shortShared(t);
   const r = await runRunner([fx('env.mjs')], { env: { ...env, DEVTEAM_TEST_SHARED_TMP: undefined, TMPDIR: X } });
   assert.equal(r.code, 0, r.stdout + r.stderr);
   assert.equal(readJson(path.join(out, 'env.json')).shared, X);
+  assert.deepEqual(fs.readdirSync(X).filter((n) => n.startsWith('dtr-')), [], 'the runner makes no scratch folder for itself');
 });
 
 test('two files at once claim distinct port blocks', async (t) => {
