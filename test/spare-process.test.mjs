@@ -446,6 +446,7 @@ test('D1: each send is served the same with a page open as with none, and leaves
     assert.deepEqual(shapeErrors('timing', a), []);
     assert.ok(a.start_ms <= a.reply_ms, 'it began before it answered');
   }
+  assert.equal(new Set(actions().map((a) => a.save)).size, actions().length, 'an id for each action');
   assert.deepEqual([...new Set(actions().map((a) => a.command))].sort(), ['answer', 'thread', 'thread new'], "the kit's own names, never what was typed");
   for (const spare of [false, true]) assert.ok(savesOf(F).some((l) => l.part === 'guard' && actions().some((a) => a.spare === spare && a.save === l.save)), `a save's own lines carry its action's id, served by ${spare ? 'a spare' : 'a fresh process'}`);
 });
@@ -486,7 +487,7 @@ test('D7: every place that runs an action passes the request, the person and the
   const pane = ['server', 'routes'].flatMap((f) => cliRead(fs.readFileSync, fs, path.join(kit, `scripts/lib/dashboard/${f}.mjs`), 'utf8').split('\n').filter((l) => /\bpaneAnswer\(\{/.test(l)));
   assert.equal(pane.length, 2, 'the pane answer and its one caller');
   for (const l of pane) assert.match(l, /paneAnswer\(\{ req, /, 'the pane answer is given the request');
-  for (const l of calls) for (const k of ['req', 'person', 'grant']) assert.match(l.slice(l.indexOf('runAction(')), new RegExp(`[{,] ${k}\\b`), `${k}: ${l.trim().slice(0, 120)}`);
+  for (const l of calls) for (const k of ['req', 'person(?!: null)', 'grant']) assert.match(l.slice(l.indexOf('runAction(')), new RegExp(`[{,] ${k}\\b`), `${k}: ${l.trim().slice(0, 120)}`);
 });
 
 test("D6: an action's times count from the server taking the request", { timeout: 200000 }, async (t) => {

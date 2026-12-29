@@ -170,7 +170,7 @@ export async function cmdDashboard() {
   const describing = new Map();
   // /api/artifact-versions runs in flight, by slug: one child process however many ask at once
   const versioning = new Map();
-  // person: the request's (kit-252), on this child's env alone
+  // person: the request's (kit-252), told to the process that runs this command and to no other
   // grant: the request's computer (kit-74), as the person is; both are always given, null for none, and
   // an action whose caller left one out is refused (runOwnerAction), never taken as the owner's.
   // Each leaves its times beside the save's own (log-engine@1 §9), under one save id.

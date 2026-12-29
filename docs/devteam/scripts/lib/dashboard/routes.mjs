@@ -1057,7 +1057,7 @@ export async function dashRoutesOwner(D, req, res, q) {
     const gw = (k) => { const v = req.headers[`x-devteam-gateway-${k}`]; return typeof v === 'string' ? v : null; };
     const turnProof = ['thread-say', 'thread-new', 'thread-reopen'].includes(name) && threadsNeedGateway() && gw('ts') && gw('nonce') && gw('sig') ? { port: D.port, ts: gw('ts'), nonce: gw('nonce'), sig: gw('sig'), body: Buffer.from(body, 'utf8').toString('base64') } : null;
     // the two never meet: words on stdin are answer and goal-decide's, a turn's proof thread say and new's
-    // and the computer's mark (kit-74), on that child's env alone, as the person is
+    // the person and the computer's mark (kit-74) are never in this env: runAction hands them over
     const env = turnProof ? { DEVTEAM_TURN_PROOF: 'stdin' } : {};
     failed.ran = true;
     const r = await runAction(args, { timeout: ACTION_MS[name] ?? 0, req, person, grant, env, ...(turnProof ? { input: JSON.stringify({ proof: turnProof }) } : { input }) });
