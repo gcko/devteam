@@ -147,10 +147,18 @@ export function frameFor(it: Loose) {
     it.frame.setAttribute('role', 'tabpanel');
     it.frame.setAttribute('aria-label', String(it.x.name));
     conceal(it.frame, hs.selected !== it.x.root);
-    it.frame.append(el('h2', '', it.x.name));
+    // kit-2080: said here too: the flash shows on the Overview alone (flash@3), and this is the tab the owner opened
+    const why = 'The hub doesn\'t know this project yet: the box hasn\'t caught up with it.';
+    const reload = () => location.reload();
+    const note = el('div', 'oa-note');
+    const again = el('button', '', 'Reload');
+    again.type = 'button';
+    again.onclick = reload;
+    note.append(el('p', '', why), again);
+    it.frame.append(el('h2', '', it.x.name), note);
     it.addr = urlOf(it.x);
     const fk = frameFor.key(it.addr);
-    if (fk) flash({ key: fk, tone: 'warning', text: it.x.name, detail: 'The hub doesn\'t know this project yet: the box hasn\'t caught up with it.', action: { label: 'Reload', run: () => location.reload() }, clears: 'fix' });
+    if (fk) flash({ key: fk, tone: 'warning', text: it.x.name, detail: why, action: { label: 'Reload', run: reload }, clears: 'fix' });
     it.loaded = Promise.resolve();
     dom.framesEl.append(it.frame);
   }
