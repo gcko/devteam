@@ -15,17 +15,27 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const WORKFLOWS = path.join(ROOT, '.github', 'workflows');
 const TEST_YML = '.github/workflows/test.yml';
 const posix = (p) => p.split(path.sep).join('/');
+// The files git tracks under root, as the key's own list has them: another test may be writing beside them
+// (test/lib/ui-forms.mjs compiles into apps/dashboard/.ui-forms-<pid>/), and a checkout has none of that.
+const git = (root, ...args) => {
+  const r = spawnSync('git', args, { cwd: root, env: { PATH: process.env.PATH, HOME: root, GIT_CONFIG_NOSYSTEM: '1' }, encoding: 'utf8', timeout: 30000, maxBuffer: 1 << 26 });
+  assert.equal(r.status, 0, `git ${args[0]}: ${r.stderr || r.error}`);
+  return r.stdout;
+};
+const tracked = (root) => git(root, 'ls-files', '-z').split('\0').filter(Boolean).map((f) => path.join(root, f));
 const isFile = (f) => fs.statSync(f, { throwIfNoEntry: false })?.isFile() ?? false;
 const isDir = (f) => fs.statSync(f, { throwIfNoEntry: false })?.isDirectory() ?? false;
 
 // ---- the workflow ----
 const workflow = (name) => fs.readFileSync(path.join(WORKFLOWS, name), 'utf8').split('\n').filter((l) => !/^\s*#/.test(l));
-// build-apps' steps in order, each { text, field(name) } with a field's value (a | block's lines as an array)
-function buildSteps(lines) {
+const buildJob = (lines) => {
   const at = lines.indexOf('  build-apps:');
   assert.ok(at !== -1, 'test.yml has a build-apps job');
   const end = lines.findIndex((l, i) => i > at && /^  \S/.test(l));
-  const job = lines.slice(at, end === -1 ? undefined : end);
+  return lines.slice(at, end === -1 ? undefined : end);
+};
+// its steps in order, each { text, field(name) } with a field's value (a | block's lines as an array)
+function buildSteps(job) {
   const steps = [];
   for (const l of job.slice(job.indexOf('    steps:') + 1)) {
     if (/^      - /.test(l)) steps.push([`        ${l.slice(8)}`]);
@@ -45,7 +55,8 @@ function buildSteps(lines) {
     },
   }));
 }
-const steps = buildSteps(workflow('test.yml'));
+const job = buildJob(workflow('test.yml'));
+const steps = buildSteps(job);
 const using = (action) => {
   const found = steps.filter((s) => s.field('uses')?.startsWith(`${action}@`));
   assert.equal(found.length, 1, `build-apps uses ${action} once`);
@@ -87,12 +98,13 @@ const base = (glob) => (glob.includes('*') ? glob.slice(0, glob.indexOf('*')).re
 /**
  * Every file of the repo at `root` the apps' builds read: a Map of its path from root to what led there.
  * An app is a folder the build command builds (apps/<app>/ with a package.json), and all of it counts but what
- * its .gitignore names. A file or folder outside the app counts when the app's build script, a tsconfig, an
+ * its .gitignore names; a folder's files are the ones git tracks. A file or folder outside the app counts when the app's build script, a tsconfig, an
  * import or a stylesheet names it, and is followed in turn; and so does a browserslist or PostCSS config in a
  * folder above it, the root package.json among them: a browserslist there changes both apps' output. A reference that leads to no file fails.
  */
 function buildReads(root) {
   const reads = new Map();
+  const files = tracked(root);
   const apps = fs.readdirSync(path.join(root, 'apps')).map((a) => path.join(root, 'apps', a)).filter((d) => isFile(path.join(d, 'package.json')));
   const made = new Set(['node_modules', ...apps.flatMap((d) => (isFile(path.join(d, '.gitignore'))
     ? fs.readFileSync(path.join(d, '.gitignore'), 'utf8').split('\n').filter(Boolean).map((l) => path.join(d, l)) : []))]);
@@ -103,7 +115,7 @@ function buildReads(root) {
     if (isMade(f)) return;
     // git's list, and so the key, holds where a link points and nothing of what is there
     assert.ok(!fs.lstatSync(f).isSymbolicLink(), `${posix(path.relative(root, f))} is a symlink, whose target the key can't hold (${why})`);
-    if (isDir(f)) { for (const e of fs.readdirSync(f)) add(path.join(f, e), why); return; }
+    if (isDir(f)) { for (const e of files) if (e.startsWith(f + path.sep)) add(e, why); return; }
     const rel = posix(path.relative(root, f));
     assert.ok(!rel.startsWith('../'), `${why} leads outside the repo: ${f}`);
     if (reads.has(rel)) return;
@@ -135,9 +147,9 @@ function buildReads(root) {
     }
     for (const f of fs.readdirSync(d).filter((x) => /^tsconfig.*\.json$/.test(x))) {
       const why = `${name}/${f}`;
-      const { extends: from = [], include = [], files = [], compilerOptions: o = {} } = json(path.join(d, f));
+      const { extends: from = [], include = [], files: named = [], compilerOptions: o = {} } = json(path.join(d, f));
       for (const ref of [from].flat().filter((x) => x.startsWith('.'))) follow(up(d, ref), why);
-      for (const ref of [...include, ...files, ...(o.typeRoots ?? [])]) if (fs.existsSync(up(d, base(ref)))) follow(up(d, base(ref)), why);
+      for (const ref of [...include, ...named, ...(o.typeRoots ?? [])]) if (fs.existsSync(up(d, base(ref)))) follow(up(d, base(ref)), why);
       for (const [alias, to] of Object.entries(o.paths ?? {})) {
         aliases.set(`${d}\0${alias}`, to.map((t) => up(up(d, o.baseUrl ?? '.'), t)));
         for (const t of to) if (!isMade(up(d, base(t)))) follow(up(d, base(t)), why);
@@ -167,7 +179,7 @@ function buildReads(root) {
       // there that leads up to something that exists, from the file's folder or from an app's (where the build runs
       // it), but for a folder that holds the file itself (a root, not something read)
       if (/^apps\/[^/]+\/src\//.test(rel)) continue;
-      for (const [, ref] of t.matchAll(/['"](\.\.\/[^'"\n]*)['"]/g)) {
+      for (const [, ref] of t.matchAll(/['"`](\.\.\/[^'"`$\n]*)['"`]/g)) {
         // from an app's folder the same words can lead out of the repo: then they weren't meant from there
         for (const to of new Set([up(dir, ref), ...apps.map((d) => up(d, ref)).filter((x) => x.startsWith(root + path.sep))])) {
           if (fs.existsSync(to) && !`${dir}${path.sep}`.startsWith(`${to}${path.sep}`)) follow(to, `${rel}'s '${ref}'`);
@@ -204,6 +216,7 @@ test('C2: a hit skips Node, npm ci and the build; a miss runs them; both upload 
   assert.equal(upload.field('if'), undefined, 'the upload runs either way');
   assert.equal(upload.field('name'), 'apps-build');
   assert.equal(upload.field('if-no-files-found'), 'error', 'an empty build fails');
+  assert.ok(!job.some((l) => l.includes('continue-on-error')), 'a failed step ends the job, so a half-made build is never saved');
   assert.equal(steps.length, 6, 'checkout, hash, cache, Node, build, upload: no other step');
 });
 
@@ -236,6 +249,8 @@ after(() => fs.rmSync(tmp, { recursive: true, force: true }));
 function repoWith(files) {
   const root = fs.mkdtempSync(path.join(tmp, 'r-'));
   for (const [f, t] of Object.entries(files)) { fs.mkdirSync(path.dirname(path.join(root, f)), { recursive: true }); fs.writeFileSync(path.join(root, f), typeof t === 'string' ? t : JSON.stringify(t)); }
+  git(root, 'init', '-q');
+  git(root, 'add', '-A');
   return root;
 }
 const APP = { 'apps/a/package.json': { scripts: { build: 'next build' } }, 'apps/a/.gitignore': 'node_modules/\nout/\nsrc/gen.ts\n', 'apps/a/src/page.tsx': "import g from './gen';\nimport react from 'react';\n" };
@@ -249,7 +264,7 @@ for (const [route, files, leads] of [
   ['a stylesheet', { 'apps/a/src/x.css': "@import '../../../css/y.css';\n", 'css/y.css': "a { background: url('./dot.png'); }", 'css/dot.png': '' }, ['css/dot.png', 'css/y.css']],
   ['a build script', { 'apps/a/package.json': { scripts: { build: 'node ../../tools/make.mjs && next build' } }, 'tools/make.mjs': "import './part.mjs';\n", 'tools/part.mjs': '' }, ['tools/make.mjs', 'tools/part.mjs']],
   ["a package.json's file: dependency", { 'apps/a/package.json': { scripts: { build: 'next build' }, dependencies: { y: 'file:../../lib' } }, 'lib/index.js': '' }, ['lib/index.js']],
-  ["a build script's path", { 'apps/a/package.json': { scripts: { build: 'node ./scripts/make.mjs' } }, 'apps/a/scripts/make.mjs': "const here = '.';\nconst f = path.resolve(here, '../../../docs/y.json'), root = path.join(here, '../../..');\n", 'docs/y.json': {}, 'docs/z.json': {} }, ['docs/y.json']],
+  ["a build script's path", { 'apps/a/package.json': { scripts: { build: 'node ./scripts/make.mjs' } }, 'apps/a/scripts/make.mjs': "const here = '.';\nconst f = path.resolve(here, '../../../docs/y.json'), g = path.resolve(here, `../../../docs/w.json`), root = path.join(here, '../../..');\n", 'docs/w.json': {}, 'docs/y.json': {}, 'docs/z.json': {} }, ['docs/w.json', 'docs/y.json']],
   ["a build script's path from the app's folder", { 'apps/a/package.json': { scripts: { build: 'node ./scripts/make.mjs' } }, 'apps/a/scripts/make.mjs': "const f = fs.readFileSync('../../docs/y.json');\n", 'docs/y.json': {} }, ['docs/y.json']],
   ["a config's new URL", { 'apps/a/next.config.mjs': "const here = new URL('.', import.meta.url), f = new URL('../../data.json', import.meta.url);\n", 'data.json': {} }, ['data.json']],
 ]) {
@@ -269,7 +284,16 @@ test('C7: an import that leads to no file fails, so a file the scan cannot find 
 test('C7: a symlink under apps/ fails, since the key would hold where it points and not what is there', () => {
   const root = repoWith({ ...APP, 'lib/y.ts': '' });
   fs.symlinkSync('../../../lib', path.join(root, 'apps/a/src/lib'));
+  git(root, 'add', '-A');
   assert.throws(() => buildReads(root), /apps\/a\/src\/lib is a symlink/);
+});
+
+test('C7: a folder another test makes under apps/ while this one reads is no file of the apps', () => {
+  const root = repoWith(APP);
+  fs.mkdirSync(path.join(root, 'apps/a/.ui-forms-1'));
+  fs.writeFileSync(path.join(root, 'apps/a/.ui-forms-1/x.js'), "import './gone.css';\n");
+  assert.deepEqual(missed(root, ['apps']), []);
+  assert.ok(![...buildReads(root).keys()].some((f) => f.includes('.ui-forms-1')));
 });
 
 test("C7: a build script's path is not followed out of the repo from the app's folder, only from its own", () => {
@@ -321,7 +345,7 @@ test("C9: test.yml's token only reads, and no other workflow uses a cached build
   const at = lines.indexOf('permissions:');
   assert.deepEqual(lines.slice(at, at + 3).map((l) => l.trimEnd()), ['permissions:', '  contents: read', 'concurrency:'], 'contents: read and nothing else');
   assert.equal(lines.filter((l) => /^\s*permissions:/.test(l)).length, 1, 'no job asks for more');
-  for (const f of fs.readdirSync(WORKFLOWS).filter((x) => x !== 'test.yml')) assert.ok(!workflow(f).some((l) => /uses:\s*actions\/cache/.test(l)), `${f} uses no cache`);
+  for (const f of fs.readdirSync(WORKFLOWS).filter((x) => x !== 'test.yml')) assert.ok(!workflow(f).some((l) => /uses:\s*['"]?actions\/cache/.test(l)), `${f} uses no cache`);
   const release = workflow('test-stress.yml').join('\n');
   assert.match(release, /npm ci --ignore-scripts && DEVTEAM_BASE_PATH= npm run build/, "the release check's build-apps builds");
 });
