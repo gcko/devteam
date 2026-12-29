@@ -18,7 +18,7 @@ const { g, packagePinPair, pairOf, editSettings, instance, sync } = await setup(
 test('M4 a pin of another version than the head\'s upstream_base, and a deleted pair, are refused with both fixes', async () => {
   const I = await instance('m4');
   const q = I.answered();
-  const fixes = /restore main's pair \(git checkout origin\/main -- docs\/devteam\/package\.json docs\/devteam\/package-lock\.json, which needs no registry\) or run devteam\.mjs package pin v0\.10[01]\.0/;
+  const fixes = /restore main's pair \(git checkout origin\/main -- docs\/devteam\/package\.json docs\/devteam\/package-lock\.json, which fetches nothing\) or run devteam\.mjs package pin v0\.10[01]\.0/;
   const A = I.pr('wrong-version', { pin: '0.101.0' });
   const a = I.dt([...A.args, '--approved', q, '--dry-run']);
   assert.notEqual(a.status, 0, 'M4 another version: refused');
@@ -31,10 +31,10 @@ test('M4 a pin of another version than the head\'s upstream_base, and a deleted 
     assert.match(d.out, /deletes the pin pair \(docs\/devteam\/package\.json, docs\/devteam\/package-lock\.json missing at its head\)/, `M4 ${slug}: named`);
     assert.match(d.out, fixes, `M4 ${slug}: both fixes`);
   }
-  // a pair whose fields are right but whose bytes aren't packagePinPair's: refused, the registry up or not
+  // a pair whose fields are right but whose bytes aren't packagePinPair's: refused, GitHub up or not
   const odd = Object.fromEntries(Object.entries(pairOf('0.101.0')).map(([k, t]) => [k, k === 'package.json' ? t.replace('\n}\n', ',\n  "scripts": {}\n}\n') : t]));
   const J = await instance('m4-unreachable', { fail: 'unreachable' });
-  for (const [X, label] of [[J, 'registry unreachable'], [I, 'registry up']]) {
+  for (const [X, label] of [[J, 'GitHub unreachable'], [I, 'GitHub up']]) {
     const B = X.pr('odd-bytes', { pin: odd, set: 'v0.101.0' });
     const b = X.dt([...B.args, '--approved', X === I ? q : X.answered(), '--dry-run']);
     assert.notEqual(b.status, 0, `M4 other bytes, ${label}: refused`);
@@ -46,12 +46,6 @@ test('M4 a pin of another version than the head\'s upstream_base, and a deleted 
   assert.notEqual(t.status, 0, 'M4 a number upstream_base: refused');
   assert.doesNotMatch(t.out, /TypeError|    at /, `M4 a number upstream_base: no throw (${t.out.slice(0, 600)})`);
   assert.match(t.out, /pins @sanctuarycomputer\/devteam@0\.101\.0, but upstream_base at its head is 5/, 'M4 a number upstream_base: named');
-  // a DEVTEAM_NPM_REGISTRY npmRun refuses (not http://127.0.0.1:<port>/): the merge is refused, never a layout-1 skip (final-1 F2)
-  const X = I.pr('pin-bad-registry', { pin: '0.101.0', set: 'v0.101.0' });
-  const x = I.dt([...X.args, '--approved', q, '--dry-run'], { DEVTEAM_NPM_REGISTRY: 'http://localhost:1/' });
-  assert.notEqual(x.status, 0, `M4 a bad DEVTEAM_NPM_REGISTRY: refused (${x.out})`);
-  assert.match(x.out, /can't check the pin @sanctuarycomputer\/devteam@0\.101\.0: .*DEVTEAM_NPM_REGISTRY/, 'M4 a bad DEVTEAM_NPM_REGISTRY: named');
-  assert.doesNotMatch(x.out, /pin: can't verify/, 'M4 a bad DEVTEAM_NPM_REGISTRY: not a skip');
   // a branch with no merge base with main: refused, never unchecked
   const w = path.join(path.dirname(I.root), 'wt-orphan');
   g(['worktree', 'add', '-q', '--detach', w, 'origin/main'], I.root);

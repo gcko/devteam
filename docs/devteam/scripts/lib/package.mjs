@@ -24,7 +24,6 @@ import { logWriter } from './log.mjs';
 import { mainRef } from './log.mjs';
 import { mainRoot } from './state.mjs';
 import { out } from './base.mjs';
-import { packageSourceAt } from './settings.mjs';
 import { positional } from './state.mjs';
 import { projectInRepo } from './state.mjs';
 import { recurringRegistry } from './state.mjs';
@@ -32,6 +31,7 @@ import { redactUrl } from './links.mjs';
 import { releaseParts } from './pr-checks.mjs';
 import { repo } from './repos.mjs';
 import { settingsAt } from './settings.mjs';
+import { settingsRead } from './settings.mjs';
 import { sha256 } from './lens.mjs';
 import { spawnSync } from 'node:child_process';
 import { unreachable } from './box-pins.mjs';
@@ -39,62 +39,39 @@ import { warn } from './base.mjs';
 import { withLock } from './log.mjs';
 import { writerClass } from './log.mjs';
 /* imports end */
-// kit-install@1 (feature kit-package-dist): an instance pins the kit's npm package in two files, installs
+// kit-install@1 (feature kit-package-dist): an instance pins the kit's package in two files, installs
 // it verified beside the copy it runs, and from layout 2 runs it. The rules every package, merge, chore,
 // dashboard and launcher step keeps:
 // - Settings. package_name (default @sanctuarycomputer/devteam) is an owner
 //   setting. Every check reads package_name and upstream_repo from main's committed settings
 //   (settingsAt(main)), never from a PR's head or loadSettings().
 // - The pin pair. docs/devteam/package.json and docs/devteam/package-lock.json are packagePinPair's output
-//   for the registry's manifest of the version, byte for byte. layout is the manifest's devteam.layout (1
-//   or 2), read, never guessed: a manifest without one is refused, and so is one that disagrees with the
+//   for the release's own pack (kit-install@2), byte for byte. layout is the pack's devteam.layout (1
+//   or 2), read, never guessed: a pack without one is refused, and so is one that disagrees with the
 //   tag's launcher marker (below). For a PR that changes either file the expected version is
 //   upstream_base at its head without the v; a pin naming another version is refused, and so is a PR
 //   that deletes the pair (the fix: restore main's pair, or package pin <tag>).
-// - npm. The calls are exactly npm view <name>@<version> [<field>] [--json], npm ci [--dry-run] and npm
-//   audit signatures, each with --registry=<the registry>, --ignore-scripts, --prefix=<the folder it runs
-//   in> and --workspaces=false, each once, and no other argument in any form (no second or scoped registry,
-//   no --reg or --registry <url>, no ignore-scripts negation, no other prefix or workspace flag, no
-//   --userconfig or --globalconfig). With the last two npm never walks up to a package.json, its workspaces,
-//   its lock or an .npmrc above that folder (a workspace root above .kit would otherwise install its own
-//   lock, bytes the pin never named), so a workspace root or an .npmrc above changes nothing and is not
-//   refused (C4 runs real npm to show it). Each runs with npm_config_userconfig and npm_config_globalconfig naming
+// - npm. It only unpacks the pack the kit fetched and checked: the calls are exactly npm --version and npm
+//   ci, each with --offline, --ignore-scripts, --prefix=<the folder it runs in> and --workspaces=false, each
+//   once, and no other argument in any form (no registry, no --userconfig or --globalconfig). Offline, npm
+//   makes no request. With the last two npm never walks up to a package.json, its workspaces, its lock or
+//   an .npmrc above that folder, so a workspace root or an .npmrc above changes nothing and is not refused.
+//   Each runs with npm_config_userconfig and npm_config_globalconfig naming
 //   two different empty files (regular files; npm refuses one file for both), with no other variable whose
 //   name starts with npm_config_ in any letter case in its environment: those two names are lower-case,
 //   and NPM_CONFIG_USERCONFIG or any other spelling is another variable to drop (npm reads the prefix in
-//   any letter case: npm_config_*, NPM_CONFIG_* and a mixed spelling such as Npm_Config_* alike, a scoped
-//   npm_config_@scope:registry included), and in a folder the step made that holds no .npmrc: ci and
-//   audit in .kit/<version>-<hash>/, view in its own folder made outside the checkout (mkdtemp under
-//   os.tmpdir()) holding only a package.json the step writes ({}). An npm
-//   older than 9.5 can't verify attestations: a finding before layout 2, a refusal from it. A registry
-//   that can't be reached is not a refusal: a fetch or npm call that gets no answer in time, a network
-//   error, or any status but 200 and 404 (a 5xx, a 429), and an npm call that fails with a network code
-//   (ECONN*, ETIMEDOUT, EAI_AGAIN) or E5xx/E429, are unreachable, never a refusal. Unreachable is a finding
+//   any letter case: npm_config_*, NPM_CONFIG_* and a mixed spelling such as Npm_Config_* alike), and in a
+//   folder the step made that holds no .npmrc. An npm older than 9.5 is not used: a finding before layout
+//   2, a refusal from it. EINTEGRITY is a refusal.
+// - Answers. A release that can't be reached (no answer in time, a network error, a 5xx, a 429) is
+//   unreachable, never a refusal. Unreachable is a finding
 //   before layout 2; from it the step stops, changes nothing (current, verified.json and the pair stay as
-//   they were, and nothing records the version as refused), and the next run tries again. An npm E404 for
-//   the version is unpublished: a finding before layout 2, a refusal from it. EINTEGRITY is a refusal.
-// - The registry is https://registry.npmjs.org/. DEVTEAM_NPM_REGISTRY, for tests, replaces it only when it
-//   is exactly http://127.0.0.1:<port>/ (port 1 to 65535, no leading zero, the final slash, nothing after
-//   it). Unset or empty, it is the public registry; any other value (localhost, [::1], https, a path) stops
-//   the command with exit 1 naming the
-//   variable, and is never used or passed over for the public one. Set, it is the --registry of every npm
-//   call and the base of the kit's own fetches, and package status names it. It adds no reach: whoever
-//   sets the kit's environment can already run code in it (NODE_OPTIONS, PATH). The kit's own fetches
-//   never follow a redirect (redirect: 'manual'): a 3xx is unreachable, so no answer comes from another
-//   host.
-// - Provenance. The bundle at <registry>-/npm/v1/attestations/<name>@<version> is fetched once (15 s, at
-//   most 1 MiB). Its guards, in order, each a refusal naming the first that fails: the fetch answers 200 or
-//   404 (else unreachable, as above); not a 404 (no attestation); JSON with an attestations list;
-//   exactly one entry whose predicateType is https://slsa.dev/provenance/v1; its bundle.dsseEnvelope.payload
-//   is base64 of a JSON in-toto statement; subject is exactly one entry, whose digest.sha512 (128 hex) is
-//   the integrity's sha512; predicate.buildDefinition.externalParameters.workflow has repository
-//   https://github.com/<upstream_repo>, path .github/workflows/release.yml and ref refs/tags/v<version>;
-//   predicate.buildDefinition.resolvedDependencies[0].digest.gitCommit is the tag's commit in upstream_repo,
-//   on its default branch. npm audit signatures must then pass on the installed tree and report the
-//   package's attestation verified (its "has a verified attestation" line; passing on registry signatures
-//   alone is a refusal from layout 2, a finding before): it checks the signature, the kit the claims. The
-//   bundle the kit reads and the one npm verifies are fetched separately: a registry serving different
-//   bytes to each is a named limit.
+//   they were, and nothing records the version as refused), and the next run tries again. A 404 is
+//   unpublished: a finding before layout 2, a refusal from it.
+// - Provenance. The pack's signed bundle must name exactly the pack, upstream_repo, its
+//   .github/workflows/release.yml at refs/tags/v<version>, and the tag's commit in upstream_repo, on its
+//   default branch: packageProvenance's guards (its comment, below), each a refusal naming the first that
+//   fails.
 // - The install tree. docs/devteam/.kit/<version>-<first 12 hex of the integrity's sha512>/ holds the pair,
 //   node_modules/<name>/ (and whatever else npm writes there) and verified.json. Folders are made under
 //   withLock(.kit/.lock); current and the previous folder are kept, and a folder a live process holds open
@@ -134,26 +111,22 @@ import { writerClass } from './log.mjs';
 //   refuses to run a target that carries it.
 // - The command. devteam.mjs package pin <tag> | package install [--version v] [--into <dir>] (no project
 //   needed) | package status [--json].
-// The fakes: test/fixtures/kit-install/ (the trees, the pair, the registry's packages) and
-// test/lib/fake-registry.mjs (a loopback registry and an npm that keeps these rules or says which it saw
+// The fakes: test/fixtures/kit-install/ (the trees, the pair, the releases' packs) and
+// test/lib/fake-registry.mjs (a loopback GitHub and an npm that keeps these rules or says which it saw
 // broken). packagePinPair is loaded alone by its test: it names nothing outside its body, and no line of
 // it is a bare closing brace but its last.
-// kit-install@2 (kit-1050, design kit-package-dist revision 4): a second source, GitHub's release files,
-// until npm is set up. Every kit-install@1 rule stays; this adds:
-// - The setting. package_source is github or npm, an owner setting (governance-edit) read from main's
-//   committed settings as package_name is. Set, it is the source. Any other value is withheld, and what
-//   reads it checks it where it is used. Unset (kit-1975), the source is worked out for each version from
-//   what the two publish, never from a log: github, until npm has name@version with the integrity of its
-//   GitHub release (npmHasRelease says ready), then npm. No npm, no answer or another integrity leaves it
-//   github. package pin and package install --into work it out so. Merge holds a changed pin in
-//   the npm form to its GitHub release: other bytes refuse it, and a release that is missing or can't be
-//   reached leaves it unverified (a skip at layout 1, a refusal at layout 2). One in the GitHub form it
-//   takes always, checked in full by its own form: npm may have got the version since it was pinned. package install follows main's pin, whatever is set.
-// - The pair's GitHub form. packagePinPair takes resolved as the registry's tarball URL or as exactly
+// kit-install@2 (kit-1050, design kit-package-dist revision 4): the source, GitHub's release files. Since
+// kit-2284 (the owner's u-20261229-014018022-owner) it is the only one: the kit's package is never read or
+// fetched from npm's registry, where it was never published. This adds:
+// - The setting. package_source stays an owner setting (governance-edit) so a settings.md that sets it
+//   still loads, but it picks nothing: unset, github, npm or any other value, the source is GitHub.
+//   package pin says so when main sets another value.
+// - The pair's resolved is exactly
 //   https://github.com/<upstream_repo>/releases/download/v<version>/<pack>. <pack> is npm pack's file name:
 //   the name without its @, its / as -, then -<version>.tgz. Each part of the repository matches
-//   [A-Za-z0-9_.-]+ and is not only dots, and the string is compared whole. Only resolved differs between
-//   the forms; which repository is right is each caller's check against main's upstream_repo.
+//   [A-Za-z0-9_.-]+ and is not only dots, and the string is compared whole. Which repository is right is
+//   each caller's check against main's upstream_repo. A pair naming anything else, npm's tarball too, is no
+//   pin: package install and merge refuse it.
 // - githubAsset(url, kind) fetches one release asset (kind pack or bundle) in a child with an empty
 //   environment, through node's https with no agent. The url must be https://github.com/..., exactly its own
 //   href. It follows at most 5 redirects, each https, with no user or port, to github.com or a host ending
@@ -164,14 +137,14 @@ import { writerClass } from './log.mjs';
 //   ever. It returns { ok, unreachable, unpublished, refused, why, bytes, url, redirects }: a 404 is
 //   unpublished; no answer in time, a network error, a 5xx or 429 is unreachable; any other answer is
 //   refused, by name. url is the last URL asked without its user, query or fragment (a signed query is a
-//   short-lived key), and no why names them either. GitHub's hosts are trusted for availability only: what the bytes are is checked by
-//   their pinned integrity and their signed bundle.
-// - Tests. DEVTEAM_GITHUB_DOWNLOAD, set and not empty, must be exactly http://127.0.0.1:<port>/ (as
-//   DEVTEAM_NPM_REGISTRY is), or githubAsset throws EDEVTEAMGITHUB before any request. Set, every rule
+//   short-lived key), and no why names them either. GitHub's hosts are trusted for availability only: what the
+//   bytes are is checked by their pinned integrity and their signed bundle.
+// - Tests. DEVTEAM_GITHUB_DOWNLOAD, set and not empty, must be exactly http://127.0.0.1:<port>/ (port 1 to
+//   65535, no leading zero, the final slash, nothing after it), or githubAsset throws EDEVTEAMGITHUB before
+//   any request. Set, every rule
 //   above still holds over the https URLs; only the transport changes: https://github.com/<p> goes to
 //   <base><p> and https://<host>/<p> under githubusercontent.com to <base>-/githubusercontent/<host>/<p>.
-//   DEVTEAM_SIGSTORE_TEST_CA, a test trust root, is taken only beside a loopback DEVTEAM_NPM_REGISTRY or
-//   DEVTEAM_GITHUB_DOWNLOAD.
+//   DEVTEAM_SIGSTORE_TEST_CA, a test trust root, is taken only beside a loopback DEVTEAM_GITHUB_DOWNLOAD.
 // - packManifest(bytes) reads a pack's package/package.json in a child, as npm would install it. It takes
 //   only what npm pack writes (one whole gzip member, ustar headers in node-tar's own encoding, files,
 //   directories and pax path records) and refuses anything else, so an archive npm's reader could decode
@@ -182,9 +155,8 @@ import { writerClass } from './log.mjs';
 // - The second check after install. Whoever installs a pack (kit-1054) then reads the installed tree
 //   without following links, and it must be exactly files and bins with that manifest; any difference
 //   refuses the install and removes it. So what lands is what packManifest read, whatever npm's reader did.
-// The fake GitHub is in test/lib/fake-registry.mjs, on the fake registry's port: each release's pack and
-// bundle (an attest-build-provenance bundle signed by the fake's test CA, with an inclusion proof and a
-// checkpoint) and the failures GITHUB_FAILURES names.
+// The fake GitHub is in test/lib/fake-registry.mjs: each release's pack and bundle (an attest-build-provenance
+// bundle signed by the fake's test CA, with an inclusion proof and a checkpoint) and the failures GITHUB_FAILURES names.
 export function packagePinPair(pin) {
   const no = (why) => { throw new Error(`packagePinPair: ${why}`); };
   const KEYS = ['name', 'version', 'integrity', 'resolved', 'layout'];
@@ -194,12 +166,12 @@ export function packagePinPair(pin) {
   if (typeof name !== 'string' || name.length > 214 || !/^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/.test(name)) no('name is not an npm package name');
   if (typeof version !== 'string' || !/^(?:0|[1-9]\d{0,8})\.(?:0|[1-9]\d{0,8})\.(?:0|[1-9]\d{0,8})$/.test(version)) no('version is not X.Y.Z');
   if (typeof integrity !== 'string' || !/^sha512-[A-Za-z0-9+/]{86}==$/.test(integrity)) no('integrity is not one sha512');
-  // kit-install@2: the registry's tarball, or the GitHub release asset of any <owner>/<repo> (each caller
-  // checks it is main's upstream_repo), its file npm pack's name; either compared as a whole string
+  // kit-install@2: the GitHub release asset of any <owner>/<repo> (each caller checks it is main's
+  // upstream_repo), its file npm pack's name, compared as a whole string
   const pack = `${name.replace(/^@/, '').replace('/', '-')}-${version}.tgz`;
   const gh = typeof resolved === 'string' ? /^https:\/\/github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/releases\/download\//.exec(resolved) : null;
   const ghOk = gh !== null && !/^\.+$/.test(gh[1]) && !/^\.+$/.test(gh[2]) && resolved === `https://github.com/${gh[1]}/${gh[2]}/releases/download/v${version}/${pack}`;
-  if (resolved !== `https://registry.npmjs.org/${name}/-/${name.slice(name.indexOf('/') + 1)}-${version}.tgz` && !ghOk) no("resolved is not the public registry's tarball of name@version, nor a GitHub release asset of it");
+  if (!ghOk) no('resolved is not a GitHub release asset of name@version');
   if (layout !== 1 && layout !== 2) no('layout is not 1 or 2');
   const dependencies = { [name]: version };
   const text = (o) => `${JSON.stringify(o, null, 2)}\n`;
@@ -431,22 +403,12 @@ export function packManifest(bytes) {
   return got.ok ? { ok: true, manifest: got.manifest, files: got.files, bins: got.bins } : no(got.refused, got.why);
 }
 // npmRun (kit-install@1): the one function every kit npm call goes through. It runs `npm <args>` in cwd
-// (absolute) with --registry=<the registry>, --ignore-scripts, --prefix=<cwd> and --workspaces=false
+// (absolute) with --offline (npm makes no request), --ignore-scripts, --prefix=<cwd> and --workspaces=false
 // after args, each once; with every variable whose name starts with npm_config_, in any letter case,
 // dropped from npm's environment, and npm_config_userconfig and npm_config_globalconfig naming two
-// different empty files in a folder of its own (made under os.tmpdir(), removed after). The registry is
-// https://registry.npmjs.org/, or DEVTEAM_NPM_REGISTRY when that is exactly http://127.0.0.1:<port>/;
-// any other non-empty value throws (code EDEVTEAMREGISTRY) before npm runs. Returns { status, stdout,
-// stderr, error (the spawn's code: ENOENT for no npm on PATH, ETIMEDOUT past timeout ms), registry }.
+// different empty files in a folder of its own (made under os.tmpdir(), removed after). Returns { status,
+// stdout, stderr, error (the spawn's code: ENOENT for no npm on PATH, ETIMEDOUT past timeout ms) }.
 export function npmRun(args, { cwd, timeout = 120000 } = {}) {
-  const set = process.env.DEVTEAM_NPM_REGISTRY ?? '';
-  const port = /^http:\/\/127\.0\.0\.1:([1-9][0-9]{0,4})\/$/.exec(set)?.[1];
-  if (set !== '' && !(Number(port) <= 65535)) {
-    const e = new Error(`DEVTEAM_NPM_REGISTRY is ${JSON.stringify(set.slice(0, 200))}: it may only be http://127.0.0.1:<port>/ (a test's registry), or unset for the public one`);
-    e.code = 'EDEVTEAMREGISTRY';
-    throw e;
-  }
-  const registry = set === '' ? 'https://registry.npmjs.org/' : set;
   if (typeof cwd !== 'string' || !path.isAbsolute(cwd)) throw new Error('npmRun: cwd must be an absolute path');
   const conf = fs.mkdtempSync(path.join(os.tmpdir(), 'devteam-npmrc-'));
   try {
@@ -457,47 +419,28 @@ export function npmRun(args, { cwd, timeout = 120000 } = {}) {
     const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^npm_config_/i.test(k)));
     env.npm_config_userconfig = user;
     env.npm_config_globalconfig = global;
-    const r = spawnSync('npm', [...args, `--registry=${registry}`, '--ignore-scripts', `--prefix=${cwd}`, '--workspaces=false'], { cwd, env, encoding: 'utf8', timeout, stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 16 * 1024 * 1024 });
-    return { status: r.status, stdout: r.stdout ?? '', stderr: r.stderr ?? '', error: r.error?.code ?? null, registry };
+    const r = spawnSync('npm', [...args, '--offline', '--ignore-scripts', `--prefix=${cwd}`, '--workspaces=false'], { cwd, env, encoding: 'utf8', timeout, stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 16 * 1024 * 1024 });
+    return { status: r.status, stdout: r.stdout ?? '', stderr: r.stderr ?? '', error: r.error?.code ?? null };
   } finally { fs.rmSync(conf, { recursive: true, force: true }); }
 }
-// npmHasRelease (kit-1057, kit-1975): what npm says of name@version beside its GitHub release, whose
-// pack's sha512 is integrity: { is: 'ready' } npm has it with that integrity, { is: 'differs', theirs }
-// with another one (a tampering signal), { is: null } anything else (no npm, no answer in 30 s, a 404, a
-// manifest of another version, no sha512 integrity). One npm view; it throws nothing and logs nothing.
-export function npmHasRelease({ name, version, integrity }) {
-  let view = null;
-  try {
-    view = fs.mkdtempSync(path.join(os.tmpdir(), 'devteam-npm-view-'));
-    fs.writeFileSync(path.join(view, 'package.json'), '{}\n');
-    const r = npmRun(['view', `${name}@${version}`, '--json'], { cwd: view, timeout: 30000 });
-    const nm = r.status === 0 && !r.error ? JSON.parse(r.stdout) : null;
-    const theirs = nm?.name === name && nm?.version === version ? nm.dist?.integrity : null;
-    if (typeof theirs !== 'string' || !/^sha512-[A-Za-z0-9+/]{86}==$/.test(theirs)) return { is: null };
-    return theirs === integrity ? { is: 'ready' } : { is: 'differs', theirs };
-  } catch { return { is: null }; } finally { if (view) { try { fs.rmSync(view, { recursive: true, force: true }); } catch {} } }
-}
 // package pin <tag> (kit-install@1, decision 2 of kit-package-dist): writes docs/devteam/package.json and
-// package-lock.json into kitDir, packagePinPair's output for the registry's manifest of
-// <package_name from main's settings>@<tag without its v>, layout from the manifest's devteam.layout.
+// package-lock.json into kitDir, packagePinPair's output for the pack of <package_name from main's
+// settings>@<tag without its v> on the tag's GitHub release, layout from the pack's devteam.layout.
 // It returns { exit, line } and throws nothing; only the kit's own log write can still die (a refused
-// line, the log's lock past its wait), which is why chore start runs it as a command of its own. Best effort before layout 2: no npm on PATH, an npm older than 9.5, a registry that can't be reached and a version not published (never-published when npm has no version of the package at all) leave both files
-// as they were, exit 0, and log a package-pin-skipped observation naming the cause, which
-// packagePinFindings turns into a finding; a pin written logs package-pinned, which clears it. A tag that
-// isn't vX.Y.Z, a bad DEVTEAM_NPM_REGISTRY, a temp folder it can't make, an unreadable main, a
-// manifest packagePinPair won't take and any other npm failure exit 1 and write nothing (an npm failure
-// is logged as a skip too, so it shows); a failed write exits 1 with its temp files removed, and a stop
-// between the two renames leaves the new lock beside the old package.json, which merge refuses.
+// line, the log's lock past its wait), which is why chore start runs it as a command of its own. Best
+// effort before layout 2: a release that can't be reached or isn't there leaves both files as they were,
+// exit 0, and logs a package-pin-skipped observation naming the cause, which packagePinFindings turns into
+// a finding; a pin written logs package-pinned, which clears it. A tag that isn't vX.Y.Z, an unreadable
+// main and a pack packagePinPair won't take exit 1 and write nothing; a failed write exits 1 with its temp
+// files removed, and a stop between the two renames leaves the new lock beside the old package.json, which
+// merge refuses. It runs no npm.
 // With { sync: <the worktree> } it is chore start's call for a kit sync: while SYNC_PINS is false it
 // does nothing and returns null (kit-955 shipped the call dormant until merge's checks took the pair;
 // kit-957 set it true with pinCheck and the pair's exemptions in the sync checks). On, it runs
 // `package pin <tag>` as a command of its own in that worktree, so nothing the pin does (a die in its
 // log write included) ends the start, and returns { exit, line } from what that command printed.
-// kit-install@2 (kit-1053): main's package_source picks the source, github or npm (any other value exits
-// 1 before anything is asked). Unset (kit-1975), the GitHub release is fetched and checked as with github,
-// then npm is asked before the pin is written: npm having it with the same integrity, the npm form is
-// written; else the GitHub form is, and an integrity that differs is logged. With github set, npm is run only after the pin is written (kit-1057's check,
-// below). The pack is githubAsset's fetch of
+// kit-install@2 (kit-1053, kit-2284): the source is GitHub, whatever main's package_source says; the line
+// names a value that isn't github. The pack is githubAsset's fetch of
 // https://github.com/<main's upstream_repo, exactly <owner>/<repo>, else exit 1>/releases/download/
 // v<version>/<pack>, its manifest packManifest's, and the pair packagePinPair's GitHub form with the
 // fetched bytes' sha512. A pack packManifest refuses, or whose name or version isn't the pin's, whose
@@ -505,9 +448,9 @@ export function npmHasRelease({ name, version, integrity }) {
 // truthy value that isn't an empty object or list), is refused: exit 1, nothing written or logged.
 // Then the release must also hold <pack>.sigstore.json, the pack's provenance bundle (fetched, not
 // verified: merge and install verify it), or it is half uploaded. For either asset a 404 is skipped as
-// unpublished and no answer (a network error, a 5xx, a 429, no answer in time) as unreachable, as npm's
-// are; a fetch githubAsset refuses (another status, a redirect off GitHub, a body over its cap) exits 1,
-// logged as a skip named refused so it shows; a bad DEVTEAM_GITHUB_DOWNLOAD exits 1 before any request.
+// unpublished and no answer (a network error, a 5xx, a 429, no answer in time) as unreachable; a fetch
+// githubAsset refuses (another status, a redirect off GitHub, a body over its cap) exits 1, logged as a
+// skip named refused so it shows; a bad DEVTEAM_GITHUB_DOWNLOAD exits 1 before any request.
 export function packagePin(kitDir, tag, { sync = null } = {}) {
   const SYNC_PINS = true;
   if (sync !== null) {
@@ -521,195 +464,85 @@ export function packagePin(kitDir, tag, { sync = null } = {}) {
   const version = m[1];
   const files = 'docs/devteam/package.json and package-lock.json';
   const main = mainRef();
-  const s = main ? settingsAt(main) : null;
+  const s = main ? settingsRead(main) : null;
   const name = s?.package_name;
   if (typeof name !== 'string' || !name) return { exit: 1, line: `package pin ${tag}: can't read package_name from main's settings${main ? ` (${main})` : ' (no main branch)'}; ${files} left as they were` };
-  const setting = packageSourceAt(main);
-  if (!setting) return { exit: 1, line: `package pin ${tag}: can't read package_source from main's settings (${main}); ${files} left as they were` };
-  const { set: sourceSet, value: source } = setting;
-  if (source !== 'github' && source !== 'npm') return { exit: 1, line: `package pin ${tag}: main's package_source is ${JSON.stringify(source ?? null).slice(0, 80)}, not github or npm; ${files} left as they were` };
   const repo = /^([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)$/.exec(typeof s.upstream_repo === 'string' ? s.upstream_repo : '');
-  if (source === 'github' && (!repo || /^\.+$/.test(repo[1]) || /^\.+$/.test(repo[2]))) return { exit: 1, line: `package pin ${tag}: main's upstream_repo is ${JSON.stringify(s.upstream_repo ?? null).slice(0, 80)}, not <owner>/<repo>, so there is no release to pin from; ${files} left as they were` };
+  if (!repo || /^\.+$/.test(repo[1]) || /^\.+$/.test(repo[2])) return { exit: 1, line: `package pin ${tag}: main's upstream_repo is ${JSON.stringify(s.upstream_repo ?? null).slice(0, 80)}, not <owner>/<repo>, so there is no release to pin from; ${files} left as they were` };
   const by = logWriter();
   const note = (kind, detail, cause) => {
     try {
-      const good = kind === 'package-pinned' || kind === 'package-source-npm-ready';
-      // a package never published is a record, not a fault: severity 1, neutral
-      const quiet = cause === 'never-published';
-      appendLog({ type: 'observation', source: { ticket: 'worker', planner: 'planner', responder: 'responder' }[writerClass(by)] ?? 'supervisor', subject: `package:${tag}`, kind, detail, severity: good || quiet ? 1 : kind === 'package-source-differs' ? 3 : 2, valence: good ? 1 : quiet ? 0 : -1, source_key: `package-pin:${tag}:${cause}` }, by);
+      const good = kind === 'package-pinned';
+      appendLog({ type: 'observation', source: { ticket: 'worker', planner: 'planner', responder: 'responder' }[writerClass(by)] ?? 'supervisor', subject: `package:${tag}`, kind, detail, severity: good ? 1 : 2, valence: good ? 1 : -1, source_key: `package-pin:${tag}:${cause}` }, by);
     } catch {}
   };
   const skip = (cause, why, exit = 0) => {
     note('package-pin-skipped', `package pin ${tag} skipped (${cause}): ${why}`, cause);
     return { exit, line: `package pin ${tag}: skipped (${cause}): ${why}; ${files} left as they were` };
   };
-  // npmRun throws for a bad DEVTEAM_NPM_REGISTRY and for a temp folder it can't make (a full or
-  // unwritable os.tmpdir()): each is exit 1 with its line
-  const thrown = (e) => ({ exit: 1, line: `package pin ${tag}: ${e.syscall ? `can't make a folder under ${os.tmpdir()} (${e.code ?? e.message})` : e.message}; ${files} left as they were` });
-  let view = null;
-  try {
-    view = fs.mkdtempSync(path.join(os.tmpdir(), 'devteam-npm-view-'));
-    fs.writeFileSync(path.join(view, 'package.json'), '{}\n');
-  } catch (e) {
-    if (view) fs.rmSync(view, { recursive: true, force: true });
-    return thrown(e);
-  }
-  try {
-    // both written beside their place, then each renamed over it: the lock first, so a stop between the
-    // two leaves a lock that names the new version beside the old package.json, which merge refuses
-    const write = (pair, layout, integrity, from) => {
-      const tmps = [];
-      try {
-        for (const f of ['package-lock.json', 'package.json']) {
-          const t = path.join(kitDir, `.${f}.${process.pid}-${crypto.randomBytes(4).toString('hex')}.tmp`);
-          tmps.push([t, path.join(kitDir, f)]);
-          fs.writeFileSync(t, pair[f], { flag: 'wx' });
-        }
-        for (const [t, f] of tmps) fs.renameSync(t, f);
-      } catch (e) {
-        for (const [t] of tmps) fs.rmSync(t, { force: true });
-        return { exit: 1, line: `package pin ${tag}: can't write ${files} (${e.code ?? e.message})` };
+  // both written beside their place, then each renamed over it: the lock first, so a stop between the
+  // two leaves a lock that names the new version beside the old package.json, which merge refuses
+  const write = (pair, layout, integrity, from) => {
+    const tmps = [];
+    try {
+      for (const f of ['package-lock.json', 'package.json']) {
+        const t = path.join(kitDir, `.${f}.${process.pid}-${crypto.randomBytes(4).toString('hex')}.tmp`);
+        tmps.push([t, path.join(kitDir, f)]);
+        fs.writeFileSync(t, pair[f], { flag: 'wx' });
       }
-      note('package-pinned', `package pin ${tag}: pinned ${name}@${version}, layout ${layout}${from}`, 'pinned');
-      return { exit: 0, line: `package pin ${tag}: pinned ${name}@${version} (layout ${layout}, ${integrity.slice(0, 19)}…)${from} in ${files}` };
-    };
-    if (source === 'github') {
-      const url = `https://github.com/${repo[0]}/releases/download/v${version}/${name.replace(/^@/, '').replace('/', '-')}-${version}.tgz`;
-      // githubAsset throws only for a DEVTEAM_GITHUB_DOWNLOAD that isn't a test's loopback origin
-      const fetched = (u, kind) => {
-        let a;
-        try { a = githubAsset(u, kind); } catch (e) { return thrown(e); }
-        if (a.unpublished) return skip('unpublished', a.why);
-        if (a.unreachable) return skip('unreachable', a.why);
-        if (!a.ok) return skip('refused', a.why, 1);
-        return { bytes: a.bytes };
-      };
-      const got = fetched(url, 'pack');
-      if (!got.bytes) return got;
-      const refuse = (why) => ({ exit: 1, line: `package pin ${tag}: refused: the release asset ${url} ${why}; ${files} left as they were` });
-      const pm = packManifest(got.bytes);
-      if (!pm.ok) return refuse(`isn't a pack npm would install (${pm.refused}: ${pm.why})`);
-      const man = pm.manifest;
-      if (man.name !== name || man.version !== version) return refuse(`names ${String(man.name).slice(0, 80)}@${String(man.version).slice(0, 40)}`);
-      if (man.layout !== 1 && man.layout !== 2) return refuse('has no devteam.layout of 1 or 2');
-      // pinCheck's rule, over every kind packManifest reads: a kind set to a truthy value that isn't an empty object or list
-      const deps = Object.keys(man.dependencies).filter((k) => man.dependencies[k] && (typeof man.dependencies[k] !== 'object' || Object.keys(man.dependencies[k]).length));
-      if (deps.length) return refuse(`has dependencies (${deps.join(', ')}), and the kit's has none`);
-      const integrity = `sha512-${crypto.createHash('sha512').update(got.bytes).digest('base64')}`;
-      let pair;
-      try { pair = packagePinPair({ name, version, integrity, resolved: url, layout: man.layout }); } catch (e) { return refuse(`isn't a pin (${e.message})`); }
-      // a release with its pack and not its bundle is half uploaded: unpublished until both are there
-      const bundle = fetched(`${url}.sigstore.json`, 'bundle');
-      if (!bundle.bytes) return bundle;
-      // kit-1975: package_source unset, npm having this very release makes the pin npm's; the owner has
-      // nothing to switch, so no package-source-npm-ready is logged
-      const before = sourceSet ? null : npmHasRelease({ name, version, integrity });
-      if (before?.is === 'ready') return write(packagePinPair({ name, version, integrity, resolved: `https://registry.npmjs.org/${name}/-/${name.slice(name.indexOf('/') + 1)}-${version}.tgz`, layout: man.layout }), man.layout, integrity, '');
-      const done = write(pair, man.layout, integrity, ` from ${url}`);
-      // kit-1057: with github set, once the pin is written, best effort, npm is asked for the same version:
-      // the same integrity logs package-source-npm-ready. Another one logs package-source-differs, set or
-      // not. Nothing here changes the exit, the line or the files; only its log write can still die (the
-      // log's lock past its wait, or a refused line), as package-pinned's can, the pair written
-      if (done.exit === 0) {
-        const has = before ?? npmHasRelease({ name, version, integrity });
-        if (has.is === 'ready') note('package-source-npm-ready', `npm has ${name}@${version} with its GitHub release's integrity (${integrity.slice(0, 19)}…), so main's package_source can go back to npm`, 'npm-ready');
-        else if (has.is === 'differs') note('package-source-differs', `npm's ${name}@${version} is ${has.theirs.slice(0, 19)}…, but its GitHub release (${url}) is ${integrity.slice(0, 19)}…: the two sources differ (a tampering signal)`, 'npm-differs');
-      }
-      return done;
+      for (const [t, f] of tmps) fs.renameSync(t, f);
+    } catch (e) {
+      for (const [t] of tmps) fs.rmSync(t, { force: true });
+      return { exit: 1, line: `package pin ${tag}: can't write ${files} (${e.code ?? e.message})` };
     }
-    const npm = (args, timeout = 120000) => npmRun(args, { cwd: view, timeout });
-    let v;
-    // --version reads no registry: 30 s is long for it
-    try { v = npm(['--version'], 30000); } catch (e) { return thrown(e); }
-    if (v.error === 'ENOENT') return skip('no-npm', 'no npm on PATH');
-    const nv = /^(\d+)\.(\d+)\.(\d+)/.exec(v.stdout.trim());
-    if (v.status !== 0 || !nv) return skip('npm-failed', `npm --version failed (${v.error ?? `exit ${v.status}`}: ${(v.stderr.trim() || v.stdout.trim()).split('\n')[0].slice(0, 200)})`, 1);
-    if (Number(nv[1]) < 9 || (Number(nv[1]) === 9 && Number(nv[2]) < 5)) return skip('old-npm', `npm ${nv[0]} is older than 9.5, which can't verify attestations`);
-    let r;
-    try { r = npm(['view', `${name}@${version}`, '--json']); } catch (e) { return thrown(e); }
-    if (r.status !== 0 || r.error) {
-      let code = /^npm (?:error|ERR!) code (\S+)/m.exec(r.stderr)?.[1] ?? null;
-      if (!code) { try { code = JSON.parse(r.stdout)?.error?.code ?? null; } catch {} }
-      if (r.error === 'ETIMEDOUT') code = 'ETIMEDOUT';
-      if (typeof code === 'string' && /^(ECONN[A-Z]*|ETIMEDOUT|EAI_AGAIN|ENOTFOUND|ENETUNREACH|EHOSTUNREACH|E5[0-9][0-9]|E429)$/.test(code)) return skip('unreachable', `the registry ${r.registry} can't be reached (${code})`);
-      if (code === 'E404') {
-        // the package itself asked (30 s): its own E404 is a package never published, which no supervisor
-        // can fix, so it is a skip of its own (never-published) that packagePinFindings raises nothing for;
-        // any other answer (a version list, no answer, another failure) is the version's unpublished
-        let any = null;
-        try { any = npm(['view', name, 'versions', '--json'], 30000); } catch {}
-        let anyCode = null;
-        if (any && (any.status !== 0 || any.error)) {
-          anyCode = /^npm (?:error|ERR!) code (\S+)/m.exec(any.stderr)?.[1] ?? null;
-          if (!anyCode) { try { anyCode = JSON.parse(any.stdout)?.error?.code ?? null; } catch {} }
-        }
-        if (anyCode === 'E404') return skip('never-published', `no version of ${name} has ever been published on ${r.registry} (E404), so there is nothing to pin from it yet`);
-        return skip('unpublished', `${name}@${version} is not published on ${r.registry} (E404)`);
-      }
-      return skip('npm-failed', `npm view ${name}@${version} failed (${code ?? r.error ?? `exit ${r.status}`})`, 1);
-    }
-    let man = null;
-    try { man = JSON.parse(r.stdout); } catch {}
-    const refuse = (why) => ({ exit: 1, line: `package pin ${tag}: refused: the registry's manifest of ${name}@${version} ${why}; ${files} left as they were` });
-    if (!man || typeof man !== 'object' || Array.isArray(man)) return refuse('is not one JSON object');
-    if (man.name !== name || man.version !== version) return refuse(`names ${String(man.name).slice(0, 80)}@${String(man.version).slice(0, 40)}`);
-    const layout = man.devteam?.layout;
-    if (layout !== 1 && layout !== 2) return refuse('has no devteam.layout of 1 or 2');
-    let pair;
-    try { pair = packagePinPair({ name, version, integrity: man.dist?.integrity, resolved: `https://registry.npmjs.org/${name}/-/${name.slice(name.indexOf('/') + 1)}-${version}.tgz`, layout }); } catch (e) { return refuse(`isn't a pin (${e.message})`); }
-    return write(pair, layout, man.dist.integrity, '');
-  } finally { fs.rmSync(view, { recursive: true, force: true }); }
+    note('package-pinned', `package pin ${tag}: pinned ${name}@${version}, layout ${layout} from ${from}`, 'pinned');
+    // package_source picks nothing (kit-2284): a value that says otherwise is named, never followed
+    const other = s.package_source === 'github' ? '' : `; main's package_source ${JSON.stringify(s.package_source ?? null).slice(0, 80)} is read as github, the only source`;
+    return { exit: 0, line: `package pin ${tag}: pinned ${name}@${version} (layout ${layout}, ${integrity.slice(0, 19)}…) from ${from} in ${files}${other}` };
+  };
+  const url = `https://github.com/${repo[0]}/releases/download/v${version}/${name.replace(/^@/, '').replace('/', '-')}-${version}.tgz`;
+  // githubAsset throws only for a DEVTEAM_GITHUB_DOWNLOAD that isn't a test's loopback origin
+  const fetched = (u, kind) => {
+    let a;
+    try { a = githubAsset(u, kind); } catch (e) { return { exit: 1, line: `package pin ${tag}: ${e.message}; ${files} left as they were` }; }
+    if (a.unpublished) return skip('unpublished', a.why);
+    if (a.unreachable) return skip('unreachable', a.why);
+    if (!a.ok) return skip('refused', a.why, 1);
+    return { bytes: a.bytes };
+  };
+  const got = fetched(url, 'pack');
+  if (!got.bytes) return got;
+  const refuse = (why) => ({ exit: 1, line: `package pin ${tag}: refused: the release asset ${url} ${why}; ${files} left as they were` });
+  const pm = packManifest(got.bytes);
+  if (!pm.ok) return refuse(`isn't a pack npm would install (${pm.refused}: ${pm.why})`);
+  const man = pm.manifest;
+  if (man.name !== name || man.version !== version) return refuse(`names ${String(man.name).slice(0, 80)}@${String(man.version).slice(0, 40)}`);
+  if (man.layout !== 1 && man.layout !== 2) return refuse('has no devteam.layout of 1 or 2');
+  // pinCheck's rule, over every kind packManifest reads: a kind set to a truthy value that isn't an empty object or list
+  const deps = Object.keys(man.dependencies).filter((k) => man.dependencies[k] && (typeof man.dependencies[k] !== 'object' || Object.keys(man.dependencies[k]).length));
+  if (deps.length) return refuse(`has dependencies (${deps.join(', ')}), and the kit's has none`);
+  const integrity = `sha512-${crypto.createHash('sha512').update(got.bytes).digest('base64')}`;
+  let pair;
+  try { pair = packagePinPair({ name, version, integrity, resolved: url, layout: man.layout }); } catch (e) { return refuse(`isn't a pin (${e.message})`); }
+  // a release with its pack and not its bundle is half uploaded: unpublished until both are there
+  const bundle = fetched(`${url}.sigstore.json`, 'bundle');
+  if (!bundle.bytes) return bundle;
+  return write(pair, man.layout, integrity, url);
 }
 // Each tag whose latest package pin in the last 14 days was skipped is a medium finding naming the
-// cause, until a pin of that tag is written (package-pinned) or the supervisor acks it; a skip whose
-// cause is never-published (no version of the package on the registry at all) is none, and neither is
-// an npm unpublished one (E404) older than the newest never-published.
-// kit-1057: the switch-back checks (package pin's npm view, logged as package-source-npm-ready or
-// package-source-differs). A check stands until package pin writes its tag again (a re-pin, whose own
-// check, if any, is the newer one); merge's install of that tag doesn't count.
-//  - npm-ready is a low finding (ask the owner to set package_source back to npm) while main's settings
-//    set package_source to github (unset, it switches by itself: kit-1975, and settings here has it null), when it is the latest check in the 14 days and about the tag of the latest
-//    package-pinned (a pin or a merge's install).
-//  - differs is a medium finding (a tampering signal) for each tag whose latest check it is, whatever
-//    package_source says and however old it is: only a later pin of that tag quiets it (ruling
-//    m-20261129-222112453), or an ack.
-// It reads only the log and main's settings, with local git reads (no npm, no network):
-// settingsAt(mainRef()), and packageSourceAt(mainRef()) for whether they set package_source. Package pin
-// and merge take package_source from packageSourceAt too, one read for whether it is set and its value:
-// unset means GitHub's release, or npm's once npm has the same one (kit-1975). When that read fails, they
-// refuse a new pin (kit-1976); here it counts as unset.
-export function packagePinFindings(add, now = Date.now(), settings = (() => { const m = mainRef(); const s = m && settingsAt(m, { orNull: true }); return s ? { ...s, package_source: packageSourceAt(m)?.set ? s.package_source : null } : { ...SETTINGS_DEFAULTS, package_source: null }; })()) {
+// cause, until a pin of that tag is written (package-pinned) or the supervisor acks it. Lines a kit from
+// before kit-2284 wrote about npm raise nothing: a skip whose cause is never-published, an npm unpublished
+// one (E404) older than the newest never-published, and package-source-npm-ready and
+// package-source-differs, which compared npm's release with GitHub's. It reads only the log.
+export function packagePinFindings(add, now = Date.now()) {
   const latest = new Map();
-  let pinned = null, check = null;
-  const written = new Map(), checks = new Map();
-  const isCheck = (o) => o.kind === 'package-source-npm-ready' || o.kind === 'package-source-differs';
   for (const o of logObjects('observation')) {
     if (!/^package:v\d/.test(String(o.subject))) continue;
-    // all of the log: package pin's own writes (source_key package-pin:<tag>:pinned), not merge's
-    // install lines, and each tag's latest check
-    if (o.kind === 'package-pinned' && String(o.source_key ?? '').startsWith('package-pin:') && !(written.get(o.subject)?.created_at > o.created_at)) written.set(o.subject, o);
-    if (isCheck(o) && !(checks.get(o.subject)?.created_at > o.created_at)) checks.set(o.subject, o);
     if (!(now - Date.parse(o.created_at) <= 14 * DAY)) continue;
-    if (o.kind === 'package-pinned' && (!pinned || o.created_at >= pinned.created_at)) pinned = o;
-    if (isCheck(o) && (!check || o.created_at >= check.created_at)) check = o;
     if (!['package-pin-skipped', 'package-pinned'].includes(o.kind)) continue;
     const was = latest.get(o.subject);
     if (!was || o.created_at >= was.created_at) latest.set(o.subject, o);
   }
-  const standing = (o) => !(written.get(o.subject)?.created_at > o.created_at);
-  if (settings.package_source === 'github' && check?.kind === 'package-source-npm-ready' && pinned?.subject === check.subject && standing(check)) {
-    const tag = check.subject.slice('package:'.length);
-    add('low', 'package-source-npm-ready', tag, String(check.detail ?? '').slice(0, 300), `npm has ${settings.package_name}@${tag.slice(1)}; ask the owner to set package_source back to npm (a governance-edit question removing its line from settings.md); the next sync then pins from npm`);
-  }
-  for (const [subject, o] of checks) {
-    if (o.kind !== 'package-source-differs' || !standing(o)) continue;
-    const tag = subject.slice('package:'.length);
-    add('medium', 'package-source-differs', tag, String(o.detail ?? '').slice(0, 300), `don't switch back yet: npm's ${settings.package_name}@${tag.slice(1)} and its GitHub release differ, a tampering signal; compare the two packs and tell the owner`);
-  }
-  // a package never published on the registry (package pin's never-published skip) raises nothing: no
-  // supervisor can fix it, and the next pin once a version exists logs another cause, or pins. Nor does
-  // an npm unpublished skip (E404) from before the newest never-published one: no version then either
-  // (the old kit's word for it)
   const never = (o) => String(o.source_key ?? '').endsWith(':never-published');
   const lastNever = [...latest.values()].filter((o) => o.kind === 'package-pin-skipped' && never(o)).map((o) => o.created_at).sort().at(-1) ?? null;
   for (const [subject, o] of latest) {
@@ -719,39 +552,50 @@ export function packagePinFindings(add, now = Date.now(), settings = (() => { co
     add('medium', 'package-pin-skipped', tag, String(o.detail ?? '').slice(0, 300), `the sync's pin was left as it was: fix the cause, then devteam.mjs package pin ${tag} in .worktrees/chore-devteam-sync-${tag} and chore pr it; before layout 2 the sync may merge without it`);
   }
 }
-// packageProvenance (kit-install@1's Provenance; kit-974): the release <name>@<version> whose tarball is
-// <integrity> was built by upstream's own release.yml at its tag. It returns
+// packageProvenance (kit-install@1's Provenance; kit-974, kit-1052): the pack of the release
+// <name>@<version>, whose sha512 is <integrity>, was built by upstream's own release.yml at its tag. resolved
+// is the pin's GitHub release URL (packagePinPair's), and pack, optionally, the pack's bytes its caller
+// already fetched. It returns
 //   { ok: true, provenance: { repo, workflow, ref, commit }, read }
-//   { ok: false, unreachable: true, why }                  the registry or upstream gave no answer
+//   { ok: false, unreachable: true, why }                  GitHub or upstream gave no answer
+//   { ok: false, unpublished: true, refused, why }         the release has no pack (no-asset) or bundle (no-bundle)
 //   { ok: false, refused: <guard>, why, read }             the first guard that fails, by name
-// and throws only what npmRun throws for a bad DEVTEAM_NPM_REGISTRY (code EDEVTEAMREGISTRY). read is
+// and throws only for a bad DEVTEAM_GITHUB_DOWNLOAD (githubAsset's rule, EDEVTEAMGITHUB). read is
 // what the signed statement says ({ digest, repo, workflow, ref, commit }, repo as owner/name when it is
 // a github.com URL), or null before it is parsed. Unreachable is never a pass: its caller decides what
 // it means (a finding before layout 2, a stop from it). The guards, in order:
 //  1 the trust root: Sigstore's public-good one, pinned below (Fulcio's intermediate and root, Rekor's
 //    key: trusted_root.json as npm 10.9.9's @sigstore/tuf seeds ship it). DEVTEAM_SIGSTORE_TEST_CA, for
-//    tests, names a file holding another ({ v: 1, fulcio: [intermediate, root], rekor: { keyId, spki } },
-//    base64 DER, at most 64 KiB) and replaces it only beside a loopback DEVTEAM_NPM_REGISTRY (npmRun's
-//    rule); set without one, or unreadable, every call is refused (test-ca), never checked against the
-//    public root instead.
-//  2 input: name, version X.Y.Z and one sha512 integrity.
-//  3 upstream: upstream_repo from main's committed settings (settingsAt(mainRef())), owner/name.
-//  4 the bundle <registry>-/npm/v1/attestations/<name with / as %2f>@<version>, fetched once, in a child
-//    (so the call stays synchronous for merge): 15 s, no redirect followed. No answer, a 3xx, a 5xx or
-//    any status but 200 and 404 is unreachable; 404 is no-attestation; a body over 1 MiB is too-big.
-//  5 bundle: JSON with an attestations list; exactly one entry whose predicateType is SLSA v1 (slsa).
-//  6 statement: its bundle.dsseEnvelope has payloadType application/vnd.in-toto+json and a payload
-//    that is base64 of a JSON in-toto statement of that predicateType. read is taken here.
+//    tests, names a file holding another ({ v: 1, fulcio: [intermediate, root], rekor: { keyId, spki, name } },
+//    base64 DER, at most 64 KiB) and replaces it only beside a loopback DEVTEAM_GITHUB_DOWNLOAD; set
+//    without one, or unreadable, every call is refused (test-ca), never checked against the public root
+//    instead.
+//  2 input: name, version X.Y.Z, one sha512 integrity, resolved packagePinPair's URL for them; pack, when
+//    given, is 1 byte to 64 MiB.
+//  3 upstream: upstream_repo from main's committed settings (settingsAt(mainRef())), owner/name, and
+//    resolved's <owner>/<repo> is it exactly.
+//  4 through githubAsset, never GitHub's attestations API: the pack (unless given), then
+//    <resolved>.sigstore.json, once each. A 404 is unpublished, no answer unreachable, a body over its cap
+//    too-big, and any other refusal download.
+//  5 bundle: the asset is one JSON bundle with a dsseEnvelope; slsa: its statement is SLSA v1.
+//  6 statement: its dsseEnvelope has payloadType application/vnd.in-toto+json and a payload that is base64
+//    of a JSON in-toto statement of that predicateType. read is taken here.
 //  7 certificate: the leaf (verificationMaterial.certificate, or x509CertificateChain's first) is no CA
 //    and is issued by the trust root's intermediate, itself a CA issued by the root.
 //  8 signature: exactly one, and it verifies over the envelope's DSSE PAE with the leaf's key: a
 //    statement changed after signing (a forged predicate) fails here.
 //  9 tlog: exactly one entry from the trust root's log; its signed entry timestamp verifies with the
 //    log's key; its body is a dsse entry naming this payload's SHA-256, this signature and this leaf;
-//    certificate-time: its time is within the leaf's validity and the chain's. The Merkle inclusion
-//    proof and an RFC 3161 time are not read (npm audit signatures checks the bundle in full; a bundle
-//    that carries only an RFC 3161 time, as Rekor v2's will, is refused here until the kit reads one).
-// 10 digest: exactly one subject, whose digest.sha512 is the integrity's, in hex.
+//    certificate-time: its time is within the leaf's validity and the chain's. An RFC 3161 time is not
+//    read (a bundle that carries only one, as Rekor v2's will, is refused here until the kit reads one).
+//  9b inclusion: the tlog entry's inclusionProof hashes (RFC 6962) from its canonicalizedBody at
+//    inclusionProof.logIndex (Rekor v1's shard-local index, not logIndex) to rootHash at treeSize, and
+//    its checkpoint is a signed note whose origin names the trust root's log (rekor.name), whose size
+//    and root are the proof's, and whose signature line is that exact name, with that log's key hint
+//    and a signature by its key: sigstore-js's check, with the origin and the exact name added. The
+//    checkpoint is signed by the same key as the signed entry timestamp, and no consistency proof or
+//    witness is read, so this adds little over guard 9.
+// 10 digest: the pack's sha512 is the integrity, and exactly one subject's digest.sha256 is its sha256.
 // 11 repo: externalParameters.workflow.repository is https://github.com/<upstream_repo>.
 // 12 workflow: its path is .github/workflows/release.yml.  13 ref: its ref is refs/tags/v<version>.
 // 14 identity: the leaf's SAN is exactly the URI https://github.com/<upstream_repo>/.github/workflows/
@@ -763,26 +607,6 @@ export function packagePinFindings(add, now = Date.now(), settings = (() => { co
 //    https://github.com/<upstream_repo>.git (git ls-remote: no answer is unreachable, no such tag is
 //    tag); default-branch: that commit is an ancestor of upstream's HEAD, fetched (commits only) into a
 //    bare repository of its own under os.tmpdir(), removed after, so home's refs never change.
-// The GitHub form (kit-install@2; kit-1052): given resolved, the pin's GitHub release URL
-// (https://github.com/<upstream_repo>/releases/download/v<version>/<pack>, packagePinPair's form), and
-// optionally pack, the pack's bytes its caller already fetched, the same guards run with these changes
-// (resolved absent or the registry's tarball URL is the npm form above, unchanged; pack is GitHub's only):
-//  1 the test trust root is taken only beside a loopback DEVTEAM_GITHUB_DOWNLOAD (githubAsset's rule: a
-//    bad value throws EDEVTEAMGITHUB); set without one, every GitHub-form call is refused (test-ca).
-//  2 input: resolved is packagePinPair's GitHub form for name@version; pack, when given, is 1 byte to
-//    64 MiB.  3 upstream: resolved's <owner>/<repo> is main's upstream_repo exactly.
-//  4 through githubAsset, never GitHub's attestations API: the pack (unless given), then
-//    <resolved>.sigstore.json. A 404 is unpublished ({ unpublished: true, refused: no-asset or
-//    no-bundle }), no answer unreachable, too-big as above, and any other refusal download.
-//  5 bundle: the asset is one JSON bundle with a dsseEnvelope; slsa: its statement is SLSA v1.
-//  9b inclusion: the tlog entry's inclusionProof hashes (RFC 6962) from its canonicalizedBody at
-//    inclusionProof.logIndex (Rekor v1's shard-local index, not logIndex) to rootHash at treeSize, and
-//    its checkpoint is a signed note whose origin names the trust root's log (rekor.name), whose size
-//    and root are the proof's, and whose signature line is that exact name, with that log's key hint
-//    and a signature by its key: sigstore-js's check, with the origin and the exact name added. The
-//    checkpoint is signed by the same key as the signed entry timestamp, and no consistency proof or
-//    witness is read, so this adds little over guard 9.
-// 10 digest: the pack's sha512 is the integrity, and exactly one subject's digest.sha256 is its sha256.
 export function packageProvenance({ name, version, integrity, resolved, pack } = {}) {
   const SLSA = 'https://slsa.dev/provenance/v1';
   const WORKFLOW = '.github/workflows/release.yml';
@@ -798,30 +622,18 @@ export function packageProvenance({ name, version, integrity, resolved, pack } =
   const down = (why) => ({ ok: false, unreachable: true, unpublished: false, refused: null, why, read });
   const gone = (guard, why) => ({ ok: false, unreachable: false, unpublished: true, refused: guard, why, read });
   const cut = (v) => JSON.stringify(String(v ?? '')).slice(0, 120);
-  // the form: GitHub's when resolved is a github.com URL, else npm's
-  const gh = typeof resolved === 'string' && resolved.startsWith('https://github.com/');
-  // 1. the registry (npmRun's rule) and the trust root
-  const set = process.env.DEVTEAM_NPM_REGISTRY ?? '';
+  // 1. githubAsset's rule, checked here so a bad value throws before the trust root is read
+  const set = process.env.DEVTEAM_GITHUB_DOWNLOAD ?? '';
   const port = /^http:\/\/127\.0\.0\.1:([1-9][0-9]{0,4})\/$/.exec(set)?.[1];
   if (set !== '' && !(Number(port) <= 65535)) {
-    const e = new Error(`DEVTEAM_NPM_REGISTRY is ${JSON.stringify(set.slice(0, 200))}: it may only be http://127.0.0.1:<port>/ (a test's registry), or unset for the public one`);
-    e.code = 'EDEVTEAMREGISTRY';
-    throw e;
-  }
-  const registry = set === '' ? 'https://registry.npmjs.org/' : set;
-  // GitHub's (githubAsset's rule, checked here so a bad value throws before the trust root is read)
-  const ghSet = process.env.DEVTEAM_GITHUB_DOWNLOAD ?? '';
-  const ghPort = /^http:\/\/127\.0\.0\.1:([1-9][0-9]{0,4})\/$/.exec(ghSet)?.[1];
-  if (gh && ghSet !== '' && !(Number(ghPort) <= 65535)) {
-    const e = new Error(`DEVTEAM_GITHUB_DOWNLOAD is ${JSON.stringify(ghSet.slice(0, 200))}: it may only be http://127.0.0.1:<port>/ (a test's fake GitHub), or unset for github.com`);
+    const e = new Error(`DEVTEAM_GITHUB_DOWNLOAD is ${JSON.stringify(set.slice(0, 200))}: it may only be http://127.0.0.1:<port>/ (a test's fake GitHub), or unset for github.com`);
     e.code = 'EDEVTEAMGITHUB';
     throw e;
   }
   let trust = SIGSTORE;
   const testCa = process.env.DEVTEAM_SIGSTORE_TEST_CA ?? '';
   if (testCa !== '') {
-    if (gh && ghSet === '') return refuse('test-ca', 'DEVTEAM_SIGSTORE_TEST_CA is set without a test GitHub (a loopback DEVTEAM_GITHUB_DOWNLOAD): a test trust root is never used against github.com, and the public one is never used in its place');
-    if (!gh && set === '') return refuse('test-ca', 'DEVTEAM_SIGSTORE_TEST_CA is set without a test registry (a loopback DEVTEAM_NPM_REGISTRY): a test trust root is never used against the public registry, and the public one is never used in its place');
+    if (set === '') return refuse('test-ca', 'DEVTEAM_SIGSTORE_TEST_CA is set without a test GitHub (a loopback DEVTEAM_GITHUB_DOWNLOAD): a test trust root is never used against github.com, and the public one is never used in its place');
     try {
       if (!fs.statSync(testCa).isFile() || fs.statSync(testCa).size > 65536) throw new Error('not a file of at most 64 KiB');
       const t = JSON.parse(fs.readFileSync(testCa, 'utf8'));
@@ -833,68 +645,27 @@ export function packageProvenance({ name, version, integrity, resolved, pack } =
   if (typeof name !== 'string' || name.length > 214 || !/^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/.test(name)) return refuse('input', `${cut(name)} is not an npm package name`);
   if (typeof version !== 'string' || !/^(?:0|[1-9]\d{0,8})\.(?:0|[1-9]\d{0,8})\.(?:0|[1-9]\d{0,8})$/.test(version)) return refuse('input', `${cut(version)} is not a version X.Y.Z`);
   if (typeof integrity !== 'string' || !/^sha512-[A-Za-z0-9+/]{86}==$/.test(integrity)) return refuse('input', `${cut(integrity)} is not one sha512 integrity`);
-  const want = Buffer.from(integrity.slice(7), 'base64').toString('hex');
-  if (!gh && resolved !== undefined && resolved !== `https://registry.npmjs.org/${name}/-/${name.slice(name.indexOf('/') + 1)}-${version}.tgz`) return refuse('input', `resolved ${cut(resolved)} is neither the registry's tarball of ${name}@${version} nor a GitHub release asset`);
-  if (!gh && pack !== undefined) return refuse('input', "pack is taken only with a GitHub-form resolved: the npm form's bytes are npm's to fetch");
-  if (gh) {
-    try { packagePinPair({ name, version, integrity, resolved, layout: 1 }); } catch { return refuse('input', `resolved ${cut(resolved)} is not the GitHub release asset of ${name}@${version} (https://github.com/<owner>/<repo>/releases/download/v${version}/<pack>)`); }
-    if (pack !== undefined && (!Buffer.isBuffer(pack) || pack.length === 0 || pack.length > 64 * 1024 * 1024)) return refuse('input', 'pack is not 1 byte to 64 MiB of bytes');
-  }
+  try { packagePinPair({ name, version, integrity, resolved, layout: 1 }); } catch { return refuse('input', `resolved ${cut(resolved)} is not the GitHub release asset of ${name}@${version} (https://github.com/<owner>/<repo>/releases/download/v${version}/<pack>)`); }
+  if (pack !== undefined && (!Buffer.isBuffer(pack) || pack.length === 0 || pack.length > 64 * 1024 * 1024)) return refuse('input', 'pack is not 1 byte to 64 MiB of bytes');
   // 3. upstream, from main's committed settings
   const main = mainRef();
   const up = main ? settingsAt(main)?.upstream_repo : commonDir ? null : SETTINGS_DEFAULTS.upstream_repo;
   if (typeof up !== 'string' || !/^[\w.-]+\/[\w.-]+$/.test(up)) return refuse('upstream', `upstream_repo in main's settings${main ? ` (${main})` : ' (no main branch)'} is ${cut(up ?? null)}, not owner/name on github.com`);
-  if (gh && !resolved.startsWith(`https://github.com/${up}/releases/download/`)) return refuse('upstream', `resolved ${cut(resolved)} is not a release asset of ${up} (upstream_repo in main's settings)`);
+  if (!resolved.startsWith(`https://github.com/${up}/releases/download/`)) return refuse('upstream', `resolved ${cut(resolved)} is not a release asset of ${up} (upstream_repo in main's settings)`);
   const ref = `refs/tags/v${version}`;
-  // 4. the bundle, fetched once (GitHub's: the pack unless given, then its .sigstore.json, through githubAsset)
-  let body = null;
-  if (gh) {
-    const said = (a, none, what) => (a.unpublished ? gone(none, `${what} is not on the release: ${a.why}`) : a.unreachable ? down(`${what} can't be fetched from GitHub: ${a.why}`) : a.refused === 'too-big' ? refuse('too-big', `${what}: ${a.why}`) : refuse('download', `${what} was refused (${a.refused}): ${a.why}`));
-    if (pack === undefined) {
-      const a = githubAsset(resolved, 'pack');
-      if (!a.ok) return said(a, 'no-asset', 'the pack');
-      pack = a.bytes;
-    }
-    const bu = githubAsset(`${resolved}.sigstore.json`, 'bundle');
-    if (!bu.ok) return said(bu, 'no-bundle', "the pack's bundle");
-    body = bu.bytes;
+  // 4. the pack, unless given, then its bundle, each fetched once
+  const said = (a, none, what) => (a.unpublished ? gone(none, `${what} is not on the release: ${a.why}`) : a.unreachable ? down(`${what} can't be fetched from GitHub: ${a.why}`) : a.refused === 'too-big' ? refuse('too-big', `${what}: ${a.why}`) : refuse('download', `${what} was refused (${a.refused}): ${a.why}`));
+  if (pack === undefined) {
+    const a = githubAsset(resolved, 'pack');
+    if (!a.ok) return said(a, 'no-asset', 'the pack');
+    pack = a.bytes;
   }
+  const bu = githubAsset(`${resolved}.sigstore.json`, 'bundle');
+  if (!bu.ok) return said(bu, 'no-bundle', "the pack's bundle");
+  // 5. one bundle, SLSA v1 (checked once its statement is read)
   let b = null;
-  if (gh) {
-    // 5. one bundle, SLSA v1 (checked once its statement is read)
-    try { b = JSON.parse(body.toString('utf8')); } catch {}
-    if (!b || typeof b !== 'object' || Array.isArray(b) || !b.dsseEnvelope || typeof b.dsseEnvelope !== 'object') return refuse('bundle', `the pack's bundle is not one JSON Sigstore bundle with a DSSE envelope`);
-  } else {
-    const url = `${registry}-/npm/v1/attestations/${name.replace('/', '%2f')}@${version}`;
-    // the child's code: every line indented, so no line of this function but its first and last is at column 0
-    const code = `
-      const url = ${JSON.stringify(url)};
-      let r;
-      try {
-        const res = await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(15000), headers: { accept: 'application/json' } });
-        if (res.status !== 200) r = { status: res.status };
-        else {
-          const parts = []; let n = 0;
-          for await (const c of res.body) { n += c.length; if (n > 1048576) break; parts.push(Buffer.from(c)); }
-          r = n > 1048576 ? { status: 200, big: true } : { status: 200, body: Buffer.concat(parts).toString('base64') };
-        }
-      } catch (e) { r = { down: String(e?.cause?.code ?? e?.name ?? 'error') }; }
-      process.stdout.write(JSON.stringify(r));`;
-    const f = spawnSync(process.execPath, ['--input-type=module', '-e', code], { encoding: 'utf8', timeout: 30000, stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 4 * 1024 * 1024 });
-    let got = null;
-    try { got = JSON.parse(f.stdout); } catch {}
-    if (!got || got.down || typeof got.status !== 'number') return down(`the registry ${registry} can't be reached (${got?.down ?? f.error?.code ?? f.signal ?? `exit ${f.status}`})`);
-    if (got.status === 404) return refuse('no-attestation', `${name}@${version} has no attestations on ${registry} (404): it was not published with provenance`);
-    if (got.status !== 200) return down(`the registry ${registry} answered ${got.status} for ${name}@${version}'s attestations`);
-    if (got.big) return refuse('too-big', `${name}@${version}'s attestations are over 1 MiB`);
-    // 5. one SLSA provenance
-    let bundle = null;
-    try { bundle = JSON.parse(Buffer.from(got.body, 'base64').toString('utf8')); } catch {}
-    if (!Array.isArray(bundle?.attestations)) return refuse('bundle', `${name}@${version}'s attestations are not JSON with an attestations list`);
-    const slsa = bundle.attestations.filter((a) => a?.predicateType === SLSA);
-    if (slsa.length !== 1) return refuse('slsa', `${name}@${version}'s attestations hold ${slsa.length} SLSA provenance entries, not exactly one`);
-    b = slsa[0].bundle;
-  }
+  try { b = JSON.parse(bu.bytes.toString('utf8')); } catch {}
+  if (!b || typeof b !== 'object' || Array.isArray(b) || !b.dsseEnvelope || typeof b.dsseEnvelope !== 'object') return refuse('bundle', `the pack's bundle is not one JSON Sigstore bundle with a DSSE envelope`);
   // 6. the statement
   const env = b?.dsseEnvelope;
   const b64 = (s) => typeof s === 'string' && s.length > 0 && s.length % 4 === 0 && /^[A-Za-z0-9+/]*={0,2}$/.test(s);
@@ -902,12 +673,12 @@ export function packageProvenance({ name, version, integrity, resolved, pack } =
   const payload = Buffer.from(env.payload, 'base64');
   let st = null;
   try { st = JSON.parse(payload.toString('utf8')); } catch {}
-  if (gh && st && typeof st === 'object' && st.predicateType !== SLSA) return refuse('slsa', `the pack's bundle holds a statement of type ${cut(st.predicateType)}, not SLSA provenance v1`);
+  if (st && typeof st === 'object' && st.predicateType !== SLSA) return refuse('slsa', `the pack's bundle holds a statement of type ${cut(st.predicateType)}, not SLSA provenance v1`);
   if (!st || typeof st !== 'object' || st.predicateType !== SLSA) return refuse('statement', 'the provenance payload is not a JSON SLSA in-toto statement');
   const w = st.predicate?.buildDefinition?.externalParameters?.workflow;
   const repoUrl = typeof w?.repository === 'string' ? w.repository : null;
   read = {
-    digest: (gh ? st.subject?.[0]?.digest?.sha256 : st.subject?.[0]?.digest?.sha512) ?? null,
+    digest: st.subject?.[0]?.digest?.sha256 ?? null,
     repo: repoUrl && /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+$/.test(repoUrl) ? repoUrl.slice('https://github.com/'.length) : repoUrl,
     workflow: w?.path ?? null,
     ref: w?.ref ?? null,
@@ -952,8 +723,8 @@ export function packageProvenance({ name, version, integrity, resolved, pack } =
   const at = Number(t.integratedTime) * 1000;
   const during = (c) => Date.parse(c.validFrom) <= at && at <= Date.parse(c.validTo);
   if (![leaf, int, root].every(during)) return refuse('certificate-time', `the signing certificate was not valid at the log's time, ${new Date(at).toISOString()} (valid ${leaf.validFrom} to ${leaf.validTo})`);
-  // 9b. GitHub's: the entry's inclusion proof (RFC 6962) and its signed checkpoint, as sigstore-js checks them
-  if (gh) {
+  // 9b. the entry's inclusion proof (RFC 6962) and its signed checkpoint, as sigstore-js checks them
+  {
     const no = (why) => refuse('inclusion', why);
     const logName = trust.rekor.name;
     const p = t.inclusionProof;
@@ -988,11 +759,9 @@ export function packageProvenance({ name, version, integrity, resolved, pack } =
     if (!sigsOk) return no(`the checkpoint is not signed by ${trust === SIGSTORE ? "Rekor's" : "the test trust root's log's"} key`);
   }
   // 10-14. what the statement and the certificate claim
-  if (gh) {
-    if (`sha512-${crypto.createHash('sha512').update(pack).digest('base64')}` !== integrity) return refuse('digest', `the pack's sha512 is not the pin's integrity ${integrity.slice(0, 19)}…`);
-    const sha256 = crypto.createHash('sha256').update(pack).digest('hex');
-    if (!Array.isArray(st.subject) || st.subject.length !== 1 || read.digest !== sha256) return refuse('digest', `the statement's subject is not exactly one sha256 equal to the pack's, ${sha256.slice(0, 12)}…`);
-  } else if (!Array.isArray(st.subject) || st.subject.length !== 1 || typeof read.digest !== 'string' || !/^[0-9a-f]{128}$/.test(read.digest) || read.digest !== want) return refuse('digest', `the statement's subject is not exactly one digest equal to the integrity ${integrity.slice(0, 19)}…`);
+  if (`sha512-${crypto.createHash('sha512').update(pack).digest('base64')}` !== integrity) return refuse('digest', `the pack's sha512 is not the pin's integrity ${integrity.slice(0, 19)}…`);
+  const sha256 = crypto.createHash('sha256').update(pack).digest('hex');
+  if (!Array.isArray(st.subject) || st.subject.length !== 1 || read.digest !== sha256) return refuse('digest', `the statement's subject is not exactly one sha256 equal to the pack's, ${sha256.slice(0, 12)}…`);
   if (repoUrl !== `https://github.com/${up}`) return refuse('repo', `the statement names the repository ${cut(repoUrl)}, not https://github.com/${up} (upstream_repo in main's settings)`);
   if (read.workflow !== WORKFLOW) return refuse('workflow', `the statement names the workflow ${cut(read.workflow)}, not ${WORKFLOW}`);
   if (read.ref !== ref) return refuse('ref', `the statement names the ref ${cut(read.ref)}, not ${ref}`);
@@ -1027,30 +796,23 @@ export function packageProvenance({ name, version, integrity, resolved, pack } =
 }
 // package install (kit-install@2's one verified install step; kit-956, kit-1054). With no options it
 // installs main's pin (docs/devteam/package.json and package-lock.json at main, which must be
-// packagePinPair's bytes for package_name from main's settings, in either form; a GitHub-form pin must
-// name main's upstream_repo, checked before anything is fetched) into docs/devteam/.kit/<version>-<12 hex>/
-// of home's main checkout; with { version, into, source } it installs <package_name>@<version> into the
-// folder <into> itself, its pin made from the registry's manifest (source npm) or from the pack of
-// upstream_repo's GitHub release v<version> (source github); no source given is main's package_source, or
-// worked out as for an unset one (kit-install@2). No project is needed (the box's case: no repo at all
-// takes package_name and upstream_repo from SETTINGS_DEFAULTS). A source given or set never falls back to
-// the other. It returns { exit, line } and throws nothing but withLock's die past its wait.
-// A GitHub-form pin's step: the pack is fetched once per run (githubAsset), its sha512 must be the pin's
-// integrity (integrity), packageProvenance checks those bytes (unreachable, unpublished,
+// packagePinPair's bytes for package_name from main's settings, and must name main's upstream_repo, checked
+// before anything is fetched) into docs/devteam/.kit/<version>-<12 hex>/ of home's main checkout; with
+// { version, into } it installs <package_name>@<version> into the folder <into> itself, its pin made from
+// the pack of upstream_repo's GitHub release v<version>. No project is needed (the box's case: no repo at
+// all takes package_name and upstream_repo from SETTINGS_DEFAULTS). It returns { exit, line } and throws
+// nothing but withLock's die past its wait.
+// The step, the same for .kit, the hub tree and --into: npm --version is 9.5 or newer (no npm: no-npm;
+// older: old-npm), once per run; the pack is fetched once per run (githubAsset), its sha512 must be the
+// pin's integrity (integrity), packageProvenance checks those bytes (unreachable, unpublished,
 // provenance:<its guard>), packManifest reads it and must agree with the pin (manifest); then in a
 // scratch folder of its own beside the staged one (<stage>.npm) the pack is written with a pair naming it
 // as file:<pack>, and npm ci --offline installs it (EINTEGRITY: integrity; else npm-failed), the
 // committed pair never reaching npm; node_modules/ is renamed into the staged folder, and what npm
-// installed must be exactly the pack's files, folders and bins (installed, naming the difference); no
-// npm audit signatures. The npm-form step, the same for .kit, the hub tree and --into:
-//   npm --version is 9.5 or newer (no npm: no-npm; older: old-npm), once per run;
-//   in a folder of its own beside the destination (.new-<name>-<pid>-<rand>) the pair is written, then
-//   npm ci (EINTEGRITY, or a node_modules/<name> that isn't name@version: integrity), then npm audit
-//   signatures, which must pass and report a verified attestation (audit), then packageProvenance
-//   (provenance:<its guard>), each through npmRun; then verified.json, written last by a rename, and the
-//   folder renamed into place. A registry that gives no answer (a network code, E5xx, E429, the
-//   provenance's unreachable) is unreachable; E404 is unpublished. Any failure removes the new folder and
-//   changes nothing else: no verified.json, current as it was, exit 1 naming the cause.
+// installed must be exactly the pack's files, folders and bins (installed, naming the difference); then
+// verified.json, written last by a rename, and the staged folder (.new-<name>-<pid>-<rand>, beside its
+// destination) renamed into place. Any failure removes the new folder and
+// changes nothing else: no verified.json, current as it was, exit 1 naming the cause.
 // The .kit tree and the hub tree are each changed only under withLock(<tree>/.lock), waited for up to
 // 20 minutes (a crashed holder's lock is taken once 30 minutes old): the pin's folder, current and
 // verified for this very pin (name, version, integrity, layout), is left as it is; verified for it but
@@ -1064,20 +826,17 @@ export function packageProvenance({ name, version, integrity, resolved, pack } =
 // pin, left as it is), is locked by withLock(<into>), has a stopped run's leftovers beside it removed
 // (.new-<basename>-<pid>-<8 hex> and its .npm, never another destination's), and has no current, no
 // pruning and no hub step.
-export function packageInstall({ version = null, into = null, source = null } = {}) {
+export function packageInstall({ version = null, into = null } = {}) {
   const VER = /^(?:0|[1-9][0-9]{0,8})\.(?:0|[1-9][0-9]{0,8})\.(?:0|[1-9][0-9]{0,8})$/;
-  if (source !== null && source !== 'github' && source !== 'npm') return { exit: 1, line: `package install: --source ${JSON.stringify(String(source).slice(0, 40))} is not github or npm; nothing installed` };
-  // an install's longest run is npm ci 120 s, audit 120 s, the bundle 30 s and five git calls of 120 s:
-  // 870 s, so a lock is stale only past 30 minutes, and a second install waits up to 20
+  // an install's longest run is two fetches of 130 s, npm ci 120 s and five git calls of 120 s: 980 s, so a
+  // lock is stale only past 30 minutes, and a second install waits up to 20
   const LOCK = { staleMs: 30 * 60000, waitMs: 20 * 60000 };
-  const NET = /^(ECONN[A-Z]*|ETIMEDOUT|EAI_AGAIN|ENOTFOUND|ENETUNREACH|EHOSTUNREACH|E5[0-9][0-9]|E429)$/;
   const rand = () => `${process.pid}-${crypto.randomBytes(4).toString('hex')}`;
   const hex12 = (integrity) => Buffer.from(integrity.slice(7), 'base64').toString('hex').slice(0, 12);
   const older = (a, b) => { const x = a.split('.').map(Number), y = b.split('.').map(Number); for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] < y[i]; return false; };
   const first = (r) => (r.stderr.trim() || r.stdout.trim()).split('\n')[0].slice(0, 200);
   const npmCode = (r) => (r.error === 'ETIMEDOUT' ? 'ETIMEDOUT' : /^npm (?:error|ERR!) code (\S+)/m.exec(r.stderr)?.[1] ?? null);
   const refused = (what, cause, why, left) => ({ exit: 1, line: `package install ${what}: refused (${cause}): ${why}; ${left}` });
-  const isGh = (p) => typeof p.resolved === 'string' && p.resolved.startsWith('https://github.com/');
   const sha512 = (b) => `sha512-${crypto.createHash('sha512').update(b).digest('base64')}`;
   // each GitHub pack fetched at most once a run (.kit's step and the hub's share it): resolved -> bytes
   const packs = new Map();
@@ -1171,7 +930,7 @@ export function packageInstall({ version = null, into = null, source = null } = 
   // the folder made beside dest, checked, then renamed to dest: { ok, record } or { ok: false, cause, why }
   const step = (dest, p) => {
     const stage = path.join(path.dirname(dest), `.new-${path.basename(dest)}-${rand()}`);
-    // the GitHub form's scratch folder, beside the staged one (same file system: node_modules/ moves by a rename)
+    // npm's scratch folder, beside the staged one (same file system: node_modules/ moves by a rename)
     const src = `${stage}.npm`;
     const fail = (cause, why) => { for (const d of [stage, src]) { try { fs.rmSync(d, { recursive: true, force: true }); } catch {} } return { ok: false, cause, why }; };
     try {
@@ -1179,67 +938,39 @@ export function packageInstall({ version = null, into = null, source = null } = 
       const pair = packagePinPair(p);
       for (const f of ['package.json', 'package-lock.json']) fs.writeFileSync(path.join(stage, f), pair[f], { flag: 'wx' });
     } catch (e) { return fail('write', `can't make ${stage} (${e.code ?? e.message})`); }
-    if (isGh(p)) {
-      // GitHub's form: the kit fetches the pack, holds it to the pin's integrity and its provenance, then npm
-      // ci installs that very file through a scratch file: pair of its own (never the committed one, so npm
-      // never resolves the version off the registry); no npm audit signatures (it reads only the registry)
-      const got = fetchPack(p.resolved);
-      if (!got.bytes) return fail(got.cause, got.why);
-      const have = sha512(got.bytes);
-      if (have !== p.integrity) return fail('integrity', `the pack ${p.resolved} is ${have.slice(0, 19)}…, not the pin's integrity ${p.integrity.slice(0, 19)}…`);
-      let pv;
-      try { pv = packageProvenance({ name: p.name, version: p.version, integrity: p.integrity, resolved: p.resolved, pack: got.bytes }); } catch (e) { return fail('github', e.message); }
-      if (pv.unreachable) return fail('unreachable', pv.why);
-      if (pv.unpublished) return fail('unpublished', pv.why);
-      if (!pv.ok) return fail(`provenance:${pv.refused}`, pv.why);
-      const own = packOf(got.bytes, p);
-      if (!own.pm) return fail('manifest', own.why);
-      const file = path.basename(p.resolved);
-      const dependencies = { [p.name]: `file:${file}` };
-      try {
-        fs.mkdirSync(src);
-        fs.writeFileSync(path.join(src, file), got.bytes, { flag: 'wx' });
-        fs.writeFileSync(path.join(src, 'package.json'), `${JSON.stringify({ name: 'devteam-instance', private: true, dependencies }, null, 2)}\n`, { flag: 'wx' });
-        fs.writeFileSync(path.join(src, 'package-lock.json'), `${JSON.stringify({ name: 'devteam-instance', lockfileVersion: 3, requires: true, packages: { '': { name: 'devteam-instance', dependencies }, [`node_modules/${p.name}`]: { version: p.version, resolved: `file:${file}`, integrity: p.integrity } } }, null, 2)}\n`, { flag: 'wx' });
-      } catch (e) { return fail('write', `can't make ${src} (${e.code ?? e.message})`); }
-      let ci;
-      try { ci = npmRun(['ci', '--offline'], { cwd: src }); } catch (e) { return fail('registry', e.message); }
-      if (ci.status !== 0 || ci.error) {
-        const c = npmCode(ci);
-        if (c === 'EINTEGRITY') return fail('integrity', `npm ci found ${file} is not the lockfile's integrity ${p.integrity.slice(0, 19)}… (${first(ci)})`);
-        return fail('npm-failed', `npm ci of ${file} failed (${c ?? ci.error ?? `exit ${ci.status}`}: ${first(ci)})`);
-      }
-      try { fs.renameSync(path.join(src, 'node_modules'), path.join(stage, 'node_modules')); } catch (e) { return fail('write', `can't move node_modules into ${stage} (${e.code ?? e.message})`); }
-      try { fs.rmSync(src, { recursive: true, force: true }); } catch {}
-      let diff;
-      try { diff = treeDiff(path.join(stage, 'node_modules'), p.name, own.pm); } catch (e) { diff = `it can't be read (${e.code ?? e.message})`; }
-      if (diff) return fail('installed', `what npm installed is not the pack: ${diff}`);
-      return place(stage, dest, p, pv, fail);
-    }
-    const npm = (args) => { try { return npmRun(args, { cwd: stage }); } catch (e) { return { thrown: e }; } };
-    const ci = npm(['ci']);
-    if (ci.thrown) return fail('registry', ci.thrown.message);
+    // the kit fetches the pack, holds it to the pin's integrity and its provenance, then npm ci, offline,
+    // installs that very file through a scratch file: pair of its own (never the committed one)
+    const got = fetchPack(p.resolved);
+    if (!got.bytes) return fail(got.cause, got.why);
+    const have = sha512(got.bytes);
+    if (have !== p.integrity) return fail('integrity', `the pack ${p.resolved} is ${have.slice(0, 19)}…, not the pin's integrity ${p.integrity.slice(0, 19)}…`);
+    let pv;
+    try { pv = packageProvenance({ name: p.name, version: p.version, integrity: p.integrity, resolved: p.resolved, pack: got.bytes }); } catch (e) { return fail('github', e.message); }
+    if (pv.unreachable) return fail('unreachable', pv.why);
+    if (pv.unpublished) return fail('unpublished', pv.why);
+    if (!pv.ok) return fail(`provenance:${pv.refused}`, pv.why);
+    const own = packOf(got.bytes, p);
+    if (!own.pm) return fail('manifest', own.why);
+    const file = path.basename(p.resolved);
+    const dependencies = { [p.name]: `file:${file}` };
+    try {
+      fs.mkdirSync(src);
+      fs.writeFileSync(path.join(src, file), got.bytes, { flag: 'wx' });
+      fs.writeFileSync(path.join(src, 'package.json'), `${JSON.stringify({ name: 'devteam-instance', private: true, dependencies }, null, 2)}\n`, { flag: 'wx' });
+      fs.writeFileSync(path.join(src, 'package-lock.json'), `${JSON.stringify({ name: 'devteam-instance', lockfileVersion: 3, requires: true, packages: { '': { name: 'devteam-instance', dependencies }, [`node_modules/${p.name}`]: { version: p.version, resolved: `file:${file}`, integrity: p.integrity } } }, null, 2)}\n`, { flag: 'wx' });
+    } catch (e) { return fail('write', `can't make ${src} (${e.code ?? e.message})`); }
+    let ci;
+    try { ci = npmRun(['ci'], { cwd: src }); } catch (e) { return fail('npm-failed', e.message); }
     if (ci.status !== 0 || ci.error) {
       const c = npmCode(ci);
-      if (c === 'EINTEGRITY') return fail('integrity', `the tarball npm fetched is not the lockfile's integrity ${p.integrity.slice(0, 19)}… (${first(ci)})`);
-      if (c && NET.test(c)) return fail('unreachable', `the registry ${ci.registry} can't be reached (${c})`);
-      if (c === 'E404') return fail('unpublished', `${p.name}@${p.version} is not published on ${ci.registry} (E404)`);
-      return fail('npm-failed', `npm ci failed (${c ?? ci.error ?? `exit ${ci.status}`}: ${first(ci)})`);
+      if (c === 'EINTEGRITY') return fail('integrity', `npm ci found ${file} is not the lockfile's integrity ${p.integrity.slice(0, 19)}… (${first(ci)})`);
+      return fail('npm-failed', `npm ci of ${file} failed (${c ?? ci.error ?? `exit ${ci.status}`}: ${first(ci)})`);
     }
-    let got = null;
-    try { got = JSON.parse(fs.readFileSync(path.join(stage, 'node_modules', ...p.name.split('/'), 'package.json'), 'utf8')); } catch {}
-    if (got?.name !== p.name || got?.version !== p.version) return fail('integrity', `npm ci did not install ${p.name}@${p.version}`);
-    const au = npm(['audit', 'signatures']);
-    if (au.thrown) return fail('registry', au.thrown.message);
-    if (au.status !== 0 || au.error || !/\b(?:has a verified attestation|have verified attestations)\b/.test(au.stdout.replace(/\x1b\[[0-9;]*m/g, ''))) {
-      const c = npmCode(au);
-      if (c && NET.test(c)) return fail('unreachable', `the registry ${au.registry} can't be reached (${c})`);
-      return fail('audit', `npm audit signatures did not verify ${p.name}@${p.version}'s attestation (${au.status === 0 ? 'registry signatures only' : `${c ?? au.error ?? `exit ${au.status}`}: ${first(au)}`})`);
-    }
-    let pv;
-    try { pv = packageProvenance({ name: p.name, version: p.version, integrity: p.integrity }); } catch (e) { return fail('registry', e.message); }
-    if (pv.unreachable) return fail('unreachable', pv.why);
-    if (!pv.ok) return fail(`provenance:${pv.refused}`, pv.why);
+    try { fs.renameSync(path.join(src, 'node_modules'), path.join(stage, 'node_modules')); } catch (e) { return fail('write', `can't move node_modules into ${stage} (${e.code ?? e.message})`); }
+    try { fs.rmSync(src, { recursive: true, force: true }); } catch {}
+    let diff;
+    try { diff = treeDiff(path.join(stage, 'node_modules'), p.name, own.pm); } catch (e) { diff = `it can't be read (${e.code ?? e.message})`; }
+    if (diff) return fail('installed', `what npm installed is not the pack: ${diff}`);
     return place(stage, dest, p, pv, fail);
   };
   // verified.json, written last by a rename, then the staged folder renamed to dest
@@ -1304,71 +1035,42 @@ export function packageInstall({ version = null, into = null, source = null } = 
     try {
       d = fs.mkdtempSync(path.join(os.tmpdir(), 'devteam-npm-version-'));
       v = npmRun(['--version'], { cwd: d, timeout: 30000 });
-    } catch (e) { return { cause: 'registry', why: e.syscall ? `can't make a folder under ${os.tmpdir()} (${e.code ?? e.message})` : e.message }; } finally { if (d) fs.rmSync(d, { recursive: true, force: true }); }
+    } catch (e) { return { cause: 'npm-failed', why: e.syscall ? `can't make a folder under ${os.tmpdir()} (${e.code ?? e.message})` : e.message }; } finally { if (d) fs.rmSync(d, { recursive: true, force: true }); }
     if (v.error === 'ENOENT') return { cause: 'no-npm', why: 'no npm on PATH' };
     const nv = /^(\d+)\.(\d+)\.(\d+)/.exec(v.stdout.trim());
     if (v.status !== 0 || !nv) return { cause: 'npm-failed', why: `npm --version failed (${v.error ?? `exit ${v.status}`}: ${first(v)})` };
-    if (Number(nv[1]) < 9 || (Number(nv[1]) === 9 && Number(nv[2]) < 5)) return { cause: 'old-npm', why: `npm ${nv[0]} is older than 9.5, which can't verify attestations` };
+    if (Number(nv[1]) < 9 || (Number(nv[1]) === 9 && Number(nv[2]) < 5)) return { cause: 'old-npm', why: `npm ${nv[0]} is older than 9.5, the oldest the install step uses` };
     return null;
   };
   const main = commonDir ? mainRef() : null;
   if (into === null && !main) return { exit: 1, line: 'package install: no main branch to read the pin from; nothing installed' };
-  const name = commonDir ? (main ? settingsAt(main)?.package_name : null) : SETTINGS_DEFAULTS.package_name;
+  // one read for the name and the repository, and nothing is installed when it fails
+  const ms = commonDir ? (main ? settingsRead(main) : null) : SETTINGS_DEFAULTS;
+  const name = ms?.package_name;
   if (typeof name !== 'string' || !name) return { exit: 1, line: `package install: can't read package_name from main's settings${main ? ` (${main})` : ' (no main branch)'}; nothing installed` };
   if (into !== null) {
-    // --into: the registry's manifest of name@version is the pin
+    // --into: the pack of the version's GitHub release is the pin
     const v = String(version ?? '').replace(/^v/, '');
     if (!VER.test(v)) return { exit: 1, line: `package install: --version ${JSON.stringify(String(version).slice(0, 40))} is not X.Y.Z; nothing installed` };
     const dest = path.resolve(String(into));
     const what = `${name}@${v} into ${dest}`;
     const left = `${dest} left as it was`;
-    // no --source (kit-1975): main's package_source when it is set, else github until npm has this release
-    const setting = source === null && main ? packageSourceAt(main) : null;
-    if (source === null && main && !setting) return { exit: 1, line: `package install: can't read package_source from main's settings (${main}); nothing installed` };
-    if (setting?.set && setting.value !== 'github' && setting.value !== 'npm') return { exit: 1, line: `package install: main's package_source is ${JSON.stringify(setting.value ?? null).slice(0, 80)}, not github or npm; nothing installed` };
-    const from = source ?? (setting?.set ? setting.value : 'github');
     const bad = npmCheck();
     if (bad) return refused(what, bad.cause, bad.why, left);
-    let p;
-    if (from === 'github') {
-      // the release asset of upstream_repo (main's, or the kit's own with no project), read as package pin
-      // reads it: the pack's own manifest is the pin, its sha512 the integrity. Never npm's registry
-      const up = main ? settingsAt(main)?.upstream_repo : commonDir ? null : SETTINGS_DEFAULTS.upstream_repo;
-      const rp = /^([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)$/.exec(typeof up === 'string' ? up : '');
-      if (!rp || /^\.+$/.test(rp[1]) || /^\.+$/.test(rp[2])) return refused(what, 'upstream', `upstream_repo is ${JSON.stringify(up ?? null).slice(0, 80)}, not <owner>/<repo>, so there is no release to install from`, left);
-      const url = `https://github.com/${up}/releases/download/v${v}/${name.replace(/^@/, '').replace('/', '-')}-${v}.tgz`;
-      const got = fetchPack(url);
-      if (!got.bytes) return refused(what, got.cause, got.why, left);
-      const pm = packManifest(got.bytes);
-      if (!pm.ok) return refused(what, 'manifest', `the release asset ${url} isn't a pack npm would install (${pm.refused}: ${pm.why})`, left);
-      p = { name, version: v, integrity: sha512(got.bytes), resolved: url, layout: pm.manifest.layout };
-      const own = packOf(got.bytes, p);
-      if (!own.pm) return refused(what, 'manifest', `the release asset ${url}: ${own.why}`, left);
-      try { packagePinPair(p); } catch (e) { return refused(what, 'manifest', `the release asset ${url} isn't a pin (${e.message})`, left); }
-      if (source === null && !setting?.set && npmHasRelease(p).is === 'ready') p = { ...p, resolved: `https://registry.npmjs.org/${name}/-/${name.slice(name.indexOf('/') + 1)}-${v}.tgz` };
-    }
-    let view = null;
-    let man = null;
-    if (!p) try {
-      view = fs.mkdtempSync(path.join(os.tmpdir(), 'devteam-npm-view-'));
-      fs.writeFileSync(path.join(view, 'package.json'), '{}\n');
-      const r = npmRun(['view', `${name}@${v}`, '--json'], { cwd: view });
-      if (r.status !== 0 || r.error) {
-        let c = npmCode(r);
-        if (!c) { try { c = JSON.parse(r.stdout)?.error?.code ?? null; } catch {} }
-        if (c && NET.test(c)) return refused(what, 'unreachable', `the registry ${r.registry} can't be reached (${c})`, left);
-        if (c === 'E404') return refused(what, 'unpublished', `${name}@${v} is not published on ${r.registry} (E404)`, left);
-        return refused(what, 'npm-failed', `npm view failed (${c ?? r.error ?? `exit ${r.status}`})`, left);
-      }
-      // npm view of a version an existing package doesn't list answers nothing, exit 0: unpublished
-      if (!r.stdout.trim()) return refused(what, 'unpublished', `${name}@${v} is not listed on ${r.registry} (npm view answered nothing)`, left);
-      try { man = JSON.parse(r.stdout); } catch {}
-    } catch (e) { return refused(what, 'registry', e.message, left); } finally { if (view) fs.rmSync(view, { recursive: true, force: true }); }
-    if (!p) try {
-      if (man?.name !== name || man?.version !== v) throw new Error(`the manifest names ${String(man?.name).slice(0, 80)}@${String(man?.version).slice(0, 40)}`);
-      p = { name, version: v, integrity: man.dist?.integrity, resolved: `https://registry.npmjs.org/${name}/-/${name.slice(name.indexOf('/') + 1)}-${v}.tgz`, layout: man.devteam?.layout };
-      packagePinPair(p);
-    } catch (e) { return refused(what, 'manifest', `the registry's manifest isn't a pin (${e.message})`, left); }
+    // the release asset of upstream_repo (main's, or the kit's own with no project), read as package pin
+    // reads it: the pack's own manifest is the pin, its sha512 the integrity
+    const up = ms.upstream_repo;
+    const rp = /^([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)$/.exec(typeof up === 'string' ? up : '');
+    if (!rp || /^\.+$/.test(rp[1]) || /^\.+$/.test(rp[2])) return refused(what, 'upstream', `upstream_repo is ${JSON.stringify(up ?? null).slice(0, 80)}, not <owner>/<repo>, so there is no release to install from`, left);
+    const url = `https://github.com/${up}/releases/download/v${v}/${name.replace(/^@/, '').replace('/', '-')}-${v}.tgz`;
+    const got = fetchPack(url);
+    if (!got.bytes) return refused(what, got.cause, got.why, left);
+    const pm = packManifest(got.bytes);
+    if (!pm.ok) return refused(what, 'manifest', `the release asset ${url} isn't a pack npm would install (${pm.refused}: ${pm.why})`, left);
+    const p = { name, version: v, integrity: sha512(got.bytes), resolved: url, layout: pm.manifest.layout };
+    const own = packOf(got.bytes, p);
+    if (!own.pm) return refused(what, 'manifest', `the release asset ${url}: ${own.why}`, left);
+    try { packagePinPair(p); } catch (e) { return refused(what, 'manifest', `the release asset ${url} isn't a pin (${e.message})`, left); }
     const parent = realDir(path.dirname(dest));
     if (parent !== true) return refused(what, 'into', parent, left);
     return withLock(dest, () => {
@@ -1396,12 +1098,10 @@ export function packageInstall({ version = null, into = null, source = null } = 
     p = { name, version: a.dependencies?.[name], integrity: e?.integrity, resolved: e?.resolved, layout: a.devteam?.layout };
     const pair = packagePinPair(p);
     if (pair['package.json'] !== pj || pair['package-lock.json'] !== lk) throw new Error("its bytes are not packagePinPair's");
-  } catch (e) { return { exit: 1, line: `package install: refused (pin): ${main}'s pin of ${name} isn't a pin (${e.message}); nothing installed` }; }
-  // a GitHub-form pin names main's upstream_repo, or nothing is fetched (its tag is held to the version by packagePinPair)
-  if (isGh(p)) {
-    const up = settingsAt(main)?.upstream_repo;
-    if (typeof up !== 'string' || !p.resolved.startsWith(`https://github.com/${up}/releases/download/`)) return { exit: 1, line: `package install: refused (pin): ${main}'s pin of ${name} is a release asset of ${JSON.stringify(p.resolved.split('/').slice(3, 5).join('/')).slice(0, 120)}, not of upstream_repo ${JSON.stringify(up ?? null).slice(0, 120)} in main's settings; nothing installed` };
-  }
+  } catch (e) { return { exit: 1, line: `package install: refused (pin): ${main}'s pin of ${name} isn't a pin (${e.message}); nothing installed. To pin again: devteam.mjs package pin ${typeof p?.version === 'string' && /^[0-9.]{5,29}$/.test(p.version) ? `v${p.version}` : '<tag>'} in a chore, and merge it` }; }
+  // the pin names main's upstream_repo, or nothing is fetched (its tag is held to the version by packagePinPair)
+  const up = ms.upstream_repo;
+  if (typeof up !== 'string' || !p.resolved.startsWith(`https://github.com/${up}/releases/download/`)) return { exit: 1, line: `package install: refused (pin): ${main}'s pin of ${name} is a release asset of ${JSON.stringify(p.resolved.split('/').slice(3, 5).join('/')).slice(0, 120)}, not of upstream_repo ${JSON.stringify(up ?? null).slice(0, 120)} in main's settings; nothing installed` };
   const kit = path.join(mainRoot, 'docs', 'devteam', '.kit');
   const what = `${name}@${p.version}`;
   const bad = npmCheck();
@@ -1418,14 +1118,12 @@ export function packageInstall({ version = null, into = null, source = null } = 
   return { exit: 0, line };
 }
 // package status (kit-install@2): what is pinned and installed, read only. packageStatus() is the
-// command's report, { registry, pin, pin_source, kit: { path, current, installs }, hub: { path, current,
+// command's report, { pin, pin_source, kit: { path, current, installs }, hub: { path, current,
 // installs } } (pin: main's { name, version, layout, integrity }, or null; pin_source { source: 'github',
-// repo } or { source: 'npm' }, or null); packageStatus({ tree }) one tree's
+// repo }, or null); packageStatus({ tree }) one tree's
 // { current, installs: [{ folder, verified, record, source }] } (every real folder named <X.Y.Z>-<12 hex>,
-// by name); packageStatus({ folder }) one folder's { verified, record, source }. A folder's pair may be in
-// either form: it is the GitHub form when its lock's resolved is the release URL of the record's
-// provenance repo, else the npm form, and either form fits a pin of the other for the same name,
-// version, layout and integrity. current is read as kit-install@1
+// by name); packageStatus({ folder }) one folder's { verified, record, source }. A folder's pair must name
+// the release asset of the repository its provenance was checked against. current is read as kit-install@1
 // says: a relative symlink, or a file of at most 64 bytes holding one name and a newline, naming a real
 // folder <X.Y.Z>-<12 hex> beside it; anything else, or a tree that isn't a real folder, is no current.
 // A folder is verified only when its verified.json (at most 4 KiB) parses, holds every field with its
@@ -1451,15 +1149,12 @@ export function packageStatus({ tree = null, folder = null } = {}) {
       const m = NAME.exec(path.basename(dir));
       const named = !m || (m[1] === r.version && /^sha512-/.test(r.integrity) && Buffer.from(r.integrity.slice(7), 'base64').toString('hex').slice(0, 12) === m[2]);
       try {
-        // the folder's own pair, in either form (kit-install@2): the registry's tarball, or the release asset
-        // of the repository its provenance was checked against
+        // the folder's own pair names the release asset of the repository its provenance was checked against
         const lock = fs.readFileSync(path.join(dir, 'package-lock.json'), 'utf8');
         const resolved = lock.length <= 4096 ? JSON.parse(lock)?.packages?.[`node_modules/${r.name}`]?.resolved : null;
-        const npmUrl = `https://registry.npmjs.org/${r.name}/-/${r.name.slice(r.name.indexOf('/') + 1)}-${r.version}.tgz`;
-        const gh = typeof resolved === 'string' && resolved.startsWith(`https://github.com/${pv.repo}/releases/download/`);
-        const pair = packagePinPair({ name: r.name, version: r.version, integrity: r.integrity, resolved: gh ? resolved : npmUrl, layout: r.layout });
-        verified = named && ['package.json', 'package-lock.json'].every((f) => fs.readFileSync(path.join(dir, f), 'utf8') === pair[f]);
-        if (verified) source = gh ? { source: 'github', repo: pv.repo } : { source: 'npm' };
+        const pair = packagePinPair({ name: r.name, version: r.version, integrity: r.integrity, resolved, layout: r.layout });
+        verified = named && resolved.startsWith(`https://github.com/${pv.repo}/releases/download/`) && ['package.json', 'package-lock.json'].every((f) => fs.readFileSync(path.join(dir, f), 'utf8') === pair[f]);
+        if (verified) source = { source: 'github', repo: pv.repo };
       } catch {}
     }
     return { verified, record, source };
@@ -1481,7 +1176,6 @@ export function packageStatus({ tree = null, folder = null } = {}) {
     return { current, installs: names.map((n) => ({ folder: n, ...one(path.join(t, n)) })) };
   };
   if (tree !== null) return readTree(tree);
-  const set = process.env.DEVTEAM_NPM_REGISTRY ?? '';
   const main = mainRef();
   let pin = null;
   let pinSource = null;
@@ -1493,15 +1187,15 @@ export function packageStatus({ tree = null, folder = null } = {}) {
       const e = b.packages?.[`node_modules/${name}`];
       if (typeof a.dependencies?.[name] === 'string') {
         pin = { name, version: a.dependencies[name], layout: a.devteam?.layout ?? null, integrity: e?.integrity ?? null };
-        // the pin's source, read from its resolved: npm's registry, a GitHub release asset (its repository), or neither
+        // the pin's source, read from its resolved: a GitHub release asset (its repository), or none
         const gh = typeof e?.resolved === 'string' ? /^https:\/\/github\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\/releases\/download\//.exec(e.resolved) : null;
-        pinSource = gh ? { source: 'github', repo: gh[1] } : typeof e?.resolved === 'string' && e.resolved.startsWith('https://registry.npmjs.org/') ? { source: 'npm' } : null;
+        pinSource = gh ? { source: 'github', repo: gh[1] } : null;
       }
     } catch {}
   }
   const kit = path.join(mainRoot, 'docs', 'devteam', '.kit');
   const hub = path.join(os.homedir(), '.devteam', 'hub');
-  return { registry: set === '' ? 'https://registry.npmjs.org/' : set, pin, pin_source: pinSource, kit: { path: kit, ...readTree(kit) }, hub: { path: hub, ...readTree(hub) } };
+  return { pin, pin_source: pinSource, kit: { path: kit, ...readTree(kit) }, hub: { path: hub, ...readTree(hub) } };
 }
 // packagePrune(tree, keep): in an install tree (.kit or the hub), held by its lock, removes every real
 // folder named <X.Y.Z>-<12 hex> not in keep (moved out of its name first, then removed), and what a
@@ -1561,39 +1255,23 @@ export function packagePrune(tree, keep) {
 //   version>. A sync whose tag, or whose own copy, carries the launcher's marker must hold a pin of that
 //   tag that verifies in full (strict), changed or already main's, or it is refused; any pin whose tag
 //   carries it is strict too. A tag that can't be read is a warning: for a sync, the PR's own copy
-//   decides; for a pinned release, the registry's manifest does (its layout, and the pair it makes).
+//   decides; for a pinned release, its pack does (its layout, and the pair it makes).
 // - The pin (a PR that changes either pin file, or a launcher sync): both files must be at its head (a
 //   deleted pair is refused, with both fixes), be packagePinPair's bytes for main's package_name, and
-//   name upstream_base at its head without its v. Then the registry, as kit-install@1 says: npm 9.5 or
-//   newer, npm view's manifest (name, version, devteam.layout 1 or 2 agreeing with the tag's marker when
-//   it was read, no dependencies of any kind, dist.integrity the pin's, the pair packagePinPair makes of
-//   it byte for byte), and packageProvenance. A registry that answers and differs (an npm view error
-//   that isn't a network or socket code or E404 included: a TLS or certificate error too) refuses,
-//   whatever the layout. No npm, an old npm or one
-//   that can't say its version, an unreachable registry or an unpublished version is a skip for a
-//   layout-1 pin (the merge goes on; merge logs it as a finding) and a refusal for a strict one.
-// kit-install@2 (kit-1055): the pin's form is its resolved's, the registry's or GitHub's. A PR that
-// changes the pin must pin in main's package_source's form (github or npm; any other value refuses),
-// whatever its own settings say; unset there (kit-1975), either form does, and an npm-form pin must also
-// have its GitHub release's integrity (the release's pack is fetched, after npm's own checks): a differing
-// one refuses, no release or no answer is a skip or a refusal as below; an unchanged pin (a launcher sync with main's pair) is checked by its own
-// form. A GitHub-form pin must name main's upstream_repo, checked before any request; the URL's tag is the
-// pin's version (packagePinPair compares it whole). After npm's version checks (as above, for both forms)
-// its release's pack is fetched once with githubAsset and stands where npm view's manifest stands: its
-// sha512 is the pin's; packManifest reads its package/package.json, whose name and version are the pin's,
-// with no dependency of any kind it reads, and devteam.layout 1 or 2 agreeing with the tag's marker; the
-// pair that makes is the PR's byte for byte; and packageProvenance holds in its GitHub form, given those
-// bytes. npm view is never asked. A 404 (pack or bundle) is unpublished and no answer unreachable, a skip
-// or a refusal as above; any other answer that differs refuses, a refused fetch and a bad
-// DEVTEAM_GITHUB_DOWNLOAD included.
+//   name upstream_base at its head without its v, and main's upstream_repo, checked before any request.
+//   Then npm 9.5 or newer is here (the install needs it), the release's pack is fetched once with
+//   githubAsset: its sha512 is the pin's; packManifest reads its package/package.json, whose name and
+//   version are the pin's, with no dependency of any kind it reads, and devteam.layout 1 or 2 agreeing with
+//   the tag's marker (when it was read); the pair that makes is the PR's byte for byte; and
+//   packageProvenance holds, given those bytes. An answer that differs, a refused fetch and a bad
+//   DEVTEAM_GITHUB_DOWNLOAD refuse, whatever the layout. No npm, an old npm or one that can't say its
+//   version, no answer or a 404 (pack or bundle) is a skip for a layout-1 pin (the merge goes on; merge logs
+//   it as a finding) and a refusal for a strict one. main's package_source is not read (kit-2284).
 // install: 'before' for a strict pin (merge installs it into its own folder in .kit before landing),
 // 'after' for any other pin that isn't refused; null when no pin is checked.
 export function pinCheck({ base, sha, chore = null } = {}) {
   const MARK = '// devteam-launcher: kit-package@1';
   const FILES = ['docs/devteam/package.json', 'docs/devteam/package-lock.json'];
-  // kit-install@1's network codes, and the socket faults that also mean no answer came (plan-2 P2-3); a TLS
-  // or certificate error is not here: an answer from a registry that isn't the one named is refused
-  const NET = /^(ECONN[A-Z]*|ETIMEDOUT|ESOCKETTIMEDOUT|ERR_SOCKET_TIMEOUT|EAI_AGAIN|EAI_FAIL|ENOTFOUND|ENETUNREACH|ENETDOWN|EHOSTUNREACH|EHOSTDOWN|EPIPE|EPROTO|E5[0-9][0-9]|E429)$/;
   const r = { fails: [], skips: [], pin: null, strict: false, launcher: false, tag: null, verified: false, install: null };
   try {
     const main = mainRef();
@@ -1611,7 +1289,8 @@ export function pinCheck({ base, sha, chore = null } = {}) {
     const named = (c, name, short) => { const x = fold(c); return x === name || (!!short && new RegExp(`^${short}~[0-9]$`).test(x)); };
     const kit = kept.split('\0').filter(Boolean).filter((f) => { const p = f.split(/[\\/]/); return p.length >= 3 && named(p[0], 'docs') && named(p[1], 'devteam', 'devtea') && named(p[2], '.kit', 'kit'); });
     if (kit.length) r.fails.push(`adds or changes ${some(kit)}: docs/devteam/.kit holds this machine's installs and is never committed (kit-install@1); take it out of the branch (git rm -r --cached) and ask again`);
-    const ms = settingsAt(main);
+    const read = settingsRead(main);
+    const ms = read ?? settingsAt(main);
     const up = typeof ms?.upstream_repo === 'string' ? ms.upstream_repo : null;
     const src = /^[\w.-]+\/[\w.-]+$/.test(up ?? '') ? `https://github.com/${up}.git` : up;
     // whether a tag's devteam.mjs carries the marker: true, false, or null (not read)
@@ -1628,7 +1307,7 @@ export function pinCheck({ base, sha, chore = null } = {}) {
             }
           } finally { git(['update-ref', '-d', ref], mainRoot); }
         }
-        if (m === null) warn(`pin: can't read ${tag} from ${redactUrl(up ?? 'upstream_repo')}, so whether it carries the launcher is ${r.tag === tag ? "read from the PR's own copy" : "left to the registry's manifest (its layout and the pair it makes)"}`);
+        if (m === null) warn(`pin: can't read ${tag} from ${redactUrl(up ?? 'upstream_repo')}, so whether it carries the launcher is ${r.tag === tag ? "read from the PR's own copy" : "left to the release's pack (its layout and the pair it makes)"}`);
         tagMarks.set(tag, m);
       }
       return tagMarks.get(tag);
@@ -1646,11 +1325,14 @@ export function pinCheck({ base, sha, chore = null } = {}) {
     const mustPin = `${want} carries the launcher (layout 2), so its sync must pin it: run devteam.mjs package pin ${want} in the sync's worktree, commit ${FILES.join(' and ')}, and ask again`;
     if (!pinChanged && !r.launcher) return r;
     const expected = settingsAt(sha)?.upstream_base;
-    const fixes = `restore main's pair (git checkout ${main} -- ${FILES.join(' ')}, which needs no registry) or run devteam.mjs package pin ${typeof expected === 'string' && releaseParts(expected) ? expected : '<tag>'}, and ask again`;
+    const fixes = `restore main's pair (git checkout ${main} -- ${FILES.join(' ')}, which fetches nothing) or run devteam.mjs package pin ${typeof expected === 'string' && releaseParts(expected) ? expected : '<tag>'}, and ask again`;
     const pj = show(sha, FILES[0]), lk = show(sha, FILES[1]);
     if (pj === null || lk === null) { r.fails.push(pinChanged ? `deletes the pin pair (${FILES.filter((f, i) => [pj, lk][i] === null).join(', ')} missing at its head): ${fixes}` : mustPin); return r; }
     const name = ms?.package_name;
     if (typeof name !== 'string' || !name) { r.fails.push(`can't read package_name from main's settings (${main}), so its pin can't be checked`); return r; }
+    // a changed pin is held to main's own settings, never to the defaults of a read that failed; main's own
+    // pair, on a launcher sync, needs no such read
+    if (pinChanged && !read) { r.fails.push(`can't read main's settings (${main}), so its pin can't be checked`); return r; }
     let pin;
     try {
       const a = JSON.parse(pj), b = JSON.parse(lk);
@@ -1663,19 +1345,9 @@ export function pinCheck({ base, sha, chore = null } = {}) {
     if (r.launcher && r.tag && `v${pin.version}` !== r.tag) { r.fails.push(pinChanged ? `${r.tag} carries the launcher (layout 2), so its sync must pin it, not ${pin.version}: run devteam.mjs package pin ${r.tag} in the sync's worktree, and ask again` : mustPin); return r; }
     r.pin = pin;
     if (`v${pin.version}` !== expected) { r.fails.push(!pinChanged ? mustPin : `pins ${name}@${pin.version}, but upstream_base at its head is ${JSON.stringify(expected ?? null)}: the pin names the release its kit came from; ${fixes}`); return r; }
-    // kit-install@2 (kit-1055): the pin's form is its resolved's (packagePinPair took one of the two). A
-    // changed pin must be in main's package_source's form; an unchanged one (a launcher sync with main's
-    // pair) is checked by its own. A GitHub-form pin names main's upstream_repo, or nothing is fetched.
-    const gh = pin.resolved.startsWith('https://github.com/');
-    const setting = packageSourceAt(main);
-    if (pinChanged && !setting) { r.fails.push(`can't read package_source from main's settings (${main}), so its pin can't be checked`); return r; }
-    const { set: sourceSet, value: source } = setting ?? {};
-    if (pinChanged && sourceSet) {
-      if (source !== 'github' && source !== 'npm') { r.fails.push(`main's package_source is ${JSON.stringify(source ?? null).slice(0, 80)}, not github or npm, so the changed pin ${name}@${pin.version} can't be checked: the owner sets it (governance-edit), then ask again`); return r; }
-      if ((source === 'github') !== gh) { r.fails.push(`pins ${name}@${pin.version} from ${gh ? 'GitHub' : 'npm'}, but main's package_source is "${source}": a changed pin comes from main's package_source (kit-install@2); ${fixes}`); return r; }
-    }
-    const ghRepo = gh ? pin.resolved.split('/').slice(3, 5).join('/') : null;
-    if (gh && ghRepo !== up) { r.fails.push(`its pin names the release of ${ghRepo}, not main's upstream_repo ${up ?? JSON.stringify(ms?.upstream_repo ?? null).slice(0, 80)}: ${fixes}`); return r; }
+    // the pin names main's upstream_repo, or nothing is fetched
+    const ghRepo = pin.resolved.split('/').slice(3, 5).join('/');
+    if (ghRepo !== up) { r.fails.push(`its pin names the release of ${ghRepo}, not main's upstream_repo ${up ?? JSON.stringify(ms?.upstream_repo ?? null).slice(0, 80)}: ${fixes}`); return r; }
     // the pinned release's own tag: its marker makes the pin strict, whatever the PR is
     const pinTag = `v${pin.version}`;
     const pinMark = pinTag === r.tag ? tagMarks.get(pinTag) ?? null : tagMarked(pinTag);
@@ -1686,95 +1358,45 @@ export function pinCheck({ base, sha, chore = null } = {}) {
       else { r.skips.push({ cause, why }); r.install = 'after'; }
       return r;
     };
-    const differs = (why) => { r.fails.push(`the pin ${what} differs from ${gh ? `its GitHub release (${pin.resolved})` : 'the registry'}: ${why}; it is never merged (a tampering signal): ${fixes}`); return r; };
-    let view = null;
+    const differs = (why) => { r.fails.push(`the pin ${what} differs from its GitHub release (${pin.resolved}): ${why}; it is never merged (a tampering signal): ${fixes}`); return r; };
+    // npm is what unpacks it: checked here, so a pin no install could take isn't called verified
+    let v, dir = null;
     try {
-      let v, m;
-      try {
-        view = fs.mkdtempSync(path.join(os.tmpdir(), 'devteam-npm-view-'));
-        fs.writeFileSync(path.join(view, 'package.json'), '{}\n');
-        v = npmRun(['--version'], { cwd: view, timeout: 30000 });
-      } catch (e) { r.fails.push(`can't check the pin ${what}: ${e.syscall ? `can't make a folder under ${os.tmpdir()} (${e.code ?? e.message})` : e.message}`); return r; }
-      if (v.error === 'ENOENT') return skip('no-npm', 'no npm on PATH');
-      const nv = /^(\d+)\.(\d+)\.(\d+)/.exec(v.stdout.trim());
-      if (v.status !== 0 || !nv) return skip('npm-failed', `npm --version failed (${v.error ?? `exit ${v.status}`})`);
-      if (Number(nv[1]) < 9 || (Number(nv[1]) === 9 && Number(nv[2]) < 5)) return skip('old-npm', `npm ${nv[0]} is older than 9.5, which can't verify attestations`);
-      // the GitHub form (kit-install@2): the release's pack, fetched once, stands where npm view's manifest
-      // stands; its own package.json is read as npm installs it, and the same bytes go to the provenance
-      if (gh) {
-        let a;
-        try { a = githubAsset(pin.resolved, 'pack'); } catch (e) { r.fails.push(`can't check the pin ${what}: ${e.message}`); return r; }
-        if (a.unpublished) return skip('unpublished', a.why);
-        if (a.unreachable) return skip('unreachable', a.why);
-        if (!a.ok) return differs(`the fetch was refused (${a.refused}): ${a.why}`);
-        const packSha = `sha512-${crypto.createHash('sha512').update(a.bytes).digest('base64')}`;
-        if (packSha !== pin.integrity) return differs(`its sha512 is ${packSha.slice(0, 30)}…, not the pin's ${pin.integrity.slice(0, 30)}…`);
-        const pm = packManifest(a.bytes);
-        if (!pm.ok) return differs(`it isn't a pack npm would install (${pm.refused}: ${pm.why})`);
-        const man = pm.manifest;
-        if (man.name !== name || man.version !== pin.version) return differs(`its package.json names ${String(man.name).slice(0, 80)}@${String(man.version).slice(0, 40)}`);
-        // every kind packManifest reads (package pin's rule for the GitHub form)
-        const deps = Object.keys(man.dependencies).filter((k) => man.dependencies[k] && (typeof man.dependencies[k] !== 'object' || Object.keys(man.dependencies[k]).length));
-        if (deps.length) return differs(`the package has dependencies (${deps.join(', ')}), and the kit's has none`);
-        const layout = man.layout;
-        if (layout !== 1 && layout !== 2) return differs('its package.json has no devteam.layout of 1 or 2');
-        const tagMark = r.launcher ? true : pinMark;
-        if (tagMark !== null && (layout === 2) !== tagMark) return differs(`its package.json says layout ${layout}, but ${pinTag} ${tagMark ? 'carries' : 'lacks'} the launcher's marker`);
-        let pair;
-        try { pair = packagePinPair({ name, version: pin.version, integrity: packSha, resolved: pin.resolved, layout }); } catch (e) { return differs(`its package.json isn't a pin (${e.message})`); }
-        if (pair['package.json'] !== pj || pair['package-lock.json'] !== lk) return differs(`the pair isn't the one its package.json makes (layout ${layout} there, ${pin.layout} in the pin)`);
-        let pv;
-        try { pv = packageProvenance({ name, version: pin.version, integrity: pin.integrity, resolved: pin.resolved, pack: a.bytes }); } catch (e) { r.fails.push(`can't check the pin ${what}: ${e.message}`); return r; }
-        if (pv.unpublished) return skip('unpublished', pv.why);
-        if (pv.unreachable) return skip('unreachable', pv.why);
-        if (!pv.ok) return differs(`its provenance is refused (${pv.refused}): ${pv.why}`);
-        r.verified = true;
-        r.install = r.strict ? 'before' : 'after';
-        return r;
-      }
-      try { m = npmRun(['view', what, '--json'], { cwd: view }); } catch (e) { r.fails.push(`can't check the pin ${what}: ${e.message}`); return r; }
-      if (m.status !== 0 || m.error) {
-        let code = /^npm (?:error|ERR!) code (\S+)/m.exec(m.stderr)?.[1] ?? null;
-        if (!code) { try { code = JSON.parse(m.stdout)?.error?.code ?? null; } catch {} }
-        if (m.error === 'ETIMEDOUT') code = 'ETIMEDOUT';
-        if (typeof code === 'string' && NET.test(code)) return skip('unreachable', `the registry ${m.registry} can't be reached (${code})`);
-        if (code === 'E404') return skip('unpublished', `${what} is not published on ${m.registry} (E404)`);
-        return differs(`npm view ${what} failed (${code ?? m.error ?? `exit ${m.status}`}), an answer that is neither the manifest nor a network failure`);
-      }
-      // npm view of a version an existing package doesn't list answers nothing, exit 0: unpublished (task-1 T1-5)
-      if (!m.stdout.trim()) return skip('unpublished', `${what} is not listed on ${m.registry} (npm view answered nothing)`);
-      let man = null;
-      try { man = JSON.parse(m.stdout); } catch {}
-      if (!man || typeof man !== 'object' || Array.isArray(man)) return differs('its manifest is not one JSON object');
-      if (man.name !== name || man.version !== pin.version) return differs(`its manifest names ${String(man.name).slice(0, 80)}@${String(man.version).slice(0, 40)}`);
-      const deps = ['dependencies', 'optionalDependencies', 'peerDependencies', 'bundleDependencies', 'bundledDependencies'].filter((k) => man[k] && (typeof man[k] !== 'object' || Object.keys(man[k]).length));
-      if (deps.length) return differs(`the package has dependencies (${deps.join(', ')}), and the kit's has none`);
-      const layout = man.devteam?.layout;
-      if (layout !== 1 && layout !== 2) return differs('its manifest has no devteam.layout of 1 or 2');
-      const tagMark = r.launcher ? true : pinMark;
-      if (tagMark !== null && (layout === 2) !== tagMark) return differs(`its manifest says layout ${layout}, but ${pinTag} ${tagMark ? 'carries' : 'lacks'} the launcher's marker`);
-      if (man.dist?.integrity !== pin.integrity) return differs(`its integrity is ${String(man.dist?.integrity).slice(0, 30)}…, not the pin's ${pin.integrity.slice(0, 30)}…`);
-      let pair;
-      try { pair = packagePinPair({ name, version: pin.version, integrity: man.dist.integrity, resolved: pin.resolved, layout }); } catch (e) { return differs(`its manifest isn't a pin (${e.message})`); }
-      if (pair['package.json'] !== pj || pair['package-lock.json'] !== lk) return differs(`the pair isn't the one its manifest makes (layout ${layout} there, ${pin.layout} in the pin)`);
-    } finally { if (view) fs.rmSync(view, { recursive: true, force: true }); }
+      dir = fs.mkdtempSync(path.join(os.tmpdir(), 'devteam-npm-version-'));
+      v = npmRun(['--version'], { cwd: dir, timeout: 30000 });
+    } catch (e) { r.fails.push(`can't check the pin ${what}: ${e.syscall ? `can't make a folder under ${os.tmpdir()} (${e.code ?? e.message})` : e.message}`); return r; } finally { if (dir) fs.rmSync(dir, { recursive: true, force: true }); }
+    if (v.error === 'ENOENT') return skip('no-npm', 'no npm on PATH');
+    const nv = /^(\d+)\.(\d+)\.(\d+)/.exec(v.stdout.trim());
+    if (v.status !== 0 || !nv) return skip('npm-failed', `npm --version failed (${v.error ?? `exit ${v.status}`})`);
+    if (Number(nv[1]) < 9 || (Number(nv[1]) === 9 && Number(nv[2]) < 5)) return skip('old-npm', `npm ${nv[0]} is older than 9.5, the oldest the install step uses`);
+    // the release's pack, fetched once: its own package.json is read as npm installs it, and the same bytes
+    // go to the provenance
+    let a;
+    try { a = githubAsset(pin.resolved, 'pack'); } catch (e) { r.fails.push(`can't check the pin ${what}: ${e.message}`); return r; }
+    if (a.unpublished) return skip('unpublished', a.why);
+    if (a.unreachable) return skip('unreachable', a.why);
+    if (!a.ok) return differs(`the fetch was refused (${a.refused}): ${a.why}`);
+    const packSha = `sha512-${crypto.createHash('sha512').update(a.bytes).digest('base64')}`;
+    if (packSha !== pin.integrity) return differs(`its sha512 is ${packSha.slice(0, 30)}…, not the pin's ${pin.integrity.slice(0, 30)}…`);
+    const pm = packManifest(a.bytes);
+    if (!pm.ok) return differs(`it isn't a pack npm would install (${pm.refused}: ${pm.why})`);
+    const man = pm.manifest;
+    if (man.name !== name || man.version !== pin.version) return differs(`its package.json names ${String(man.name).slice(0, 80)}@${String(man.version).slice(0, 40)}`);
+    // every kind packManifest reads (package pin's rule)
+    const deps = Object.keys(man.dependencies).filter((k) => man.dependencies[k] && (typeof man.dependencies[k] !== 'object' || Object.keys(man.dependencies[k]).length));
+    if (deps.length) return differs(`the package has dependencies (${deps.join(', ')}), and the kit's has none`);
+    const layout = man.layout;
+    if (layout !== 1 && layout !== 2) return differs('its package.json has no devteam.layout of 1 or 2');
+    const tagMark = r.launcher ? true : pinMark;
+    if (tagMark !== null && (layout === 2) !== tagMark) return differs(`its package.json says layout ${layout}, but ${pinTag} ${tagMark ? 'carries' : 'lacks'} the launcher's marker`);
+    let pair;
+    try { pair = packagePinPair({ name, version: pin.version, integrity: packSha, resolved: pin.resolved, layout }); } catch (e) { return differs(`its package.json isn't a pin (${e.message})`); }
+    if (pair['package.json'] !== pj || pair['package-lock.json'] !== lk) return differs(`the pair isn't the one its package.json makes (layout ${layout} there, ${pin.layout} in the pin)`);
     let pv;
-    try { pv = packageProvenance({ name, version: pin.version, integrity: pin.integrity }); } catch (e) { r.fails.push(`can't check the pin ${what}: ${e.message}`); return r; }
+    try { pv = packageProvenance({ name, version: pin.version, integrity: pin.integrity, resolved: pin.resolved, pack: a.bytes }); } catch (e) { r.fails.push(`can't check the pin ${what}: ${e.message}`); return r; }
+    if (pv.unpublished) return skip('unpublished', pv.why);
     if (pv.unreachable) return skip('unreachable', pv.why);
     if (!pv.ok) return differs(`its provenance is refused (${pv.refused}): ${pv.why}`);
-    // package_source unset (kit-1975): npm is the source only for a release GitHub has with this integrity
-    if (pinChanged && !sourceSet) {
-      const rp = /^([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)$/.exec(up ?? '');
-      if (!rp || /^\.+$/.test(rp[1]) || /^\.+$/.test(rp[2])) { r.fails.push(`can't check the pin ${what}: main's upstream_repo is ${JSON.stringify(ms?.upstream_repo ?? null).slice(0, 80)}, not <owner>/<repo>, so there is no GitHub release to hold npm's to: the owner sets upstream_repo, or package_source to npm (governance-edit), then ask again`); return r; }
-      const url = `https://github.com/${up}/releases/download/${pinTag}/${name.replace(/^@/, '').replace('/', '-')}-${pin.version}.tgz`;
-      let a;
-      try { a = githubAsset(url, 'pack'); } catch (e) { r.fails.push(`can't check the pin ${what}: ${e.message}`); return r; }
-      if (a.unpublished) return skip('unpublished', `main sets no package_source, so an npm pin is held to its GitHub release: ${a.why}`);
-      if (a.unreachable) return skip('unreachable', `main sets no package_source, so an npm pin is held to its GitHub release: ${a.why}`);
-      if (!a.ok) return differs(`the fetch of its GitHub release was refused (${a.refused}): ${a.why}`);
-      const packSha = `sha512-${crypto.createHash('sha512').update(a.bytes).digest('base64')}`;
-      if (packSha !== pin.integrity) return differs(`its GitHub release (${url}) is ${packSha.slice(0, 30)}…, not npm's ${pin.integrity.slice(0, 30)}…, so npm is not the source`);
-    }
     r.verified = true;
     r.install = r.strict ? 'before' : 'after';
     return r;
@@ -1785,7 +1407,7 @@ export function pinCheck({ base, sha, chore = null } = {}) {
     return r;
   }
 }
-// package pin|install|status (kit-install@1).
+// package pin|install|status (kit-install@1, kit-install@2).
 export function cmdPackage() {
   const sub = positional[0];
   if (sub === 'pin') {
@@ -1798,17 +1420,15 @@ export function cmdPackage() {
     return out(r.line);
   }
   if (sub === 'install') {
-    if (positional.length !== 1) die('usage: package install [--version v --into <dir> [--source github|npm]]');
+    if (positional.length !== 1) die('usage: package install [--version v --into <dir>]');
     const version = flagStr('version') ?? null, into = flagStr('into') ?? null;
     if ((version === null) !== (into === null) || flags.version === true || flags.into === true) die('package install: --version v and --into <dir> go together (the box\'s case); with neither it installs main\'s pin');
-    // --source picks --into's source (kit-install@2): github or npm only, never a fallback between them;
-    // without it, main's package_source, or its default (kit-1975). Main's pin names its own source, so it
-    // takes none
-    if (flags.source !== undefined && into === null) die('package install: --source goes with --version v --into <dir>; main\'s pin names its own source');
-    const source = flags.source === undefined ? null : flags.source;
-    if (source !== null && source !== 'github' && source !== 'npm') die(`package install: --source ${JSON.stringify(String(source).slice(0, 40))} is not github or npm`);
+    // --source github is taken beside --into, as a box image's build passes it, and changes nothing: GitHub is
+    // the only source (kit-2284). Any other value is refused, never read as github: it was asked for just now
+    if (flags.source !== undefined && into === null) die('package install: --source goes with --version v --into <dir>');
+    if (flags.source !== undefined && flags.source !== 'github') die(`package install: --source ${JSON.stringify(String(flags.source).slice(0, 40))}: the kit's package comes only from GitHub's releases; leave --source out`);
     if (into === null && (!commonDir || !projectInRepo)) die('package install installs main\'s pin in a project: run it in one of home\'s checkouts, or give --version v --into <dir>');
-    const r = packageInstall({ version, into, source });
+    const r = packageInstall({ version, into });
     if (r.exit) { process.stderr.write(`devteam: ${r.line}\n`); process.exit(r.exit); }
     return out(r.line);
   }
@@ -1817,9 +1437,9 @@ export function cmdPackage() {
     if (!commonDir || !projectInRepo) die('package status runs in a project: run it in one of home\'s checkouts');
     const st = packageStatus();
     if (flags.json) return json(st);
-    const from = (x) => (x?.source === 'github' ? `GitHub's release of ${x.repo}` : x?.source === 'npm' ? 'npm' : 'an unknown source');
+    const from = (x) => (x?.source === 'github' ? `GitHub's release of ${x.repo}` : 'an unknown source');
     const tree = (label, t) => [`${label} (${t.path}): current ${t.current ?? 'none'}`, ...t.installs.map((i) => `  ${i.folder}: ${i.verified ? `verified ${i.record.at}, from ${from(i.source)}` : 'unverified'}`)];
-    return out([`registry: ${st.registry}`, `pin: ${st.pin ? `${st.pin.name}@${st.pin.version} (layout ${st.pin.layout}, ${String(st.pin.integrity).slice(0, 19)}…), from ${from(st.pin_source)}` : 'none on main'}`, ...tree('.kit', st.kit), ...tree('hub', st.hub)].join('\n'));
+    return out([`pin: ${st.pin ? `${st.pin.name}@${st.pin.version} (layout ${st.pin.layout}, ${String(st.pin.integrity).slice(0, 19)}…), from ${from(st.pin_source)}` : 'none on main'}`, ...tree('.kit', st.kit), ...tree('hub', st.hub)].join('\n'));
   }
   die('usage: package pin <tag> | package install [--version v] [--into <dir>] | package status [--json]');
 }

@@ -114,7 +114,7 @@ test('the Settings page: each named in plain words, owner-only, and only a value
   } finally { F.done(); }
 });
 
-// ---- kit-install@2 (kit-1050): package_source, github or npm, default github (kit-1975) --------------------------
+// ---- package_source: still the owner's setting, though it picks nothing since kit-2284 (always GitHub) -----------
 
 test('S1 a fresh instance reads package_source github, and main\'s npm is read as npm', () => {
   const F = fleetFixture('pkg-source-default');
@@ -132,9 +132,9 @@ test('S2 a chore that changes package_source merges only with an answered govern
   const F = fleetFixture('pkg-source-merge');
   const { old, ok, run } = F;
   try {
-    chore(F, 'pkgsource', (j) => { j.package_source = 'github'; });
+    chore(F, 'pkgsource', (j) => { j.package_source = 'npm'; });
     const merge = (...extra) => { const r = run(old, ['merge', '--chore', 'pkgsource', '--dry-run', ...extra], SUP); return { status: r.status, text: r.out + r.err }; };
-    const ask = (cls) => { const q = ok(old, ['ask', '--question', 'Install the kit from GitHub until npm is set up?', '--recommendation', 'yes', '--class', cls, '--reasons', 'owner-only'], SUP); ok(old, ['answer', q, 'yes']); return q; };
+    const ask = (cls) => { const q = ok(old, ['ask', '--question', 'Set package_source?', '--recommendation', 'yes', '--class', cls, '--reasons', 'owner-only'], SUP); ok(old, ['answer', q, 'yes']); return q; };
     const none = merge();
     assert.notEqual(none.status, 0, 'S2 refused without --approved');
     assert.match(none.text, /changes owner settings: package_source \(governance-edit\)/, 'S2 named as the owner\'s');
@@ -166,7 +166,7 @@ test('S3 the Settings page names package_source and shows only github and npm', 
   } finally { F.done(); }
 });
 
-test('S4 package_name\'s words no longer say npm: the package comes from npm or GitHub', () => {
+test('S4 package_name\'s words no longer say npm: the package comes from GitHub', () => {
   const F = fleetFixture('pkg-name-words');
   try {
     const pn = JSON.parse(F.ok(F.old, ['dashboard-data'])).settings_all.find((x) => x.key === 'package_name');

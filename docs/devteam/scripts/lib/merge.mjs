@@ -537,7 +537,7 @@ export function cmdMerge() {
   if (pinned) {
     fails.push(...pinned.fails);
     for (const s of pinned.skips) warn(`pin: can't verify ${pinned.pin.name}@${pinned.pin.version} (${s.cause}): ${s.why}; a layout-1 pin merges anyway, as a finding, and the install after the merge verifies it`);
-    if (pinned.verified) out(`pin: ${pinned.pin.name}@${pinned.pin.version} (layout ${pinned.pin.layout}) is the registry's, with its provenance; it installs ${pinned.install} the merge`);
+    if (pinned.verified) out(`pin: ${pinned.pin.name}@${pinned.pin.version} (layout ${pinned.pin.layout}) is its GitHub release's, with its provenance; it installs ${pinned.install} the merge`);
   }
   // package install as a command of its own (a die in it never ends merge); 40 minutes, past its own
   // worst case (a 20-minute lock wait and its steps' bounds), then killed outright
@@ -662,9 +662,7 @@ export function cmdMerge() {
   if (pinned?.install === 'before') {
     const p = pinned.pin;
     const folder = `${p.version}-${Buffer.from(p.integrity.slice(7), 'base64').toString('hex').slice(0, 12)}`;
-    // from the pin's own source (kit-1426): a GitHub release asset installs from GitHub, never npm
-    const source = p.resolved.startsWith('https://github.com/') ? 'github' : 'npm';
-    const i = pkgRun(['install', '--version', p.version, '--into', path.join(mainRoot, 'docs', 'devteam', '.kit', folder), '--source', source]);
+    const i = pkgRun(['install', '--version', p.version, '--into', path.join(mainRoot, 'docs', 'devteam', '.kit', folder)]);
     if (i.exit !== 0) die(`the install of ${p.name}@${p.version} (layout 2) before the merge failed, so ${relanded || recOwn ? `the merge stops where an earlier run left it (its ${relanded ? 'code' : 'records'} already on ${S.main_branch}; nothing more lands until it installs)` : 'nothing merged'}: ${i.line}`);
     out(i.line);
   }

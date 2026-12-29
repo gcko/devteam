@@ -16,7 +16,7 @@ import { setup } from './lib/kit-1204-merge-pin-check.mjs';
 
 const { scratch, packagePinPair, instance, sync, NAME } = await setup();
 
-test("M6 a layout-1 pin: an unreachable registry, or a missing or old npm, is a finding and the merge goes on; the install after is best effort", async () => {
+test("M6 a layout-1 pin: an unreachable GitHub, or a missing or old npm, is a finding and the merge goes on; the install after is best effort", async () => {
   const bin = scratch('nonpm');
   for (const t of ['git']) fs.symlinkSync(execFileSync('sh', ['-c', `command -v ${t}`], { encoding: 'utf8' }).trim(), path.join(bin, t));
   for (const [fail, cause, extra] of [['unreachable', 'unreachable', {}], ['server-error', 'unreachable', {}], ['old-npm', 'old-npm', {}], [null, 'no-npm', { PATH: bin }]]) {
@@ -31,9 +31,9 @@ test("M6 a layout-1 pin: an unreachable registry, or a missing or old npm, is a 
     const f = I.findings().find((x) => x.subject === 'v0.101.0');
     assert.ok(f && f.severity === 'medium' && f.detail.includes(`(${cause})`), `M6 ${cause}: a finding names the cause (${JSON.stringify(I.findings())})`);
   }
-  // a version the registry doesn't publish (0.102.0, a pair of the test's own): a finding, merged
+  // a version with no release (0.102.0, a pair of the test's own): a finding, merged
   const U = await instance('m6-unpublished');
-  const unpub = packagePinPair({ name: NAME, version: '0.102.0', integrity: `sha512-${crypto.createHash('sha512').update('0.102.0').digest('base64')}`, resolved: `https://registry.npmjs.org/${NAME}/-/devteam-0.102.0.tgz`, layout: 1 });
+  const unpub = packagePinPair({ name: NAME, version: '0.102.0', integrity: `sha512-${crypto.createHash('sha512').update('0.102.0').digest('base64')}`, resolved: `https://github.com/sanctuarycomputer/devteam/releases/download/v0.102.0/sanctuarycomputer-devteam-0.102.0.tgz`, layout: 1 });
   const C = U.pr('pin-unpublished', { pin: unpub, set: 'v0.102.0' });
   const c = U.dt([...C.args, '--approved', U.answered()]);
   assert.equal(c.status, 0, `M6 unpublished: the merge goes on (${c.out})`);

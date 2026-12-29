@@ -17,9 +17,9 @@ const HEAD_SCRIPT = path.join(repo, 'docs', 'devteam', 'scripts', 'devteam.mjs')
 
 // the group's four lines, as help prints them: the usage line, then one plain line per subcommand
 const PKG = [
-  '  package pin <tag> | install [--version v] [--into dir] | status [--json]   the kit as an npm package, pinned on main',
+  "  package pin <tag> | install [--version v] [--into dir] | status [--json]   the kit's package, from GitHub's releases, pinned on main",
   "                                  pin <tag>: write the pin pair for that release (docs/devteam/package.json and package-lock.json) into this checkout, one of home's; it is main's pin once it lands",
-  "                                  install: install main's pin into docs/devteam/.kit (and the hub, for a layout-2 kit), checked against the pin; --version v --into dir (--source github|npm): that version into an empty folder, no project needed",
+  "                                  install: install main's pin into docs/devteam/.kit (and the hub, for a layout-2 kit), checked against the pin; --version v --into dir: that version into an empty folder, no project needed",
   "                                  status: main's pin and each install, verified or not (--json: the same as JSON)",
 ];
 const HEADING = 'Checks and merging (quality.md)';

@@ -3,9 +3,8 @@
 // as in the ticket's spec (P1 to P16). The function has no command of its own (kit-956's install and
 // kit-957's merge call it), so each fixture instance's kit copy gains a probe subcommand,
 // `package __provenance '<json>'`, that prints its result: the real function, in a real instance, run
-// by the real CLI. The registry is test/lib/fake-registry.mjs (its bundles signed by its own test CA),
-// or, for dev-951's recorded bundle (test/fixtures/npm-attestation/), a loopback server of this file's.
-// G1 to G5 (kit-1052) check the GitHub form (kit-install@2): resolved is the pin's release URL, the bundle
+// by the real CLI. The release is test/lib/fake-registry.mjs's (its bundles signed by its own test CA).
+// G1 to G5 (kit-1052) check what kit-install@2 says: resolved is the pin's release URL, the bundle
 // the <pack>.sigstore.json asset from the fake GitHub, and the inclusion guard, also on cli/cli's recorded
 // real bundle (test/fixtures/github-attestation/) under the production Rekor key.
 // This part: the GitHub form with a bundle that verifies (G1 and G2).
@@ -65,8 +64,8 @@ test('G1 the GitHub form: the bundle is the .sigstore.json asset, fetched throug
     n = reg.requests().length;
     refusedBy(gh('0.101.0', { resolved: releaseUrl('someone-else/devteam', '0.101.0', pack) }), 'G1 another repository\'s release', 'upstream', /not a release asset of sanctuarycomputer\/devteam/);
     for (const bad of [releaseUrl(GITHUB_REPO, '0.100.0', pack), releaseUrl(GITHUB_REPO, '0.101.0', `${pack}.sigstore.json`), `${ghUrl('0.101.0')}?x=1`, 'https://github.com/sanctuarycomputer/devteam/archive/v0.101.0.tar.gz']) refusedBy(gh('0.101.0', { resolved: bad }), `G1 resolved ${bad}`, 'input');
-    refusedBy(I.prov({ name: NAME, version: '0.101.0', integrity: integrityOf('0.101.0'), packFile: tgzPath('0.101.0') }, env), 'G1 a pack with the npm form', 'input');
-    for (const bad of ['http://registry.npmjs.org/@sanctuarycomputer/devteam/-/devteam-0.101.0.tgz', 'https://registry.npmjs.org/@sanctuarycomputer/devteam/-/devteam-0.100.0.tgz', 42, null, '']) refusedBy(I.prov({ name: NAME, version: '0.101.0', integrity: integrityOf('0.101.0'), resolved: bad }, env), `G1 the npm form's resolved ${JSON.stringify(bad)}`, 'input');
+    refusedBy(I.prov({ name: NAME, version: '0.101.0', integrity: integrityOf('0.101.0') }, env), 'G1 no resolved', 'input');
+    for (const bad of [`https://registry.npmjs.org/${NAME}/-/devteam-0.101.0.tgz`, 'http://registry.npmjs.org/@sanctuarycomputer/devteam/-/devteam-0.101.0.tgz', 'https://registry.npmjs.org/@sanctuarycomputer/devteam/-/devteam-0.100.0.tgz', 42, null, '']) refusedBy(I.prov({ name: NAME, version: '0.101.0', integrity: integrityOf('0.101.0'), resolved: bad }, env), `G1 the npm form's resolved ${JSON.stringify(bad)}`, 'input');
     const empty = path.join(scratch('g1-packs'), 'empty.tgz');
     fs.writeFileSync(empty, '');
     const big = path.join(path.dirname(empty), 'big.tgz');
@@ -76,7 +75,6 @@ test('G1 the GitHub form: the bundle is the .sigstore.json asset, fetched throug
     fs.rmSync(big);
     assert.deepEqual(askedSince(reg, n), [], 'G1 a refused resolved fetches nothing');
     assert.equal(gh().ok, true, 'G1 and the honest release passes again');
-    assert.equal(I.prov({ name: NAME, version: '0.101.0', integrity: integrityOf('0.101.0'), resolved: `https://registry.npmjs.org/${NAME}/-/devteam-0.101.0.tgz` }, env).ok, true, "G1 the npm form with the registry's own tarball URL passes");
   } finally { await reg.close(); }
 });
 
@@ -113,7 +111,5 @@ test('G2 the inclusion guard: the proof must hash to its root, and the checkpoin
         else refusedBy(r, label, guard, why);
       } finally { await s.close(); }
     }
-    // the npm form reads no inclusion proof: its fake bundle has none, and passes
-    assert.equal(I.prov({ name: NAME, version: '0.101.0', integrity: integrityOf('0.101.0') }, env).ok, true, 'G2 the npm form is not held to the inclusion guard');
   } finally { await reg.close(); }
 });

@@ -1,6 +1,6 @@
 {
   "file": "test/split-launcher.test.mjs",
-  "source_sha256": "b06febf82123e2e444cc8cef3f65ecb8d3113fc76564d123f549736098a245eb",
+  "source_sha256": "fe50c306ec151a03d6a36e877782813c5b943cc2e58dfeb474a67ba4bfd7d18f",
   "authors": [
     "kit-1775-split-tests-launcher-on-the-package"
   ],

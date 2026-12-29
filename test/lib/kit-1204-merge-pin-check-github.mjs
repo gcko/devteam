@@ -34,7 +34,7 @@ export function setup() {
     const a = SRC.indexOf('\nfunction packagePinPair(');
     return vm.runInContext(`${SRC.slice(a, SRC.indexOf('\n}\n', a) + 2)}\npackagePinPair`, vm.createContext({}));
   })();
-  const pairOf = (version, layout = LAYOUT[version]) => packagePinPair({ name: NAME, version, integrity: integrityOf(version), resolved: `https://registry.npmjs.org/${NAME}/-/devteam-${version}.tgz`, layout });
+  const pairOf = (version, layout = LAYOUT[version]) => packagePinPair({ name: NAME, version, integrity: integrityOf(version), resolved: `https://github.com/sanctuarycomputer/devteam/releases/download/v${version}/sanctuarycomputer-devteam-${version}.tgz`, layout });
   // the GitHub form of a pin (kit-install@2): the release asset of repo, these bytes' sha512
   const sri = (b) => `sha512-${crypto.createHash('sha512').update(b).digest('base64')}`;
   const ghPairOf = (version, { layout = LAYOUT[version], repo = GITHUB_REPO, bytes = null } = {}) => packagePinPair({ name: NAME, version, integrity: bytes ? sri(bytes) : integrityOf(version), resolved: releaseUrl(repo, version, packName(NAME, version)), layout });
@@ -84,8 +84,8 @@ export function setup() {
   const writePair = (dir, pair) => { for (const [f, text] of Object.entries(pair)) fs.writeFileSync(path.join(dir, 'docs/devteam', f), text); };
 
   // A fixture instance, as the file's header says. dt runs its kit as the supervisor.
-  // source sets main's package_source (kit-install@2; null leaves it unset: kit-1975); mainPin is a version (its
-  // npm-form pair) or a pair of the test's own.
+  // source sets main's package_source (kit-install@2; null leaves it unset); mainPin is a version (its
+  // pair) or a pair of the test's own.
   async function instance(name, { fail = null, mainPin = '0.100.0', mainBase = 'v0.100.0', upstream = null, source = null } = {}) {
     const base = scratch(name);
     const origin = path.join(base, 'origin.git');

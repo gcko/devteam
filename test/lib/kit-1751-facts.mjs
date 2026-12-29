@@ -23,7 +23,7 @@ export const pin = (dir, version, layout = 2) => {
   const dependencies = { [NAME]: version };
   const text = (o) => `${JSON.stringify(o, null, 2)}\n`;
   write(path.join(dir, PIN), text({ name: 'devteam-instance', private: true, dependencies, devteam: { layout } }));
-  write(path.join(dir, 'docs/devteam/package-lock.json'), text({ name: 'devteam-instance', lockfileVersion: 3, requires: true, packages: { '': { name: 'devteam-instance', dependencies }, [`node_modules/${NAME}`]: { version, resolved: `https://registry.npmjs.org/${NAME}/-/devteam-${version}.tgz`, integrity: `sha512-${'A'.repeat(86)}==` } } }));
+  write(path.join(dir, 'docs/devteam/package-lock.json'), text({ name: 'devteam-instance', lockfileVersion: 3, requires: true, packages: { '': { name: 'devteam-instance', dependencies }, [`node_modules/${NAME}`]: { version, resolved: `https://github.com/sanctuarycomputer/devteam/releases/download/v${version}/sanctuarycomputer-devteam-${version}.tgz`, integrity: `sha512-${'A'.repeat(86)}==` } } }));
 };
 
 // A project of one root commit on main that tracks the launcher and no other script (code: the kit's, copied);
