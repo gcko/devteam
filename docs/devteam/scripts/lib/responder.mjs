@@ -46,6 +46,9 @@ import { gateEnv } from './check-ticket.mjs';
 import { git } from './base.mjs';
 import { gitRun } from './reviews.mjs';
 import { handledMessages } from './log-sync.mjs';
+import { heldClaims } from './panes.mjs';
+import { heldDir } from './panes.mjs';
+import { heldFiles } from './panes.mjs';
 import { heldPending } from './panes.mjs';
 import { heldRoot } from './panes.mjs';
 import { here } from './state.mjs';
@@ -81,6 +84,7 @@ import { projectInRepo } from './state.mjs';
 import { projectRel } from './state.mjs';
 import { promptFor } from './sessions.mjs';
 import { promptPointer } from './sessions.mjs';
+import { readJson } from './base.mjs';
 import { readLog } from './log-sync.mjs';
 import { readPreviews } from './previews.mjs';
 import { readText } from './base.mjs';
@@ -1317,6 +1321,24 @@ export function startThreadSession(t, { resume = null } = {}) {
     return { problem: String(e?.message ?? e).split('\n')[0] };
   }
 }
+// Whether the thread already says its agent couldn't start, with no other notice and no owner's turn since: the
+// tick tries again each minute, and says it once. (A Send that finds a start running writes no notice.)
+const COULD_NOT_START = "This thread's agent couldn't start";
+function startFailureSaid(t) {
+  const last = logTurns(t, threadLog().objects).filter((u) => u.no_ask === 'a notice' || u.created_by === 'owner').at(-1);
+  return last?.no_ask === 'a notice' && String(last.text).startsWith(COULD_NOT_START);
+}
+// a window whose agent is gone, by tmux's own answer: a held line starts it as it starts one with no window
+const threadSessionEnded = (name) => { const p = resolvePane(tmuxTarget(name)); return !!p.problem && !p.unknown && threadSessionUp(name) === false; };
+// Whether its agent ended with every line held for it older than its last launch: it was started for
+// them and never took them (it quits as it starts, say), so starting it again is the owner's next turn's.
+function startedForNothing(name, key) {
+  let launched = NaN;
+  try { launched = fs.statSync(sessionLaunchedFile(name)).mtimeMs; } catch {}
+  // a flusher's claimed lines too; one that goes as it is read was taken, so nothing is said of it
+  const files = [heldDir(key), ...heldClaims(key).map((c) => c.dir)].flatMap((d) => heldFiles(d).map((n) => path.join(d, n)));
+  return files.length > 0 && files.every((f) => { try { return Date.parse(readJson(f).at) <= launched; } catch { return false; } });
+}
 // The kit's tick for thread sessions: with owner_sessions off every live one sleeps; else one idle
 // past session_idle_minutes (no busy marker, no held line, its pane quiet that long) sleeps; and an
 // asleep one past SESSION_ASLEEP_MAX_MS, its branch on origin as it is here, loses its worktree with
@@ -1341,12 +1363,12 @@ export function threadSessionsTick(now = Date.now()) {
     try { keys = fs.readdirSync(heldRoot()).map((k) => { try { return decodeURIComponent(k.replace(/\.claim-\d+(-\d+)?$/, '')); } catch { return ''; } }); } catch {}
     for (const key of new Set(keys)) {
       const name = key.slice(key.indexOf(':') + 1);
-      if (!SESSION_WRITER.test(name) || key.slice(0, key.indexOf(':')) !== tmuxSession() || threadSessionWindows().has(name) || !heldPending(key)) continue;
+      if (!SESSION_WRITER.test(name) || key.slice(0, key.indexOf(':')) !== tmuxSession() || (threadSessionWindows().has(name) && !threadSessionEnded(name)) || !heldPending(key)) continue;
       const t = name.slice('session-'.length);
       if (threadLog().objects.get(t)?.status === 'resolved') continue;
-      const r = startThreadSession(t);
+      const r = threadSessionWindows().has(name) && startedForNothing(name, key) ? { problem: 'it ended before it read it' } : startThreadSession(t);
       if (r.made || r.starting) { startSessionWatch(t); done.push(`started ${name} for a turn that waited`); }
-      else if (r.problem && !r.wait) threadSessionNotice(t, `This thread's agent couldn't start for your waiting message: ${r.problem}. Your next message tries again.`);
+      else if (r.problem && !r.wait && !startFailureSaid(t)) threadSessionNotice(t, `${COULD_NOT_START} for your waiting message: ${r.problem}. Your next message tries again.`);
     }
   }
   const live = threadSessionWindows();

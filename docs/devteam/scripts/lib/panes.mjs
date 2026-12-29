@@ -931,7 +931,14 @@ export const heldAge = (name) => Date.now() - Number(name.slice(0, 15));
 // long). Until the session is ended: then it is let go like any other. Read only for a line already
 // past the day, or whose pane is gone.
 export const heldSessionEnded = (key) => { const name = key.slice(key.indexOf(':') + 1); const l = lastLaunches().get(name); return !!l && sessionEndedAt(name) >= l.at; };
-export const heldKept = (file, key) => { try { return readJson(file)?.suspended === true && !heldSessionEnded(key); } catch { return false; } };
+export const heldKept = (file, key) => { try { const rec = readJson(file); return sessionLineKept(key) || (rec?.suspended === true && !heldSessionEnded(key)); } catch { return false; } };
+// kit-2285: a line held for a thread's session, the owner's turn or a message, is kept while the thread is
+// open, however old and whether or not its window is there: a restart, or the tick's start, types it
+export function sessionLineKept(key) {
+  if (!/:session-t-/.test(key)) return false;
+  const t = threadLog().objects.get(key.slice(key.indexOf(':') + 'session-'.length + 1));
+  return t?.type === 'thread' && t.status !== 'resolved';
+}
 export const heldLive = (dir, n, key) => heldAge(n) < HELD_MAX_MS || heldKept(path.join(dir, n), key);
 export const heldClaims = (key) => {
   const pre = `${encodeURIComponent(key)}.claim-`;
@@ -960,6 +967,10 @@ export function supervisorHeld(key) {
 export let heldSeq = 0;
 export function holdLine(key, target, line, paste = null, extra = null, atMs = Date.now()) {
   const dir = heldDir(key);
+  // kit-2285: a turn already held for its session is held once, whoever holds it again (a restart, its Send)
+  const turn = /:session-t-/.test(key) ? typedTurnId(line) : null;
+  const had = turn && [dir, ...heldClaims(key).map((c) => c.dir)].flatMap((d) => heldFiles(d).map((n) => path.join(d, n))).find((f) => { try { return typedTurnId(readJson(f).line) === turn; } catch { return false; } });
+  if (had) return had;
   const name = `${String(Number.isFinite(atMs) ? Math.min(atMs, Date.now()) : Date.now()).padStart(15, '0')}-${String(process.pid).padStart(8, '0')}-${String(++heldSeq).padStart(5, '0')}`;
   try {
     fs.mkdirSync(dir, { recursive: true });
@@ -1048,7 +1059,7 @@ export function flushHeld(key, { release = false } = {}) {
       let pane = typeof rec.target === 'string' ? resolvePane(rec.target) : { problem: 'no pane recorded' };
       if (pane.problem || paneKey(pane.target) !== key) pane = resolvePane(key);
       // a suspended session's pane is gone on purpose, and its held lines are what wake it: kept
-      if (pane.problem) { if (heldAge(n) > HELD_GONE_MS && !suspendedKey(key) && !(rec.suspended === true && !heldSessionEnded(key)) && !(rec.session_wait === true && threadLog().objects.get(key.slice(key.indexOf(':') + 'session-'.length + 1))?.status !== 'resolved') && dropHeld(key, f, `its pane is gone: ${pane.problem}`)) continue; stopped = true; break; }
+      if (pane.problem) { if (heldAge(n) > HELD_GONE_MS && !suspendedKey(key) && !(rec.suspended === true && !heldSessionEnded(key)) && !sessionLineKept(key) && dropHeld(key, f, `its pane is gone: ${pane.problem}`)) continue; stopped = true; break; }
       // a paste only as typeNow takes one, paths as text: anything else in the file is typed as a line alone
       const paste = Array.isArray(rec.paste) && rec.paste.length && rec.paste.every((p) => typeof p === 'string') ? rec.paste : null;
       // under the pane's typing lock (kit-618): the owner's floor first, so it holds the line even past
