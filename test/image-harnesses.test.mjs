@@ -335,7 +335,7 @@ test('K1 the kit\'s code never calls ccswap, but for box-pins asking its version
   // the move's own function: each line of it that names a tool's or the launcher's path, or one of the helpers
   // below that run a program, is one of these, and they only ask a tool its version and list the accounts
   const [move] = /^export function accountsMove\([\s\S]*?^\}$/m.exec(read(ACCOUNTS)) ?? assert.fail('no accountsMove');
-  const runs = /\b(?:TOOLS|LAUNCHER|findCswap)\b|\/opt\/|\b(?:runCswap|call|switchAccount|leaveFullAccount|rotateAccounts|cswapAccounts)\b|\bsh\(|\bspawn|(?<!\.)\bexec/;
+  const runs = /\b(?:TOOLS|LAUNCHER|findCswap)\b|\/opt\/|\b(?:runCswap|call|switchAccount|leaveFullAccount|rotateAccounts|cswapAccounts)\b|\bsh\(|\bspawn|(?<!\.)\bexec|\bexec(?:File|Sync)/;
   assert.deepEqual(move.split('\n').map((l) => l.trim()).filter((l) => runs.test(l) && !l.startsWith('//')), [
     "const TOOLS = { 'claude-swap': '/opt/claude-swap/bin/cswap', ccswap: '/opt/ccswap/bin/ccswap' };",
     "const LAUNCHER = '/usr/local/bin/cswap';",
@@ -343,7 +343,7 @@ test('K1 the kit\'s code never calls ccswap, but for box-pins asking its version
     "const isLauncher = (f) => { try { return fs.realpathSync(f) === fs.realpathSync(LAUNCHER) && fs.readFileSync(f, 'utf8').includes('accounts-tool'); } catch { return false; } };",
     "return [...new Set([LAUNCHER, ...found, ...(v?.includes('/') ? [v] : [])])].filter((f) => !isLauncher(f));",
     "const r = runCswap(TOOLS[tool], ['--version']);",
-    "return (r.status === 0 && /\\d+(?:\\.\\d+)+\\S*/.exec(r.stdout)?.[0]) || die(`${tool} doesn't run (${TOOLS[tool]}: ${r.error?.code ?? `exit ${r.status}`}); nothing was changed`);",
+    "if (r.status !== 0) die(`${tool} doesn't run (${TOOLS[tool]}: ${r.error?.code ?? `exit ${r.status}`}); nothing was changed`);",
     'const call = (tool, args) => { hold(); return runCswap(TOOLS[tool], args); };',
     "const r = call(tool, ['list', '--json', ...(tool === 'ccswap' ? ['--provider', 'claude'] : [])]);",
     "const OURS = new Set([...Object.values(TOOLS), ...['cswap', 'claude-swap', 'ccswap'].map((n) => path.join(path.dirname(LAUNCHER), n))]);",

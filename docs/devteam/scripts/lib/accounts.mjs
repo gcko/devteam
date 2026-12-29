@@ -1662,7 +1662,9 @@ export function accountsMove(to, { approved = null } = {}) {
   };
   const version = (tool) => {
     const r = runCswap(TOOLS[tool], ['--version']);
-    return (r.status === 0 && /\d+(?:\.\d+)+\S*/.exec(r.stdout)?.[0]) || die(`${tool} doesn't run (${TOOLS[tool]}: ${r.error?.code ?? `exit ${r.status}`}); nothing was changed`);
+    if (r.status !== 0) die(`${tool} doesn't run (${TOOLS[tool]}: ${r.error?.code ?? `exit ${r.status}`}); nothing was changed`);
+    // ccswap's must be its name and the version, and nothing else: another in the answer may be one on offer
+    return tool !== 'ccswap' || (/^ccswap (\d+(?:\.\d+)+\S*)$/.exec(r.stdout.trim())?.[1] ?? die(`${tool} ran, but its answer to --version isn't its name and a version alone; nothing was changed`));
   };
   version('claude-swap');
   if (to === 'ccswap') {
@@ -1730,7 +1732,8 @@ export function accountsMove(to, { approved = null } = {}) {
       if (fs.statSync(`/proc/${p}`).uid !== process.getuid()) return [];
       const args = fs.readFileSync(`/proc/${p}/cmdline`, 'utf8').split('\0').filter(Boolean);
       const i = args.slice(0, 2).findIndex((a) => OURS.has(a)); // 1 when an interpreter runs it
-      return i < 0 ? [] : [`${[path.basename(args[i]), ...args.slice(i + 1)].join(' ').slice(0, 120)} (process ${p})`];
+      // its first word alone: a later one could be a token
+      return i < 0 ? [] : [`${[path.basename(args[i]), ...args.slice(i + 1, i + 2)].join(' ').slice(0, 60)} (process ${p})`];
     } catch { return []; }
   });
   const quiet = () => {
@@ -1801,13 +1804,14 @@ export function accountsMove(to, { approved = null } = {}) {
       // the tools date a reading to the second: from a whole second on, an equal one is a new one
       nap(1000 - (Date.now() % 1000));
       const from = Math.floor(Date.now() / 1000) * 1000;
-      const now = new Map(list('ccswap').map((a) => [a.number, a]));
-      const wrong = [], slow = [];
+      const rows = list('ccswap'), now = new Map(rows.map((a) => [a.number, a]));
+      const wrong = rows.filter((b, i) => rows.findIndex((x) => x.number === b.number) < i).map((b) => `${name(b)} is listed twice`), slow = [];
       for (const a of old) {
         const b = now.get(a.number);
         now.delete(a.number);
         if (!b) { wrong.push(`${name(a)} is missing`); continue; }
         if ((a.email ?? '') !== (b.email ?? '')) wrong.push(`${name(a)} is another login`);
+        else if ((a.organizationUuid ?? '') !== (b.organizationUuid ?? '')) wrong.push(`${name(a)} is the same email in another organization`);
         if ((a.alias ?? '') !== (b.alias ?? '')) wrong.push(`${name(a)} has the alias "${b.alias ?? ''}"`);
         if (!!a.active !== !!b.active) wrong.push(`${name(a)} is ${b.active ? '' : 'not '}the active one`);
         if (!!a.disabled !== !!b.disabled) wrong.push(`${name(a)} is ${b.disabled ? 'disabled' : 'enabled'}`);

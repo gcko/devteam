@@ -160,6 +160,12 @@ test('A2 each difference stops it, in its own words, and changes nothing', () =>
   differs([a, b, { ...c, disabled: false }], /account 3 is enabled/);
   differs([a, { ...b, usageStatus: 'relogin_required' }, c], /account 2 can't be read: relogin_required/);
   differs([a, { ...b, email: 'b2@example.test' }, c], /account 2 is another login/);
+  // one email in two organizations is two logins, and so is one whose organization isn't said
+  plan('claude-swap', { accounts: [a, { ...b, organizationUuid: 'org-x' }, c] });
+  for (const more of [{ organizationUuid: 'org-y' }, {}]) differs([a, { ...b, ...more }, c], /account 2 is the same email in another organization/);
+  plan('claude-swap');
+  // a number listed twice hides an account, whichever comes first, the same login too
+  for (const two of [[{ ...b, email: 'b2@example.test' }, b], [b, b]]) differs([a, ...two, c], /account 2 is listed twice/);
   // the tools repeat a stored reading for three minutes: one from just before the move is no new one
   fs.rmSync(CLOCK, { force: true });
   differs([a, { ...b, usageFetchedAt: `${new Date(Date.now() - 5000).toISOString().slice(0, 19)}Z` }, c], /account 2 has no new reading, only a stored one/);
@@ -285,6 +291,8 @@ test('A6 it refuses off a box, a tool that is no launcher, a missing program, an
   refused(/ccswap 1\.14\.0 may not hold logins/);
   plan('ccswap', { version: '9.9.9rc1' });
   refused(/ccswap 9\.9\.9rc1 may not hold logins/);
+  // an accepted version somewhere in the answer isn't ccswap's own
+  for (const version of ['1.14.0\nupdate 9.9.9 available', '9.9.9\nccswap 1.14.0', 'unknown']) { plan('ccswap', { version }); refused(/ccswap ran, but its answer to --version isn't its name and a version alone/); }
   plan('ccswap');
   for (const f of [path.join(home, '.claude-swap-backup'), path.join(home, '.local/share/.claude-swap.migrating')]) { write(path.join(f, 'x'), ''); refused(/left by an older claude-swap/); fs.rmSync(f, { recursive: true }); }
   for (const [f, words] of [['codex/sequence.json', /ccswap holds Codex accounts/], ['agy/accounts.json', /ccswap holds Antigravity accounts/]]) { for (const text of ['{"accounts":{"1":{}}}', 'torn {']) { write(path.join(root, f), text); refused(words); } fs.rmSync(path.join(root, f)); }
@@ -304,13 +312,14 @@ test('A7 while it runs the launcher turns a list, an auto and a switch away', ()
 test('A8 a call already running is waited for, then named, and nothing changes', async () => {
   write(at('hang.sh'), 'exec sleep 60');
   plan('claude-swap', { hook: at('hang.sh') });
-  const p = spawn(TOOL['claude-swap'], ['auto', '--once', '--json'], { stdio: 'ignore', detached: true });
+  const p = spawn(TOOL['claude-swap'], ['add-token', 'a-made-up-token'], { stdio: 'ignore', detached: true });
   const end = () => { try { process.kill(-p.pid, 'SIGKILL'); } catch {} };
   process.once('exit', end);
   try {
     await until(() => calls().length === 1, 'the running call');
     write(WORD, 'claude-swap\n'); fs.utimesSync(WORD, 1e9, 1e9);
-    const r = refused(/still running after 60 seconds: cswap auto --once --json \(process \d+\)/);
+    const r = refused(/still running after 60 seconds: cswap add-token \(process \d+\)/);
+    assert.doesNotMatch(r.said, /made-up/, 'no more of the call than its first word');
     assert.ok(r.said.includes(String(p.pid)));
     assert.equal(calls().length, 1, 'the move asked neither tool');
   } finally { end(); process.off('exit', end); }
