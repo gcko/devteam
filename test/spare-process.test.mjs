@@ -1,6 +1,6 @@
 // The dashboard's spare process (kit-2083): one `cli.mjs --spare` that has loaded the kit and waits for a command.
-// A1-A4 drive a spare by its own pipe, beside a fresh process given the same command. K1-K4 hold the keeper and
-// runOwnerAction to their rules with real processes. D1-D4 post to a real dashboard, with a page open and with none.
+// A1-A5 drive a spare by its own pipe, beside a fresh process given the same command. K1-K12 hold the keeper and
+// runOwnerAction to their rules with real processes. D1-D8 are about a real dashboard: most post to one, with a page open and with none.
 // Run: node --test --test-concurrency=2 test/spare-process.test.mjs
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
@@ -178,6 +178,11 @@ test('K1: at most one waits, none before a page or after the last one has been c
     await new Promise((r) => setTimeout(r, 600));
     assert.deepEqual(spares(), [pid], 'a page still open: kept past the idle time');
     b.close();
+    const c = socket();
+    k.page(c);
+    await new Promise((r) => setTimeout(r, 600));
+    assert.deepEqual(spares(), [pid], 'a page opened within the idle time keeps it');
+    c.close();
     assert.deepEqual(spares(), [pid], 'kept for the idle time');
     await until(() => gone(pid), 'the spare gone');
     k.tick();
@@ -229,6 +234,22 @@ test('K5: a kit that no spare can load is tried three times, then again once it 
     now = 'b';
     k.tick();
     await until(() => said.length === 4, 'one more');
+  } finally { k.stop(); }
+});
+
+test('K13: only spares lost in a row count: one that is handed over starts the count again', { skip: linux ? false : 'reads ps as Linux has it', timeout: 60000 }, async () => {
+  const said = [];
+  const k = lib.spareKeeper({ env, cwd: kit, print: () => 'a', log: (l) => said.push(l) });
+  const lose = async () => { const n = said.length; process.kill(spares()[0], 'SIGKILL'); await until(() => said.length === n + 1, 'its end'); k.tick(); }; // this test's own child
+  try {
+    k.page(socket());
+    await lose(); await lose();
+    const c = k.take();
+    c.kill('SIGKILL');
+    await until(() => spares().length === 0, 'the one handed over gone');
+    k.tick();
+    await lose(); await lose();
+    assert.equal(spares().length, 1, 'four lost, never three in a row');
   } finally { k.stop(); }
 });
 
@@ -292,6 +313,22 @@ test('K11: with no descriptor left, neither a spare nor the start after one ends
   assert.equal(r.status, 0, r.stderr);
   const no = 'devteam: help could not start (EMFILE); nothing was saved';
   assert.deepEqual(JSON.parse(r.stdout), ['the spare process ended while it waited (EMFILE)', no, no, [false, false]], 'said, and no spare is named as serving either');
+});
+
+test('K12: an argument reaches a command through a spare as through a start: 110 KB of it, and half a character', { timeout: 60000 }, async () => {
+  const k = lib.spareKeeper({ env, cwd: kit, print: () => 'a' });
+  try {
+    k.page(socket());
+    for (const [what, word] of [['long', `x${'\u00e9\u20ac\u{1f600}'.repeat(12000)}`], ['half a character', 'cut \ud83d here']]) {
+      const times = [];
+      const spare = await act([word], { spare: k, timed: (t) => times.push(t.spare) }); // no such command, which its refusal says back
+      const start = await act([word]);
+      assert.deepEqual(times, [true], what);
+      assert.ok(start.stderr.length > word.length, `${what}: said back`);
+      assert.ok(spare.stderr === start.stderr, `${what}: not the same words`);
+      k.tick();
+    }
+  } finally { k.stop(); }
 });
 
 test('K9: a spare that refuses is the answer, and no start follows it', { timeout: 60000 }, async () => {

@@ -718,7 +718,8 @@ export function runOwnerAction(args, { env, timeout = 0, input = null, log = () 
 const SPARE_ARGS_MAX = 120 * 1024;
 export const SPARE_IDLE_MS = 5 * 60000;
 const isWho = (v) => v === null || typeof v === 'string';
-const spareLine = (args, env, person, grant) => `${JSON.stringify({ args, env: { ...env, DEVTEAM_REPLY_FD: '3' }, person, grant })}\n`;
+// an argument as a start would pass it: half a character is U+FFFD there
+const spareLine = (args, env, person, grant) => `${JSON.stringify({ args: args.map((a) => Buffer.from(a).toString()), env: { ...env, DEVTEAM_REPLY_FD: '3' }, person, grant })}\n`;
 // env, cwd: an owner action's; print(): the kit's files as they are now, a string; idleMs: how long with no page
 export function spareKeeper({ env, print, cwd = mainRoot, idleMs = SPARE_IDLE_MS, log = () => {} }) {
   let waiting = null; // { child, kit }
