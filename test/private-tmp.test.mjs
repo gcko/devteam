@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -202,6 +203,44 @@ test('a killed run\'s folder is removed an hour on by the next run; one in use i
   } finally {
     for (const k of kids) k.kill('SIGKILL');
     for (const pid of [server, stale]) if (pid && alive(pid)) process.kill(pid, 'SIGKILL');
+    fs.rmSync(shared, { recursive: true, force: true });
+  }
+});
+
+test("the sweep ends only a tmux server whose socket is really in the folder, never one a link leads to", async () => {
+  const { sweep } = await load();
+  const shared = fs.mkdtempSync(path.join(root, 'dt-pt-'));
+  const uid = `tmux-${process.getuid()}`;
+  const servers = [];
+  const listen = (sock) => new Promise((resolve, reject) => { fs.mkdirSync(path.dirname(sock), { recursive: true }); const v = net.createServer(); servers.push(v); v.once('error', reject); v.listen(sock, () => resolve(sock)); });
+  const PATH = process.env.PATH;
+  try {
+    // a stand-in tmux, which only writes down the socket it is asked to end: no real server is at stake
+    const log = path.join(shared, 'log'), bin = path.join(shared, 'bin');
+    fs.mkdirSync(bin);
+    fs.writeFileSync(path.join(bin, 'tmux'), `#!/bin/sh\necho "$1 $2 $3" >> '${log}'\n`, { mode: 0o755 });
+    // someone else's server, outside the killed run's folder
+    const theirs = await listen(path.join(shared, 'dt-tmux-Theirs', uid, 'default'));
+    const d = path.join(shared, 'dtr-Links1');
+    const own = await listen(path.join(d, 'dt-tmux-Owned1', uid, 'default'));
+    fs.writeFileSync(path.join(path.dirname(own), 'notes'), 'x');
+    const at = (name, ...rest) => { const f = path.join(d, name, ...rest); fs.mkdirSync(path.dirname(f), { recursive: true }); return f; };
+    fs.symlinkSync(path.dirname(path.dirname(theirs)), at('dt-tmux-LinkA1'));
+    fs.symlinkSync(path.dirname(theirs), at('dt-tmux-LinkB1', uid));
+    fs.symlinkSync(theirs, at('dt-tmux-LinkC1', uid, 'default'));
+    if (process.platform === 'linux') fs.linkSync(theirs, at('dt-tmux-LinkD1', uid, 'default'));
+    const gone = spawnSync(process.execPath, ['-e', '']).pid;
+    fs.writeFileSync(path.join(d, '.dtr-owner'), String(gone));
+    fs.utimesSync(d, Date.now() / 1000 - 7200, Date.now() / 1000 - 7200);
+    process.env.PATH = `${bin}${path.delimiter}${PATH}`;
+    for (let i = 0; i < 10 && fs.existsSync(d); i++) sweep(shared);
+    const asked = [...new Set(fs.readFileSync(log, 'utf8').trim().split('\n'))];
+    assert.deepEqual(asked, [`-S ${own} kill-server`], 'only its own socket');
+    assert.equal(fs.existsSync(d), false, 'the folder is removed');
+    assert.equal(fs.lstatSync(theirs).isSocket(), true, 'what the links led to is still there');
+  } finally {
+    process.env.PATH = PATH;
+    await Promise.all(servers.map((v) => new Promise((resolve) => v.close(resolve))));
     fs.rmSync(shared, { recursive: true, force: true });
   }
 });

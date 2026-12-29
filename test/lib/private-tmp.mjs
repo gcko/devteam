@@ -64,17 +64,26 @@ function named(dir) {
 
 // Ends the tmux servers a killed run left, each by its own socket where kit.mjs makes one
 // (<folder>/dt-tmux-XXXXXX/tmux-<uid>/<name>): with its folder gone nothing could reach it again, machine
-// prune included. False unless tmux ended each or says it isn't running, and the folder is left.
+// prune included. A link, soft or hard, is never followed: it could lead to a live server's socket, and
+// ending the wrong server takes down every session on it. So each level is a real one of this user's, and
+// the socket's real path is in the folder. False unless tmux ended each or says it isn't running, and the
+// folder is left.
+const mine = (p, is) => { const st = fs.lstatSync(p); return is(st) && st.uid === process.getuid(); };
+const isDir = (p) => mine(p, (st) => st.isDirectory());
+const isSocket = (p) => mine(p, (st) => st.isSocket() && st.nlink === 1);
 function endTmux(d) {
-  for (const t of fs.readdirSync(d, { withFileTypes: true }).filter((e) => e.isDirectory() && e.name.startsWith('dt-tmux-'))) {
-    const socks = path.join(d, t.name, `tmux-${process.getuid()}`);
-    let found = [];
-    try { found = fs.readdirSync(socks, { withFileTypes: true }).filter((e) => e.isSocket()); } catch {}
-    for (const s of found) {
+  const real = fs.realpathSync(d);
+  const uid = `tmux-${process.getuid()}`;
+  for (const t of fs.readdirSync(d).filter((n) => n.startsWith('dt-tmux-'))) {
+    const root = path.join(d, t), socks = path.join(root, uid);
+    if (!isDir(root) || !fs.existsSync(socks) || !isDir(socks)) continue;
+    for (const s of fs.readdirSync(socks)) {
+      const sock = path.join(socks, s);
+      if (!isSocket(sock) || fs.realpathSync(sock) !== path.join(real, t, uid, s)) continue;
       // TMUX_TMPDIR, for a shim first on PATH: it runs tmux only with one of these named
-      const env = { ...process.env, TMUX_TMPDIR: path.join(d, t.name) };
+      const env = { ...process.env, TMUX_TMPDIR: root };
       delete env.TMUX;
-      const r = spawnSync('tmux', ['-S', path.join(socks, s.name), 'kill-server'], { env, encoding: 'utf8', stdio: ['ignore', 'ignore', 'pipe'], timeout: 2000 });
+      const r = spawnSync('tmux', ['-S', sock, 'kill-server'], { env, encoding: 'utf8', stdio: ['ignore', 'ignore', 'pipe'], timeout: 2000 });
       if (r.status !== 0 && !/no server running/.test(r.stderr ?? '')) return false;
     }
   }
