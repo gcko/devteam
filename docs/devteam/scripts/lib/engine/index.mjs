@@ -186,7 +186,7 @@ function placesIn(live) {
   return at;
 }
 // One file as mergeLogText makes it of its live copy and main's, and which of them that is
-function textOf(live, main) {
+function lineTextOf(live, main) {
   if (!main) return { kind: 'live', bytes: live ?? Buffer.alloc(0) };
   if (!live) return { kind: 'main', bytes: main };
   if (startsAs(live, main)) return { kind: 'live', bytes: live };
@@ -322,7 +322,7 @@ function indexCatchUp(db, view, { stale, gone }, stats) {
       const r = rowOf.get(f);
       if (!live || !r || r.stat === '' || r.kind !== 'live' || r.blob !== blob || r.read > live.bytes.length || sha256(live.bytes.subarray(0, r.read)) !== r.hash) return void later.push(f);
     }
-    w.advance(f, textOf(live?.bytes ?? null, main), live?.stat ?? NO_COPY, blob, live?.young ? sha256(live.bytes) : '');
+    w.advance(f, lineTextOf(live?.bytes ?? null, main), live?.stat ?? NO_COPY, blob, live?.young ? sha256(live.bytes) : '');
   };
   try {
     for (const f of gone) w.remove(f);
@@ -394,7 +394,7 @@ function lineReader(db, view) {
   const text = (r) => {
     if (!texts.has(r.name)) {
       const main = blobsOf([r.blob], view.kept).get(r.blob);
-      texts.set(r.name, r.kind === 'main' ? main : textOf(bytesOf(path.join(liveLogDir(), r.name))?.bytes ?? null, main).bytes);
+      texts.set(r.name, r.kind === 'main' ? main : lineTextOf(bytesOf(path.join(liveLogDir(), r.name))?.bytes ?? null, main).bytes);
     }
     return texts.get(r.name);
   };
