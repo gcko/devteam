@@ -30,6 +30,7 @@ import { cmdSensorStream } from './probes.mjs';
 import { cmdSensorTriage } from './probes.mjs';
 import { command } from './state.mjs';
 import { dateOnly } from './base.mjs';
+import { decideAndAppend } from './engine/guard.mjs';
 import { decisionFor } from './questions.mjs';
 import { deployAt } from './probes.mjs';
 import { deployCommit } from './probes.mjs';
@@ -120,7 +121,6 @@ import { sensorDue } from './sensors.mjs';
 import { sensorEntries } from './sensors.mjs';
 import { sensorEvent } from './probes.mjs';
 import { sensorList } from './sensors.mjs';
-import { sensorObserve } from './sensors.mjs';
 import { sensorOf } from './sensors.mjs';
 import { sensorPollBudgetMs } from './sensors.mjs';
 import { sensorSeries } from './sensors.mjs';
@@ -136,6 +136,7 @@ import { settingsCache } from './settings.mjs';
 import { signalDigest } from './observe.mjs';
 import { spawnCapped } from './probes.mjs';
 import { spawnSync } from 'node:child_process';
+import { spendLost } from './engine/guard.mjs';
 import { startDetached } from './chores.mjs';
 import { supervisorOnly } from './log.mjs';
 import { supervisorQuietNow } from './accounts.mjs';
@@ -149,6 +150,7 @@ import { undeliveredTurns } from './threads.mjs';
 import { untrusted } from './probes.mjs';
 import { upkeepAllows } from './chore-idle.mjs';
 import { verifyIncidents } from './probes.mjs';
+import { warn } from './base.mjs';
 import { writeDiscoveryCache } from './scores.mjs';
 import { writeJsonAtomic } from './probes.mjs';
 import { writerClass } from './log.mjs';
@@ -305,6 +307,8 @@ export async function cmdRemediate() {
   dropLogCache();
   const doneNow = logObjects('act').find((a) => a.decision === d.id);
   if (doneNow) { fs.rmSync(lock, { force: true }); copy.done(); die(`${d.id} was carried out already (${doneNow.id}): decide again to run it again`); }
+  const lost = spendLost();
+  if (lost) { fs.rmSync(lock, { force: true }); copy.done(); die(lost); }
   const t0 = performance.now();
   let res;
   // a writing action isn't killed for printing too much; past the cap its output is dropped
@@ -326,8 +330,14 @@ export async function cmdRemediate() {
   }
   did.what = told(cutRefs);
   const fit = fitSignals(did, named, 'what');
-  const act = appendLog(fit.line, 'supervisor');
-  sensorObserve({ name: 'remediations' }, { subject: remediationRef(action), kind: ok ? 'remediation' : 'remediation-failed', detail: `${action}${to ? ` to ${to}` : ''}: ${ok ? 'ok' : why} in ${fmtMs(performance.now() - t0)}${output ? `\n${untrusted('what it printed', output.replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '').slice(-600))}` : ''}`.slice(0, 1200), severity: ok ? 0 : 3, valence: ok ? 1 : -1, refs: [act.id, d.id], source_key: `remediation:${action}:${act.id}` });
+  // it ran: each of its lines waits for the log however long it is busy, and takes a lost hold again (log-engine@1 §5)
+  const save = (l) => decideAndAppend({ keepWaiting: true, by: 'supervisor', outside: () => '', read: () => ({ state: null, path: 'full', reason: 'no-index-yet' }), check: () => null, watch: () => false, lines: () => [l] }).written[0];
+  let act;
+  // the lock file stays: it ran, so this decision never runs it again
+  try { act = save(fit.line); } catch (e) { die(`${action} ran (${ok ? 'ok' : `failed, ${why}`}), but its act could not be written (${e?.message ?? e}): record it by hand, observe --subject project --kind note --detail "${did.what} (${d.id}), its act not written"${output ? `\n${untrusted(`what ${action} printed, redacted and scrubbed`, output.slice(-2000))}` : ''}`); }
+  try {
+    save({ type: 'observation', source: 'remediations', detector: 'sensor', subject: remediationRef(action), kind: ok ? 'remediation' : 'remediation-failed', detail: `${action}${to ? ` to ${to}` : ''}: ${ok ? 'ok' : why} in ${fmtMs(performance.now() - t0)}${output ? `\n${untrusted('what it printed', output.replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '').slice(-600))}` : ''}`.slice(0, 1200), severity: ok ? 0 : 3, valence: ok ? 1 : -1, refs: [act.id, d.id], source_key: `remediation:${action}:${act.id}` });
+  } catch (e) { warn(`${act.id} is saved, but not what ${action} printed (${e?.message ?? e})`); }
   fs.rmSync(lock, { force: true });
   out(`${act.id}: ${action} ${ok ? 'ok' : `failed (${why})`}`);
   if (cutRefs) out(`refs left out of the act: ${cutRefs} (${d.id} has them)`);

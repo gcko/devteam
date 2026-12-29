@@ -51,7 +51,7 @@ const SHOWN = 'flashState().list().map((e) => ({ key: e.key, tone: e.tone, text:
 const HOLD = "(() => { window.__rf.hold = new Promise((r) => { window.__rf.go = r; }); return true; })()";
 const LET_GO = "(() => { const g = window.__rf.go; window.__rf.hold = null; window.__rf.go = null; g?.(); return true; })()";
 const REASON = 'the signed request expired before the gateway read it';
-const NOTE = "(() => { const m = /^Still sending: (\\d+) s so far/.exec(document.getElementById('e-tl')?.textContent ?? ''); return m ? Number(m[1]) : false; })()";
+const NOTE = "(() => { const m = /^Still sending: (\\d+) s so far/.exec(document.querySelector('#tl-c-turns > .tl-wait')?.textContent ?? ''); return m ? Number(m[1]) : false; })()";
 
 test('send error: a refused first Send in a new thread, and a Send on its way', { skip: canDrive ? false : 'needs Chrome and a Node with WebSocket', timeout: 300000 }, async (t) => {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'devteam-send-error-'));
@@ -127,7 +127,7 @@ test('send error: a refused first Send in a new thread, and a Send on its way', 
     await p.ev(HOLD);
     await send('slow words');
     await soon(`TL.pend.length >= 1 && String(TL.open).startsWith('pending-')`, 'the Send pending');
-    // held on the wire: the note under the composer counts its seconds, bounded by the wait, not a stopwatch
+    // held on the wire: the note in the chat (kit-2266) counts its seconds, bounded by the wait, not a stopwatch
     const n = await soon(NOTE, 'the note says how long it has been sending');
     assert.ok(n >= 5, `from 5 s on: ${n}`);
     // and it counts on while the Send is on its way (final-1 F2): a later read shows more seconds
@@ -135,7 +135,7 @@ test('send error: a refused first Send in a new thread, and a Send on its way', 
     assert.equal(await p.ev('window.__ticks.size'), base + 1, 'one ticker more, the Send\'s');
     await p.ev(LET_GO);
     await settled();
-    await soon(`!/Still sending/.test(document.getElementById('e-tl')?.textContent ?? '')`, 'the note gone once the server answered');
+    await soon(`!/Still sending/.test(document.querySelector('#tl-c-turns > .tl-wait')?.textContent ?? '')`, 'the note gone once the server answered');
     assert.equal(await p.ev('window.__ticks.size'), base, 'the ticker stopped once the server answered');
   });
 
@@ -151,7 +151,7 @@ test('send error: a refused first Send in a new thread, and a Send on its way', 
     await p.ev(LET_GO);
     await settled();
     assert.equal(await p.ev('window.__ticks.size'), base, 'no ticker left after the refusal');
-    assert.equal(/Still sending/.test(await p.ev("document.getElementById('e-tl')?.textContent ?? ''")), false, 'no "Still sending" note after the refusal');
+    assert.equal(/Still sending/.test(await p.ev("document.querySelector('#tl-c-turns > .tl-wait')?.textContent ?? ''")), false, 'no "Still sending" note after the refusal');
     await p.ev("(() => { window.__rf.refuse = {}; unflash('press:*'); return true; })()");
   });
 

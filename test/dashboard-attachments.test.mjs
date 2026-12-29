@@ -565,6 +565,8 @@ test('the page: drop files into the Inbox answer, a reply and a new thread; pill
     await soon("window.__posts.some((x) => x.url === '/api/thread-new' && JSON.parse(x.body).title === 'Alone.png')", 'a new thread of files alone, titled by its file');
     const made = await (async () => { for (let i = 0; i < 200; i++) { const m = L.threadsNamed('Alone.png'); if (m.length) return m[0]; await new Promise((r) => setTimeout(r, 100)); } return null; })();
     assert.ok(made, 'the thread made');
+    // the thread's line is written before its first turn's, so its turn is waited for too (kit-2288)
+    for (let i = 0; i < 200 && !L.turns(made.id).length; i++) await new Promise((r) => setTimeout(r, 100));
     assert.deepEqual(L.turns(made.id).map((u) => [u.text, u.files?.map((f) => f.name)]), [['1 file dropped', ['Alone.png']]]);
   });
 
