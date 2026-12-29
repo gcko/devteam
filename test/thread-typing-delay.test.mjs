@@ -194,6 +194,9 @@ nodeTest('typing in a thread while /api/data is read, with 1,500 tickets', { ski
     await p.ev(`${FIELD}.blur()`);
     await p.ev(`location.hash = '#overview?p=q/${Q}&th=threads&t=${T}'`);
     await soon(`!!document.querySelector('${C} input[data-pick]')`, 'the question in the side peek');
+    // its record too: the peek is drawn again when /api/peek answers, with rows above the card, and a press aimed at the
+    // choice before that lands on what slid under it (kit-2276)
+    await soon("document.querySelector('#drawer-body .attrs')?.textContent.includes('Created')", "the question's record, drawn above its card");
     await quiet();
     await p.click(`${C} input[data-pick][value="Yes"]`);
     await p.click('#tl-c-text');

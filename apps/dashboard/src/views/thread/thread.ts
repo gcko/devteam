@@ -246,8 +246,33 @@ export function tlCardBody(t: Loose) {
   for (const a of turns!.querySelectorAll('[data-age]') as Loose) { const w = thAgo(a.dataset.age) || 'now'; if (a.textContent !== w) a.textContent = w; }
   // how the page's last Send here went, only while the newest turn is that Send's: one sent since from elsewhere has its own (kit-1528)
   const typed = t && t.turns?.at(-1)?.client === (threadsPanelState.TL as Loose).typedFor?.[t.id] ? threadsPanelState.TL.typed[t.id] : undefined;
-  const said = !t ? '' : t.status === 'resolved' ? `Resolved${t.outcome ? `: ${t.outcome}` : ''}. Writing reopens it.` : tCardState(t, Date.now(), typed === 'held' && !askShown() ? true : typed, threadsPanelState.TL.pane) ?? '';
-  const line = said;
+  const sent = typed === 'held' && !askShown() ? true : typed;
+  // the wait line, below the last turn and above a reply being written; kept current here, with no redraw of the chat
+  const wait = t && t.status !== 'resolved' ? tCardState(t, Date.now(), sent, threadsPanelState.TL.pane, undefined, undefined, threadsPanelState.TL.threads) : null;
+  const said = !t ? '' : t.status === 'resolved' ? `Resolved${t.outcome ? `: ${t.outcome}` : ''}. Writing reopens it.` : tCardState(t, Date.now(), sent, threadsPanelState.TL.pane) ?? '';
+  // the same place says a Send is on its way, past 5 s for how long (tlSend's p.slow), or that the thread's own agent
+  // doesn't have the words yet (kit-2266), until the wait line has words for that too
+  const sending = !!t?.turns?.at(-1)?.pending, held = !sending && /^Held for /.test(said);
+  const slow = sending ? threadsPanelState.TL.pend.find((x: Loose) => !x.confirmed && x.turn && (x.real ?? x.firstOf?.real ?? x.thread) === t.id)?.slow : null;
+  const words = sending ? slow ?? 'Sending…' : wait ?? (held ? said : null);
+  const was = turns!.querySelector('.tl-wait');
+  if ((was?.textContent ?? null) !== words) {
+    if (!words) was!.remove();
+    else {
+      const el = was ?? document.createElement('div');
+      el.className = `tl-wait small muted${sending ? ' own' : ''}`;
+      el.textContent = words;
+      if (!was) turns!.insertBefore(el, turns!.querySelector('[data-tl-partial], .tl-typing, .tl-unfinished'));
+    }
+    if (TLF.follow && MARK.id === null) toEnd();
+  }
+  const line = held ? '' : said;
+  // the hold is read out from a live region that stays as the chat is redrawn (#tl-c-said), written only when it changes
+  const region = tlEl('tl-c-said'), aloud = held && !wait ? said : '';
+  if (region && region.textContent !== aloud) region.textContent = aloud;
+  // Send turns into a spinner while the newest turn is on its way; it still takes a press, which waits its turn
+  const send = bar.querySelector('[data-tl-send]');
+  if (send && send.classList.contains('sending') !== sending) { send.classList.toggle('sending', sending); send.setAttribute('aria-busy', String(sending)); }
   // a live region: written only when the words change, so a poll with the same stage announces nothing
   const state = tlEl('tl-c-state');
   if (state!.textContent !== line) state!.textContent = line;

@@ -217,7 +217,15 @@ export function tFit(s: Loose) {
 // supervisor running (a pane, as /api/threads says), that it hasn't replied. A session that has the
 // newest owner turn (working: /api/threads' records, as tlRefresh keeps them) says it picked it up or
 // is responding, even after its own first reply, and over held or not delivered for that turn.
-export function tCardState(t: Loose, now: Loose, typed: Loose, pane: Loose, sup = typeof threadsPanelState.TL !== 'undefined' ? threadsPanelState.TL.sup ?? null : null, working = typeof threadsPanelState.TL !== 'undefined' ? threadsPanelState.TL.working ?? null : null) {
+// wait (kit-2181), the page's threads: the wait line instead. Who has the owner's turn and what they are doing, as far as
+// the page knows · how long the owner has waited · when to expect the reply, or that it is late. The time to expect is what
+// 8 in 10 of the last 20 replies took in these threads, on the route of who has it (the responder, a session, the
+// supervisor), rounded up; with fewer than 5, T_WAIT_MS. The responder has T_RESPONDER_MS at most; then the turn is the
+// supervisor's. It counts from the owner's turn, or, when the turn passed to someone else, from when they took it or got it.
+// Null when the owner is owed nothing or an outcome is proposed, on an artifact note (kit-1511's), and when nobody has the
+// turn yet: it is sending, held or not delivered, no supervisor runs, or its own agent isn't running or asks the owner
+// something.
+export function tCardState(t: Loose, now: Loose, typed: Loose, pane: Loose, sup = typeof threadsPanelState.TL !== 'undefined' ? threadsPanelState.TL.sup ?? null : null, working = typeof threadsPanelState.TL !== 'undefined' ? threadsPanelState.TL.working ?? null : null, wait: Loose = null) {
   const turns = t.turns;
   const last = turns[turns.length - 1];
   if (!last) return null;
@@ -231,6 +239,90 @@ export function tCardState(t: Loose, now: Loose, typed: Loose, pane: Loose, sup 
     && turns.slice(o + 1).every((x: Loose) => x.by !== 'owner' && Date.parse(x.at) < wAt)
     // a reply in parts with no new part for 60 s has stopped (kit-718): it never reads as responding
     && !(w.stage === 'responding' && typeof w.partial === 'string' && w.partial && typeof w.part_at === 'string' && now - Date.parse(w.part_at) > 60000);
+  if (wait) {
+    // what is owed is the server's to say (owed, on each owner turn still owed a reply); a turn this page sent since has no id
+    const owed = turns.filter((x: Loose) => x.by === 'owner' && (x.owed || !/^u-/.test(x.id ?? '')));
+    if (t.subject?.kind === 'artifact' || t.ready || last.pending || !(owed.length || has)) return null;
+    const cap = (s: string) => `${s.charAt(0).toUpperCase()}${s.slice(1)}`;
+    const span = (m: number) => (m < 60 ? `${m} min` : m < 1440 ? `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}` : `${Math.floor(m / 1440)} d`);
+    const name = (x: Loose) => {
+      if (typeof x !== 'string' || !x) return 'a session';
+      if (x === 'supervisor' || x === 'responder') return `the ${x}`;
+      if (/^session-t-/.test(x)) return "this thread's agent";
+      const n = typeof who === 'function' ? who(x) : '';
+      return n && n !== x ? n : /^plan-/.test(x) ? `the planner for ${x.slice(5)}` : `the agent on ${x}`;
+    };
+    // sent: how the page's own last Send went, which is the newest turn's
+    const sent = typed && typeof typed === 'object' ? typed.session : typed;
+    const route = (x: Loose) => (x.routed_to || x !== turns[o] ? x.routed_to ?? 'supervisor' : typeof typed?.session === 'string' ? 'session' : ['responder', 'queued', 'responder-late'].includes(typed) ? 'responder' : 'supervisor');
+    // the turn spoken of: an owed one somebody took up, else the oldest owed; timed from the oldest owed on its route, so a
+    // second message starts no new clock. With none owed, the holder works on after its own reply, timed from when it began that
+    const held = owed.find((x: Loose) => w && x.id && x.id === w.turn), q = held ?? owed[0];
+    const u = q ? owed.find((x: Loose) => route(x) === route(q) && x.routed_session === q.routed_session) : turns[o];
+    const from = Date.parse(q ? u.at : w.at);
+    if (Number.isNaN(from)) return null;
+    const ms = Math.max(0, now - from), mode = route(u);
+    const badge = (x: Loose) => (/^session-t-/.test(x.routed_session ?? '') ? threadsPanelState.TL?.sessions?.[t.id] : null);
+    const over = !!q && mode === 'responder' && ms > T_RESPONDER_MS;
+    const stopped = held && (w.stage === 'unfinished' || (typeof w.partial === 'string' && w.partial && now - Date.parse(w.part_at) > 60000));
+    // who took it up (active), whichever route the turn had: the time to expect is then theirs, from when they took it
+    const active = !stopped && !!(held || has) && (w.stage === 'picked-up' || w.stage === 'responding');
+    const took = active || (!!stopped && w.by === 'supervisor');
+    const takes = !took ? (over ? 'supervisor' : mode) : w.by === 'supervisor' || w.by === 'responder' ? w.by : 'session';
+    const passed = takes !== mode;
+    if (took && Number.isNaN(wAt)) return null; // a record with no readable time
+    let doing;
+    // the newest turn is owed and nobody has it: the words above say what holds it, whoever has an older one
+    const n = turns[o], at = route(n), age = now - Date.parse(n.at);
+    if (owed.includes(n) && !(active && w.turn === n.id)) {
+      if (at === 'session' && age <= (sent === 'busy' ? 2 * 60000 : T_WAIT_MS) && ['held', 'missed', 'starting', 'busy', 'waits', 'failed'].includes(sent)) return null;
+      if (at === 'responder' && age <= T_RESPONDER_MS && sent === 'responder-late') return null;
+      if (at === 'supervisor' && (sent === 'held' || (sup && n.id ? !!sup.undelivered?.includes(n.id) : typed === false))) return null;
+    }
+    if (active) doing = `${name(w.by)} ${w.stage === 'responding' && has ? 'is replying' : 'is on it'}`;
+    else {
+      if ((mode === 'supervisor' || over) && !pane) return null;
+      if (stopped) doing = `${name(w.by)} started a reply and stopped`;
+      // its own agent not running (the kit's notice in the thread says why), or asking the owner something: their move
+      else if (mode === 'session' && ms <= T_WAIT_MS && ['none', 'asleep', 'closed', 'asking'].includes(badge(u))) return null;
+      else if (badge(u) === 'working' && ms <= T_WAIT_MS) doing = `${name(u.routed_session)} is at work`;
+      else if (over) doing = "the supervisor has it now, as the responder didn't reply";
+      else if (mode === 'responder' && ((u === turns[o] && sent === 'queued') || u.delivered === 'queued')) doing = 'the responder is on another reply and takes this next';
+      else {
+        const s = mode !== 'session' ? `the ${mode}` : u.routed_session ? name(u.routed_session) : (u === turns[o] && typed?.who) || 'a session';
+        doing = mode === 'session' && ms > T_WAIT_MS ? `${s} hasn't replied yet, and the supervisor has been told` : `waiting for ${s}`;
+      }
+    }
+    // the last replies on a route, in minutes: the time 8 in 10 took, rounded up; null with fewer than 5. A turn that is no
+    // reply (no_reply: the kit's own notice, news) ends no wait
+    const usual = (route: string) => {
+      // the last 20, newest first. Each waiting row reads every turn, so times are compared as the server writes them (UTC, one form)
+      const took: string[][] = [];
+      for (const x of wait) {
+        if (x.subject?.kind === 'artifact') continue;
+        let first: Loose = null;
+        for (const y of x.turns ?? []) {
+          if (y.no_reply) continue;
+          if (y.by === 'owner') { first ??= y; continue; }
+          if (first && y.at >= first.at && (first.routed_to ?? 'supervisor') === route && !(took.length === 20 && first.at <= took[19][0])) {
+            const i = took.findIndex((z) => z[0] < first.at);
+            took.splice(i < 0 ? took.length : i, 0, [first.at, y.at]);
+            took.length = Math.min(took.length, 20);
+          }
+          first = null;
+        }
+      }
+      const lately = took.map((x) => (Date.parse(x[1]) - Date.parse(x[0])) / 60000).filter((m) => m >= 0).sort((a, b) => a - b);
+      if (lately.length < 5) return null;
+      const m = lately[Math.ceil(lately.length * 0.8) - 1];
+      return [1, 2, 3, 5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 240, 480, 1440].find((x) => m <= x) ?? Math.ceil(m / 1440) * 1440;
+    };
+    const known = usual(takes), own = Math.min(known ?? T_WAIT_MS / 60000, takes === 'responder' ? T_RESPONDER_MS / 60000 : Infinity);
+    const before = !passed ? 0 : took ? Math.max(0, Date.parse(w.at) - from) : T_RESPONDER_MS;
+    const due = Math.ceil(before / 60000) + own;
+    const mins = Math.floor(ms / 60000), late = ms > due * 60000;
+    return `${cap(doing)} · ${mins ? span(mins) : 'under 1 min'} so far · ${late ? 'late, ' : ''}${known && !passed ? 'usually replies' : late ? 'expected' : 'expect a reply'} within ${span(due)}`;
+  }
   // an artifact note (kit-148): by kit-145's state; the page's other threads are as ever (two tests load threads-core alone)
   const art = t.subject?.kind === 'artifact' && typeof tNoteState === 'function' && typeof avRecipient === 'function';
   const ns = art ? tNoteState(t) : null;

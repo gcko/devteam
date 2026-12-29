@@ -375,13 +375,14 @@ const forgetMain = () => { repo('home').resetCaches(); linkChangedCache.clear();
 const notLater = (v, who) => { if (typeof v?.then !== 'function') return v; v.then(() => {}, () => {}); throw new TypeError(`${who} returned a promise`); };
 // Reads, checks, and saves what was decided only if nothing it rests on has moved since; otherwise reads and
 // checks again. The parts are the contract's (§4); lines gives each line as its fields, or as [fields, by]. The
-// first is the deciding one. It returns { written, missing, path, reason, rounds }, or throws with nothing saved.
+// first is the deciding one. It returns { written, missing, why, path, reason, rounds }, or throws with
+// nothing saved; why says what stopped the first line that is missing.
 export function decideAndAppend({ read, watch, outside, check, lines, keepWaiting = false, by = logWriter() }, io = guardMachine) {
   // inside the guard its reads would be made under it, and a hold that was lost could never be taken again
   if (guardHeld) throw guardError('failed', 'nothing was saved: a decision is made before the log\'s guard is taken, never inside it');
   const save = saveId(), t = { read: 0, check: 0 };
   const written = [];
-  let round = 0, decided, state, was, before, path_ = null, reason = null, missing = null, view = null;
+  let round = 0, decided, state, was, before, path_ = null, reason = null, missing = null, view = null, why = null;
   const clocked = (k, fn) => { const s = performance.now(); try { return fn(); } finally { t[k] += performance.now() - s; } };
   const look = () => {
     forgetMain();
@@ -404,12 +405,15 @@ export function decideAndAppend({ read, watch, outside, check, lines, keepWaitin
       try { written.push(appendLog(fields, who)); } catch (e) {
         if (!e.lost && !written.length) throw e;
         guardHeld.failed = true; // what its timing line says of this hold
+        why = e.lost ? 'the hold on the log was lost' : stopped(e); // said with the lines that are missing
         return e.lost ? 'lost' : 'failed';
       }
       missing.shift();
     }
     return 'done';
   };
+  const stopped = (e) => (/^E(?!RR_)[A-Z]/.test(e?.code) ? e.code : e?.message ?? String(e));
+  const result = () => ({ written, missing, why: missing.length ? why : null, path: path_, reason, rounds: round });
   const was_ = dieThrows;
   setDieThrows(true);
   try {
@@ -437,9 +441,10 @@ export function decideAndAppend({ read, watch, outside, check, lines, keepWaitin
         throw guardError('busy', "this save held the log's guard too long, so another may go ahead: nothing was saved, try again");
       }
     }
-    return { written, missing, path: path_, reason, rounds: round };
+    return result();
   } catch (e) {
-    if (written.length) return { written, missing, path: path_, reason, rounds: round }; // saved, whatever came after
+    why = stopped(e);
+    if (written.length) return result(); // saved, whatever came after
     // a refusal is thrown as it was said; anything else says it failed, and keeps its cause
     throw isRefusal(e) ? e : guardError('failed', `nothing was saved: ${e?.message ?? e}`, { cause: e });
   } finally {

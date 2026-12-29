@@ -209,7 +209,10 @@ test('inbox feed: each row has its mark, kind, chip, time, title and line', { sk
   assert.deepEqual(pickOut(row(`thread:${fx.Ta}`)), { mark: 'you', k: 'Thread', chip: null, w: 'Plan the EU launch', last: 'Asks you (1 of 1): Narrow the launch to EU orders?', ask: true, tm: true });
   assert.deepEqual(pickOut(row(`thread:${fx.Ty}`)), { mark: 'you', k: 'Thread', chip: null, w: 'A thought about checkout', last: 'Supervisor: The cart page, I think.', ask: false, tm: true });
   assert.deepEqual(pickOut(row(`thread:${fx.Tr}`)), { mark: 'ok', k: 'Thread', chip: null, w: 'Rename the button', last: 'Supervisor: Renamed it to Pay.', ask: false, tm: true });
-  assert.deepEqual(pickOut(row(`thread:${fx.Tw}`)), { mark: 'wait', k: 'Thread', chip: 'Goals', w: 'Check the receipts', last: 'Supervisor is replying…', ask: false, tm: true });
+  // the thread's own wait line (kit-2181); its minutes are the run's
+  const tw = pickOut(row(`thread:${fx.Tw}`));
+  assert.match(tw.last, /^The supervisor is replying · (under 1|\d+) min so far · expect a reply within 10 min$/);
+  assert.deepEqual({ ...tw, last: null }, { mark: 'wait', k: 'Thread', chip: 'Goals', w: 'Check the receipts', last: null, ask: false, tm: true });
   // the ask line is blue (your move): the colour --blue-fg resolves to
   const colours = await p.ev(`(() => { const probe = document.createElement('span'); probe.style.color = 'var(--blue-fg)'; document.body.append(probe); const blue = getComputedStyle(probe).color; probe.remove();
     const l = document.querySelector('#tl-list [data-feed="thread:${fx.Ta}"] .th-last'); return { blue, ask: l ? getComputedStyle(l).color : null, bar: l ? getComputedStyle(l).borderLeftWidth : null }; })()`);
