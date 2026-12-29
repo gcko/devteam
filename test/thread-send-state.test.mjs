@@ -35,13 +35,15 @@ const hook = (T) => `(() => {
   };
 })()`;
 
-test('Send is an icon that becomes a spinner, and what became of the words is said in the chat', { skip: canDrive ? false : 'needs Chrome and a Node with WebSocket', timeout: 180000 }, async (t) => {
+test('Send is an icon that becomes a spinner, and what became of the words is said in the chat', { skip: canDrive ? false : 'needs Chrome and a Node with WebSocket', timeout: 240000 }, async (t) => {
   const later = cleanup(t);
   const F = threadsFixture('send-state');
   later(() => F.done());
   const T = F.hand('owner', { type: 'thread', title: 'Delivery wording' }, 30 * MIN);
   // enough turns for the chat to scroll
   for (let i = 0; i < 12; i++) F.hand(i % 2 ? 'supervisor' : 'owner', { type: 'turn', thread: T, text: `Turn ${i}: can we make the delivery promise clearer?` }, (29 - i) * MIN);
+  const T2 = F.hand('owner', { type: 'thread', title: 'Gift boxes' }, 20 * MIN);
+  F.hand('supervisor', { type: 'turn', thread: T2, text: 'Two sizes, small and large.' }, 19 * MIN);
   const { dash, port } = await dashboardOnFreePort(F.old, F.env({ DEVTEAM_MEMORY_RECORD: 'off' }));
   later(() => dash.stop());
   const chrome = await openChrome();
@@ -168,5 +170,28 @@ test('Send is an icon that becomes a spinner, and what became of the words is sa
     await p.ev('window.__ahead = 3 * 60000; tlDraw(); true');
     await soon(`/ so far · /.test(${LINE}?.textContent ?? '')`, 'past 2 minutes, the wait line');
     assert.deepEqual([await text("document.getElementById('tl-c-state')"), await text("document.getElementById('tl-c-said')")], ['', '']);
+  });
+
+  await t.test('another thread opened meanwhile says nothing of it, and only its own Send; coming back shows the count', async () => {
+    await p.ev('window.__held = false; window.__ahead = 0; true');
+    await hold();
+    await write('And the return policy?');
+    await p.click('#tl-c-bar [data-tl-send]');
+    await soon(`TL.pend.length === 1 && ${LINE}?.textContent === 'Sending…'`, 'on its way');
+    await p.ev('window.__ahead = 67000');
+    await soon(`/^Still sending: 1 min /.test(${LINE}?.textContent ?? '')`, 'over a minute');
+    await p.ev(`tlOpen(${J(T2)}); true`);
+    await soon("/Two sizes/.test(document.querySelector('#tl-c-turns > .tl-turn:last-of-type')?.textContent ?? '')", 'the other thread');
+    assert.deepEqual([await drawn(), (await ticks(2)).filter((x) => /ending/.test(x ?? ''))], [{ arrow: true, spinner: 'none' }, []], 'nothing of the first here');
+    await write('Which one is cheaper?');
+    await p.click('#tl-c-bar [data-tl-send]');
+    await soon(`TL.pend.length === 2 && ${LINE}?.textContent === 'Sending…'`, 'its own Send, from the start');
+    // the first one's ticker and this one's have both written by the fourth
+    assert.deepEqual((await ticks(4)).filter((x) => !/^(Sending…|Still sending: \d+ s so far)/.test(x ?? '')), [], 'never the count of the first');
+    await p.ev(`tlOpen(${J(T)}); true`);
+    await soon(`/^Still sending: 1 min /.test(${LINE}?.textContent ?? '')`, 'back on the first, its count');
+    assert.equal((await drawn()).spinner, 'spin', 'and its spinner');
+    await go();
+    await soon('TL.pend.length === 0', 'both landed');
   });
 });
