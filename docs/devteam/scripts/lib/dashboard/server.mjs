@@ -16,6 +16,7 @@ import { PREVIEW_FRAMED } from '../previews.mjs';
 import { PREVIEW_LENS } from '../previews.mjs';
 import { PREVIEW_MAX } from '../previews.mjs';
 import { RELAY_PORTS } from '../previews.mjs';
+import { SPARE_IDLE_MS } from './data.mjs';
 import { THREAD_ID } from '../threads.mjs';
 import { THREAD_WORKING_FILE } from '../state.mjs';
 import { UPLOAD_REQUEST_MS } from '../hub/operator.mjs';
@@ -36,6 +37,7 @@ import { execFile } from 'node:child_process';
 import { failureVocabLoad } from '../failures.mjs';
 import { flagStr } from '../state.mjs';
 import { fold } from '../log.mjs';
+import { grantEnv } from './data.mjs';
 import { hubRecordOff } from '../recover.mjs';
 import { inFlight } from './data.mjs';
 import { integrity } from '../log.mjs';
@@ -87,9 +89,11 @@ import { replaceFrameAncestors } from '../previews.mjs';
 import { rest } from '../state.mjs';
 import { runDir } from '../state.mjs';
 import { runOwnerAction } from './data.mjs';
+import { saveTiming } from '../engine/guard.mjs';
 import { screenLines } from '../panes.mjs';
 import { sessionRun } from '../recover.mjs';
 import { setPreviewBad } from '../previews.mjs';
+import { spareKeeper } from './data.mjs';
 import { spawn } from 'node:child_process';
 import { termDrain } from '../hub/image.mjs';
 import { termRoutes } from '../hub/image.mjs';
@@ -167,7 +171,21 @@ export async function cmdDashboard() {
   // /api/artifact-versions runs in flight, by slug: one child process however many ask at once
   const versioning = new Map();
   // person: the request's (kit-252), on this child's env alone
-  const runAction = (args, { person = null, env = null, ...o } = {}) => runOwnerAction(args, { ...o, env: { ...personEnv(ownerEnv, person), ...(env ?? {}) }, log });
+  // grant: the request's computer (kit-74), as the person is; both are always given, null for none, and
+  // an action whose caller left one out is refused (runOwnerAction), never taken as the owner's.
+  // Each leaves its times beside the save's own (log-engine@1 §9), under one save id.
+  const took = new WeakMap(); // when each request was taken
+  let sparePrint;
+  const spare = spareKeeper({ env: ownerEnv, log, print: () => kitPrintKey(sparePrint = kitPrint(self, sparePrint)), idleMs: Number(process.env.DEVTEAM_SPARE_IDLE_MS) || SPARE_IDLE_MS });
+  const runAction = (args, { req, person, grant, env = null, ...o } = {}) => {
+    const save = `s-${crypto.randomBytes(8).toString('hex')}`;
+    const said = (v, mark, key) => (v === undefined ? undefined : mark({}, v)[key] ?? null);
+    return runOwnerAction(args, {
+      ...o, log, spare, took: took.get(req), env: { ...ownerEnv, ...(env ?? {}), DEVTEAM_SAVE_ID: save },
+      person: said(person, personEnv, 'DEVTEAM_PERSON'), grant: said(grant, grantEnv, 'DEVTEAM_GRANT'),
+      timed: (t) => { saveTiming({ save, part: 'action', ...t }, args); setImmediate(spare.tick); },
+    });
+  };
   const { ID, text, autonomyArgs, turnOk, lineOk, filesArgs, ACTIONS, ACTION_INPUT, ACTION_LONG, ACTION_MS, ACTION_JSON } = dashboardActions();
   const send = (res, code, type, body, extra = {}) => { res.writeHead(code, { 'content-type': type, 'cache-control': 'no-store', ...extra }); res.end(body); };
   // /api/hello answers at once from the last `hello` run, which the dashboard refreshes every 30 s
@@ -723,7 +741,7 @@ export async function cmdDashboard() {
   let paneAnswering = false;
   const tmuxAsync = (args) => new Promise((resolve) => { try { execFile('tmux', args, { encoding: 'utf8', timeout: 10000 }, (err, so) => resolve(err ? null : so)); } catch { resolve(null); } });
   const PANE_SETTLE_MS = 1500;
-  async function paneAnswer({ digest, option, escape = false, proof, person = null }) {
+  async function paneAnswer({ req, digest, option, escape = false, proof, person = null }) {
     const no = (error, status = 400) => ({ status, body: { error } });
     const r = await run(['pane', 'question', '--json', '--pane'], { timeout: 20000 });
     let st = null;
@@ -743,7 +761,7 @@ export async function cmdDashboard() {
     const menuIn = (lines) => { const a = lines ? paneAskingIn(lines) : null; return a?.kind === 'menu' && a.digest === digest ? a : null; };
     // until the question is gone or changed, or its cursor has moved
     const settle = async (was) => { let lines = null; for (let t = 0; t < PANE_SETTLE_MS; t += 100) { await new Promise((w) => setTimeout(w, 100)); lines = await look(); const m = menuIn(lines); if (!lines || !m || m.selected !== was) break; } return lines; };
-    const record = (fields, why) => runAction(['pane', 'answered', '--owner'], { timeout: 30000, person, input: JSON.stringify({ digest, ...fields, first: String(st.ask.first ?? ''), artifact: st.ask.artifact ?? undefined, taken: !why, ...(why ? { why } : {}), ...(proof ? { proof } : {}) }) });
+    const record = (fields, why) => runAction(['pane', 'answered', '--owner'], { timeout: 30000, req, person, grant: null, input: JSON.stringify({ digest, ...fields, first: String(st.ask.first ?? ''), artifact: st.ask.artifact ?? undefined, taken: !why, ...(why ? { why } : {}), ...(proof ? { proof } : {}) }) });
     const finish = async (rec, keys, why, after) => {
       // the prompt it was is answered: out of the Inbox's count now, not at the next look. Only that one:
       // a look since the key may hold the next question already, which stays, and stays counted (kit-1932)
@@ -825,6 +843,7 @@ export async function cmdDashboard() {
   // A throw out of any route is that request's failure (dashRequestFailed), never the dashboard's
   // stop: a rejection out of this async handler would reach processLog, which exits.
   const server = http.createServer(async (req, res) => {
+    took.set(req, process.hrtime.bigint());
     try {
       if (draining) res.setHeader('connection', 'close');
       // Node's five minutes for a body, for all but an upload (UPLOAD_REQUEST_MS, and its stall timer)
@@ -865,6 +884,8 @@ export async function cmdDashboard() {
     log(`server error: ${e?.stack ?? e}`); process.stderr.write(`devteam dashboard: ${e.message}\n`); process.exit(1);
   });
   server.on('upgrade', (req, socket, head) => (String(req.url).split('?')[0] === '/canvas' ? canvas : presence).upgrade(req, socket, head));
+  // a page is open while its /presence socket is; one just refused is ended already
+  server.on('upgrade', (req, socket) => { if (String(req.url).split('?')[0] !== '/canvas') spare.page(socket); });
   keepAlive(server);
   server.requestTimeout = UPLOAD_REQUEST_MS;
   trackRequests(server);
@@ -919,6 +940,7 @@ export async function cmdDashboard() {
     draining = true;
     log(`restarting: ${changed}; waiting for ${inFlight.size} open requests and ${liveChildren.size} running commands`);
     stopTimers();
+    spare.stop();
     hubHandle?.close();
     hubHandle = null;
     presence.closeAll(1001);
@@ -941,6 +963,7 @@ export async function cmdDashboard() {
     server.listen(port, host);
     startTimers();
     startHubOnce();
+    spare.resume();
   };
   // ----- the package (kit-958; kit-install@1, design kit-package-dist decision 5). Each tick reads
   // main's pin off the loop (git ls-tree, then cat-file only when a blob moved). When main's lockfile
@@ -1077,6 +1100,7 @@ export async function cmdDashboard() {
   let pinReadNo = 0;
   let seenNo = 0;
   every(watchTick, watchMs);
+  every(spare.tick, watchMs);
   server.listen(port, host);
 }
 
