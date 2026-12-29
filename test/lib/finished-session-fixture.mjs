@@ -50,6 +50,12 @@ export function finished(name) {
     if (done !== null) phase(id, 'done', done);
     return open ? F.agent(id, shown, cwd, { prefix }) : null;
   };
+  // a preview of the worker's as preview --run leaves it: its record, and its server's window
+  const preview = (id, name) => {
+    tmux('new-window', '-d', '-t', `=${F.session}:`, '-n', `dev~${name}`, '-c', at(id), 'exec sleep 3600');
+    const now = new Date().toISOString();
+    write(path.join(run, 'previews', `${name}.json`), JSON.stringify({ name, port: 23456, project: 'p', session: id, label: '', cwd: at(id), at: now, expires: new Date(Date.now() + 86400000).toISOString(), run: { cmd: 'sleep 3600', window: tmux('display-message', '-p', '-t', `=${F.session}:dev~${name}`, '#{window_id}') } }));
+  };
   const age = (id, s) => write(path.join(ages, id), String(s));
   // sh, run once, when the tick next runs a tmux command whose words match the pattern
   let hooked = 0;
@@ -77,5 +83,5 @@ const random = Math.random; Math.random = () => (/accounts\\.mjs|one[/]/.test(St
   const open = (id) => F.windows().includes(id);
   // another window, so that no worker's is the session's last
   F.ensureSession();
-  return { ...F, g, at, window, tmux, put, say, phase, worker, age, on, always, SECOND, tick, C, log, ended, told, open, runDir: run };
+  return { ...F, g, at, window, tmux, put, say, phase, worker, preview, age, on, always, SECOND, tick, C, log, ended, told, open, runDir: run };
 }

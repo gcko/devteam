@@ -14,18 +14,12 @@ import { ago, finished, LANDED, RUN } from './lib/finished-session-fixture.mjs';
 
 const skip = hasTmux ? false : 'no tmux';
 const linux = process.platform === 'linux';
-// a preview of the worker's as preview --run leaves it: its record, and its server's window
-const preview = (F, id, name) => {
-  F.tmux('new-window', '-d', '-t', `=${F.session}:`, '-n', `dev~${name}`, '-c', F.at(id), 'exec sleep 3600');
-  const at = new Date().toISOString();
-  write(path.join(F.runDir, 'previews', `${name}.json`), JSON.stringify({ name, port: 23456, project: 'p', session: id, label: '', cwd: F.at(id), at, expires: new Date(Date.now() + 86400000).toISOString(), run: { cmd: 'sleep 3600', window: F.tmux('display-message', '-p', '-t', `=${F.session}:dev~${name}`, '#{window_id}') } }));
-};
 
 test('C1 a finished, idle worker: one act, its previews stop, its window closes, and the next tidy removes its worktree', { skip }, () => {
   const F = finished('finished-one');
   try {
     F.worker('demo-01-a');
-    preview(F, 'demo-01-a', 'amber-fox');
+    F.preview('demo-01-a', 'amber-fox');
     F.tick();
     assert.deepEqual(F.ended('demo-01-a'), [`ended worker demo-01-a: ${LANDED}`], 'one act');
     assert.ok(!F.open('demo-01-a'), 'its window closed');
@@ -129,7 +123,7 @@ test("C3 the tmux session's last window stays, its own preview beside it; with a
   const L = finished('finished-last');
   try {
     L.worker('demo-01-a');
-    preview(L, 'demo-01-a', 'amber-fox');
+    L.preview('demo-01-a', 'amber-fox');
     L.tmux('kill-window', '-t', L.window('dashboard'));
     L.tick();
     assert.deepEqual(L.windows().sort(), ['demo-01-a', 'dev~amber-fox'], 'both stay');

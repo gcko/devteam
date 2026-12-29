@@ -1103,12 +1103,12 @@ export function finishedSession(name, was = null) {
 // pane's typing lock, neither waited for, it is looked at again, the lines the log has gained last (news). Its
 // previews stop, the act is logged, its window closes; one already ended gets no second act. Why it stays, or null.
 export function closeFinishedSession(name, was, news) {
-  const began = Date.now();
+  // what came since the first look, asked again once the previews have stopped: that can wait for a record's lock
+  const [began, late] = [Date.now(), () => (news(name) ? 'something was just logged about it' : Date.now() - began > 5000 ? 'the last look at it took over 5 seconds' : null)];
   const why = tryLock(path.join(runDir, `launch-${name}`), () => typeLock.run(was.target, () => {
     // typeLock runs this with no lock when it can't tell the pane; an older kit takes a launch lock over at 10 s: neither closes
-    const kept = !typeLock.held.has(typeLock.file(was.target)) ? 'its typing lock could not be taken' : finishedSession(name, was).why ?? (news(name) ? 'something was just logged about it' : Date.now() - began > 5000 ? 'the last look at it took over 5 seconds' : null);
+    const kept = !typeLock.held.has(typeLock.file(was.target)) ? 'its typing lock could not be taken' : finishedSession(name, was).why ?? late() ?? stopPreviewsOf(name, { keepRecords: false }) ?? late();
     if (kept) return kept;
-    stopPreviewsOf(name, { keepRecords: false });
     if (!was.ended) appendLog({ type: 'act', class: 'worker-slots', what: `ended worker ${name}: landed and done, closed by the kit`, refs: [name], reversible: true }, 'supervisor');
     return tmux(['kill-window', '-t', was.target]) ? null : 'tmux did not close its window';
   }, { waitMs: 0 }));

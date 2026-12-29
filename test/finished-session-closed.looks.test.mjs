@@ -42,6 +42,14 @@ test('L1 a start, a phase, a message or new output that comes between the two lo
       fs.rmSync(path.join(F.base, 'ages', id), { force: true }); fs.rmSync(path.join(F.at(id), 'new.txt'), { force: true });
       F.g(['reset', '-q', '--hard', `${F.g(['rev-parse', 'main^2'])}`], F.at(id));
     }
+    // while its previews are stopped, which can wait for a record's lock: a message, or 5 seconds gone
+    for (const [what, sh] of [['a message', lands('supervisor', 'message', { to: id, kind: 'info', text: 'one more thing', re: null, sha: null, ticket: null })], ['5 seconds', 'sleep 5.5']]) {
+      F.preview(id, 'amber-fox');
+      F.tick({ hooks: [F.on('"kill-window -t @"*', sh)] });
+      assert.ok(F.open(id), `${what}, its previews stopping: its window stays`);
+      assert.deepEqual(F.ended(id), [], `${what}, its previews stopping: no act`);
+      fs.rmSync(path.join(F.runDir, 'log'), { recursive: true }); fs.cpSync(keep, path.join(F.runDir, 'log'), { recursive: true });
+    }
     // a line about another ticket stops nothing
     F.tick({ hooks: [F.on(F.SECOND, lands('supervisor', 'message', { to: 'plan-demo', kind: 'info', text: 'elsewhere', re: null, sha: null, ticket: null }))] });
     assert.deepEqual(F.ended(id), [`ended worker ${id}: ${LANDED}`], 'a line about something else: it closes');
