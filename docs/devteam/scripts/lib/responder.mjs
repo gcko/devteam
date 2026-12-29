@@ -1451,7 +1451,7 @@ export function threadSessionRows() {
     if (!up) continue;
     const key = `${tmuxSession()}:${name}`;
     const box = up === true ? sessionBox(target) : null;
-    const why = !box ? null : box.kind === 'kit' ? `${deliveryNamed(box.text)} is in its input box, unsent since ${box.at}` : box.kind === 'words' ? `${box.ours ? `${deliveryNamed(box.ours.text)} is in its input box with more words after it` : "someone's words are in its input box"}, unsent` : 'its terminal shows no input box the kit can read';
+    const why = !box ? null : box.kind === 'kit' ? `${deliveryNamed(box.text)} is in its input box, unsent since ${box.at}` : box.kind === 'words' ? `${box.ours ? `${deliveryNamed(box.ours.text)} is in its input box, but not as the kit typed it` : "someone's words are in its input box"}, unsent` : 'its terminal shows no input box the kit can read';
     rows.push({ session: name, thread, state: badges[thread] ?? (up === true ? 'live' : 'starting'), held: supervisorHeld(key).count, not_receiving: why });
   }
   return rows;

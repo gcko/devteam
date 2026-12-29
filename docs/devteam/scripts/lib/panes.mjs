@@ -482,9 +482,12 @@ export function sessionBox(target) {
   if (!mine) return { kind: 'words', ours: null };
   const sent = squash(mine.text);
   if (draft.startsWith(sent)) {
-    let after = draft.slice(sent.length).replace(/\[Image#\d+\]|\[Pastedtext#\d+[^\]]*\]/g, '');
-    for (const p of droppedPaths(threadLog().objects.get(typedTurnId(mine.text))?.files) ?? []) { const q = squash(shellQuote(p)); if (after.startsWith(q)) after = after.slice(q.length); }
-    if (!after) return { kind: 'kit', ...mine };
+    // each chip or path is the kit's only for a file of the turn: one more is something someone pasted after it
+    const files = threadLog().objects.get(typedTurnId(mine.text))?.files;
+    let pasted = 0;
+    let after = draft.slice(sent.length).replace(/\[Image#\d+\]|\[Pastedtext#\d+[^\]]*\]/g, () => { pasted++; return ''; });
+    for (const p of droppedPaths(files) ?? []) { const q = squash(shellQuote(p)); if (after.startsWith(q)) { after = after.slice(q.length); pasted++; } }
+    if (!after && pasted <= (files?.length ?? 0)) return { kind: 'kit', ...mine };
   }
   // the whole line among other words, or the start of one too long for the box to be read to its end
   return { kind: 'words', ours: draft.includes(sent) || (draft.length >= 40 && sent.startsWith(draft)) ? mine : null };

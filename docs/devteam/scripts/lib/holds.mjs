@@ -1274,7 +1274,7 @@ export function cmdStatus() {
   };
   // status --json wrote nothing before it read the line, and reads it without stamping: the line reads
   // questions(), whose first-sight stamp resolves the writer, refused in a checkout that names none
-  // the live thread sessions (kit-2285), none listed with owner_sessions off
+  // the thread sessions with a window up (kit-2285)
   const sessions = threadSessionRows();
   if (flags.json) {
     const was = NO_STAMP;

@@ -34,4 +34,11 @@ test('kit-2285: status says a session with words in its box is not receiving; se
     assert.match(row.not_receiving, /unsent/);
     assert.equal(row.held, 1);
   });
+
+  await t.test('R17: a chip after a line whose turn had no files is someone\'s, not the kit\'s', () => {
+    for (const chip of ['[Image #1]', '[Pasted text #1 +20 lines]']) {
+      drawn(box(`${line} ${chip}`), true);
+      assert.match(status(), new RegExp(`NOT RECEIVING: turn ${first} is in its input box, but not as the kit typed it, unsent`), `R17: ${chip}`);
+    }
+  });
 });
