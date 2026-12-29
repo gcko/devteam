@@ -211,9 +211,9 @@ test('A5 what ccswap ignores stops it, listed, unless a question the owner answe
   assert.equal(q.context, "- account 2's threshold, 80\n- account 2's priority, 2\n- the priority-consume-first strategy");
   // still open: wait; a no, or an answer to stay: theirs, never asked again; a yes that doesn't count: ask again
   const open = /the owner hasn't answered it yet; wait for their answer$/m;
-  const no = /--approved \S+: it was answered "[^"]*", which isn't a yes, so the accounts stay with claude-swap$/m;
-  const again = /--approved \S+: it was answered "yes[^"]*", and that yes doesn't count: .*Ask it again, with --new-because$/m;
-  const notThis = /that question isn't this one/, since = /the same question was answered later \(q-[^)]*\): it was answered "no", which isn't a yes/;
+  const no = /--approved \S+: it was answered "[^"]*", which isn't a plain yes, so the accounts stay with claude-swap$/m;
+  const again = /--approved \S+: it was answered "yes[^"]*", and that yes doesn't count: .*nothing after it, not even a full stop, .*If it sets a condition, meet that first\. Ask it again, with --new-because$/m;
+  const notThis = /that question isn't this one/, since = /the same question was answered later \(q-[^)]*\): it was answered "no", which isn't a plain yes/;
   refused(open, {}, '--approved', told(q));
   refused(no, {}, '--approved', told(q, 'no'));
   // an answer to stay, recommended and agreed to; a yes with a condition; one the supervisor typed from chat
@@ -228,6 +228,17 @@ test('A5 what ccswap ignores stops it, listed, unless a question the owner answe
   refused(notThis, {}, '--approved', told({ ...q, question: 'Keep these settings and stay on claude-swap?' }, 'yes'));
   refused(again, {}, '--approved', told(q, 'yes', { recommendation: 'no' }));
   refused(notThis, {}, '--approved', told({ ...q, context: "- account 2's threshold, 70" }, 'yes'));
+  // no yes in the one named, and asked again since: the newer one is named, open, answered yes, or no
+  const again1 = told(q), old = told(q, 'yes', { choice: null }), next = told(q);
+  refused(new RegExp(`asked again as ${next}: the owner hasn't answered that one yet; wait`), {}, '--approved', old);
+  line('owner', { op: 'set', id: next, answer: 'yes' });
+  for (const id of [old, again1]) refused(new RegExp(`asked again as ${next}: that one has their yes, so name it instead`), {}, '--approved', id);
+  const no2 = told(q, 'no');
+  refused(new RegExp(`asked again as ${no2}: it was answered "no", which isn't a plain yes`), {}, '--approved', old);
+  // withdrawn: neither open nor answered
+  const gone = told(q);
+  line('supervisor', { op: 'set', id: gone, status: 'withdrawn' });
+  refused(/that question was withdrawn, not answered/, {}, '--approved', gone);
   // a no given after a yes ends it, though its question was asked first
   const first = told(q), yes = told(q, 'yes');
   line('owner', { op: 'set', id: first, answer: 'no' });
@@ -395,6 +406,9 @@ test('A12 the way back: the switch flips, no file of the accounts changes, and l
   assert.match(torn.stdout, /now held by claude-swap\.\nWhat to set again can't be listed: .*sequence\.json/);
   write(WORD, 'ccswap\n'); fs.rmSync(COPY, { recursive: true });
   assert.match(back().stdout, /now held by claude-swap\.\nWhat to set again can't be listed: the copy from before the move is gone\./);
+  // killed before it made a copy: ccswap never held the accounts, so there is nothing to set again
+  write(WORD, 'moving\n'); fs.utimesSync(WORD, Date.now() / 1000 - 400, Date.now() / 1000 - 400);
+  assert.ok(!/set again/i.test(back().stdout), 'no copy is missed when none was due');
 });
 
 test('A13 a dashboard ticking during the move rotates nothing', () => {

@@ -1686,11 +1686,14 @@ export function accountsMove(to, { approved = null } = {}) {
     const same = (v) => (v.question ?? '').trim() === ask && (v.context ?? '').trim() === givenUp;
     // a no is the owner's decision, never a reason to ask again; only a yes that doesn't count is
     const why = (v) => `answered "${String(v.answer ?? '').slice(0, 100)}", ${/^yes\b/i.test(String(v.answer ?? '').trim())
-      ? "and that yes doesn't count: it must be the owner's own, picked on the question's card or typed at their own terminal, with no words after it, to a question that recommends yes. One typed as words on the card, or passed on from chat or a thread, isn't. Ask it again, with --new-because"
-      : "which isn't a yes, so the accounts stay with claude-swap"}`;
+      ? "and that yes doesn't count: it must be the owner's own, picked on the question's card or typed at their own terminal, with nothing after it, not even a full stop, to a question that recommends yes. One typed as words on the card, or passed on from chat or a thread, isn't. If it sets a condition, meet that first. Ask it again, with --new-because"
+      : "which isn't a plain yes, so the accounts stay with claude-swap"}`;
     const all = questions(), v = all.find((x) => x.id === approved);
     if (!v) stop(`--approved ${approved}: no such question in this project`);
     if (!same(v)) stop(`--approved ${approved}: that question isn't this one:\n--question: ${ask}\n--context:\n${givenUp}`);
+    const since = (x) => String(x.answered_at ?? x.asked_at);
+    const newer = all.filter((x) => x.id !== v.id && same(x) && ['open', 'answered'].includes(x.status) && since(x) > since(v)).sort((x, y) => since(x).localeCompare(since(y))).at(-1);
+    if (!isYes(v) && newer) stop(`--approved ${approved}: the same question was asked again as ${newer.id}: ${newer.status === 'open' ? "the owner hasn't answered that one yet; wait for their answer" : isYes(newer) ? 'that one has their yes, so name it instead' : `it was ${why(newer)}`}`);
     if (v.status === 'open') stop(`--approved ${approved}: the owner hasn't answered it yet; wait for their answer`);
     if (v.status !== 'answered') stop(`--approved ${approved}: that question was ${v.status}, not answered`);
     if (!isYes(v)) stop(`--approved ${approved}: it was ${why(v)}`);
