@@ -294,7 +294,7 @@ test("flash hub (kit-1856): a real dashboard framed in the hub shows its own fla
 
 // ----- 2: a project the hub doesn't know yet, and the fleet's refusals ------------------------------
 
-test("flash hub A2.1: a refused project's frame is a warning flash with its name, the sentence and Reload; its panel holds no p; leaving the list clears it", { skip: canDrive ? false : 'needs Chrome and a Node with WebSocket', timeout: 120000 }, async (t) => {
+test("flash hub A2.1: a refused project's frame is a warning flash with its name, the sentence and Reload; leaving the list clears it", { skip: canDrive ? false : 'needs Chrome and a Node with WebSocket', timeout: 120000 }, async (t) => {
   const [A, B] = await freePorts(2);
   const F = await fixtureHub(t, { ports: [A, B] });
   F.setList([hello('alpha', A), hello('beta', B)]);
@@ -305,9 +305,8 @@ test("flash hub A2.1: a refused project's frame is a warning flash with its name
   const key = `frame:${host}`;
   const b = await bar(p, key);
   assert.deepEqual(b && { tone: b.tone, text: b.text, sentence: /The hub doesn't know this project yet/.test(b.detail), action: b.action }, { tone: 'warning', text: 'alpha', sentence: true, action: 'Reload' }, `the ${key} flash`);
-  assert.equal(await p.ev(`(() => { const f = items.get('/srv/alpha').frame; return !!f && f.querySelector('h2')?.textContent === 'alpha' && f.querySelector('p') === null; })()`), true, 'the panel keeps its h2 and holds no p');
-  // one answer without it (gone, not yet past GONE_MS) keeps the bar: back within GONE_MS, its panel still
-  // has only its h2, and frameFor makes no new flash for an item that has its frame
+  // one answer without it (gone, not yet past GONE_MS) keeps the bar: back within GONE_MS, frameFor makes no new
+  // flash for an item that has its frame
   F.setList([hello('beta', B)]);
   await p.ev('draw().then(() => true)');
   assert.deepEqual(words(await bar(p, key)), { tone: 'warning', words: "alpha The hub doesn't know this project yet: the box hasn't caught up with it.", action: 'Reload' }, 'a missed answer keeps the bar');
@@ -322,6 +321,29 @@ test("flash hub A2.1: a refused project's frame is a warning flash with its name
   await p.ev('draw().then(() => true)');
   assert.equal(await p.ev(`items.has('/srv/alpha')`), false, 'alpha left the list');
   assert.equal(await bar(p, key), null, 'the project leaving the list clears the bar');
+});
+
+test("flash hub (kit-2080): a refused project's own tab says why under its name, with a Reload that loads the hub again; the bar waits for the Overview, and dismissed there the tab still says it", { skip: canDrive ? false : 'needs Chrome and a Node with WebSocket', timeout: 120000 }, async (t) => {
+  const [A] = await freePorts(1);
+  const F = await fixtureHub(t, { ports: [A] });
+  F.setList([hello('alpha', A)]);
+  const p = await open(t, F);
+  await ready(p, 'the Overview', cards(1));
+  // the state frameRefused leaves, as in A2.1
+  const key = `frame:${await p.ev(`(() => { const it = items.get('/srv/alpha'); it.refused = true; it.frame?.remove(); it.frame = null; it.loaded = null; select('/srv/alpha'); return new URL(urlOf(it.x)).host; })()`)}`;
+  const drawn = `[...document.querySelectorAll('#flashes .flash')].map((b) => b.dataset.key ?? 'summary').join()`;
+  // what the owner sees in the tab: the panel's shown texts, in order
+  const panel = `[...document.querySelectorAll('#frames > section.page[role=tabpanel] :is(h2, p, button)')].filter((e) => e.checkVisibility({ visibilityProperty: true })).map((e) => e.textContent)`;
+  const WHY = ['alpha', "The hub doesn't know this project yet: the box hasn't caught up with it.", 'Reload'];
+  assert.deepEqual(await p.ev(panel), WHY, 'the tab says why, with Reload');
+  assert.equal(await p.ev(drawn), '', "no bar on the project's tab");
+  await p.ev(`(select(${J(OVERVIEW)}), true)`);
+  assert.ok(await settle(p, `${drawn} === ${J(key)}`), 'the Overview opened, its bar shows');
+  await press(p, key, 'x');
+  await p.ev(`(select('/srv/alpha'), true)`);
+  assert.deepEqual(await p.ev(panel), WHY, 'the bar dismissed, the tab still says why');
+  await p.ev(`(window.__before = true, [...document.querySelectorAll('#frames > section.page button')].find((b) => b.textContent === 'Reload').click(), true)`);
+  assert.ok(await settle(p, `${hubUp} && window.__before === undefined`), 'Reload loads the hub again');
 });
 
 test("flash hub A2.2: a refused Park is an error flash per project (fleet:<name>), no switch holds .err; the machine's two refusals both show; a refusal after a dismiss shows again", { skip: canDrive ? false : 'needs Chrome and a Node with WebSocket', timeout: 120000 }, async (t) => {
@@ -406,6 +428,45 @@ test('flash hub A3.2: Send a test answered 500 is an error flash "Test failed: n
   assert.equal(await p.ev(`${send}.textContent`), 'Send a test', 'the label stays');
 });
 
+// what Settings shows under the row named so: the shown texts after it, up to the next row
+const under = (name) => `(() => { const r = [...document.querySelectorAll('#hub-settings .set-row')].find((x) => x.querySelector('.t')?.firstChild?.textContent.trim() === ${J(name)}); const out = []; for (let n = r?.nextElementSibling; n && !n.matches('.set-row'); n = n.nextElementSibling) if (n.checkVisibility({ visibilityProperty: true })) out.push(n.textContent); return out; })()`;
+const TEST_DESC = 'send one now, to see that this device gets them';
+const NOTIFY_DESC = 'a notification on this device when any project asks you something';
+const drawnKeys = `[...document.querySelectorAll('#flashes .flash')].map((b) => b.dataset.key ?? 'summary').join()`;
+
+test('flash hub (kit-2080): Send a test failing says why under its row; the next try clears it; the bar waits for the Overview, and dismissed there the row lets it go', { skip: canDrive ? false : 'needs Chrome and a Node with WebSocket', timeout: 120000 }, async (t) => {
+  const { p, send } = await pushSettings(t);
+  const FAILED = [TEST_DESC, 'Test failed: nope'];
+  const LONG = 'x'.repeat(400);
+  assert.deepEqual(await p.ev(under('Test')), [TEST_DESC], 'nothing tried yet: its description alone');
+  await next(p, 'push/test', { status: 500, body: { error: 'nope' } });
+  await p.ev(`(${send}.focus(), ${send}.click(), true)`);
+  await settle(p, `${barExpr('push-test')} && ${send}.disabled === false`);
+  assert.deepEqual(await p.ev(under('Test')), FAILED, 'the row says why');
+  assert.deepEqual(await p.ev(under('New Inbox items')), [NOTIFY_DESC], "and the other row doesn't");
+  assert.equal(await p.ev(drawnKeys), '', 'no bar on Settings');
+  await p.ev(`(paintSettings(), true)`);
+  assert.deepEqual(await p.ev(under('Test')), FAILED, 'a repaint keeps it');
+  // the next try, held: the old reason goes at the press
+  await next(p, 'push/test', { status: 500, body: { error: LONG }, hold: true });
+  await p.ev(`(${send}.click(), true)`);
+  await settle(p, `!!window.__release`);
+  assert.deepEqual(await p.ev(under('Test')), [TEST_DESC], 'the next try clears it');
+  await p.ev('window.__release(); true');
+  await settle(p, barExpr('push-test'));
+  assert.deepEqual(await p.ev(under('Test')), [TEST_DESC, `Test failed: ${LONG}`], 'failing again, it says the new reason');
+  assert.equal(await p.ev(`(() => { const e = document.querySelector('#hub-settings [role=alert]'); return e.scrollWidth <= e.clientWidth; })()`), true, 'a reason with no space in it wraps');
+  await p.ev(`(select(${J(OVERVIEW)}), true)`);
+  assert.ok(await settle(p, `${drawnKeys} === 'push-test'`), 'the Overview opened, its bar shows');
+  await p.ev(`(select(SETTINGS), true)`);
+  assert.deepEqual(await p.ev(under('Test')), [TEST_DESC, `Test failed: ${LONG}`], 'back on Settings, it still says it');
+  await p.ev(`(select(${J(OVERVIEW)}), true)`);
+  await settle(p, `${drawnKeys} === 'push-test'`);
+  await press(p, 'push-test', 'x');
+  await p.ev(`(select(SETTINGS), true)`);
+  assert.deepEqual(await p.ev(under('Test')), [TEST_DESC], 'dismissed on the Overview, the row lets it go');
+});
+
 test("flash hub A3.3: a subscribe that rejects with \"denied\" is an error flash \"Couldn't turn on notifications: denied\"; #notify keeps its button", { skip: canDrive ? false : 'needs Chrome and a Node with WebSocket', timeout: 120000 }, async (t) => {
   const F = await fixtureHub(t, { ports: [] });
   F.setList([]);
@@ -428,6 +489,19 @@ test("flash hub A3.3: a subscribe that rejects with \"denied\" is an error flash
   await settle(p, `window.__subTried && (${barExpr('push-perm')} || !document.querySelector('#notify button'))`);
   assert.deepEqual(words(await bar(p, 'push-perm')), { tone: 'error', words: "Couldn't turn on notifications: denied", action: null }, 'the push-perm flash');
   assert.equal(await p.ev(`!!document.querySelector('#notify button')`), true, '#notify keeps its button');
+  // kit-2080: said under its row, where it was pressed; the bar waits for the Overview
+  assert.deepEqual(await p.ev(under('New Inbox items')), [NOTIFY_DESC, "Couldn't turn on notifications: denied"], 'the row says why');
+  assert.equal(await p.ev(`document.querySelector('#hub-settings [role=alert]')?.textContent ?? null`), "Couldn't turn on notifications: denied", 'and is read out');
+  await p.ev(`(box.level = 'view', paintSettings(), true)`);
+  assert.deepEqual(await p.ev(under('New Inbox items')), [NOTIFY_DESC], 'made View only since, no reason is left under the disabled Off');
+  await p.ev(`(box.level = null, paintSettings(), true)`);
+  assert.equal(await p.ev(drawnKeys), '', 'no bar on Settings');
+  await p.ev(`(select(${J(OVERVIEW)}), true)`);
+  assert.ok(await settle(p, `${drawnKeys} === 'push-perm'`), 'the Overview opened, its bar shows');
+  await p.ev(`(select(SETTINGS), true)`);
+  // the next try, held at the browser's question: the old reason goes at the press
+  await p.ev(`(Notification.requestPermission = () => new Promise(() => {}), document.querySelector('#notify button').click(), true)`);
+  assert.deepEqual(await p.ev(under('New Inbox items')), [NOTIFY_DESC], 'the next try clears it');
 });
 
 // ----- 4: threads with the operator ---------------------------------------------------------------
