@@ -466,7 +466,8 @@ const indexAnswer = (objects, ask) => ({
 function fromIndex(ask, sqlite, stats, used, build) {
   const db = openIndex(sqlite, used, build);
   try {
-    // no commit is named until a first build is whole
+    // No commit is named until a first build is whole, nor for the moment a catch-up takes from one commit to the
+    // next. In that moment a whole index is passed over: the answer is as right, and slower.
     if (!build && !db.prepare('SELECT sha FROM main').get()) throw noIndex('no-index-yet');
     for (let round = 0; round < ROUNDS; round++) {
       const view = survey(db);

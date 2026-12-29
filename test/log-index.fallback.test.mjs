@@ -513,6 +513,17 @@ test('no index yet, and a caller that has no time to build one: no-index-yet, an
   fs.rmSync(engine, { recursive: true });
   buildIndex();
   assert.equal(engineRead(ask, { build: false }).path, 'index', 'buildIndex builds it');
+  // a damaged one is dropped, so that the build after it is whole
+  for (const x of ['-wal', '-shm']) fs.rmSync(db() + x, { force: true });
+  fs.writeFileSync(db(), 'not a database');
+  buildIndex();
+  buildIndex();
+  assert.equal(engineRead(ask, { build: false }).path, 'index', 'a damaged index is built anew');
+  // and a build that can't be made ends nothing: the reply has been sent
+  fs.rmSync(engine, { recursive: true });
+  fs.writeFileSync(engine, 'a file where the folder goes');
+  assert.doesNotThrow(() => buildIndex());
+  fs.rmSync(engine);
   dropLogCache();
 });
 
