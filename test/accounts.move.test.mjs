@@ -230,7 +230,7 @@ test('A5 what ccswap ignores stops it, listed, unless a question the owner answe
   write(main, '{"schemaVersion":1}'); write(local, was);
   refused(/account 2's priority, 2; the priority-consume-first strategy\. Ask the owner/);
   // one it can't read it drops whole, and a section or a strategy of null hides the other file's
-  for (const torn of ['torn {', Buffer.from('{"autoswitch":{"strategy":"best"},"x":"\xff"}', 'latin1')]) { write(local, torn); refused(/settings\.local\.json can't be read/); }
+  for (const torn of ['torn {', '{"autoswitch":{"strategy":"best"},"x":"\xff"}', '\xef\xbb\xbf{"autoswitch":{"strategy":"best"}}']) { write(local, Buffer.from(torn, 'latin1')); refused(/settings\.local\.json can't be read/); }
   write(main, was);
   for (const none of ['{"autoswitch":null}', '{"autoswitch":{"strategy":null}}']) { write(local, none); refused(/account 2's priority, 2\. Ask the owner/); }
   write(main, was); fs.rmSync(local);
@@ -454,6 +454,11 @@ test('A12 the way back: the switch flips, no file of the accounts changes, and l
   // a number claude-swap lists twice hides no account, so it doesn't stop the way back
   write(WORD, 'ccswap\n'); plan('claude-swap', { accounts: [...ROWS(), OK(2)] });
   assert.match(back().stdout, /now held by claude-swap/, "a repeat doesn't stop the way back");
+  // nor does a byte in the roster that isn't UTF-8
+  const roster = path.join(root, 'sequence.json'), whole = fs.readFileSync(roster);
+  write(WORD, 'ccswap\n'); plan('claude-swap'); write(roster, Buffer.concat([whole.subarray(0, -1), Buffer.from(',"x":"\xff"}', 'latin1')]));
+  assert.match(back().stdout, /now held by claude-swap/, "a bad byte doesn't stop the way back");
+  write(roster, whole);
   // killed before it made a copy: ccswap never held the accounts, so there is nothing to set again
   write(WORD, 'moving\n'); fs.utimesSync(WORD, Date.now() / 1000 - 400, Date.now() / 1000 - 400);
   assert.ok(!/set again/i.test(back().stdout), 'no copy is missed when none was due');
