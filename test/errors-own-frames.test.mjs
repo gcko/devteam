@@ -44,8 +44,10 @@ const source = fs.readFileSync(path.join(root, FAILURES), 'utf8').split('\n');
 // ----- a started dashboard -----
 // On SIGUSR2, once the kit's names are read (the scripts' folder, then the pages' folder, is walked: errorKnownRead),
 // the next Date.now called from the function OWN_IN throws; for one a connection's close calls, the next response's
-// closes as soon as something listens for it. With OWN_GONE the joined file goes first,
-// and with OWN_NEVER as the server is about to read it (as latin1: Node 18's own loader reads by the same function).
+// closes as soon as something listens for it. With OWN_GONE the joined file goes as that throw comes, and with OWN_NEVER
+// as the server is about to read it (as latin1: Node 18's own loader reads by the same function). A dashboard starts kit
+// commands of its own, and one that finds no joined file writes it again: so nothing may come between its going and what
+// the test wants it gone for, and the read is of a path that no command writes.
 const probe = path.join(base, 'cue.mjs');
 fs.writeFileSync(probe, `import fs from 'node:fs';
 import http from 'node:http';
@@ -54,12 +56,12 @@ if (process.argv[2] === 'dashboard') {
   const readdir = fs.promises.readdir;
   fs.promises.readdir = async function (d, ...a) { try { return await readdir.call(this, d, ...a); } finally { if (/[\\\\/]devteam[\\\\/]apps$/.test(String(d))) setTimeout(resolve, 100); } };
   const { readFile } = fs.promises;
-  if (process.env.OWN_NEVER) fs.promises.readFile = function (f, ...a) { if (/[0-9a-f]{64}\\.mjs$/.test(String(f)) && a[0] === 'latin1') { fs.unlinkSync(f); process.stdout.write('taken\\n'); } return readFile.call(this, f, ...a); };
+  if (process.env.OWN_NEVER) fs.promises.readFile = function (f, ...a) { if (/[0-9a-f]{64}\\.mjs$/.test(String(f)) && a[0] === 'latin1') { fs.unlinkSync(f); process.stdout.write('taken\\n'); f += '.taken'; } return readFile.call(this, f, ...a); };
+  const take = (d) => { const all = fs.readdirSync(d).filter((n) => /^[0-9a-f]{64}\\.mjs$/.test(n)); for (const n of all) fs.rmSync(d + '/' + n, { force: true }); process.stdout.write('gone ' + all.length + '\\n'); };
   process.on('SIGUSR2', async () => {
     await known;
-    if (process.env.OWN_GONE) for (const n of fs.readdirSync(process.env.OWN_GONE)) if (/^[0-9a-f]{64}\\.mjs$/.test(n)) fs.unlinkSync(process.env.OWN_GONE + '/' + n);
     const now = Date.now;
-    Date.now = () => { if (!new RegExp('at (?:\\\\w+\\\\.)?' + process.env.OWN_IN + ' ').test(new Error().stack.split('\\n')[2])) return now(); Date.now = now; return undefined.title; };
+    Date.now = () => { if (!new RegExp('at (?:\\\\w+\\\\.)?' + process.env.OWN_IN + ' ').test(new Error().stack.split('\\n')[2])) return now(); Date.now = now; if (process.env.OWN_GONE) take(process.env.OWN_GONE); return undefined.title; };
     const { once } = http.ServerResponse.prototype;
     if (process.env.OWN_IN === 'done') http.ServerResponse.prototype.once = function (ev, f) { const r = once.call(this, ev, f); if (ev === 'close' && f.name === 'done') this.emit('close'); return r; };
     process.stdout.write('cue set\\n');
@@ -111,8 +113,8 @@ test('D2 a dashboard whose joined file is gone before it reads it still leaves i
   assert.match(line.message, /^Cannot read properties of undefined/);
 });
 test('D3 one whose joined file goes after its start names its frames as before', { timeout: 120000 }, async (t) => {
-  const { own, joined } = await crash(t, 'errorTick', { OWN_GONE: ONE });
-  assert.equal(fs.readdirSync(ONE).filter((n) => n.endsWith('.mjs')).length, 0, 'it is gone');
+  const { own, joined, out } = await crash(t, 'errorTick', { OWN_GONE: ONE });
+  assert.match(out, /^gone [1-9]\d*$/m, 'it was there, and gone as the throw came');
   assert.equal(joined, true);
   assert.deepEqual(own.map((f) => [f.file, f.fn]), [[FAILURES, 'errorTick']], 'named after the file is gone');
 });
