@@ -43,11 +43,12 @@ export function presHere() {
   presence.setAt({ page: 'view', tab: null, peek: null, art, thread });
 }
 // the threads at once; /api/data at most once every 3 s, a change inside the window read at its end,
-// after any read in flight (load() takes one at a time)
+// after any read in flight (load() takes one at a time). The 3 s count from when the read went out, not from
+// when it was asked for: a busy page or a read in flight comes between the two, and would shorten the next gap
 export function presChanged() {
   tlRefresh();
   if (viewer() || PRES.dataTimer) return;
-  const data = () => { PRES.dataTimer = null; PRES.dataAt = Date.now(); Promise.resolve(dataBoot.loading).catch(() => {}).then(() => load()); };
+  const data = () => { PRES.dataTimer = null; Promise.resolve(dataBoot.loading).catch(() => {}).then(() => { load(); PRES.dataAt = Date.now(); }); };
   const wait = PRES.dataAt + PRES_DATA_MS - Date.now();
   if (wait <= 0) data();
   else PRES.dataTimer = setTimeout(data, wait);
