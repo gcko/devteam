@@ -960,8 +960,9 @@ export function afterActsTick() {
     if (l.by === ticket) return act.class === 'merge-word' && l.type === 'phase' && l.to === 'done';
     return l.by === 'supervisor' && (l.id === ticket || (l.refs ?? []).includes(ticket));
   });
-  // The lock names its holder, so one a killed tick left is let go at once, not after the 120 s a tick may
-  // take. It is moved aside first and looked at again: another tick's new lock goes back where it was
+  // The lock names its holder: while that lives, the lock is kept, however old; one a killed tick left is let
+  // go at once; one whose holder can't be read, after 120 s (tryLock's staleMs). A dead one's is moved aside
+  // first and looked at again: another tick's new lock goes back where it was
   const lock = path.join(runDir, 'after-acts');
   const read = (file) => { try { return JSON.parse(readText(file)); } catch { return null; } };
   const holder = (dir) => read(path.join(dir, 'holder'));
@@ -970,7 +971,8 @@ export function afterActsTick() {
   const begunNow = () => { const b = read(begunFile); return Array.isArray(b) ? b.filter((x) => typeof x?.ticket === 'string' && typeof x.act === 'string') : []; };
   if (!workerWordsOwed().length && !begunNow().length) return;
   const was = holder(`${lock}.lock`);
-  if (was && !pidLive(was.pid, was.start)) {
+  if (was && pidLive(was.pid, was.start)) return;
+  if (was) {
     const aside = `${lock}.gone-${process.pid}`;
     try { fs.renameSync(`${lock}.lock`, aside); } catch { return; }
     if (holder(aside)?.pid !== was.pid) { try { fs.renameSync(aside, `${lock}.lock`); } catch { fs.rmSync(aside, { recursive: true, force: true }); } return; }

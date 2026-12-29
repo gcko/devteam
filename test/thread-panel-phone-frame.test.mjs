@@ -148,7 +148,7 @@ test('a thread in the panel on a phone: a fixed header and bar, the chat scrolli
     await p.ev(END);
     await p.ev(FRAMES);
     assert.equal(await p.ev('TL.follow'), true, 'following again at its end');
-    assert.equal(await p.ev(`(() => { const s = ${SCROLLER}, x = TL.threads.find((e) => e.id === ${J(W)}); s.scrollTop = 200; x.turns.push({ ...x.turns.at(-1), id: 'u-same-frame', text: 'A reply in the same frame.' }); tlDraw(); return /in the same frame/.test(s.textContent) && s.scrollTop; })()`), 200, 'drawn in the same frame');
+    assert.equal(await p.ev(`(() => { const s = ${SCROLLER}, x = TL.threads.find((e) => e.id === ${J(W)}); s.scrollTop = 200; x.turns.push({ ...x.turns.at(-1), id: 'u-same-frame', text: 'A reply in the same frame.' }); tlDraw(); const at = /in the same frame/.test(s.textContent) && s.scrollTop; x.turns.pop(); tlDraw(); return at; })()`), 200, 'drawn in the same frame');
   });
 
   await t.test('320 and 1200 px: the same frame, nothing sideways', async () => {
