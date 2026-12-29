@@ -84,11 +84,14 @@
 // The FLAKY and NOT LISTED FLAKY lines are GitHub warnings on GitHub, and go to the step's summary
 // ($GITHUB_STEP_SUMMARY) when it is set.
 //
-// Each file runs with TMPDIR set to a scratch folder of its own (under /tmp/dtr- where /tmp is
-// writable), removed when the file ends, and DEVTEAM_TEST_SHARED_TMP naming the shared temp dir
-// (port locks, the compile cache, and this runner's own tmux shim, which refuses tmux to any
-// process whose private tmux folder is gone). SIGINT, SIGTERM and SIGHUP clean up every running
-// file the same way before the runner exits.
+// Each file runs with TMPDIR set to a scratch folder of its own, removed when the file ends, and
+// DEVTEAM_TEST_SHARED_TMP naming the shared temp dir (port locks, the compile cache, and this
+// runner's own tmux shim, which refuses tmux to any process whose private tmux folder is gone).
+// SIGINT, SIGTERM and SIGHUP clean up every running file the same way before the runner exits.
+// The scratch folder is a dtr- folder where lib/private-tmp.mjs puts one: in the shared temp dir or,
+// where that path is too long for tmux, its nearest short ancestor, then /tmp (always /tmp on
+// macOS). A runner killed outright leaves it; a later run there removes it, an hour on, once the
+// file's process is gone.
 import { spawn, spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -401,11 +404,26 @@ export function isEntry(argv1, metaUrl) {
 // ---- running files ----
 
 export const sharedDir = (env) => env.DEVTEAM_TEST_SHARED_TMP || os.tmpdir();
-// Short, so tmux's socket paths stay under their length limit (macOS's os.tmpdir() is long).
-export function scratchDir() {
-  let tmp = false;
-  try { tmp = fs.statSync('/tmp').isDirectory(); fs.accessSync('/tmp', fs.constants.W_OK); } catch { tmp = false; }
-  return fs.mkdtempSync(tmp ? '/tmp/dtr-' : path.join(os.tmpdir(), 'dtr-'));
+// lib/private-tmp.mjs's rules for scratch folders, and the folder they go in, swept of what killed runs
+// left. It is loaded here, with DEVTEAM_TEST_SHARED_TMP set: without that, it makes a folder for the
+// process that imports it. null in a copy of this runner without it (split-parity's tests make some).
+async function scratchPlace(shared) {
+  const lib = new URL('./lib/private-tmp.mjs', import.meta.url);
+  if (!fs.existsSync(lib)) return null;
+  process.env.DEVTEAM_TEST_SHARED_TMP = shared;
+  const { OWNER, ownerLine, scratchParent, sweep } = await import(lib.href);
+  const parent = scratchHome(shared, scratchParent);
+  sweep(parent);
+  return { parent, own: (dir, pid) => { try { fs.writeFileSync(path.join(dir, OWNER), ownerLine(pid)); } catch {} } };
+}
+// Short, so tmux's socket paths stay under their length limit.
+const canWrite = (dir) => { try { fs.accessSync(dir, fs.constants.W_OK | fs.constants.X_OK); return fs.statSync(dir).isDirectory(); } catch { return false; } };
+const plainTmp = () => (canWrite('/tmp') ? '/tmp' : os.tmpdir());
+export const scratchDir = (parent = plainTmp()) => fs.mkdtempSync(path.join(parent, 'dtr-'));
+// macOS keeps /tmp: its own temp dir can be 48 characters, which scratchParent takes for a short one.
+export function scratchHome(shared, scratchParent, platform = process.platform) {
+  const parent = platform === 'darwin' ? null : scratchParent(shared);
+  return parent && canWrite(parent) ? parent : plainTmp();
 }
 
 // The marker lib/kit.mjs's isShim looks for: a shim is never taken for the real tmux.
@@ -633,7 +651,7 @@ function cleanup(entry) {
 }
 
 function startFile(p, run, ctx) {
-  const dir = scratchDir();
+  const dir = scratchDir(ctx.place?.parent);
   // no empty entry: an empty PATH entry means the cwd
   const env = { ...process.env, TMPDIR: dir, DEVTEAM_TEST_SHARED_TMP: ctx.shared, PATH: [ctx.shimDir, ...(process.env.PATH ?? '').split(path.delimiter)].filter(Boolean).join(path.delimiter) };
   // run under node --test (as run.test.mjs does), node would see this and skip the file's tests
@@ -642,6 +660,8 @@ function startFile(p, run, ctx) {
   delete env.TMUX;
   delete env.TMUX_PANE;
   const child = spawn(process.execPath, childArgs(p.file), { cwd: ROOT, env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+  // the file's own process, not this one: it can outlive a runner that is killed
+  if (child.pid) ctx.place?.own(dir, child.pid);
   const entry = { file: p.file, run, timeout: p.timeout, child, dir, out: [], start: Date.now(), exited: false, timer: null, result: null, seconds: 0 };
   child.stdout.on('data', (b) => entry.out.push(b));
   child.stderr.on('data', (b) => entry.out.push(b));
@@ -784,7 +804,7 @@ async function runAll(opts, plan) {
   const cpu = sampleCpu();
   const shared = sharedDir(process.env);
   pruneCompileCache(shared);
-  const ctx = { cpu, shared, shimDir: ensureShim(shared, process.env.PATH), tmux: realTmux(process.env.PATH), running: new Set(), repeat: opts.repeat, stopping: false };
+  const ctx = { cpu, shared, shimDir: ensureShim(shared, process.env.PATH), tmux: realTmux(process.env.PATH), place: await scratchPlace(shared), running: new Set(), repeat: opts.repeat, stopping: false };
   try {
     return await runFiles(opts, plan, ctx);
   } catch (e) {
