@@ -1,5 +1,5 @@
 // The dashboard's spare process (kit-2083): one `cli.mjs --spare` that has loaded the kit and waits for a command.
-// A1-A5 drive a spare by its own pipe, beside a fresh process given the same command. K1-K13 hold the keeper and
+// A1-A6 drive a spare by its own pipe, beside a fresh process given the same command. K1-K13 hold the keeper and
 // runOwnerAction to their rules with real processes. D1-D8 are about a real dashboard: most post to one, with a page open and with none.
 // Run: node --test --test-concurrency=2 test/spare-process.test.mjs
 import assert from 'node:assert/strict';
@@ -28,7 +28,7 @@ const plain = (v) => JSON.parse(JSON.stringify(v).replace(/\d{4}-\d\d-\d\dT[\d:.
 // a child's four answers, once it has gone: { code, out, err, reply, word }
 const ended = (c) => new Promise((resolve) => {
   const r = { out: '', err: '', reply: '', word: '' };
-  for (const [s, k] of [[c.stdout, 'out'], [c.stderr, 'err'], [c.stdio[3], 'reply'], [c.stdio[4], 'word']]) { s.on('data', (b) => { r[k] += b; }); s.on('error', () => {}); }
+  for (const [s, k] of [[c.stdout, 'out'], [c.stderr, 'err'], [c.stdio[3], 'reply'], [c.stdio[4], 'word']]) { s.setEncoding('utf8'); s.on('data', (b) => { r[k] += b; }); s.on('error', () => {}); }
   c.stdin.on('error', () => {});
   c.on('close', (code, signal) => resolve({ code: code ?? signal, ...r }));
 });
@@ -82,6 +82,18 @@ test('A1: a spare gives the output, errors, reply and exit code a fresh process 
     assert.equal(s.word, 'run\n', `${what}: it said its command began`);
   }
   assert.ok(linesOf(F).filter((l) => l.type === 'turn' && l.text?.startsWith('Words with')).length === 2, 'the save wrote a line each time');
+});
+
+test('A6: a command over many reads of the pipe reaches a spare whole', { timeout: 60000 }, async (t) => {
+  const F = threadsFixture('spare-long');
+  t.after(() => F.done());
+  const long = `x${'\u00e9\u20ac\u{1f600}'.repeat(12000)}`; // 108 KB, a character across each 64 KB
+  const [a, b] = await Promise.all([fresh(F, [long]), handed(F, { args: [long], env: envFor(F), person: null, grant: null })]);
+  // the first line alone: the help after it is more than a pipe holds, and either process may exit before it is all read
+  for (const [what, r] of [['a start', a], ['a spare', b]]) {
+    assert.deepEqual([r.code, r.word], [1, 'run\n'], what);
+    assert.ok(r.err.split('\n')[0].includes(`unknown command "${long}"`), `${what} says back other words: ${r.err.slice(0, 200)}`);
+  }
 });
 
 test('A2: a spare runs one command and exits, whatever else is on its pipe', { timeout: 60000 }, async (t) => {
@@ -240,7 +252,7 @@ test('K5: a kit that no spare can load is tried three times, then again once it 
 test('K13: only spares lost in a row count: one that is handed over starts the count again', { skip: linux ? false : 'reads ps as Linux has it', timeout: 60000 }, async () => {
   const said = [];
   const k = lib.spareKeeper({ env, cwd: kit, print: () => 'a', log: (l) => said.push(l) });
-  const lose = async () => { const n = said.length; process.kill(spares()[0], 'SIGKILL'); await until(() => said.length === n + 1, 'its end'); k.tick(); }; // this test's own child
+  const lose = async () => { const n = said.length; assert.equal(spares().length, 1, `one waits after ${n} lost`); process.kill(spares()[0], 'SIGKILL'); await until(() => said.length === n + 1, 'its end'); k.tick(); }; // this test's own child
   try {
     k.page(socket());
     await lose(); await lose();
@@ -315,22 +327,22 @@ test('K11: with no descriptor left, neither a spare nor the start after one ends
   assert.deepEqual(JSON.parse(r.stdout), ['the spare process ended while it waited (EMFILE)', no, no, [false, false]], 'said, and no spare is named as serving either');
 });
 
-test('K12: an argument reaches a command through a spare as through a start: 110 KB of it, and half a character', { timeout: 60000 }, async (t) => {
-  const F = threadsFixture('spare-words'); // a project of its own, whose kit says an unknown command back
+test('K12: half a character is saved through a spare as through a start', { timeout: 60000 }, async (t) => {
+  const F = threadsFixture('spare-words');
   t.after(() => F.done());
-  const own = await import(pathToFileURL(path.join(F.old, 'docs/devteam/scripts/lib/dashboard/data.mjs')).href);
+  const T = firstId(F.owner(['thread', 'new', 'Opened first']));
+  const own = await import(pathToFileURL(path.join(F.old, 'docs/devteam/scripts/lib/dashboard/data.mjs')).href); // which starts its own project's kit
   const o = { env: { ...F.env({}), DEVTEAM_CHANNEL: 'dashboard' }, cwd: F.old, person: null, grant: null };
   const k = own.spareKeeper({ env: o.env, cwd: F.old, print: () => 'a' });
   try {
     k.page(socket());
-    for (const [what, word, back] of [['long', `x${'\u00e9\u20ac\u{1f600}'.repeat(12000)}`], ['half a character', 'cut \ud83d here', 'cut \ufffd here']]) {
+    for (const spare of [null, k]) {
+      const by = `by a ${spare ? 'spare' : 'start'}`;
       const times = [];
-      const start = await own.runOwnerAction([word], o);
-      const spare = await own.runOwnerAction([word], { ...o, spare: k, timed: (x) => times.push(x.spare) });
-      assert.ok(start.stderr.includes(`"${back ?? word}"`), `${what}: a start says it back: ${start.stderr.slice(0, 200)}`);
-      assert.deepEqual(times, [true], `${what}: a spare ran it`);
-      assert.ok(spare.stderr === start.stderr, `${what}: not the same words`);
-      k.tick();
+      const r = await own.runOwnerAction(['thread', 'say', T, '--', 'cut \ud83d here'], { ...o, spare, timed: (x) => times.push(x.spare) });
+      assert.equal(r.ok, true, `${by}: ${r.stderr}`);
+      assert.deepEqual(times, [!!spare], by);
+      assert.equal(linesOf(F).at(-1).text, 'cut \ufffd here', by);
     }
   } finally { k.stop(); }
 });
