@@ -15,10 +15,10 @@
 #   pair already there is kept only when gh attestation verify passes for this tag and this commit, one
 #   asset already there must be this run's byte for byte (then the other is added), and anything else is
 #   refused with the recovery.
-# - deploy, after assets succeeds, calls box-deploy.yml as a reusable job (its only trigger): the called workflow sees this run's release event,
-#   its payload and its commit, so a minor deploys the box once, and only once its package is on the
-#   release. It passes the box's deploy hook by name, since GitHub gives a called workflow an environment's
-#   secret only when the caller passes it.
+# - deploy, after assets succeeds, calls box-deploy.yml as a reusable job (its only trigger): the called
+#   workflow sees this run's release event, its payload and its commit, so a minor deploys the box once, and
+#   only once its package is on the release. It passes the box's deploy hook by name, since GitHub gives a
+#   called workflow an environment's secret only when the caller passes it.
 # - check, a job that runs only on a pull request that changes this file, box-deploy.yml, package.json,
 #   apps/ or test/release/: after build, the same package check with no publish rights, so the PR shows the
 #   packed file list in its run's summary. On a pull request publish, assets and deploy are skipped; on
@@ -28,8 +28,10 @@
 #
 # The owner's one-time setup, by hand, since nothing here can check it: in this repository's settings, the
 # environment npm-publish, limited to tags matching v*. Only the publish job can sign, and it runs in that
-# environment, so with the limit a run on a branch can't sign. The name is from when this workflow could
-# publish to npm; a new name would be a new environment, which starts with no limit (kit-2284).
+# environment, so with the limit a run of this file as it is can't sign from a branch. A branch that edits
+# the file could; what refuses such a signature is each reader's check of the tag and commit it names. The
+# name is from when this workflow could publish to npm; a new name would be a new environment, which
+# starts with no limit (kit-2284).
 name: release
 on:
   release:
