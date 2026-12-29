@@ -164,8 +164,12 @@ test('A2 each difference stops it, in its own words, and changes nothing', () =>
   plan('claude-swap', { accounts: [a, { ...b, organizationUuid: 'org-x' }, c] });
   for (const more of [{ organizationUuid: 'org-y' }, {}]) differs([a, { ...b, ...more }, c], /account 2 is the same email in another organization/);
   plan('claude-swap');
+  differs([a, { ...b, organizationUuid: 'org-y' }, c], /account 2 is the same email in another organization/);
   // a number listed twice hides an account, whichever comes first, the same login too
-  for (const two of [[{ ...b, email: 'b2@example.test' }, b], [b, b]]) differs([a, ...two, c], /account 2 is listed twice/);
+  for (const two of [[{ ...b, email: 'b2@example.test' }, b], [b, b]]) differs([a, ...two, c], /with ccswap, account 2 is listed twice/);
+  plan('claude-swap', { accounts: [a, b, b, c] });
+  differs([a, b, c], /with claude-swap, account 2 is listed twice/);
+  plan('claude-swap');
   // the tools repeat a stored reading for three minutes: one from just before the move is no new one
   fs.rmSync(CLOCK, { force: true });
   differs([a, { ...b, usageFetchedAt: `${new Date(Date.now() - 5000).toISOString().slice(0, 19)}Z` }, c], /account 2 has no new reading, only a stored one/);
@@ -312,14 +316,14 @@ test('A7 while it runs the launcher turns a list, an auto and a switch away', ()
 test('A8 a call already running is waited for, then named, and nothing changes', async () => {
   write(at('hang.sh'), 'exec sleep 60');
   plan('claude-swap', { hook: at('hang.sh') });
-  const p = spawn(TOOL['claude-swap'], ['add-token', 'a-made-up-token'], { stdio: 'ignore', detached: true });
+  const p = spawn(TOOL['claude-swap'], ['--add-token=a-made-up-token', 'a-made-up-token'], { stdio: 'ignore', detached: true });
   const end = () => { try { process.kill(-p.pid, 'SIGKILL'); } catch {} };
   process.once('exit', end);
   try {
     await until(() => calls().length === 1, 'the running call');
     write(WORD, 'claude-swap\n'); fs.utimesSync(WORD, 1e9, 1e9);
-    const r = refused(/still running after 60 seconds: cswap add-token \(process \d+\)/);
-    assert.doesNotMatch(r.said, /made-up/, 'no more of the call than its first word');
+    const r = refused(/still running after 60 seconds: cswap --add-token \(process \d+\)/);
+    assert.doesNotMatch(r.said, /made-up/, 'no more of the call than its first word, up to its =');
     assert.ok(r.said.includes(String(p.pid)));
     assert.equal(calls().length, 1, 'the move asked neither tool');
   } finally { end(); process.off('exit', end); }

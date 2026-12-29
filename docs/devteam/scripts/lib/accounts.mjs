@@ -1732,8 +1732,8 @@ export function accountsMove(to, { approved = null } = {}) {
       if (fs.statSync(`/proc/${p}`).uid !== process.getuid()) return [];
       const args = fs.readFileSync(`/proc/${p}/cmdline`, 'utf8').split('\0').filter(Boolean);
       const i = args.slice(0, 2).findIndex((a) => OURS.has(a)); // 1 when an interpreter runs it
-      // its first word alone: a later one could be a token
-      return i < 0 ? [] : [`${[path.basename(args[i]), ...args.slice(i + 1, i + 2)].join(' ').slice(0, 60)} (process ${p})`];
+      // its first word alone, up to any =: the rest could be a token
+      return i < 0 ? [] : [`${[path.basename(args[i]), ...args.slice(i + 1, i + 2)].join(' ').split('=')[0].slice(0, 60)} (process ${p})`];
     } catch { return []; }
   });
   const quiet = () => {
@@ -1771,7 +1771,9 @@ export function accountsMove(to, { approved = null } = {}) {
     const seq = jsonAt(path.join(root, 'sequence.json')) ?? stop(`${root} holds no accounts`);
     const roster = Object.keys(seq.accounts ?? {});
     if (to === 'ccswap' && !roster.length) stop(`${root} holds no accounts`);
+    const twice = (rows) => rows.filter((b, i) => rows.findIndex((x) => x.number === b.number) < i).map((b) => `${name(b)} is listed twice`);
     const old = list('claude-swap');
+    if (twice(old).length) stop(`with claude-swap, ${twice(old).join('; ')}`);
     const gone = roster.filter((n) => !old.some((a) => String(a.number) === n));
     if (gone.length) stop(`claude-swap doesn't list ${gone.map((n) => `account ${n}`).join(', ')}`);
     if (to === 'claude-swap') {
@@ -1805,7 +1807,7 @@ export function accountsMove(to, { approved = null } = {}) {
       nap(1000 - (Date.now() % 1000));
       const from = Math.floor(Date.now() / 1000) * 1000;
       const rows = list('ccswap'), now = new Map(rows.map((a) => [a.number, a]));
-      const wrong = rows.filter((b, i) => rows.findIndex((x) => x.number === b.number) < i).map((b) => `${name(b)} is listed twice`), slow = [];
+      const wrong = twice(rows), slow = [];
       for (const a of old) {
         const b = now.get(a.number);
         now.delete(a.number);
