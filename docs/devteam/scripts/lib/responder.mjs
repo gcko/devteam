@@ -459,9 +459,15 @@ export const isSessionNotice = (u) => u?.created_by === 'supervisor' && u?.no_as
 // writer answers it (answersTurn), and a resolve of the thread after it leaves it owed nothing, by
 // time, so a reopen with no words doesn't bring it back. One pure rule for the queue, idleness,
 // threadView.waiting, thread list --waiting, thread-waiting and responder-overdue (kit-104).
+// A thread's own agent reads the whole thread, so once the owner has written to it, its reply answers
+// their earlier turns there too, whoever those were routed to (kit-2282). It must have been written to
+// since: while the supervisor's question is open the owner's turns go to the supervisor, so an agent
+// speaking unasked never makes an answer to that question look handled. signalState and the signals
+// replay (observe.mjs) read it the same way.
 export function owedIn(ts, thread) {
+  const agentAnswers = (u, w) => w.created_by === threadSessionName(u.thread) && ts.some((x) => x.created_by === 'owner' && x.routed_session === w.created_by && x.created_at >= u.created_at && x.created_at <= w.created_at);
   const resolvedAt = (thread?.updates ?? []).filter((u) => u.status === 'resolved').map((u) => String(u.at)).sort().pop() ?? '';
-  return ts.filter((u) => u.created_by === 'owner' && String(u.created_at) > resolvedAt && !ts.some((w) => !isSessionNotice(w) && w.created_at >= u.created_at && answersTurn(u, w.created_by)));
+  return ts.filter((u) => u.created_by === 'owner' && String(u.created_at) > resolvedAt && !ts.some((w) => !isSessionNotice(w) && w.created_at >= u.created_at && (answersTurn(u, w.created_by) || agentAnswers(u, w))));
 }
 // The owner's turns in a thread still owed an answer (owedIn on the log's own lines).
 export const owedTurns = (threadId, objects = readLog().objects) => owedIn(logTurns(threadId, objects), objects.get(threadId));
