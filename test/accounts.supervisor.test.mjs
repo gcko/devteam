@@ -121,7 +121,8 @@ test("the supervisor's own pane: a lost Enter is pressed, at most three times, n
     later();
     F.tick();
     await until(() => s.keys() === '\r\r\r', 'a third Enter');
-    assert.ok(!fs.existsSync(sent), 'and then it stops');
+    assert.equal(json(cliRead(fs.readFileSync, fs, sent, 'utf8')).tries, 3, 'and then it stops: the record is kept, its presses spent, while the line is in the box (delivery-unsent, kit-2285)');
+    later();
     F.tick();
     assert.equal(s.keys(), '\r\r\r', 'never a fourth');
     // a hand-written negative count gives no extra tries
@@ -188,8 +189,7 @@ test("the supervisor's own pane: a lost Enter is pressed again while only the ha
       if (n > 1) later();
       F.tick();
       await until(() => s.keys() === '\r', `Enter ${n} of 3`);
-      if (n < 3) assert.equal(json(cliRead(fs.readFileSync, fs, sent, 'utf8')).tries, n, `kept after try ${n}`);
-      else assert.ok(!fs.existsSync(sent), 'and then it stops');
+      assert.equal(json(cliRead(fs.readFileSync, fs, sent, 'utf8')).tries, n, `kept after try ${n}`);
     };
     const R = '─'.repeat(60);
     const said = '⏺ The plan names each one as stricter than before.';
@@ -212,9 +212,10 @@ test("the supervisor's own pane: a lost Enter is pressed again while only the ha
     // a rule in the output with the text below it: no input box there, so nothing is cut as a footer
     deliver(3600);
     await step(['⏺ Summary', R, `> ${text}`, '1 shell running'], 1);
-    // never into a busy pane: busy only in the footer, or a spinner above a long agent list
+    // never into a busy pane: busy only in the footer, or a spinner above a long agent list, or above a tall box (kit-2285)
     const agents = [1, 2, 3, 4, 5, 6, 7].map((n) => `◯ agent${n}  ${n}s · ↓ ${n}.1k tokens`);
-    for (const [why, shown] of [['busy in the footer', [...A.slice(0, 5), '⏵⏵ bypass permissions on · 1 shell · esc to interrupt']], ['a spinner above a long agent list', ['⏺ work', '✻ Cogitating… (12s · ↓ 1.2k tokens · esc to interrupt)', R, `❯ ${text}`, R, '⏵⏵ bypass permissions on · 1 shell', ...agents]]]) {
+    const over = (files) => ['⏺ work', '✻ Cogitating… (12s · esc to interrupt)', ...[1, 2, 3, 4, 5, 6].map((n) => `☐ step ${n}`), R, `❯ ${text}`, ...Array.from({ length: files }, (_, n) => `  '/dropped/file ${n}.pdf'`), R, '⏵⏵ bypass permissions on'];
+    for (const [why, shown] of [['a spinner above a box of 15 lines', over(14)], ['a spinner above a box of 9 lines', over(8)], ['busy in the footer', [...A.slice(0, 5), '⏵⏵ bypass permissions on · 1 shell · esc to interrupt']], ['a spinner above a long agent list', ['⏺ work', '✻ Cogitating… (12s · ↓ 1.2k tokens · esc to interrupt)', R, `❯ ${text}`, R, '⏵⏵ bypass permissions on · 1 shell', ...agents]]]) {
       fs.rmSync(sent, { force: true });
       pane(shown);
       await until(() => s.shows().includes('devteam answer'), 'the busy pane');
@@ -222,6 +223,7 @@ test("the supervisor's own pane: a lost Enter is pressed again while only the ha
       F.tick();
       assert.equal(s.keys(), '', `left alone: ${why}`);
       assert.ok(fs.existsSync(sent), `the text is still there, so the record is kept: ${why}`);
+      assert.equal(json(cliRead(fs.readFileSync, fs, sent, 'utf8')).tries, undefined, `and no Enter counted: ${why}`);
     }
   } finally { F.done(); }
 });

@@ -88,6 +88,7 @@ import { realPath } from './state.mjs';
 import { relaunchChild } from './accounts.mjs';
 import { repo } from './repos.mjs';
 import { repoRoot } from './state.mjs';
+import { rescueThreadSessions } from './panes.mjs';
 import { resolveCommit } from './log-sync.mjs';
 import { resolvePane } from './sessions.mjs';
 import { runDir } from './state.mjs';
@@ -1323,6 +1324,8 @@ export function startThreadSession(t, { resume = null } = {}) {
 export function threadSessionsTick(now = Date.now()) {
   const s = loadSettings();
   const done = [];
+  // a delivery whose Enter was lost, before anything here reads a session as idle or not
+  rescueThreadSessions();
   const idleMs = (Number.isInteger(s.session_idle_minutes) ? s.session_idle_minutes : SETTINGS_DEFAULTS.session_idle_minutes) * 60000;
   for (const [name, target] of threadSessionWindows()) {
     if (!threadSessionUp(name, target)) continue;

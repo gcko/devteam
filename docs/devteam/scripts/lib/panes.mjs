@@ -134,6 +134,7 @@ import { testsOutsideTouches } from './graph.mjs';
 import { threadLog } from './log-sync.mjs';
 import { threadSessionBusy } from './responder.mjs';
 import { threadSessionUp } from './responder.mjs';
+import { threadSessionWindows } from './responder.mjs';
 import { ticketBranchRef } from './repos.mjs';
 import { ticketMainBranch } from './fleet.mjs';
 import { ticketNumber } from './sessions.mjs';
@@ -401,7 +402,10 @@ export function resendLostEnter(key, target, lines) {
   try { rec = readJson(file); } catch { return; }
   const tail = squash(rec.text ?? '').slice(-40);
   if (!tail || !ripe(rec)) return;
-  const body = paneBody(lines, tail);
+  // paneBody reads a pane's last 8 lines, and the paths of a few files after the line are more: then the input box, whole
+  let body = paneBody(lines, tail);
+  const box = body.text.includes(tail) ? '' : squash(boxDraft(target) ?? '');
+  if (box.includes(tail)) { body = { text: box, digest: crypto.createHash('sha1').update(box).digest('hex') }; lines = paneScreen(target); } // the spinner is above a tall box, a task list between
   const digest = body.digest;
   const claimed = `${file}.claim-${process.pid}`;
   const drop = () => { try { fs.unlinkSync(claimed); } catch {} };
@@ -419,6 +423,8 @@ export function resendLostEnter(key, target, lines) {
     return null;
   };
   if (!body.text.includes(tail)) { if (claim()) drop(); return; } // submitted: nothing left to press
+  // kit-2285: every press spent and the text still in the input box: the record stays, for unsentDeliveries
+  if (Number(rec.tries) >= LOST_ENTER_TRIES && boxHolds(target, rec.text)) return;
   // every line captured, chrome and all: a footer's or a spinner's busy marker counts
   if (lines.some((l) => PANE_BUSY.test(l) || /Enter to confirm/i.test(l)) || paneAsking(target)) return; // a menu takes that Enter as its answer
   if (clientActiveOn(target)) return; // someone at the pane: their next key or Enter is theirs
@@ -433,12 +439,17 @@ export function resendLostEnter(key, target, lines) {
     if (!cur) return null;
     const done = Math.max(0, Number(cur.tries) || 0);
     // after a press, only an untouched pane: a reply, a submission or a line being typed ends the rescue
-    if (done >= LOST_ENTER_TRIES || (done > 0 && cur.bottom !== digest)) return void drop();
+    if (done >= LOST_ENTER_TRIES || (done > 0 && cur.bottom !== digest)) {
+      // no more presses; still in the input box, it is kept (tries spent) so unsentDeliveries names it
+      if (boxHolds(target, cur.text)) { try { writeJson(claimed, { ...cur, tries: LOST_ENTER_TRIES }); putBack(); } catch { drop(); } } else drop();
+      return null;
+    }
     const pressed = tmux(['send-keys', '-t', target, 'Enter']);
     const tries = done + 1;
     const typedAt = cur.typed_at ?? cur.at;
-    // another try later, unless that was the last or the key failed; a newer delivery keeps the slot
-    if (pressed && tries < LOST_ENTER_TRIES) { try { writeJson(claimed, { ...cur, tries, bottom: digest, at: nowIso(), typed_at: typedAt }); putBack(); } catch { drop(); } } else drop();
+    // kept for another try, or, after the last, for unsentDeliveries to name; not when the key failed; a
+    // newer delivery keeps the slot
+    if (pressed) { try { writeJson(claimed, { ...cur, tries, bottom: digest, at: nowIso(), typed_at: typedAt }); putBack(); } catch { drop(); } } else drop();
     return pressed ? { cur, tries, typedAt } : null;
   });
   if (!held.value) return;
@@ -467,6 +478,12 @@ export function boxDraft(target) {
   for (let i = lines.length - 1; i >= 0; i--) if (PANE_INPUT.test(lines[i].trim())) { const typed = inputBoxAt(lines, i, lines.length); if (typed !== null) return typed; }
   return paneDraftIn(lines);
 }
+// Whether a pane's input box holds a line the kit typed (its last 40 characters, as the rescue reads
+// them): the box itself, never the conversation above it, where a line that was sent shows too.
+export function boxHolds(target, text) {
+  const tail = squash(String(text ?? '')).slice(-40);
+  return !!tail && squash(boxDraft(target) ?? '').includes(tail);
+}
 // kit-2285: what keeps a thread session's input box from taking a line (sessionLineTaken), or null when
 // it reads empty: { kind: 'kit', text, at } a line the kit typed, unsent, and nothing after it but what the
 // kit pasted with it (a picture's chip, another file's path); { kind: 'words', ours } someone else's words,
@@ -494,10 +511,61 @@ export function sessionBox(target) {
 }
 // The turn a line the kit types into a thread's session is for, or null.
 export const typedTurnId = (line) => /^\[devteam thread \S+ turn (u-[a-z0-9-]+)/.exec(String(line ?? ''))?.[1] ?? null;
+// A line seen gone from a session's box was taken: marked, not dropped (lastTypedMs reads it), so the same
+// words there later (a prompt recalled with Up) are someone's, never the kit's lost line.
+function markTaken(key, rec) {
+  const file = sentFile(key);
+  dropDeadClaims(file);
+  const claimed = `${file}.claim-${process.pid}`;
+  try { fs.renameSync(file, claimed); } catch { return; }
+  try { const now = readJson(claimed); if (now.text === rec.text && now.at === rec.at) writeJson(claimed, { ...now, taken: nowIso() }); } catch {}
+  try { fs.linkSync(claimed, file); } catch {} // never over a newer delivery's record
+  try { fs.unlinkSync(claimed); } catch {}
+}
+// The lost-Enter rescue for thread sessions (the accounts tick): a worker's rule, and only while the box
+// holds the kit's line and nothing else, so no Enter of the kit's sends anyone's words (IT-2).
+export function rescueThreadSessions() {
+  for (const [name, target] of threadSessionWindows()) {
+    if (threadSessionUp(name, target) !== true) continue;
+    const key = paneKey(target);
+    if (!key) continue;
+    let rec = null;
+    try { rec = readJson(sentFile(key)); } catch {}
+    const box = sessionBox(target);
+    if (!box && rec && !rec.taken && Date.now() - Date.parse(rec.at) >= LOST_ENTER_SECONDS * 1000) markTaken(key, rec);
+    if (box?.kind !== 'kit') continue;
+    if (paneScreen(target).some((l) => PANE_BUSY.test(l))) continue; // a long task list puts the spinner above the lines resendLostEnter reads
+    resendLostEnter(key, target, (sh('tmux', ['capture-pane', '-p', '-t', target]) ?? '').split('\n').map((l) => l.trim()).filter(Boolean).slice(-15));
+  }
+}
 // What a typed line is, in a finding's words: the owner's turn, the message, else its thread or its first words.
 export function deliveryNamed(text) {
   const m = /^\[devteam .*?\b([um]-\d{8}-\d{9}-[a-z0-9-]+)/.exec(text) ?? /^\[devteam thread (t-\d{8}-\d{9}-[a-z0-9-]+)/.exec(text);
   return !m ? `"${paneShown(text, 60)}"` : m[1].startsWith('u-') ? `turn ${m[1]}` : m[1].startsWith('m-') ? `message ${m[1]}` : `a turn in ${m[1]}`;
+}
+// How long a line the rescue may not press Enter for (the owner's floor, words after it, an agent at
+// work) is in an input box before it is raised all the same.
+export const UNSENT_MS = 5 * 60000;
+// Lines the kit typed that are still in an agent's input box, LOST_ENTER_SECONDS after the rescue pressed
+// Enter for them or UNSENT_MS after they were typed: [{ name, what, min, pressed }], for the
+// delivery-unsent finding. Only looks; a pane is read only for a record that old.
+export function unsentDeliveries(now = Date.now()) {
+  let names = [];
+  try { names = fs.readdirSync(path.join(runDir, 'sent')).filter((n) => n.endsWith('.json')); } catch {}
+  const found = [];
+  for (const n of names) {
+    try {
+      const rec = readJson(path.join(runDir, 'sent', n));
+      if (rec.taken) continue;
+      const pressed = Number(rec.tries) >= 1;
+      if (!(now - Date.parse(rec.at) >= (pressed ? LOST_ENTER_SECONDS * 1000 : UNSENT_MS))) continue;
+      const key = decodeURIComponent(n.slice(0, -'.json'.length));
+      const { target } = resolvePane(key);
+      if (!target || !boxHolds(target, rec.text)) continue;
+      found.push({ name: key.slice(key.indexOf(':') + 1), what: deliveryNamed(rec.text), min: Math.max(0, Math.floor((now - Date.parse(rec.typed_at ?? rec.at)) / 60000)), pressed });
+    } catch {}
+  }
+  return found;
 }
 
 // A question in a pane: a dialog the agent's CLI put up and is waiting on (a tool that wants a
