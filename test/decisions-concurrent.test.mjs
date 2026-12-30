@@ -178,16 +178,26 @@ test('a feature that serves the met goal alone by the time it is saved has its L
   const feature = (sub, goals) => F.sup(['feature', sub, 'both', '--json', JSON.stringify({ title: 'Both', goals, stories: [{ id: 'BOTH-S1', text: 'it works', release: 'v1.0.0' }] })]);
   feature('add', [g, other]);
   saved(await between(['answer', q, 'Yes'], {}, () => feature('set', [g])), /archived 1 Library item drawn for it: of-a-feature/);
+  // by hand too, seen between the two saves of a feature set: its line is there, and its act not yet
+  const h = atTarget('Met by hand with a feature', 'of-a-feature-by-hand', `feature:${FEAT}`);
+  const alone = () => { const at = new Date().toISOString(); fs.appendFileSync(path.join(F.logDir, `supervisor-${at.slice(0, 7)}.jsonl`), `${JSON.stringify({ v: 1, id: FEAT, type: 'feature', op: 'set', at, by: 'supervisor', goals: [h] })}\n`); };
+  saved(await between(['goal', 'status', h, 'met'], {}, alone), /archived 1 Library item drawn for it: of-a-feature-by-hand/);
+  F.sup(['feature', 'set', FEAT, '--json', JSON.stringify({ goals: [F.goal] })]);
 });
 
 // ---- the goals' other decisions ----
-test('a goal decided on its question: the decision, the answer and the thread are saved in one hold', async () => {
+// a goal with its design up for approval: [goal, question]
+let places = 40;
+function asked(title) {
   write(path.join(F.old, 'gaps.txt'), '3\n');
-  F.g(['add', 'gaps.txt'], F.old); F.g(['commit', '-qm', 'gaps'], F.old); F.g(['push', '-q', 'origin', 'main'], F.old);
-  const g = newGoal('Asked', ['--horizon', '2027-03-31', '--non-goals', 'none of the rest', '--preconditions', 'it opens', '--priority', '5']);
+  F.g(['add', 'gaps.txt'], F.old); F.g(['commit', '--allow-empty', '-qm', 'gaps'], F.old); F.g(['push', '-q', 'origin', 'main'], F.old);
+  const g = newGoal(title, ['--horizon', '2027-03-31', '--non-goals', 'none of the rest', '--preconditions', 'it opens', '--priority', String(++places)]);
   F.sup(['goal', 'reading', g, '--run']);
   F.sup(['goal', 'set', g, '--milestones', JSON.stringify([{ title: 'No gap', target: 0, preconditions: [1], tickets: 1 }])]);
-  const q = first(F.sup(['ask', '--kind', 'goal-approval', '--goal', g, '--question', 'Approve?', '--recommendation', 'Approve', '--links', JSON.stringify([{ title: 'design', path: 'docs/devteam/project/designs/x.md', ref: 'main' }])]));
+  return [g, first(F.sup(['ask', '--kind', 'goal-approval', '--goal', g, '--question', 'Approve?', '--recommendation', 'Approve', '--links', JSON.stringify([{ title: 'design', path: 'docs/devteam/project/designs/x.md', ref: 'main' }])]))];
+}
+test('a goal decided on its question: the decision, the answer and the thread are saved in one hold', async () => {
+  const [g, q] = asked('Asked');
   const t = first(F.owner(['thread', 'new', 'Why?', '--subject', item(`question:${q}`)]));
   const r = await command(['goal', 'decide', g, 'refine', '--notes', 'shorter'], {}, { at: 'nothing' }).end;
   saved(r, new RegExp(`resolved ${t}: Answered: Refine — shorter`));
@@ -214,6 +224,10 @@ test('an order that lands while another waits is counted from: no two goals end 
   saved(await between(['goal', 'order', a], {}, () => F.owner(['goal', 'order', c, b, a])));
   const place = (g) => sets(g, 'priority').at(-1).priority;
   assert.deepEqual([a, c, b].map(place), [1, 2, 3], "the later order on top, the rest in the other's");
+  // one it names is let go meanwhile
+  const n = sets(a, 'priority').length;
+  refused(await between(['goal', 'order', a, b], {}, () => F.owner(['goal', 'decide', b, 'let-go'])), new RegExp(`goal order: .*${b}`));
+  assert.equal(sets(a, 'priority').length, n);
 });
 
 test("the owner's park that lands first is not lifted by the supervisor's drain", async () => {
@@ -468,4 +482,24 @@ test("a Yes that can't have the Library's lock is refused in plain words, and ca
 test("the owner's own impact for a goal that lands first is not replaced by the supervisor's", async () => {
   const g = ready('Impact'), d = first(F.sup(['goal', 'impact', g, '3', '--rationale', 'moves the number the strategy watches']));
   refused(await between(['goal', 'impact', g, '4', '--rationale', 'the project depends on it'], SUP, () => F.owner(['correct', d, '--reason', 'it is less', '--impact', '2'])), new RegExp(`the owner set ${g}'s impact to 2`));
+  // with nobody else: each is refused before anything is warned of, and a goal let go before its rationale is asked for
+  const alone = (...more) => command(['goal', 'impact', g, '4', ...more], SUP, { at: 'nothing' }).end;
+  const owners = await alone('--rationale', 'the project depends on it');
+  refused(owners, new RegExp(`the owner set ${g}'s impact to 2`));
+  assert.doesNotMatch(owners.err, /warning/);
+  F.owner(['goal', 'decide', g, 'let-go']);
+  refused(await alone(), new RegExp(`${g} is let go; its impact orders nothing now`));
+});
+
+test('a refine whose answer the disk refuses names a command that answers it', async () => {
+  const [g, q] = asked('Refined, not answered'), r = await full(['goal', 'decide', g, 'refine', '--notes', 'shorter'], {}, '"answer":"Refine');
+  saved(r, new RegExp(`${g}: refine`));
+  assert.match(r.err, new RegExp(`${q} is still open: .*\\(goal decide ${g} refine --notes "…"\\)`));
+  F.owner(['goal', 'decide', g, 'refine', '--notes', 'shorter']);
+  assert.equal(sets(q, 'answer').length, 1);
+});
+test('a goal decided from chat on words a computer posts meanwhile is not decided', async () => {
+  const [g, q] = asked('Decided from chat'), words = 'Refine it, the goal is far too wide for one month', GRANT = { DEVTEAM_GRANT: JSON.stringify({ id: 'g-x', label: "Alex's laptop", owner_act: false }) };
+  refused(await between(['goal', 'decide', g, 'refine', '--notes', 'too wide', '--from-chat', '--said', words], SUP, () => F.owner(['thread', 'new', words, '--title', 'From the laptop, a goal'], GRANT)), /a post from a computer is not the owner's ruling/);
+  assert.deepEqual([sets(g, 'decision').length, sets(q, 'answer').length], [0, 0]);
 });

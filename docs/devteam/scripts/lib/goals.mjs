@@ -843,7 +843,7 @@ export function cmdGoal() {
     if (r.missing.includes(goalPlan.line)) die(`${id} was not decided: only a part of your notes was written (${r.why}), which counts for nothing; send it again`);
     if (!said && !turn) nudgeSupervisor(`[devteam goal ${verdict} ${id} from owner] read it with: devteam.mjs goal show ${id}${verdict === 'let-go' ? `; its sessions park: goal park-sessions ${id}` : ''}${droppedWords(files)}`, droppedPaths(files));
     out(`${id}: ${verdict}${status ? ` (${status})` : ''}${verdict === 'let-go' ? '; its sessions park and its questions leave the inbox (goal decide restore undoes it)' : ''}`);
-    if (answerPlan && r.missing.includes(answerPlan.line)) return partly(r, `${id} is decided, but ${ask.id} is still open: its answer was not written; answer it by deciding again (goal decide ${id} ${verdict})`);
+    if (answerPlan && r.missing.includes(answerPlan.line)) return partly(r, `${id} is decided, but ${ask.id} is still open: its answer was not written; answer it by deciding again (goal decide ${id} ${verdict}${notes ? ' --notes "…"' : ''})`);
     sayThreads(ask?.id, threads, r, turn);
     return;
   }
@@ -997,15 +997,22 @@ export function cmdGoal() {
     const g = logGet(id ?? '');
     const level = Number(positional[2]);
     if (g?.type !== 'goal' || isUpkeep(g) || !impactOf(level)) die(usage);
+    // both asked first as they always were, and again as it is saved
+    const ordered = (g) => { if (['met', 'abandoned'].includes(g.status)) die(`${id} is ${g.status === 'met' ? 'met' : 'let go'}; its impact orders nothing now`); };
+    const notOwners = () => {
+      const now = goalImpact(id);
+      if (now?.by === 'owner') die(`the owner set ${id}'s impact to ${now.level} (${now.words}) when correcting ${now.decision}, and that stands. If you think it is wrong now, ask them; they change it with: correct ${now.decision} --impact <1-4> --reason "…"`);
+    };
+    ordered(g);
     const rationale = flagStr('rationale')?.trim() || die(`goal impact needs --rationale: why, against the strategy (${strategyRel})`);
     const confidence = flagNum('confidence');
     if (confidence !== undefined && !(confidence >= 0 && confidence <= 1)) die('--confidence is a number from 0 to 1');
+    notOwners();
     if (strategyState() !== 'written') warn(`${strategyRel} is ${strategyState() === 'missing' ? 'not on main yet' : 'still the template'}: an impact is judged against the strategy, so draft it and ask the owner to approve it (supervisor.md §1)`);
     return out(save(() => {
       const g = logGet(id);
-      if (['met', 'abandoned'].includes(g.status)) die(`${id} is ${g.status === 'met' ? 'met' : 'let go'}; its impact orders nothing now`);
-      const now = goalImpact(id);
-    if (now?.by === 'owner') die(`the owner set ${id}'s impact to ${now.level} (${now.words}) when correcting ${now.decision}, and that stands. If you think it is wrong now, ask them; they change it with: correct ${now.decision} --impact <1-4> --reason "…"`);
+      ordered(g);
+      notOwners();
       const a = authorise('goal-impact', null, null, [id], 'goal impact');
       return { lines: [{ type: 'decision', class: 'goal-impact', what: `${g.title}: ${IMPACT_WORDS[level]} (impact ${level} of 4)`, rationale, confidence, refs: [id], impact: level, reversible: true, rung: a.rung, ceiling: a.ceiling, authority: a.authority }] };
     }).written[0].id);
