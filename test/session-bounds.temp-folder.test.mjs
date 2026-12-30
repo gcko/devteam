@@ -84,7 +84,7 @@ test('D1 a worker and a planner each start in a private temp folder of their own
     assert.equal(p.tmp, hubs('planner', 'big'), 'the planner: the folder the hub looks in');
     assert.notEqual(p.tmp, w.tmp, 'two sessions, two folders');
     write(path.join(w.tmp, 'kept'), 'x');
-    fs.chmodSync(w.tmp, 0o755);
+    for (const d of [w.tmp, path.dirname(w.tmp)]) fs.chmodSync(d, 0o755);
     P.close(T);
     const again = await P.start(['worker', T, '--resume']);
     own(P, again, 'the resumed worker');
@@ -164,6 +164,12 @@ test('D4 with no folder to give, a worker starts with the temp folder it has tod
       await today('a link for the folder');
     });
     await t.test('a temp folder that is not there', () => today('gone', path.join(P.tmp, 'gone')));
+    // the agent runs in its worktree, so a path from here would name another place there
+    await t.test('a temp folder that is not a full path', async () => {
+      fs.mkdirSync(path.join(P.old, 'rel'));
+      await today('a relative one', 'rel');
+      assert.ok(!fs.existsSync(path.join(P.old, 'rel/dt')), 'and none is made');
+    });
   } finally { P.done(); }
 });
 
