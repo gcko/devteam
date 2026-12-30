@@ -93,7 +93,9 @@ import { ownerProcessEnv } from './secrets.mjs';
 import { ownerWriter } from './log.mjs';
 import { paneAsking } from './panes.mjs';
 import { paneKey } from './panes.mjs';
+import { parentPid } from './recover.mjs';
 import { parseAskable } from './settings.mjs';
+import { pidStartTicks } from './hub/health-room.mjs';
 import { plural } from './questions.mjs';
 import { positional } from './state.mjs';
 import { previewsBlock } from './previews.mjs';
@@ -1352,6 +1354,63 @@ export function unfiledOwnerAsks(text, shown = []) {
   return ownerAsks(text).filter((a) => !a.filed).slice(named.length).map((a) => a.line);
 }
 export const UNFILED_ASKS_WHY = 'the owner answers in the Inbox and can lose an ask that lives only in words (supervisor.md §6, Every ask is an Inbox question)';
+// The process each session's agent runs in, for sessionBounds (kit-2279): one empty file an agent,
+// run/agent/pids/<session>.<pid>.<start>, written by the agent's own session-start hook (agentHook)
+// through agent-here. The hook's shell is started by the agent, so its $PPID is the agent, never a
+// launcher that started it. Every report is kept while its process lives, so an agent that starts
+// itself again under itself has both, and no two reports write one file. Nothing is written for a
+// process that can't be shown to be the agent: unreadable, not above this command, without a terminal
+// (a harness's shared server, which runs many sessions' commands), or another than Claude Code itself
+// names (CLAUDE_PID).
+export const agentRecord = {
+  dir: (run) => path.join(run, 'agent', 'pids'),
+  name: /^([A-Za-z0-9][A-Za-z0-9_-]*)\.(\d+)\.(\d+)$/,
+  // that start of a session's own agent: its policy file, or Codex's hook, on the command line
+  carries: (words, name) => !!words?.some((w, i) => (w.endsWith(`/agent/${name}-claude.json`) && (words[i - 1] === '--settings' || w.startsWith('--settings='))) || (w.startsWith('hooks.SessionStart=') && w.includes(` agent-here '${name}' `))),
+  // the agents of the project's sessions in procs, sessionBounds.owner's table, [{ name, pid, start }],
+  // start as the table has it, a number or text.
+  // A file whose process has ended, or whose id is another process's by now, gives nothing. One under a
+  // recorded agent that carries the session's own hook is given too, its report lost or still to come:
+  // left out, the real agent would be the first one's job. What a script starts carries none.
+  live(run, procs) {
+    let files = [];
+    try { files = fs.readdirSync(agentRecord.dir(run)); } catch { return []; }
+    const at = new Map(procs.map((p) => [p.pid, p]));
+    const own = files.flatMap((f) => {
+      const [, name, pid, start] = agentRecord.name.exec(f) ?? [];
+      const p = at.get(Number(pid));
+      return name && p && String(p.start) === start ? [{ name, pid: p.pid, start: p.start }] : [];
+    });
+    const under = (p, pid) => { let q = at.get(p.ppid); for (let n = 0; q && n < 64; n++, q = at.get(q.ppid)) if (q.pid === pid) return true; return false; };
+    const lost = procs.flatMap((p) => { const a = own.find((o) => agentRecord.carries(p.words, o.name) && under(p, o.pid)); return a && !own.some((o) => o.pid === p.pid) ? [{ name: a.name, pid: p.pid, start: p.start }] : []; });
+    return [...own, ...lost];
+  },
+  // why that process isn't shown to be the agent that runs this command, or null
+  problem(pid) {
+    if (!Number.isInteger(pid) || pid <= 1) return 'not a process id';
+    if (!pidStartTicks(pid)) return 'its start time could not be read';
+    let up = process.ppid;
+    for (let i = 0; i < 8 && up > 1 && up !== pid; i++) up = parentPid(up);
+    if (up !== pid) return 'it did not start this command';
+    if (process.env.CLAUDE_PID && process.env.CLAUDE_PID !== String(pid)) return 'Claude Code names another process';
+    const stat = readText(`/proc/${pid}/stat`) ?? '';
+    if (!(Number(stat.slice(stat.lastIndexOf(')') + 2).split(' ')[4]) > 0)) return 'it has no terminal';
+    return null;
+  },
+};
+// agent-here <session> --pid <pid>
+export function cmdAgentHere() {
+  const name = positional[0] ?? '', pid = Number(flagStr('pid'));
+  const why = agentRecord.problem(pid);
+  if (why) die(`agent-here: nothing recorded: ${why}`);
+  const file = `${name}.${pid}.${pidStartTicks(pid)}`;
+  if (!agentRecord.name.test(file)) die('agent-here <session> --pid <pid>');
+  const dir = agentRecord.dir(runDir);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, file), '');
+  // those of agents that have ended
+  for (const f of fs.readdirSync(dir)) { const m = agentRecord.name.exec(f); if (m && pidStartTicks(Number(m[2])) !== m[3]) fs.rmSync(path.join(dir, f), { force: true }); }
+}
 // The last thing the session said, from a Stop hook's input: last_assistant_message where Claude Code
 // gives it (it leaves it out when the turn ended with no words), else the newest assistant entry with
 // text in the transcript. That is read from its end, and no further back than STOP_WORDS_BYTES: a
