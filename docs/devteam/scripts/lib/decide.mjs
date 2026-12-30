@@ -12,6 +12,7 @@ import { askLine } from './ask.mjs';
 import { blocksOpenIncident } from './questions.mjs';
 import { checkLine } from './log.mjs';
 import { correctionOf } from './log-sync.mjs';
+import { decideAndAppend } from './engine/guard.mjs';
 import { die } from './base.mjs';
 import { encodedBytes } from './threads.mjs';
 import { flagNum } from './state.mjs';
@@ -36,6 +37,8 @@ import { measureGaps } from './goals.mjs';
 import { measureOf } from './goals.mjs';
 import { memo } from './graph.mjs';
 import { milestoneGaps } from './goals.mjs';
+import { notSaved } from './answers.mjs';
+import { onWholeLog } from './engine/answer.mjs';
 import { out } from './base.mjs';
 import { ownerText } from './ask.mjs';
 import { planFeature } from './log.mjs';
@@ -474,27 +477,28 @@ export function cmdDetail() {
   const how = given[0] ?? null;
   for (const f of ['reason', 'evidence']) if (flags[f] !== undefined && how !== 'no-change') die(`--${f} goes with --no-change`);
   if (flags.pick !== undefined && !['follow-up', 'applied-in'].includes(how)) die('--pick goes with --applied-in or --follow-up: the option the ticket you name carries');
-  const v = questions().find((x) => x.id === id);
-  if (!v) die(`no question ${id}`);
-  if (!v.detail) die(`${id} is not a detail question (ask --detail); carry out its answer as usual`);
-  if (v.status === 'withdrawn') die(`${id} was withdrawn: nothing to log`);
-  const o = detailOutcomes().find((x) => x.id === id);
-  if (o.state === 'open') die(`${id} is still open: nothing waits on it, and the work ships with "${o.recommendation}"; log it once the owner answers`);
-  const { pickNow, noChangeWhy, next } = detailNext(v, o);
-  const said = (w) => `"${detailQuote(w.words, DETAIL_QUOTE_BYTES, `log --id ${id} --json`)}"${w.pick ? ` (their pick "${w.pick}")` : ''}${w.from ? ` (from ${w.from === 'chat' ? 'chat' : 'a thread'})` : ''}${w.files.length ? ` with ${plural(w.files.length, 'file')} (log --id ${id} --json lists them: read them too)` : ''}`;
-  // what work named for their answer carries unless --pick says: their latest pick, else their words
-  // why a record naming this ticket is refused now, else null: detail says "record it again" only where one
-  // would be taken
-  const recordWhy = (name, flag) => {
-    if (o.state === 'logged') return `${id}: nothing is owed (${o.act ?? 'its work shipped their answer'})`;
-    const s = detailWorkState(name);
-    if (s.state === 'landed') return `${flag}: ${name} has already merged, so it can't carry this answer; add a small ticket for it`;
-    if (s.state === 'stopped') return `${flag}: ${s.why}, so it can't carry the answer; name another ticket`;
-    if (s.parked && name !== o.ticket) return `${flag}: ${name} is on a parked goal, so it may never carry the answer; name another ticket`;
-    return null;
+  const check = () => {
+    const v = questions().find((x) => x.id === id);
+    if (!v) die(`no question ${id}`);
+    if (!v.detail) die(`${id} is not a detail question (ask --detail); carry out its answer as usual`);
+    if (v.status === 'withdrawn') die(`${id} was withdrawn: nothing to log`);
+    const o = detailOutcomes().find((x) => x.id === id);
+    if (o.state === 'open') die(`${id} is still open: nothing waits on it, and the work ships with "${o.recommendation}"; log it once the owner answers`);
+    const { pickNow, noChangeWhy, next } = detailNext(v, o);
+    const said = (w) => `"${detailQuote(w.words, DETAIL_QUOTE_BYTES, `log --id ${id} --json`)}"${w.pick ? ` (their pick "${w.pick}")` : ''}${w.from ? ` (from ${w.from === 'chat' ? 'chat' : 'a thread'})` : ''}${w.files.length ? ` with ${plural(w.files.length, 'file')} (log --id ${id} --json lists them: read them too)` : ''}`;
+    // what work named for their answer carries unless --pick says: their latest pick, else their words
+    // why a record naming this ticket is refused now, else null: detail says "record it again" only where one
+    // would be taken
+    const recordWhy = (name, flag) => {
+      if (o.state === 'logged') return `${id}: nothing is owed (${o.act ?? 'its work shipped their answer'})`;
+      const s = detailWorkState(name);
+      if (s.state === 'landed') return `${flag}: ${name} has already merged, so it can't carry this answer; add a small ticket for it`;
+      if (s.state === 'stopped') return `${flag}: ${s.why}, so it can't carry the answer; name another ticket`;
+      if (s.parked && name !== o.ticket) return `${flag}: ${name} is on a parked goal, so it may never carry the answer; name another ticket`;
+      return null;
   };
   if (!how) {
-    return out([
+    return ([
       `${id}  [${o.state}]  ${detailStandsSaid(o)}`,
       `  the owner's answer now: ${said(o.now)}`,
       ...o.answers.slice(0, -1).slice(-3).map((w) => `  before that: ${said(w)}`),
@@ -503,7 +507,7 @@ export function cmdDetail() {
       ...next,
     ].join('\n'));
   }
-  const write = (what, detail) => out(appendLog({ type: 'act', class: 'carry-answer', what, refs: [...new Set([id, o.ticket, detail.work].filter(Boolean))], reversible: true, detail: { q: id, answer: o.now.at, ...detail } }, 'supervisor').id);
+  const write = (what, detail) => ({ type: 'act', class: 'carry-answer', what, refs: [...new Set([id, o.ticket, detail.work].filter(Boolean))], reversible: true, detail: { q: id, answer: o.now.at, ...detail } });
   if (o.state === 'logged') die(`${id}: nothing is owed (${o.act ?? 'its work shipped their answer'})`);
   if (how === 'no-change') {
     const why = (flags['no-change'] === true ? flagStr('reason') ?? '' : '').replace(/\s+/g, ' ').trim();
@@ -527,7 +531,12 @@ export function cmdDetail() {
   // other session tells nothing)
   const begun = String(tickets().get(name)?.created_at ?? '') <= o.now.at;
   if (begun && !logObjects('message').some((m) => m.to === name && writerClass(m.created_by) === 'supervisor' && !m.kit && String(m.created_at ?? '') > o.now.at)) die(`${flag}: ${name} was added before this answer, and naming it doesn't change what it builds: tell its worker the owner's answer first (send ${name} "…"), then name it`);
-  write(`the owner answered detail question ${id} ${said(o.now)}: ${name} carries "${detailQuote(pick, DETAIL_QUOTE_BYTES, id)}"`, { work: name, pick });
+  return write(`the owner answered detail question ${id} ${said(o.now)}: ${name} carries "${detailQuote(pick, DETAIL_QUOTE_BYTES, id)}"`, { work: name, pick });
+  };
+  if (!how) return out(check());
+  // which work carries the answer: the question, the records made for it, the tickets and their goals, and what their
+  // workers were told; what landed is main's
+  try { out(decideAndAppend({ ...onWholeLog((l) => ['question', 'act', 'ticket', 'feature', 'goal', 'message'].includes(l.type)), by: 'supervisor', check, lines: (line) => [line] }).written[0].id); } catch (e) { return notSaved(e); }
 }
 // What metrics finds on answered detail questions: their answer is owed (medium) until the newest record
 // that landed carries it, low while named work that carries it is on its way. add: metrics' own add.

@@ -363,14 +363,14 @@ test('C3 PL-S7: a reload, and a second browser with the session, show the same p
   const r = await rig();
   await onHub(r, '#beta');
   await waitFor(r.page, `${shownFrame} === ${JSON.stringify(`${r.at('beta')}/`)}`, "the hub on beta's address");
-  // The reload waits for beta's dashboard to say where it is (hub-route, dashboard-shell@2 §10): the hub's address is
-  // then #beta/<its head>, and on load the hub points the new frame at that head (urlOf + '#' + head), not at the bare
-  // address. A reload before the hub-route lands keeps #beta and a bare frame instead: which one came first was a race
-  // that failed this wait in CI (kit-1243).
-  await waitFor(r.page, `location.hash.startsWith('#beta/')`, "beta's head in the hub's address");
-  const left = new URL(await reload(r.page)).hash;
-  const at = `${r.at('beta')}/#${left.slice('#beta/'.length)}`;
-  await waitSaying(r.page, `typeof select === 'function' && location.hash.startsWith('#beta/') && ${shownFrame} === ${JSON.stringify(at)}`, `the hub still on beta after a reload, its frame at ${at}`, `({ hash: location.hash, frame: ${shownFrame} })`);
+  // The reload waits for beta's dashboard to say where it is (hub-route, dashboard-shell@12 §10): the hub's address is
+  // then /<beta's id>/<its head>, and on load the hub points the new frame at that head (urlOf + '#' + head), not at the
+  // bare address. A reload before the hub-route lands keeps the bare /<id> and a bare frame instead: which one came
+  // first was a race that failed this wait in CI (kit-1243).
+  await waitFor(r.page, `/^\\/p-[a-z2-7]{8}\\/./.test(location.pathname)`, "beta's head in the hub's address");
+  const left = new URL(await reload(r.page));
+  const at = `${r.at('beta')}/#${left.pathname.slice('/p-xxxxxxxx/'.length)}${left.search}`;
+  await waitSaying(r.page, `typeof select === 'function' && location.href === ${JSON.stringify(left.href)} && ${shownFrame} === ${JSON.stringify(at)}`, `the hub still at ${left.href} after a reload, its frame at ${at}`, `({ href: location.href, frame: ${shownFrame} })`);
   await dashboardOf(r, 'alpha');
   await reload(r.page);
   await waitFor(r.page, `document.readyState === 'complete' && location.host.startsWith('alpha.') && document.title === 'devteam · alpha'`, 'alpha after a reload');
@@ -464,12 +464,14 @@ test("C6 PL-S8: the hub, its Your sign-in and the Passkeys page work on the box'
 test("C7 PL-S8: a push's notificationclick selects that project in the open hub", CHROME, async () => {
   const r = await rig();
   await onHub(r);
+  const id = await poll(() => r.page.ev(`fetch('/instances.json').then((x) => x.json()).then((j) => j.instances.find((x) => x.name === 'beta')?.id)`), "beta's row, with its id, in the box's /instances.json");
+  assert.match(id, /^p-[a-z2-7]{8}$/, "beta's id");
   await r.page.ev(`navigator.serviceWorker.register('sw.js').then(() => navigator.serviceWorker.ready).then((x) => { x.active.postMessage({ wake: 1 }); return 1; })`);
   const sw = await poll(() => r.dt.attach((x) => x.type === 'service_worker' && x.url === `${r.box}/sw.js`), "the hub's service worker");
   // Chrome can't click a notification headless: the worker's own handler, given one
   const said = await sw.ev(`(() => { const e = new Event('notificationclick'); e.notification = { close() {}, data: { url: '/#beta' } }; e.waitUntil = (x) => { self.__click = x; }; self.dispatchEvent(e); return Promise.resolve(self.__click).then(() => 'clicked'); })()`);
   assert.equal(said, 'clicked');
-  await waitFor(r.page, `(location.hash === '#beta' || location.hash.startsWith('#beta/')) && ${shownFrame} === ${JSON.stringify(`${r.at('beta')}/`)}`, 'the hub on beta');
+  await waitFor(r.page, `(location.pathname === '/${id}' || location.pathname.startsWith('/${id}/')) && ${shownFrame} === ${JSON.stringify(`${r.at('beta')}/`)}`, 'the hub on beta');
 });
 
 test('C8 PL-S9: a published page opens with no session', CHROME, async (t) => {

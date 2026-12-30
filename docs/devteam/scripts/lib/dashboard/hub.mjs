@@ -780,7 +780,7 @@ function libraryArchiveRoute(D, req, res, q) {
     try {
       const verb = v.archived ? 'archive' : 'restore';
       const person = requestPerson(req); // well formed: the guard read the same header
-      const r = await D.runAction(['artifact', verb, slug, '--owner'], { person, timeout: 120000 });
+      const r = await D.runAction(['artifact', verb, slug, '--owner'], { req, person, grant: null, timeout: 120000 });
       // the kept /api/data build is stale now, as after any owner action (canvasLibraryRoutes)
       D.dataEpoch += 1; D.actedEpoch = D.dataEpoch;
       const lines = (r.stderr ?? '').split('\n').filter(Boolean);
@@ -844,7 +844,7 @@ export function canvasLibraryRoutes(D, req, res, q) {
     if (busy.has(slug)) return refuse(409, 'busy');
     busy.add(slug);
     try {
-      const r = await D.runAction(['canvas', 'edit', slug, '--owner'], { person, timeout: 120000 });
+      const r = await D.runAction(['canvas', 'edit', slug, '--owner'], { req, person, grant: requestGrant(req), timeout: 120000 });
       // as an owner action's answer does: the kept /api/data build is stale now (task-4 F1), so the
       // Library a person comes back to shows the canvas open, not main's copy with Edit
       D.dataEpoch += 1; D.actedEpoch = D.dataEpoch;

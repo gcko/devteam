@@ -19,12 +19,33 @@ export function hubHead(hash: string): HubHead {
   return { key, head: rest ? `#${rest}` : null, ot };
 }
 
+// A project's address on a box whose gateway gives ids, /<id>[/<dashboard head without #>] (its pathname and
+// search): the key is the id, the head has its # back. Null for any other path, a laptop's among them.
+export function pathHead(path: string): HubHead | null {
+  const m = /^\/(p-[a-z2-7]{8})(?:\/(.*)|\?.*)?$/.exec(String(path));
+  return m && { key: m[1], head: m[2] ? `#${m[2]}` : null, ot: null };
+}
+// A project's address at a head. The head is its frame's word, and a path isn't kept as written the way a hash is:
+// '..' can leave /<id>/, and a backslash (read as a slash), a second # or a tab opens another view. So the address is
+// parsed as the browser will, and is the bare /<id> unless it is still under /<id>/ and decodes to the same view.
+export function pathOf(id: string, head: string): string {
+  const bare = `/${id}`;
+  if (!head) return bare;
+  const to = `${bare}/${head.slice(1)}`;
+  try {
+    const u = new URL(to, 'http://h');
+    const got = u.pathname + u.search;
+    if (u.host === 'h' && !u.hash && got.startsWith(`${bare}/`) && decodeURIComponent(got) === decodeURIComponent(to)) return got;
+  } catch {}
+  return bare;
+}
+
 // a history entry the hub wrote
 export const hubMarked = (s: unknown): boolean => Boolean(s) && typeof s === 'object' && (s as { hub?: unknown }).hub === 1 && typeof (s as { key?: unknown }).key === 'string';
 
-// the entry hubAddr writes: marked with its key (the hash's first part, as written)
+// the entry hubAddr writes: marked with its key (the id at a project's path, else the hash's first part, as written)
 export function addrState(url: string): { hub: 1; key: string } {
-  return { hub: 1, key: String(url).replace(/^#/, '').split('/')[0].split('?')[0] };
+  return { hub: 1, key: pathHead(url)?.key ?? String(url).replace(/^\/?#/, '').split('/')[0].split('?')[0] };
 }
 
 // the Overview's address: the operator thread open on it, if one with a name is

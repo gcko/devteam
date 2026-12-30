@@ -23,9 +23,11 @@ import { goalMetBasis } from '../goals.mjs';
 import { goalMetPlan } from '../goals.mjs';
 import { ladder } from '../links.mjs';
 import { lineFits } from '../log-sync.mjs';
+import { loadSettings } from '../settings.mjs';
 import { logFileFor } from '../log.mjs';
 import { logGet } from '../log-sync.mjs';
 import { logLineFor } from '../log-sync.mjs';
+import { mainSha } from '../log.mjs';
 import { memo } from '../graph.mjs';
 import { openStill } from '../answers.mjs';
 import { ownerChannel } from '../log.mjs';
@@ -74,6 +76,12 @@ export function partOfLog(asked, objects) {
 }
 // What a decision reads: { objects, path, reason }, the objects of the whole log, or those it asked for
 export const wholeLog = (reason = 'no-index-yet') => ({ objects: readLog().objects, path: 'full', reason });
+// A decision on the whole log, as decideAndAppend asks for it: main and the settings are looked at again with it, and
+// watch says which lines that land meanwhile make it decide again.
+export const onWholeLog = (watch) => ({ outside: () => `${mainSha()}\n${JSON.stringify(loadSettings())}`, read: () => wholeLog('not-plain'), watch });
+// The same for a thread command, which reads the log itself, and only the part it needs (threadLog). main: it rests on
+// what main holds too.
+export const onThreads = (watch, { main = false } = {}) => ({ outside: () => `${main ? mainSha() : ''}\n${JSON.stringify(loadSettings())}`, read: () => ({ state: null, path: 'full', reason: 'not-plain' }), watch });
 // The questions the index doesn't serve (the design's "The plain answer, fast"): each is answered its own way
 export const answerNotPlain = (q) => ['review', 'goal-approval'].includes(q.kind) || ['goal-met', 'recurring-edit'].includes(q.class) || !!(q.secrets ?? []).length || !!q.sensor || !!acksList(q.acks).length || (q.detail === true && threadQuestion(q).status === 'answered');
 function partRead(qid, plain) {
