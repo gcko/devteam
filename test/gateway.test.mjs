@@ -790,6 +790,9 @@ test('the gateway tells every subscribed browser when an Inbox goes up, with no 
     assert.equal((await gw.req('POST', '/push/subscribe', { ...sub(phone, 'https://web.push.apple.com/phone'), headers: { origin: gw.inst(P) } })).status, 403, 'and not from a dashboard\'s page');
     assert.equal((await gw.req('POST', '/push/subscribe', sub(phone, 'https://evil.example/x'))).status, 400);
 
+    // the id this project was given: a push opens its address (project-ids@1)
+    const disk = path.join(gw.dir, 'state.json');
+    fs.writeFileSync(disk, JSON.stringify({ ...JSON.parse(cliRead(fs.readFileSync, fs, disk, 'utf8')), projects: { 'p-aaaaaaaa': { root: '/r/stacks', names: ['stacks'] } } }));
     await gw.g.pollPush();
     assert.equal(sent.length, 0, 'nobody to tell yet, and the backlog is recorded');
     assert.equal((await gw.req('POST', '/push/subscribe', sub(phone, 'https://web.push.apple.com/phone'))).status, 200);
@@ -802,7 +805,7 @@ test('the gateway tells every subscribed browser when an Inbox goes up, with no 
     await gw.g.pollPush();
     assert.deepEqual(sent.map((x) => x.endpoint).sort(), ['https://fcm.googleapis.com/fcm/send/desk', 'https://web.push.apple.com/phone']);
     const toPhone = sent.find((x) => x.endpoint.includes('apple'));
-    assert.deepEqual(openPush(toPhone.init.body, phone), { title: 'stacks: 2 new in the Inbox', body: '/r/stacks', tag: 'devteam-/r/stacks', url: '/#stacks' });
+    assert.deepEqual(openPush(toPhone.init.body, phone), { title: 'stacks: 2 new in the Inbox', body: '/r/stacks', tag: 'devteam-/r/stacks', url: '/#stacks', at: '/p-aaaaaaaa' });
     assert.equal(toPhone.init.headers['content-encoding'], 'aes128gcm');
     assert.equal(toPhone.init.redirect, 'error');
     const key = (await gw.req('GET', '/box.json')).json.push;

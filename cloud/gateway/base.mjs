@@ -69,6 +69,54 @@ import { pipeline } from 'node:stream';
 // The cases are in test/fixtures/project-hosts.json, which the gateway's, the hub's and the
 // dashboard's tests read.
 // end project-hosts@2
+// project-ids@1: a project's id on a box, and the hub's address for it
+// A project's address in the hub is https://<box>/<id>/<view>, where <view> is its dashboard's own
+// address without the #. The page there is the hub's; how it reads and writes the address is
+// dashboard-shell@12 §10 (test/contracts/shell.md). The project's host is project-hosts@2's, above.
+// The id: `p-` and 8 characters of a-z2-7, random:
+//   id: /^p-[a-z2-7]{8}$/
+// On a claimed box the gateway makes one the first time the hub lists a project's folder, and keeps
+// it in its state.json, against the folder: a rename keeps the id, and an id is never reassigned.
+// projects: { <id>: { root, names } }, in the order the ids were given; names oldest first, the
+//   current one last, none twice: a new name for the same folder goes to the end, and a rename back
+//   to an earlier name moves that one there.
+// An id is saved before any row carries it. Loading and saving are one turn of the event loop, so no
+// other write comes between.
+// Its bounds: ids go only to listedByRoot's rows (one a folder, the lowest port's, on the box's port
+// block). 500 are kept; past that the first given goes first, never one listed now, and a project
+// that lost its id gets a new one when it next runs. 20 names each, the oldest dropped; a name over
+// 200 characters isn't stored.
+// /instances.json: the one row the gateway takes for each port on the block carries `id`, and `was`,
+// the project's names but the current one. Both are the gateway's: a value a row arrived with is
+// dropped, and every other row is sent without them. Two rows for one folder carry its one id, and
+// its name is the lowest port's.
+// When the state file can't be read or written, rows go out without either. /box.json is unchanged:
+// the rows' `id` is how the hub knows a gateway that gives ids.
+// Two routes on the box's own name, decided on the first segment of the raw path, in this order:
+// today's checks up to and with the session and the View rule, /next, the gateway's own segments, an
+// id the box keeps, a name, then the built hub's files and 404 as today.
+// The gateway's own segments (decoded once, any case) are never a project's, alone or with a view
+// after them: `.devteam`, `api`, `auth`, `box-health.json`, `box.json`, `build`, `c`, `dev`,
+// `instances.json`, `manifest.webmanifest`, `memory.json`, `next`, `operator`, `public`, `push`,
+// `sw.js`, `token`, `upload`, `w`; `mcp`, `.well-known`, `healthz`, `index.html`; the other names in
+// INSTALL (the icons); and any first segment the built hub holds (`_next`, `404`). A project with
+// such a name has its id's address.
+// The id: /<id> and /<id>/<view> answer a signed-in GET with the hub page, as / does, its policy and
+// its one shared read of the list included, for every id kept, its project running or not. Signed out,
+// sign-in returns to the whole address. A segment shaped like an id is an id when the box keeps it,
+// even if a project has it as its name; one it doesn't (never given, or dropped past the 500) is
+// looked up as a name, next, and is 404 only when no name matches.
+// The name: /<name> and /<name>/<view> answer a signed-in GET or HEAD with 302 to /<id>, the rest of
+// the raw path and the query kept byte for byte, so the target always starts /p- and stays on the box.
+// The segment is decoded once, then matched whole, so a name that is no host label (`My App`) works;
+// one that won't decode is 404. A name means the one listed project that has it now; if none has, the
+// one stored project that has or had it. One that two listed projects share, or two stored ones when
+// none is listed, isn't redirected: 404.
+// A push about one project keeps `url`, /#<key>, and carries `at`, /<id>. The service worker uses
+// `at`, or `url` when there is none. With a hub tab open, at /, /index.html or any project's
+// address, it focuses that tab and posts it { hash, url }: `url`'s hash, and `at` (left out when
+// there is none). With none it opens a window there.
+// end project-ids@1
 // people@1: who is on a box, in the gateway's state.json beside today's fields
 // Today's fields keep their meaning, the owner's: `passkeys` (the owner's passkeys), `sessions` (the
 // owner's sessions; each new one also names the passkey it was opened with as `method`), `pushSubs`
@@ -230,7 +278,7 @@ export function stateStore(dir) {
 // --- people@1 (the header block): the owner's row and the stamp of the owner's passkeys --------
 export const B32 = 'abcdefghijklmnopqrstuvwxyz234567';
 // 256 is a multiple of 32, so x & 31 is unbiased
-export const newId = (prefix) => prefix + Array.from(crypto.randomBytes(12), (x) => B32[x & 31]).join('');
+export const newId = (prefix, n = 12) => prefix + Array.from(crypto.randomBytes(n), (x) => B32[x & 31]).join('');
 export const peopleStamp = (passkeys) => b64u(sha256(`devteam-people-stamp-v1\n${passkeys.map((p) => p.id).sort().join('\n')}`));
 export const ownerRow = (s) => (s.people ?? []).find((p) => p.role === 'owner') ?? null;
 // Kept when there is one (a claim after a reclaim keeps the owner's row); added after every old key.
@@ -445,6 +493,45 @@ export function listedByRoot(instances, ports) {
   const perRoot = new Map();
   for (const x of perPort.values()) if (!perRoot.has(x.root) || Number(x.port) < Number(perRoot.get(x.root).port)) perRoot.set(x.root, x);
   return [...perRoot.values()];
+}
+// --- project-ids@1 (the header block): the ids of the box's projects ----------------------------
+export const PROJECT_ID = /^p-[a-z2-7]{8}$/;
+export const PROJECTS_MAX = 500;
+export const NAMES_MAX = 20;
+export const NAME_LEN = 200;
+// The kept projects with these rows (listedByRoot's) taken in: a new folder gets an id, a new name
+// goes last. What was given in is left as it was, so a save that fails has changed nothing.
+export function giveIds(projects, rows) {
+  const next = { ...projects };
+  const idOf = new Map(Object.entries(next).map(([id, p]) => [p.root, id]));
+  let changed = false;
+  for (const x of rows) {
+    let id = idOf.get(x.root);
+    if (!id) {
+      do id = newId('p-', 8); while (Object.hasOwn(next, id));
+      next[id] = { root: x.root, names: [] };
+      changed = true;
+    }
+    const { names } = next[id];
+    if (typeof x.name !== 'string' || !x.name || x.name.length > NAME_LEN || names[names.length - 1] === x.name) continue;
+    next[id] = { ...next[id], names: [...names.filter((n) => n !== x.name), x.name].slice(-NAMES_MAX) };
+    changed = true;
+  }
+  const live = new Set(rows.map((x) => x.root));
+  let over = Object.keys(next).length - PROJECTS_MAX;
+  for (const [id, p] of Object.entries(next)) {
+    if (over <= 0) break;
+    if (!live.has(p.root)) { delete next[id]; over -= 1; changed = true; }
+  }
+  return { projects: next, changed };
+}
+// The id a name means: the one listed project's that has it now, else the one kept project's that has
+// or had it; null when it is nobody's, or could be two projects'.
+export function projectNamed(projects, rows, name) {
+  const now = rows.filter((x) => x.name === name);
+  if (now.length > 1) return null;
+  const ids = Object.keys(projects).filter((id) => (now.length ? projects[id].root === now[0].root : projects[id].names.includes(name)));
+  return ids.length === 1 ? ids[0] : null;
 }
 export const HOST_LABEL = /^(?!\d+$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 export const RESERVED_LABELS = ['term', 'public', 'www'];
