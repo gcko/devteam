@@ -72,7 +72,8 @@
 // On a claimed box the gateway makes one the first time the hub lists a project's folder, and keeps
 // it in its state.json, against the folder: a rename keeps the id, and an id is never reassigned.
 // projects: { <id>: { root, names } }, in the order the ids were given; names oldest first, the
-//   current one last: a new name for the same folder goes to the end.
+//   current one last, none twice: a new name for the same folder goes to the end, and a rename back
+//   to an earlier name moves that one there.
 // An id is saved before any row carries it. Loading and saving are one turn of the event loop, so no
 // other write comes between.
 // Its bounds: ids go only to listedByRoot's rows (one a folder, the lowest port's, on the box's port
@@ -85,8 +86,8 @@
 // When the state file can't be read or written, rows go out without either. /box.json is unchanged:
 // the rows' `id` is how the hub knows a gateway that gives ids.
 // Two routes on the box's own name, decided on the first segment of the raw path, in this order:
-// today's checks up to and with the session and the View rule, /next, the gateway's own segments, the
-// id, the name, then the built hub's files and 404 as today.
+// today's checks up to and with the session and the View rule, /next, the gateway's own segments, an
+// id the box keeps, a name, then the built hub's files and 404 as today.
 // The gateway's own segments (decoded once, any case) are never a project's, alone or with a view
 // after them: `.devteam`, `api`, `auth`, `box-health.json`, `box.json`, `build`, `c`, `dev`,
 // `instances.json`, `manifest.webmanifest`, `memory.json`, `next`, `operator`, `public`, `push`,
@@ -94,9 +95,10 @@
 // INSTALL (the icons); and any first segment the built hub holds (`_next`, `404`). A project with
 // such a name has its id's address.
 // The id: /<id> and /<id>/<view> answer a signed-in GET with the hub page, as / does, its policy and
-// its one shared read of the list included, for every id kept, its project running or not. An id the
-// box never gave is 404. Signed out, sign-in returns to the whole address. A name shaped like an id
-// loses to the id.
+// its one shared read of the list included, for every id kept, its project running or not. Signed out,
+// sign-in returns to the whole address. A segment shaped like an id is an id when the box keeps it,
+// even if a project has it as its name; one it doesn't (never given, or dropped past the 500) is
+// looked up as a name, next, and is 404 only when no name matches.
 // The name: /<name> and /<name>/<view> answer a signed-in GET or HEAD with 302 to /<id>, the rest of
 // the raw path and the query kept byte for byte, so the target always starts /p- and stays on the box.
 // The segment is decoded once, then matched whole, so a name that is no host label (`My App`) works;
@@ -104,9 +106,9 @@
 // one stored project that has or had it. One that two listed projects share, or two stored ones when
 // none is listed, isn't redirected: 404.
 // A push about one project keeps `url`, /#<key>, and carries `at`, /<id>. The service worker uses
-// `at`, or `url` when there is none. With a hub tab open, at / or at any project's address, it
-// focuses that tab and posts it { hash, url }: `url`'s hash, and `at` (left out when there is none).
-// With none it opens a window there.
+// `at`, or `url` when there is none. With a hub tab open, at /, /index.html or any project's
+// address, it focuses that tab and posts it { hash, url }: `url`'s hash, and `at` (left out when
+// there is none). With none it opens a window there.
 // end project-ids@1
 // people@1: who is on a box, in the gateway's state.json beside today's fields
 // Today's fields keep their meaning, the owner's: `passkeys` (the owner's passkeys), `sessions` (the
