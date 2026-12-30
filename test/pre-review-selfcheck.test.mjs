@@ -120,7 +120,7 @@ test('A2c: fast-on-high reads fences as CommonMark does, every Model line form, 
     add('sc-34-forms', { risk: 'high', uncertainty: 'low' });
     // a task-list item, a numbered item, a field after another field, a line indented four spaces: each read
     assert.equal(named(planOf(['- [ ] Model: fast', '1. Model: fast', '- Files: src/a.mjs; Model: fast', '    Model: fast', 'Model: strong'])), '1, 2, 3, 4', 'every Model line form is read');
-    assert.equal(named(planOf(['- [ ] Model: fast (moves a file)', '1. Model: fast (moves a file)', '- Files: src/a.mjs; Model: fast (moves a file)', '    Model: fast (moves a file)'])), '', 'and each form with a reason passes');
+    assert.equal(named(planOf(['- [ ] Model: fast (moves a file)', '1. Model: fast (moves a file)', '- Files: src/a.mjs; Model: fast (moves a file)', '    Model: fast (moves a file)', '1) Model: fast (moves a file)'])), '', 'and each form with a reason passes');
     // a fast declaration that isn't a task's own field (prose) fails rather than passing unread
     assert.equal(named(planOf(['Every task here is Model: fast by default.', 'Model: strong'])), '1', 'an unparsed fast declaration fails');
     // none of these is a reason
@@ -135,6 +135,12 @@ test('A2c: fast-on-high reads fences as CommonMark does, every Model line form, 
     const ID = 'm-20261201-101500123';
     assert.equal(named(planOf([`Model: fast (${ID})`], `\n## Rulings\n\n\`\`\`\n- ${ID}: an example\n\`\`\`\n`)), '1', 'a ruling in a fenced block does not count');
     assert.equal(named(planOf([`Model: fast (${ID})`], `\n## Rulings\n\n- ${ID}: Task 1 may be fast\n`)), '', 'the same ruling outside the fence does');
+    // a CRLF draft: its fences are fences all the same, so a fenced task is no task and a fenced ruling no ruling
+    const crlf = (t) => t.replace(/\n/g, '\r\n');
+    commit('sc-34-forms', { 'plan.md': crlf(planOf(['```md\n### Task 9: example\nModel: fast\n```\nModel: strong'])) });
+    const c = sc('sc-34-forms', ['plan']).out;
+    assert.deepEqual(failed(c), [], 'a CRLF fenced Task heading is no task (no Files line asked of it) and its fast is not read');
+    assert.equal(named(crlf(planOf([`Model: fast (${ID})`], `\n## Rulings\n\n\`\`\`\n- ${ID}: an example\n\`\`\`\n`))), '1', 'a CRLF fenced ruling does not count');
   } finally { F.done(); }
 });
 

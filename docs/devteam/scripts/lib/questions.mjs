@@ -870,12 +870,13 @@ export const rulingKey = (id) => id.match(/^m-\d{8}-\d{9}/)[0];
 // read as text too, as they did before fences were read.
 export function fencedLines(lines) {
   const out = lines.map(() => false);
+  const at = (i) => lines[i].replace(/\r$/, ''); // a CRLF draft's lines end in \r
   for (let i = 0; i < lines.length; i++) {
-    const o = lines[i].match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
+    const o = at(i).match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
     if (!o || (o[1][0] === '`' && o[2].includes('`'))) continue;
     let j = i + 1;
     for (; j < lines.length; j++) {
-      const c = lines[j].match(/^ {0,3}(`{3,}|~{3,})[ \t]*$/);
+      const c = at(j).match(/^ {0,3}(`{3,}|~{3,})[ \t]*$/);
       if (c && c[1][0] === o[1][0] && c[1].length >= o[1].length) break;
     }
     if (j >= lines.length) continue;
