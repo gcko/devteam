@@ -5,12 +5,12 @@ import path from 'node:path';
 import { PRUNE_DAY_MS } from './machine-prune.mjs';
 import { PRUNE_SCRATCH_DAYS } from './machine-prune.mjs';
 import { busyIn } from './fleet.mjs';
-import { claudeScratchDir } from './fleet.mjs';
 import { claudeScratchKey } from './fleet.mjs';
 import { git } from './base.mjs';
 import { memo } from './graph.mjs';
 import { pruneAge } from './machine-prune.mjs';
 import { pruneFinding } from './machine-prune.mjs';
+import { pruneJudge } from './machine-prune-findings.mjs';
 import { pruneLive } from './machine-prune-findings.mjs';
 import { pruneLs } from './machine-prune-findings.mjs';
 import { pruneNewest } from './machine-prune.mjs';
@@ -18,6 +18,8 @@ import { pruneProcRead } from './machine-prune.mjs';
 import { pruneProjectsDir } from './machine-prune.mjs';
 import { pruneProtected } from './machine-prune-findings.mjs';
 import { pruneRule } from './machine-prune.mjs';
+import { pruneSessionLive } from './machine-prune-findings.mjs';
+import { pruneTemps } from './machine-prune-findings.mjs';
 import { pruneThere } from './machine-prune-run.mjs';
 import { realPath } from './state.mjs';
 import { spawnSync } from 'node:child_process';
@@ -127,38 +129,46 @@ export function pruneShortHeldNow(x, n) {
 export function pruneScratchFindings(x) {
   if (x.memo?.scratch) return x.memo.scratch;
   (x.memo ??= {}).scratch = [];
-  const root = x.scratchRoot;
-  const rs = root && fs.lstatSync(root, { throwIfNoEntry: false });
-  if (!rs?.isDirectory() || rs.isSymbolicLink() || !x.busy) return x.memo.scratch;
+  if (!x.scratchRoot || !x.busy) return x.memo.scratch;
+  const real = (d) => !!fs.lstatSync(d, { throwIfNoEntry: false })?.isDirectory(); // not a link to one
   // the keys of .worktrees/ entries here now, and the prefix of each root's .worktrees/
   const prefixes = x.roots.flatMap((r) => [r, realPath(r)]).map((r) => claudeScratchKey(path.join(r, '.worktrees'))).filter(Boolean).map((k) => `${k}-`);
   const liveWt = x.roots.flatMap((r) => { let ws = []; try { ws = fs.readdirSync(path.join(r, '.worktrees')); } catch {} return ws.flatMap((w) => [path.join(r, '.worktrees', w), path.join(realPath(r), '.worktrees', w)]); }).map(claudeScratchKey).filter(Boolean);
   const busyKeys = [...x.busy].map(claudeScratchKey).filter(Boolean);
-  const cands = [];
-  for (const k of fs.readdirSync(root).sort()) {
-    const d = claudeScratchDir(k);
-    if (!d || x.liveKeys.has(k) || [...x.liveKeys.keys()].some((l) => l.startsWith(`${k}-`))) continue;
+  const cands = [], roots = [x.scratchRoot];
+  // each worker's and planner's own temp folder (session-bounds@1 §8): whole once its worktree is gone. While
+  // it may not go whole, what is in Claude Code's scratch in it, as in the shared one (one put back by hand stays as it is)
+  for (const dt of pruneTemps().map((t) => path.join(t, 'dt')).filter(real)) for (const c of pruneLs(dt).sort()) {
+    const w = path.join(dt, c), quiet = 86400;
+    if (!/^[0-9a-f]{8}$/.test(c) || !real(w)) continue;
+    const age = Math.round((x.now - pruneNewest(w, 3)) / 1000);
+    const j = age >= quiet ? pruneJudge(w, 'scratch-stale', quiet * 1000, x, x.now) : { fresh: true };
+    if (!j.live && !j.fresh) cands.push({ d: w, k: 'dt', c, parent: dt, age, quiet, temp: true });
+    if (!j.ok && !j.restored) roots.push(path.join(w, path.basename(x.scratchRoot)));
+  }
+  for (const root of roots.filter(real)) for (const k of fs.readdirSync(root).sort()) {
+    const d = path.join(root, k);
+    if (!/^-[A-Za-z0-9-]+$/.test(k) || !real(d) || x.liveKeys.has(k) || [...x.liveKeys.keys()].some((l) => l.startsWith(`${k}-`))) continue;
     if (busyIn(x.busy, [d]) || busyKeys.some((b) => b === k || b.startsWith(`${k}-`))) continue;
     const goneWt = prefixes.some((p) => k.startsWith(p) && k.length > p.length) && !liveWt.some((l) => k === l || k.startsWith(`${l}-`));
     const quiet = goneWt ? 86400 : PRUNE_SCRATCH_DAYS * 86400;
     for (const c of pruneLs(d).sort()) {
       const w = path.join(d, c);
-      if (!PRUNE_SESSION.test(c) || x.sessions.has(c) || !fs.lstatSync(w, { throwIfNoEntry: false })?.isDirectory()) continue;
+      if (!PRUNE_SESSION.test(c) || !real(w) || pruneSessionLive(x, w, 'scratch-stale')) continue;
       // a session is dead when its transcript is quiet too: one parked or between turns may still come back to its scratch
       const said = fs.statSync(path.join(pruneProjectsDir(), k, `${c}.jsonl`), { throwIfNoEntry: false })?.mtimeMs ?? 0;
       const age = Math.round((x.now - Math.max(said, pruneNewest(w, 3))) / 1000);
       if (age >= quiet) cands.push({ d: w, k, c, parent: d, age, goneWt, quiet });
     }
   }
-  const s = path.join(root, 's');
-  if (fs.lstatSync(s, { throwIfNoEntry: false })?.isDirectory()) for (const c of pruneLs(s).sort()) {
+  for (const s of roots.filter(real).map((r) => path.join(r, 's')).filter(real)) for (const c of pruneLs(s).sort()) {
     const w = path.join(s, c), quiet = PRUNE_SCRATCH_DAYS * 86400;
-    if (!PRUNE_SHORT.test(c) || !fs.lstatSync(w, { throwIfNoEntry: false })?.isDirectory()) continue;
+    if (!PRUNE_SHORT.test(c) || !real(w)) continue;
     const age = Math.round((x.now - pruneNewest(w, 3)) / 1000);
-    if (age >= quiet && !pruneLive(x, w) && !pruneShortHeld(x, c)) cands.push({ d: w, k: 's', c, parent: s, age, quiet, short: true });
+    if (age >= quiet && !pruneLive(x, w) && !pruneSessionLive(x, w, 'scratch-stale')) cands.push({ d: w, k: 's', c, parent: s, age, quiet, short: true });
   }
   const sizes = x.du(cands.map((c) => c.d));
-  x.memo.scratch = cands.map((c) => pruneFinding(pruneRule('scratch-stale'), { what: `session scratch ${c.k}/${c.c}`, where: c.d, bytes: sizes.get(c.d) ?? null, age_s: c.age, parent: c.parent, quiet_s: c.quiet, ...(c.short ? { short: true } : {}), why: c.short ? `one of the ${PRUNE_SHORT_OVER}; no process is in it or names it` : c.goneWt ? 'a session of a worktree that is gone; no agent or process is in it' : `no live agent works in its folder, no process is in it, untouched ${pruneAge(c.age)}` }));
+  x.memo.scratch = cands.map((c) => pruneFinding(pruneRule('scratch-stale'), { what: `session ${c.temp ? 'temp folder' : 'scratch'} ${c.k}/${c.c}`, where: c.d, bytes: sizes.get(c.d) ?? null, age_s: c.age, parent: c.parent, quiet_s: c.quiet, ...(c.short ? { short: true } : {}), ...(c.temp ? { temp: true } : {}), why: c.temp ? 'the temp folder of a worker or planner whose worktree is gone; no process is in it or names it' : c.short ? `one of the ${PRUNE_SHORT_OVER}; no process is in it or names it` : c.goneWt ? 'a session of a worktree that is gone; no agent or process is in it' : `no live agent works in its folder, no process is in it, untouched ${pruneAge(c.age)}` }));
   return x.memo.scratch;
 }
 /* machine-prune-scratch end */
