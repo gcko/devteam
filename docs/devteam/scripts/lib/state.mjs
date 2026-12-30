@@ -1080,7 +1080,7 @@ ACCOUNTS_FILE = runPath('accounts.json');
 ACCOUNTS_RESUMED = runPath('accounts-resumed.json');
 // Read untrimmed: bare only at column 0, or under a status mark (PANE_MARK) at any indent. An indented
 // continuation of the agent's own prose can start with the same words.
-LIMIT_BANNER = new RegExp(`^(?:\\s*${PANE_MARK}\\s*)?You['’]ve hit your (?:\\w+ )*limit · resets\\b`);
+LIMIT_BANNER = new RegExp(`^(?:\\s*${PANE_MARK}\\s*)?You['’]ve hit your (?:[\\w-]+ )*limit · resets\\b`);
 // The watchdog (kit-295), the dashboard's side: the dashboard stamps run/dashboard-tick.json each
 // minute, and the tick's metrics raise dashboard-down when that stops, since nothing else would say
 // so (the dashboard is what relaunches gone sessions, presses a lost Enter and nudges the
