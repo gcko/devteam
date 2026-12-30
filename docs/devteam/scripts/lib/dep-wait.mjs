@@ -2,6 +2,7 @@
 import { agentExited } from './panes.mjs';
 import { brokenDeps } from './holds.mjs';
 import { finalsHold } from './reviews.mjs';
+import { idleOnApiError } from './panes.mjs';
 import { landedSha } from './graph.mjs';
 import { linesOfWriter } from './graph.mjs';
 import { memo } from './graph.mjs';
@@ -39,13 +40,13 @@ const chainBroken = (id) => memo('dep-wait-broken', () => {
   };
   return { walk };
 }).walk(id);
-// A worker in final review is mid-work, so its phase, moves and staleness stand, when its window is gone
-// or its agent exited, or it wrote anything since its merge-request but a liveness ping (a phase line to
-// the phase it was in). Silence is not: with its finals approved and its request sent, it idles on its
+// A worker in final review is mid-work, so its phase, moves and staleness stand, when its window is gone,
+// its agent exited, it sits idle on an API error (stale-worker's nudge is owed), or it wrote anything
+// since its newest merge-request but a liveness ping (a phase line to the phase it was in). Silence is not: with its finals approved and its request sent, it idles on its
 // dependencies as worker.md has it.
 function midWork(id, since) {
   if (!workerState(id)) return false;
-  if (windowGone(id) || agentExited(id)) return true;
+  if (windowGone(id) || agentExited(id) || idleOnApiError(id)) return true;
   return linesOfWriter(id).some((l) => l.at > since && !(l.type === 'phase' && l.from === l.to));
 }
 // The unmerged dependencies a ticket in phase waits on when that is its only wait, else []. Never with a
@@ -67,7 +68,7 @@ export function depWait(idOrTicket, phase) {
   const early = asks.filter((m) => m.kind === 'merge-request').map((m) => m.created_at).sort();
   if (phase === 'blocked' || phase === 'merging') return deps;
   if (phase === 'awaiting-word') return early.length || finalsHold(t) ? deps : [];
-  return early.length && finalsHold(t) && !midWork(t.id, early[0]) ? deps : [];
+  return early.length && finalsHold(t) && !midWork(t.id, early.at(-1)) ? deps : [];
 }
 // The open merge-requests of the tickets whose only wait is their dependencies: no unanswered-message
 // finding (as one in the merge line raises none). One depWait a ticket.

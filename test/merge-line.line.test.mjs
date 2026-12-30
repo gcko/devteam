@@ -348,4 +348,7 @@ test('merging behind an unmerged dependency is a dependency wait (merge refuses 
   assert.doesNotMatch(statusOf('ch-01-a'), /TO MERGE/);
   k = said();
   assert.ok(k.includes(`unanswered-message ${req}`), k.join('; '));
+  // a new merge-request after that line: lines count from the newest request, so it waits on its dependency again
+  ask('ch-01-a', 20 * MIN);
+  assert.equal(move('ch-01-a').ref?.id, 'ch-40-dep', JSON.stringify(move('ch-01-a')));
 });
