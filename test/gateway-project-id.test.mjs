@@ -807,9 +807,11 @@ test('while an address waits, the tab already on screen can be chosen: its addre
 test('while an address waits, a move in the project on screen does not take it, and is kept for later', CHROME, async (t) => {
   const { F, p } = await waiting(t, 'moved');
   await p.waits('beta');
+  // the hub answers each move it hears with a hub-base, whether or not it writes the address
+  const heard = () => p.evIn(F.beta, 'window.__seen');
+  const before = await heard();
   await p.evIn(F.beta, "location.replace('#board'), true");
-  await until(async () => (await F.view(p, F.beta)) === '#board', 'beta at its board');
-  await new Promise((r) => setTimeout(r, 500));
+  await until(async () => (await heard()) > before, "the hub's answer to beta's move");
   assert.equal(await p.at(), `/${A}/overview`, "alpha's address still waits");
   await p.ids(true);
   assert.ok(await p.on('alpha'), 'the ids are back: alpha opens');
