@@ -756,3 +756,94 @@ test('a View person reads both routes, and changes nothing through them', async 
     assert.deepEqual([r.status, /View only/.test(r.body)], [403, true], `${method} ${route}`);
   }
 });
+
+// ----- the hub page while an address waits, and a name shaped like an id -----
+// rows without their ids while __noids is true: a step onto a project's address then waits for them
+const NOIDS = "window.__f = window.fetch, window.__noids = false, window.fetch = async (u, o) => { const r = await __f(u, o); if (!__noids || !String(u?.url ?? u).includes('instances.json')) return r; const j = await r.json(); for (const i of j.instances) { delete i.id; delete i.was; } return new Response(JSON.stringify(j), { status: 200, headers: { 'content-type': 'application/json' } }); }, true";
+async function waiting(t, name) {
+  const F = await rig(t, name);
+  const p = await F.device('/#overview');
+  await p.ev(NOIDS);
+  p.at_ = (want, what) => until(async () => (await p.at()).startsWith(want), what);
+  p.press = (label) => p.ev(`${tab(label)}.click(), true`);
+  p.on = (label) => p.ev(`${tab(label)}.getAttribute('aria-selected') === 'true'`);
+  p.ids = (there) => p.ev(`window.__noids = ${!there}, draw().then(() => true)`);
+  // alpha at its overview, then `label` chosen, the ids lost, and Back: alpha's address waits with `label` on screen
+  p.waits = async (label) => {
+    await p.press('alpha');
+    await p.at_(`/${A}/overview`, 'alpha chosen');
+    await p.press(label);
+    await until(async () => (await p.on(label)) && !(await p.at()).startsWith(`/${A}`), `${label} chosen`);
+    if (label === 'beta') await p.at_(`/${B}/overview`, "beta's frame, heard");
+    await p.ids(false);
+    await p.ev('history.back(), true');
+    await p.at_(`/${A}/overview`, "Back: alpha's address");
+    assert.ok(await p.on(label), `${label} still on screen`);
+  };
+  return { F, p };
+}
+
+test('while an address waits, the tab already on screen can be chosen: its address is taken, as a new entry', CHROME, async (t) => {
+  const { p } = await waiting(t, 'press-again');
+  await p.waits('Overview');
+  await p.press('Overview');
+  await p.at_('/#overview', 'the Overview pressed again: its address');
+  await p.ev('history.back(), true');
+  await p.at_(`/${A}/overview`, "Back: alpha's entry is still there");
+  await p.press('Overview');
+  await p.at_('/#overview', 'and pressed once more');
+  await p.ids(true);
+  assert.equal(await p.at(), '/#overview', 'the ids are back: the Overview stays');
+  assert.ok(await p.on('Overview'), 'and nothing opens over it');
+  // a project's tab, by the keyboard
+  await p.waits('beta');
+  await p.ev(`${tab('beta')}.focus(), true`);
+  for (const type of ['keyDown', 'keyUp']) await p.send('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, ...(type === 'keyDown' ? { text: '\r' } : {}) });
+  await p.at_('/#beta/overview', "Enter on beta's tab: its address, by name while there are no ids");
+  await p.ids(true);
+  assert.ok(await p.on('beta'), 'the ids are back: beta stays');
+});
+
+test('while an address waits, a move in the project on screen does not take it, and is kept for later', CHROME, async (t) => {
+  const { F, p } = await waiting(t, 'moved');
+  await p.waits('beta');
+  await p.evIn(F.beta, "location.replace('#board'), true");
+  await until(async () => (await F.view(p, F.beta)) === '#board', 'beta at its board');
+  await new Promise((r) => setTimeout(r, 500));
+  assert.equal(await p.at(), `/${A}/overview`, "alpha's address still waits");
+  await p.ids(true);
+  assert.ok(await p.on('alpha'), 'the ids are back: alpha opens');
+  assert.equal(await p.at(), `/${A}/overview`, 'at its address');
+  await p.press('beta');
+  await p.at_(`/${B}/board`, 'beta chosen: the view it moved to');
+  // nothing waits now: a move is followed
+  await p.evIn(F.beta, "location.replace('#goals'), true");
+  await p.at_(`/${B}/goals`, "beta's next move");
+});
+
+test('an id in an address is never taken for a project\'s name; that name still opens its project by its hash', CHROME, async (t) => {
+  const { F, p } = await waiting(t, 'named-as-id');
+  await p.press('alpha');
+  await p.at_(`/${A}/overview`, 'alpha chosen');
+  await p.press('Overview');
+  await p.at_('/#overview', 'the Overview');
+  // another project, on alpha's port and named as alpha's id; its host needs the session too
+  F.list = [row(A, P + 5, { root: '/srv/other' }), row('beta', P + 6)];
+  const [k, v] = F.gw.jar().split(/=(.*)/s);
+  await p.send('Network.setCookie', { name: k, value: v, url: `${F.gw.inst(A)}/` });
+  await p.ev('window.__same = true');
+  await p.send('Page.reload', {});
+  await p.until('the page, without alpha', `window.__same === undefined && !!${tab(A)} && ${tab('Overview')}.getAttribute('aria-selected') === 'true'`);
+  await p.ev('history.back(), true');
+  await p.at_('/#overview', "Back onto alpha's entry: the Overview");
+  assert.ok(await p.on('Overview'), 'not the project of that name');
+  await p.ev('window.__same = true');
+  await p.send('Page.navigate', { url: `${F.gw.publicUrl}/${A}/goals` });
+  await p.until("alpha's address, loaded", `window.__same === undefined && !!${tab(A)} && !!document.querySelector('#tabs [aria-selected=true]')`);
+  assert.equal(await p.at(), '/#overview', 'loaded: the Overview');
+  await p.ev(NOIDS);
+  await p.ids(false);
+  await p.ev(`location.hash = '#${A}', true`);
+  await until(() => p.on(A), 'its name in the hash, with no ids: that project');
+  await p.at_(`/#${A}`, 'at its name');
+});

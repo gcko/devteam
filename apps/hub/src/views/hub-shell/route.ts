@@ -23,12 +23,14 @@ const idOf = (it: Loose) => projectId(it.x, hs.box?.v);
 const atProject = () => pathHead(location.pathname) !== null;
 // where the page is: its whole address at a project's path, else its hash
 export const here = () => (atProject() ? location.pathname + location.search + location.hash : location.hash);
-// The project a key names: its id or its own key, or else the one listed project of that name (its twin, which
+// the project an id names, and only an id: a name may be shaped like one. For a key read from a project's path.
+export const hubFindId = (id: string): Loose => [...hs.items.values()].find((o) => idOf(o) === id) ?? null;
+// The project a hash's key names: its id or its own key, or else the one listed project of that name (its twin, which
 // made both keys hex-suffixed, has gone), or, when none has it, the one that had it. The hub's own views are
 // never a project's name here.
 export function hubFind(key: string) {
   const all = [...hs.items.values()].sort((a, b) => byRoot(a.x.root, b.x.root));
-  const own = all.find((o) => idOf(o) === key) ?? all.find((o) => keyOf(o) === key);
+  const own = hubFindId(key) ?? all.find((o) => keyOf(o) === key);
   if (own || !key || hubOverviewState.HUB_VIEWS.includes(key)) return own ?? null;
   const named = all.filter((o) => !o.goneAt && o.x.name === key);
   const had = named.length ? named : all.filter((o) => !o.goneAt && idOf(o) && Array.isArray(o.x.was) && o.x.was.includes(key));
@@ -36,10 +38,11 @@ export function hubFind(key: string) {
 }
 // a hash that is one of the hub's own views, or names a project, is taken before the path it was typed over
 const hashWins = (key: string) => Boolean(key) && (hubOverviewState.HUB_VIEWS.includes(key) || hubFind(key) !== null);
-// where the address says to go
-export function hubPlace(): HubHead {
+// where the address says to go, and its project, when that is listed
+export function hubPlace(): HubHead & { it: Loose } {
   const h = hubHead(location.hash);
-  return hashWins(h.key) ? h : pathHead(location.pathname + location.search) ?? h;
+  const at = hashWins(h.key) ? null : pathHead(location.pathname + location.search);
+  return at ? { ...at, it: hubFindId(at.key) } : { ...h, it: hubFind(h.key) };
 }
 // Nothing is settled before the hub knows its box and its list, since only the ids' rows can say what a path, or a
 // former name, is. The box is known once box.json gave one, or, away from a project's path, once it was asked (a
@@ -57,9 +60,11 @@ export function idsLost() {
 }
 // while the page isn't settled: the project the address names, if it has an id and isn't the one on screen
 export function hubLate() {
-  const it = !nav.placed && boxKnown() ? hubFind(hubPlace().key) : null;
+  const it = !nav.placed && boxKnown() ? hubPlace().it : null;
   return it && idOf(it) && it.x.root !== hs.selected ? it : null;
 }
+// the address at a project's path still waits, and not for the tab on screen
+const hubHeld = () => !nav.placed && atProject() && hubPlace().it?.x.root !== hs.selected;
 // the selected project's address: its id, or its key, and its kept head, in place (the frame's own hash change made the entry)
 export function hubWrite(it: Loose, mayPush = false) {
   const id = idOf(it);
@@ -116,7 +121,8 @@ export function hubTab(id: string, label: string, disabled = false) {
 // placed: a draw read the list with the box known, and a tab is selected: from then on a step decides at once.
 export const nav = { hubChoosing: false, hubTyped: null as string | null, hubHashWas: '', hubPopAt: null as string | null, boxSettled: false, placed: false };
 export function hubChoose(root: string) {
-  if (root === hs.selected) return;
+  // the tab on screen is a choice too while another's address waits: it takes the address
+  if (root === hs.selected && !hubHeld()) return;
   nav.hubChoosing = true;
   try { select(root); } finally { nav.hubChoosing = false; }
 }
@@ -168,15 +174,16 @@ export function installRoute() {
     const it = routeFrom(ev, hs.items.values(), (o: Loose) => (o.frame instanceof HTMLIFrameElement ? o.frame.contentWindow : undefined), (o: Loose) => new URL(String(hs.urlOf(o.x))).origin);
     if (!it) return;
     it.head = (ev.data as { head: string | null }).head;
-    // not over a hash typed, pasted or linked whose hashchange hasn't run yet: that hashchange decides
-    if (hs.selected === it.x.root && nav.hubTyped !== here()) hubWrite(it);
+    // not over a hash typed, pasted or linked whose hashchange hasn't run yet: that hashchange decides; nor over an
+    // address that waits for another project
+    if (hs.selected === it.x.root && nav.hubTyped !== here() && !hubHeld()) hubWrite(it);
     hubBase(it);
   });
   // An address the hub didn't write (a link, a push, one typed, a step onto an entry with no mark): a project at a
   // head opens it there; an operator thread opens its card. A view already on screen still takes the address over
   // from a project's path.
   const openPlace = () => {
-    const { key, head, ot } = hubPlace();
+    const { key, head, ot, it } = hubPlace();
     const away = (root: string) => hs.selected !== root || atProject();
     if (key === 'overview') {
       if (away(hs.OVERVIEW)) selectOverview();
@@ -186,7 +193,6 @@ export function installRoute() {
     }
     if (key === 'settings') return void (away(hs.SETTINGS) && selectSettings());
     if (key === 'terminal') return void (getTerm() && away(TERM) && selectTerminal());
-    const it = hubFind(key);
     if (!it) {
       // A step onto a project's path whose id isn't listed: the Overview, as loading it gives. Before the first list,
       // or while the box or the ids are missing, the address waits: a draw opens it once the id is there (hubLate).
@@ -251,7 +257,8 @@ export function installRoute() {
     e.stopImmediatePropagation();
     let k: string;
     try { k = decodeURIComponent(e.state.key); } catch { return; }
-    const it = k === 'overview' || k === 'settings' || k === 'terminal' ? null : hubFind(k);
+    // at a project's path the mark is its id
+    const it = k === 'overview' || k === 'settings' || k === 'terminal' ? null : atProject() ? hubFindId(k) : hubFind(k);
     const root = k === 'overview' ? hs.OVERVIEW : k === 'settings' ? hs.SETTINGS : k === 'terminal' ? (getTerm() ? TERM : null) : it ? it.x.root : null;
     // a tab no longer here: as unmarked (the hashchange opens it as @2 §10 says, or this step, when none comes)
     if (root === null) { if (moved || atProject()) { openPlace(); nav.hubPopAt = here(); } return; }

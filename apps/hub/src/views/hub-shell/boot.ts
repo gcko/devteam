@@ -8,9 +8,9 @@ import { boxAlertNow, ownAlert, tlActive, tlFlushFailures, tlOpen, tlRefresh } f
 import { $, TERM, byRoot, dom, frameFor, getTerm, hexOf, installPanes, keyOf, lookUp, select, selectOverview, selectSettings, selectTerminal, setTerm, showOnly } from './panes';
 import { installFleet } from './fleet';
 import { countsOf, countsShaped, sameCounts } from './counts';
-import { boxKnown, here, hubChoose, hubFind, hubLate, hubPlace, hubTab, hubTabId, hubWaits, idsLost, installRoute, nav } from './route';
+import { boxKnown, here, hubChoose, hubFindId, hubLate, hubPlace, hubTab, hubTabId, hubWaits, idsLost, installRoute, nav } from './route';
 import { hubSettingsState } from '../hub-settings/state';
-import { boxFrom, perRoot as perRootOf, projectId } from '../../lib/hub-shell-box';
+import { boxFrom, perRoot as perRootOf } from '../../lib/hub-shell-box';
 import { keptHead, pathHead } from '../../lib/hub-shell-head';
 import { PULSE_STATES } from '@shared/shell/shell';
 import { POLL_MS } from '@shared/poll';
@@ -93,8 +93,8 @@ export async function pushControl() {
   // a notification clicked: a choice of its project, by its id when that is listed, else by the hash
   navigator.serviceWorker.addEventListener('message', (e) => {
     const id = typeof e.data?.url === 'string' ? pathHead(e.data.url)?.key : null;
-    const it = id ? hubFind(id) : null;
-    if (it && projectId(it.x, hs.box?.v) === id) return hubChoose(it.x.root);
+    const it = id ? hubFindId(id) : null;
+    if (it) return hubChoose(it.x.root);
     if (typeof e.data?.hash === 'string') location.hash = e.data.hash;
   });
   let reg: ServiceWorkerRegistration;
@@ -240,10 +240,9 @@ export async function draw() {
   // an address only the box can place waits for it, with nothing selected (dashboard-shell@12 §10)
   if ((none && (boxKnown() || !hubWaits())) || hubLate()) {
     nav.hubChoosing = false;
-    const { key: want, head, ot } = hubPlace();
+    const { key: want, head, ot, it: pick } = hubPlace();
     // the address picks a tab, at the head it names; with none, the Overview (the terminal when the
     // address says so), at the operator thread it names
-    const pick = hubFind(want);
     if (pick && head) openAt(pick.x.root, head);
     else if (pick) select(pick.x.root);
     else if (term && want === 'terminal') selectTerminal();
