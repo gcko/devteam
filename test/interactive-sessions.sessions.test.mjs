@@ -13,7 +13,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { threadsFixture, hasTmux, write } from './lib/kit.mjs';
+import { threadsFixture, hasTmux, json, write } from './lib/kit.mjs';
 import { cliRead } from './lib/cli-source.mjs';
 
 const editSettings = (dir, fn) => {
@@ -197,4 +197,64 @@ test('IT-1: a thread\'s own session: started by the owner\'s turn, held while it
     assert.ok(!fs.existsSync(wt), 'removed');
     assert.ok(acts().some((w) => w === `removed worktree .worktrees/session-${T}: its thread is closed and everything on its branch is on main`), acts().join('\n'));
   });
+});
+
+test("a thread session's deny rules refuse a merge by hand, of its own PR or any other", { skip: !hasTmux }, async () => {
+  const F = threadsFixture('it1-session-denied');
+  try {
+    const agent = path.join(F.base, 'bin', 'claude');
+    write(agent, '#!/bin/sh\nexec sleep 60\n');
+    fs.chmodSync(agent, 0o755);
+    setSettings(F, (j) => { j.owner_sessions = true; j.agent_command = agent; });
+    const T = F.ok(F.old, ['thread', 'new', '--title', 'Purple button', '--', 'make it purple']).split('\n')[0];
+    const r = F.run(F.old, ['session', 'start', '--thread', T], { DEVTEAM_ROLE: 'supervisor' });
+    assert.equal(r.status, 0, r.err || r.out);
+    const { deny } = JSON.parse(cliRead(fs.readFileSync, fs, path.join(F.old, 'docs/devteam/run/agent', `session-${T}-claude.json`), 'utf8')).permissions;
+    const { denyGlob } = await import('../docs/devteam/scripts/lib/fleet.mjs');
+    for (const c of ['gh pr merge 1522 --merge', 'gh pr merge', 'gh api -X PUT repos/acme/home/pulls/1522/merge', 'git push origin HEAD:main']) assert.ok(deny.some((d) => denyGlob(d.slice('Bash('.length, -1), c)), `denied: ${c}`);
+    assert.ok(!deny.some((d) => denyGlob(d.slice('Bash('.length, -1), `git push origin session/${T}`)), 'its own branch pushes');
+  } finally { F.done(); }
+});
+
+test("a session's PR landed with merge --session raises no merged-without-merge; the same merged by hand does", () => {
+  const F = threadsFixture('it1-session-merged');
+  try {
+    setSettings(F, (j) => { j.gates = { ok: 'true' }; });
+    // three minutes on: past the grace a merge just made gets (kit-808)
+    const LATE = { NODE_OPTIONS: `--import=data:text/javascript,${encodeURIComponent('const now = Date.now; Date.now = () => now() + 180000;')}` };
+    const raised = () => {
+      const r = spawnSync(process.execPath, [path.join(F.old, 'docs/devteam/scripts/devteam.mjs'), 'metrics', '--json'], { cwd: F.old, env: { ...F.env({}), ...LATE }, encoding: 'utf8' });
+      assert.equal(r.status, 0, r.stderr);
+      return json(r.stdout).findings.filter((x) => x.kind === 'merged-without-merge').map((x) => x.subject);
+    };
+    const before = raised();
+    // in a later second than the commit that brought the check
+    const last = Number(F.g(['log', '-1', '--format=%ct'], F.old));
+    while (Math.floor(Date.now() / 1000) <= last) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+    const session = (T, file) => {
+      const w = path.join(F.old, '.worktrees', `session-${T}`);
+      F.g(['fetch', '-q', 'origin'], F.old);
+      F.g(['worktree', 'add', '-q', '-b', `session/${T}`, w, 'origin/main'], F.old);
+      write(path.join(w, file), 'the owner asked for it\n');
+      F.g(['add', '-A'], w);
+      F.g(['commit', '-qm', 'session work'], w);
+      F.g(['push', '-q', 'origin', `session/${T}`], w);
+      write(path.join(F.old, `docs/devteam/run/pr/session/${T}.md`), '# Session work\n\nThe owner asked for it in their thread.\n');
+    };
+    const landed = 't-20261227-081559339-owner';
+    session(landed, 'landed.txt');
+    const r = F.run(F.old, ['merge', '--session', landed], { DEVTEAM_ROLE: 'supervisor' });
+    assert.equal(r.status, 0, r.err || r.out);
+    F.g(['fetch', '-q', 'origin'], F.old);
+    assert.equal(F.g(['show', 'origin/main:landed.txt'], F.old), 'the owner asked for it', 'it is on main');
+    assert.deepEqual(raised(), before, 'landed by merge --session: nothing raised');
+    // the control: the 27 December merges, as made by hand
+    const byHand = 't-20261227-072841741-owner';
+    session(byHand, 'by-hand.txt');
+    F.g(['checkout', '-q', '-B', 'main', 'origin/main'], F.old);
+    F.g(['merge', '-q', '--no-ff', '-m', 'by hand', `session/${byHand}`], F.old);
+    F.g(['push', '-q', 'origin', 'main'], F.old);
+    const sha = F.g(['rev-parse', 'HEAD'], F.old);
+    assert.deepEqual(raised().filter((x) => !before.includes(x)), [`home:${sha.slice(0, 12)}`]);
+  } finally { F.done(); }
 });
