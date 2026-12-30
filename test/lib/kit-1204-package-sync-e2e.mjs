@@ -110,7 +110,7 @@ export async function setup() {
   const integrityOf = (v) => `sha512-${crypto.createHash('sha512').update(cliRead(fs.readFileSync, fs, path.join(regDir, `devteam-${v}.tgz`))).digest('base64')}`;
   const folderOf = (v, integrity = integrityOf(v)) => `${v}-${Buffer.from(integrity.slice(7), 'base64').toString('hex').slice(0, 12)}`;
   // (spread: an object made in the vm's context has another prototype, which deepEqual tells apart)
-  const pairOf = (v, integrity = integrityOf(v)) => ({ ...packagePinPair({ name: NAME, version: v, integrity, resolved: `https://registry.npmjs.org/${NAME}/-/devteam-${v}.tgz`, layout: LAYOUT[v] }) });
+  const pairOf = (v, integrity = integrityOf(v)) => ({ ...packagePinPair({ name: NAME, version: v, integrity, resolved: `https://github.com/sanctuarycomputer/devteam/releases/download/v${v}/sanctuarycomputer-devteam-${v}.tgz`, layout: LAYOUT[v] }) });
 
   // ---- the home ---------------------------------------------------------------------------------
   const clean = () => Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('DEVTEAM_') && !/^GIT_/.test(k) && !/^npm_config_/i.test(k) && !/^TMUX(_PANE)?$/.test(k)));
@@ -126,7 +126,7 @@ export async function setup() {
     const origin = path.join(base, 'origin.git');
     const root = bareProject(base, 'synced');
     singleScript(path.join(root, 'docs/devteam'));
-    editSettings(root, (s) => ({ ...s, forge: 'git', upstream_base: 'v1.0.0', package_source: 'npm' }));
+    editSettings(root, (s) => ({ ...s, forge: 'git', upstream_base: 'v1.0.0' }));
     execFileSync('git', ['init', '-q', '--bare', '-b', 'main', origin]);
     g(['remote', 'add', 'origin', origin], root);
     g(['add', '-A'], root);

@@ -196,20 +196,48 @@ export async function storyWorld(t) {
     await pressSel(V, `#${id}`, id);
     await V.soon(`${cardUp(key)} && TS.ready && !avStep.want`, `${what}: ${id === 'av-next' ? '›' : '‹'} lands on ${key}'s card`);
   };
+  // kit-2311: what a nudge that brought no pin left on the stage: whether the frame is the one landed on (and how many
+  // pages it has loaded: 1 is a fresh frame's first), and, asked inside it, its size, its root's, its age and whether an
+  // animation frame comes. The frame is another process's, so it is asked over the tab's own DevTools session, and
+  // answers by a message to the tab, all of it for the one frame on the stage as it starts. A page that says nothing in
+  // ASK_MS is itself evidence. Never throws: the pin is what failed
+  const ASK_MS = 4000, RAF_MS = 2000;
+  const stageNow = async (V) => {
+    const said = [];
+    try {
+      const f = await V.p.ev(`(() => { const f = window.__asked = tsFrame(); window.__stageSays = null; addEventListener('message', (e) => { if (e.data?.own === 'stage-now' && e.source === f.contentWindow) window.__stageSays = e.data; }); return { same: f === window.__landed, loads: AV_LOADS.get(f) ?? 0 }; })()`);
+      said.push(`the frame was ${f.same ? 'kept' : 'replaced'} since the landing`, `loads in it ${f.loads}`);
+      const { result } = await V.p.send('Runtime.evaluate', { expression: 'window.__asked' });
+      const { node } = await V.p.send('DOM.describeNode', { objectId: result.objectId });
+      const expression = `(() => { const at = performance.now(), tell = (raf) => { const r = document.documentElement.getBoundingClientRect(); parent.postMessage({ own: 'stage-now', inner: innerWidth + 'x' + innerHeight, root: r.width + 'x' + r.height, age: Math.round(at), seen: document.visibilityState, raf }, '*'); }; const late = setTimeout(() => tell(null), ${RAF_MS}); requestAnimationFrame(() => { clearTimeout(late); tell(Math.round(performance.now() - at)); }); })()`;
+      await V.p.send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: false });
+      try {
+        await V.p.send('Target.sendMessageToTarget', { targetId: node.frameId, message: J({ id: 1, method: 'Runtime.evaluate', params: { expression } }) });
+        await V.settle('window.__stageSays !== null', ASK_MS);
+      } finally { await V.p.send('Target.setAutoAttach', { autoAttach: false, waitForDebuggerOnStart: false, flatten: false }); }
+      const a = await V.p.ev('window.__stageSays');
+      if (!a) said.push(`its page gave no answer in ${ASK_MS} ms`);
+      else said.push(`inner size ${a.inner}`, `root ${a.root}`, a.raf === null ? `requestAnimationFrame did not fire in ${RAF_MS} ms` : `requestAnimationFrame fired in ${a.raf} ms`, `page ${a.age} ms old`, a.seen);
+      if (!(await V.p.ev('tsFrame() === window.__asked'))) said.push('and the frame was replaced as it was asked');
+    } catch (e) { said.push(`the rest could not be read: ${e.message}`); }
+    return said.join(', ');
+  };
   const landsOn = async (V, key, file, hash, what, { forced = false } = {}) => {
     await V.soon(`TS.ready && TS.path === ${J(file)} && TS.hash === ${J(hash)} && ${cardUp(key)}`, `${what}: the viewer lands on ${file}${hash} with ${key}'s card`);
     const want = idOfKey(key);
+    await V.p.ev('window.__landed = tsFrame(); void 0');
     await V.p.ev(FRAMES);
     // one read of all it claims: a reload between two reads takes the page's path, view and pins away for a moment (kit-2013)
     const now = `(() => { const pin = [...document.querySelectorAll('#av-pins [data-tl-pin]')].some((b) => b.dataset.tlPin === ${J(want)} && b.getBoundingClientRect().width > 0 && getComputedStyle(b).visibility !== 'hidden'); return { path: TS.path, hash: TS.hash, open: TL.open, pin }; })()`;
     const holds = `((s) => s.path === ${J(file)} && s.hash === ${J(hash)} && s.open === ${J(want)} && s.pin)(${now})`;
-    let seen = await V.settle(holds, 5000);
+    let seen = await V.settle(holds, 5000), after = '';
     // a page Chrome left without layout has no place for the pin until the next resize (kit-1247, kit-2078); a drawn page with no pin fails
     if (!seen && await V.p.ev(UNDRAWN)) {
       await nudge(V, `!${UNDRAWN}`, `the stage's page said every place 0x0 as ${key}'s pin was waited for`, forced);
       seen = await V.settle(holds, 5000);
+      if (!seen) after = `; after the nudge: ${await stageNow(V)}`;
     }
-    assert.ok(seen, `${what}: ${key}'s pin is shown on ${file}${hash} (shown: ${J(await pins(V))}; the viewer has ${J(await V.p.ev(now))}; the page last said ${J(await V.p.ev(SAID))})`);
+    assert.ok(seen, `${what}: ${key}'s pin is shown on ${file}${hash} (shown: ${J(await pins(V))}; the viewer has ${J(await V.p.ev(now))}; the page last said ${J(await V.p.ev(SAID))}${after})`);
   };
   // Show me on a note's row in the Threads panel (the panel the page was opened with)
   const showMeOnRow = async (V, key) => {

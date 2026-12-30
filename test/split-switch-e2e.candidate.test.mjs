@@ -144,6 +144,8 @@ for (const v of VERSIONS) {
     g(['archive', '--output', tar, `v${v}`, 'docs/devteam'], UP.dir);
     execFileSync('tar', ['-xf', tar, '-C', p]);
     fs.rmSync(tar);
+    // npm pack leaves these out
+    for (const e of fs.readdirSync(p, { recursive: true })) if (/^\.(?:git|npm)ignore$/.test(path.basename(e))) fs.rmSync(path.join(p, e));
     fs.writeFileSync(path.join(p, 'package.json'), `${JSON.stringify({ ...TREE_PKG, version: v }, null, 2)}\n`);
   }
   execFileSync('tar', ['--format=ustar', '-czf', path.join(regDir, `devteam-${v}.tgz`), 'package'], { cwd: stage });
@@ -153,7 +155,7 @@ const { startFakeRegistry } = await import(pathToFileURL(path.join(regRoot, 'tes
 const integrityOf = (v) => `sha512-${crypto.createHash('sha512').update(fs.readFileSync(path.join(regDir, `devteam-${v}.tgz`))).digest('base64')}`;
 const folderOf = (v) => `${v}-${Buffer.from(integrityOf(v).slice(7), 'base64').toString('hex').slice(0, 12)}`;
 // (spread: an object made in the vm's context has another prototype, which deepEqual tells apart)
-const pairOf = (v) => ({ ...packagePinPair({ name: NAME, version: v, integrity: integrityOf(v), resolved: `https://registry.npmjs.org/${NAME}/-/devteam-${v}.tgz`, layout: LAYOUT[v] }) });
+const pairOf = (v) => ({ ...packagePinPair({ name: NAME, version: v, integrity: integrityOf(v), resolved: `https://github.com/sanctuarycomputer/devteam/releases/download/v${v}/sanctuarycomputer-devteam-${v}.tgz`, layout: LAYOUT[v] }) });
 reg = await startFakeRegistry();
 {
   // the fake npm's own first line after its #!: write its PID, so after() ends any a timed-out command left behind
@@ -223,7 +225,7 @@ function instance(name, { pin = null } = {}) {
   const origin = path.join(base, 'origin.git');
   const root = bareProject(base, name);
   singleScript(path.join(root, 'docs/devteam')); // its kit too is from before the launcher
-  editSettings(root, (s) => ({ ...s, forge: 'git', upstream_base: 'v1.0.0', package_source: 'npm' }));
+  editSettings(root, (s) => ({ ...s, forge: 'git', upstream_base: 'v1.0.0' }));
   if (pin) for (const [f, text] of Object.entries(pairOf(pin))) fs.writeFileSync(path.join(root, 'docs/devteam', f), text);
   execFileSync('git', ['init', '-q', '--bare', '-b', 'main', origin]);
   g(['remote', 'add', 'origin', origin], root);
@@ -344,7 +346,7 @@ test('S1 the candidate: A, pinning layout 1, syncs v1.1.0: merge installs it bef
   assert.match(s.said, /package pin v1\.1\.0: pinned @sanctuarycomputer\/devteam@1\.1\.0 \(layout 2, sha512-/, 'S1 chore start pinned the candidate');
   assert.equal(s.m.status, 0, `S1 the sync merges: ${s.m.out}`);
   assert.notEqual(A.tip(), before, 'S1 main moved');
-  assert.match(s.m.stdout, /pin: @sanctuarycomputer\/devteam@1\.1\.0 \(layout 2\) is the registry's, with its provenance; it installs before the merge/, 'S1 merge checked the pin strict');
+  assert.match(s.m.stdout, /pin: @sanctuarycomputer\/devteam@1\.1\.0 \(layout 2\) is its GitHub release's, with its provenance; it installs before the merge/, 'S1 merge checked the pin strict');
   assert.ok(installedBefore(s.m, '1.1.0'), `S1 merge installed the candidate before merging (${s.m.stdout})`);
   const vb = verifiedBeforeLanding(A, '1.1.0');
   assert.ok(vb.ok, `S1 the candidate was verified (${vb.at}) before main took the merge (${vb.landed})`);

@@ -1279,6 +1279,9 @@ export function threadSessionCommand(s, again) {
 export function startThreadSession(t, { resume = null } = {}) {
   const s = loadSettings();
   if (s.owner_sessions !== true) return { problem: 'owner_sessions is off' };
+  // not in the log as this process read it: it may have been made since (the tick lists the held turns from
+  // disk, after its read), so the log is read again before the thread is called missing (kit-2315)
+  if (threadLog().objects.get(t)?.type !== 'thread') dropLogCache();
   const th = threadLog().objects.get(t);
   if (th?.type !== 'thread') return { problem: `no thread ${t}` };
   if (th.status === 'resolved') return { problem: `${t} is resolved` };

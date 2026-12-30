@@ -2,12 +2,10 @@
 // in cloud/Dockerfile, after ARG DEVTEAM_RELEASE, installs the stamped release's package into
 // /opt/devteam/package with the kit's own install step (kit-install@2's `package install --version v
 // --into <dir>`) and never fails the build. Checks are numbered as in the tickets' specs (D1 to D6).
-// kit-1054 (kit-install@2): the step passes --source github, the box's opt-in until npm is set up (kit-1059
-// takes it out). D2 to D5 run the step with that flag made --source npm, against the fake registry, as
-// before; D6 runs it as written, against the fake's GitHub.
+// The step passes --source github (kit-1054), which changes nothing since kit-2284.
 // D1 reads the Dockerfile's instructions. D2 to D5 run that RUN's own text under /bin/sh, as docker
 // runs a RUN, with only /opt/devteam moved under a scratch folder of this file's: against
-// test/lib/fake-registry.mjs (a loopback registry, a fake npm first on PATH, statements signed by the
+// test/lib/fake-registry.mjs (a loopback GitHub, a fake npm first on PATH, statements signed by the
 // fake's test CA whose commits name an upstream repo of this file's), from a folder in no repo, with
 // every DEVTEAM_*, GIT_* and npm_config_* variable of the test's own dropped, then the image's ENV
 // before the step set as the image sets it (IMAGE_ENV), DEVTEAM_RELEASE set as docker sets a build ARG,
@@ -73,7 +71,7 @@ const step = () => {
   return packageRuns[0];
 };
 
-// upstream: v0.101.0 tagged on its main; the registry's statements name its commit
+// upstream: v0.101.0 tagged on its main; the releases' statements name its commit
 function upstream() {
   const u = path.join(scratch('upstream'), 'devteam');
   fs.mkdirSync(u);
@@ -91,7 +89,7 @@ const UP = upstream();
 const IMAGE_ENV = { DEVTEAM_PREVIEWS: '1', DEVTEAM_PROJECT_HOSTS: '1', DEVTEAM_IMAGE_HUB: '4320', DEVTEAM_MEMORY_COUNTS_CACHE: '1', DEVTEAM_BOX_TOOLS: 'claude-code=0 claude-swap=0 gh=0 ttyd=0 mise=0 uv=0' };
 // The step's own text run as docker runs it, with /opt/devteam under a scratch folder: { status,
 // output, dir (the moved /opt/devteam/package), chown (each call's argv) }.
-async function runStep(name, { release = `v${L1}`, fail = null, chownExit = 0, chmodExit = 0, umask = '077', source = 'npm', githubFail = null } = {}) {
+async function runStep(name, { release = `v${L1}`, fail = null, chownExit = 0, chmodExit = 0, umask = '077', githubFail = null } = {}) {
   const base = scratch(name);
   const opt = path.join(base, 'opt', 'devteam');
   fs.cpSync(kit, path.join(opt, 'kit'), { recursive: true, filter: (p) => !/[\\/](project|run|\.kit)([\\/]|$)/.test(p.slice(kit.length)) });
@@ -111,12 +109,7 @@ async function runStep(name, { release = `v${L1}`, fail = null, chownExit = 0, c
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('DEVTEAM_') && !/^GIT_/.test(k) && !/^npm_config_/i.test(k)));
   env.PATH = `${shim}${path.delimiter}${env.PATH ?? ''}`;
   const e = { ...reg.env(env), ...IMAGE_ENV, DEVTEAM_KIT_RELEASE: release, DEVTEAM_RELEASE: release, CHOWN_EXIT: String(chownExit), CHMOD_EXIT: String(chmodExit), DEVTEAM_HUB_PORT: '4999' };
-  let text = step().text.replaceAll('/opt/devteam', opt);
-  // the npm cases run the step with its source made npm's
-  if (source === 'npm') {
-    assert.equal(text.split(' --source github').length, 2, 'the step passes --source github once');
-    text = text.replace(' --source github', ' --source npm');
-  }
+  const text = step().text.replaceAll('/opt/devteam', opt);
   const r = spawnSync('/bin/sh', ['-c', `umask ${umask}\n${text}`], { cwd, env: e, encoding: 'utf8', timeout: 120000 });
   const chown = fs.existsSync(chownLog) ? cliRead(fs.readFileSync, fs, chownLog, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : [];
   return { status: r.status, signal: r.signal, output: `${r.stdout ?? ''}${r.stderr ?? ''}`, dir: path.join(opt, 'package'), chown };
@@ -138,8 +131,8 @@ const once = (key, opts) => (runs[key] ??= runStep(key, opts));
 const CASES = [
   ['a good release', 'good', {}],
   ['an unpublished release', 'unpublished', { release: 'v0.102.0' }],
-  ['an unreachable registry', 'unreachable', { fail: 'unreachable' }],
-  ['a tampered integrity', 'integrity', { fail: 'integrity' }],
+  ['GitHub unreachable', 'unreachable', { fail: 'unreachable' }],
+  ['a bundle for other bytes', 'digest', { githubFail: 'digest' }],
 ];
 // a good install whose folder can't be made root's, or readable
 const FAILS = [
@@ -147,7 +140,7 @@ const FAILS = [
   ['chmod failing', 'chmod-fails', { chmodExit: 1 }],
 ];
 
-test('D2 the step never fails the build: exit 0 for each registry case, and when chown or chmod fails', async () => {
+test('D2 the step never fails the build: exit 0 for each release case, and when chown or chmod fails', async () => {
   for (const [what, key, opts] of CASES) {
     const r = await once(key, opts);
     assert.equal(r.status, 0, `D2 ${what}: the step exits 0 (${brief(r)})`);
@@ -199,7 +192,7 @@ test('D4 the step leaves /opt/devteam/package owned by root (chown -R root:root)
 });
 
 test('D5 the step prints the install\'s own line, so the build log shows what happened', async (t) => {
-  const want = { good: /^package install: installed .* verified$/m, unpublished: /^devteam: package install .*: refused \(unpublished\)/m, unreachable: /^devteam: package install .*: refused \(unreachable\)/m, integrity: /^devteam: package install .*: refused \((?:integrity|audit|provenance:[a-z-]+)\)/m };
+  const want = { good: /^package install: installed .* verified$/m, unpublished: /^devteam: package install .*: refused \(unpublished\)/m, unreachable: /^devteam: package install .*: refused \(unreachable\)/m, digest: /^devteam: package install .*: refused \(provenance:digest\)/m };
   for (const [what, key, opts] of CASES) {
     const r = await once(key, opts);
     t.diagnostic(`${what}: ${r.output.trim().split('\n').join(' | ')}`);
@@ -208,26 +201,12 @@ test('D5 the step prints the install\'s own line, so the build log shows what ha
   }
 });
 
-// the step as written: --source github, against the fake's GitHub (its release assets and their bundles)
-const GH_CASES = [
-  ['a good release', 'gh-good', { source: 'github' }],
-  ['a release with no assets yet (the box\'s race)', 'gh-unpublished', { source: 'github', release: 'v0.102.0' }],
-  ['GitHub unreachable (429)', 'gh-unreachable', { source: 'github', githubFail: 'rate-limited' }],
-  ['a bundle for other bytes', 'gh-digest', { source: 'github', githubFail: 'digest' }],
-];
-
-test('D6 with --source github the step installs the release\'s GitHub asset, verified, and still never fails the build', async (t) => {
-  const want = { 'gh-good': /^package install: installed .* verified$/m, 'gh-unpublished': /^devteam: package install .*: refused \(unpublished\)/m, 'gh-unreachable': /^devteam: package install .*: refused \(unreachable\)/m, 'gh-digest': /^devteam: package install .*: refused \(provenance:digest\)/m };
-  for (const [what, key, opts] of GH_CASES) {
-    const r = await once(key, opts);
-    t.diagnostic(`${what}: ${r.output.trim().split('\n').join(' | ')}`);
-    assert.equal(r.status, 0, `D6 ${what}: the step exits 0 (${brief(r)})`);
-    assert.match(r.output, want[key], `D6 ${what}: the install's line`);
-    if (key !== 'gh-good') assert.equal(fs.existsSync(r.dir), false, `D6 ${what}: no /opt/devteam/package`);
-  }
-  const good = await once('gh-good', GH_CASES[0][2]);
-  const rec = verified(good.dir);
-  assert.deepEqual([rec?.name, rec?.version, rec?.integrity_ok, rec?.provenance_ok, rec?.provenance?.repo], [NAME, L1, true, true, REPO], 'D6 a good release: verified.json');
+test('D6 the pair in the image is the release asset\'s, so the box checks it as any install', async () => {
+  const good = await once('good', {});
   const lock = JSON.parse(cliRead(fs.readFileSync, fs, path.join(good.dir, 'package-lock.json'), 'utf8'));
   assert.equal(lock.packages[`node_modules/${NAME}`].resolved, `https://github.com/${REPO}/releases/download/v${L1}/sanctuarycomputer-devteam-${L1}.tgz`, 'D6 its pair is the GitHub form');
+  // a rate-limited GitHub is an outage too
+  const r = await once('rate-limited', { githubFail: 'rate-limited' });
+  assert.deepEqual([r.status, fs.existsSync(r.dir)], [0, false], `D6 GitHub answering 429: the step exits 0, nothing installed (${brief(r)})`);
+  assert.match(r.output, /^devteam: package install .*: refused \(unreachable\)/m, 'D6 GitHub answering 429: named');
 });
