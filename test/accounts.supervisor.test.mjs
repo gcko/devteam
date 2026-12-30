@@ -151,6 +151,15 @@ test("the supervisor's own pane: a lost Enter is pressed, at most three times, n
       assert.equal(s.keys(), '', `no Enter for a line that was sent: "${typed}"`);
       assert.ok(!fs.existsSync(sent), `the rescue ends: "${typed}"`);
     }
+    // the same on an agent that draws no rules, a footer under its bare mark: the line far above, or right above
+    for (const [why, between] of [['far above', Array.from({ length: 12 }, () => 'line')], ['right above', []]]) {
+      s = pane([`❯ ${text}`, '', '⏺ Done.', ...between, '❯ ', '  ⏵⏵ bypass permissions on']);
+      await until(() => s.shows().includes('bypass permissions'), `the unruled box: ${why}`);
+      deliver(3600);
+      F.tick();
+      assert.equal(s.keys(), '', `no Enter with no rules drawn: ${why}`);
+      assert.ok(!fs.existsSync(sent), `the rescue ends with no rules drawn: ${why}`);
+    }
     // kit-2285: words or a picture someone added after the stuck line, however short: theirs to send, never the kit's
     const boxed = (...rows) => ['⏺ Compacted while idle', '─'.repeat(60), `❯ ${text}${rows[0]}`, ...rows.slice(1), '─'.repeat(60), '  ⏵⏵ bypass permissions on (shift+tab to cycle)'];
     for (const [why, shown] of [['words on its row', boxed(' and one more thing')], ['a row of words under it', boxed('', '  and one more thing')], ['a picture', boxed(' [Image #1]')], ['a pasted text', boxed(' [Pasted text #1 +12 lines]')]]) {
@@ -181,6 +190,47 @@ test("the supervisor's own pane: a lost Enter is pressed, at most three times, n
     write(sent, JSON.stringify({ text: dropped, at: new Date(Date.now() - 3600 * 1000).toISOString() }));
     F.tick();
     await until(() => s.keys() === '\r', 'one Enter for an answer with its own picture');
+    // and so is an answer's file that is no picture: its path stays in the box as text, in the folder it was stored in
+    const store = path.join(F.base, 'uploads', '2026-11-01-0123456789abcdef01234567');
+    write(path.join(store, 'plan.pdf'), 'a plan');
+    for (const [why, more, presses] of [['alone', '', '\r'], ['and words after it', ' read page 2', '']]) {
+      const at = path.join(store, 'plan.pdf');
+      s = pane(['⏺ Compacted while idle', '─'.repeat(60), `❯ ${dropped} ${at}${more}`, '─'.repeat(60), '  ⏵⏵ bypass permissions on (shift+tab to cycle)']);
+      await until(() => s.shows().includes('bypass permissions'), `an answer and its file, ${why}`);
+      write(sent, JSON.stringify({ text: dropped, at: new Date(Date.now() - 3600 * 1000).toISOString() }));
+      F.tick();
+      if (presses) await until(() => s.keys() === presses, `one Enter: the file, ${why}`);
+      assert.equal(s.keys(), presses, `the file, ${why}`);
+    }
+    // inputs with no box or mark the kit reads: the line alone gets its Enter, words after it get none, and are raised
+    const [x, y] = [text.slice(0, 50), text.slice(50)];
+    for (const [why, shown, presses] of [
+      ['no mark', ['⏺ Earlier output', '', text, '', '  ready'], '\r'],
+      ['no mark, words on its row', ['⏺ Earlier output', '', `${text} and more`, '', '  ready'], ''],
+      ['no mark, words under it', ['⏺ Earlier output', '', text, 'and more', '', '  ready'], ''],
+      ['no mark, three rows after a blank one', ['⏺ Earlier output', '', text, '', 'one', 'two', '  three'], ''],
+      ['a left bar', ['⏺ Earlier output', '', `┃  ${text}`, '┃', '  ready'], '\r'],
+      ['a left bar, words under it', ['⏺ Earlier output', '', `┃  ${text}`, '┃  and more', '┃', '  ready'], ''],
+      ['wrapped at the first column', ['⏺ Earlier output', '', `> ${x}`, y, '', '1 shell running'], '\r'],
+      ['words under it at the first column', ['⏺ Earlier output', '', `> ${x}`, y, 'and more', '', '1 shell running'], ''],
+      ['a rule typed after it, and words', ['⏺ work', '─'.repeat(60), `❯ ${text}`, '  ────────────', '  and more', '─'.repeat(60), '  ⏵⏵ bypass permissions on'], ''],
+    ]) {
+      s = pane(shown);
+      await until(() => s.shows().includes(shown.at(-1).trim()), why);
+      deliver(3600);
+      F.tick();
+      if (presses) await until(() => s.keys() === presses, `one Enter: ${why}`);
+      assert.equal(s.keys(), presses, `Enters: ${why}`);
+      assert.equal(json(cliRead(fs.readFileSync, fs, sent, 'utf8')).tries, presses ? 1 : undefined, `kept: ${why}`);
+      if (!presses) assert.ok(F.run(['metrics', '--json'], { DEVTEAM_ROLE: '' }).stdout.includes('delivery-unsent'), `raised: ${why}`);
+    }
+    // far up a pane with no mark, it is the conversation's: sent
+    s = pane([text, '', ...Array.from({ length: 12 }, () => 'line'), '  ready']);
+    await until(() => s.shows().includes('ready'), 'the line far up, no mark');
+    deliver(3600);
+    F.tick();
+    assert.equal(s.keys(), '', 'no Enter for a line far up');
+    assert.ok(!fs.existsSync(sent), 'the rescue ends for a line far up');
     // an agent that draws no box, the line wrapped under its mark: read to its end
     s = pane(['⏺ Earlier output', `> ${text.slice(0, 50)}`, `  ${text.slice(50)}`, '', '1 shell running']);
     await until(() => s.shows().includes('1 shell running'), 'the wrapped line');
