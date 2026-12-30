@@ -608,6 +608,11 @@ test('a poll that changes nothing writes nothing, and one that gives an id keeps
   await F.gw.g.pollPush();
   await F.rows();
   assert.deepEqual([fs.statSync(disk).ino, fs.statSync(disk).mtimeMs], [was.ino, was.mtimeMs]);
+  // a reclaim leaves the box unclaimed: until it is claimed again, a new project waits
+  fs.writeFileSync(disk, JSON.stringify({ ...F.state(), passkeys: [] }));
+  F.list.push(row('beta', P + 1));
+  await F.gw.g.pollPush();
+  assert.deepEqual(F.state().projects, projects, 'an unclaimed box gives no id, and keeps those given');
 });
 
 test('a list of odd rows is passed on, its ids and former names dropped, and reaches no prototype', async (t) => {
@@ -633,7 +638,7 @@ test('an answer too deep to be written again is no list, and the gateway stays u
 });
 
 test('with a state file that can\'t be written, the rows carry no id, and the list still goes out', async (t) => {
-  const F = await box(t, 'unwritable', { list: [row('alpha', P, { id: B, was: ['beta'] })] });
+  const F = await box(t, 'unwritable', { list: [row('alpha', P, { id: B, was: ['beta'] })], projects: {} });
   // the file a save writes first
   const tmp = path.join(F.gw.dir, `state.json.${process.pid}.tmp`);
   fs.mkdirSync(tmp);
