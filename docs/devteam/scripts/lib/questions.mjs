@@ -834,11 +834,12 @@ export const SELFCHECK_RULE_HINTS = {
   'quality.md §3': { spec: 'the acceptance table is the scoped shape the spec reviewer re-runs', plan: 'each spec check maps to a task and the command that proves it' },
 };
 export const SELFCHECK_MIN_EVIDENCE = 20;
-export const mdSection = (lines, re) => {
-  const at = lines.findIndex((l) => re.test(l.trim()));
+// fenced (fencedLines), when given: a line inside a fenced block is neither its heading, nor its end, nor in it
+export const mdSection = (lines, re, fenced = null) => {
+  const at = lines.findIndex((l, i) => !fenced?.[i] && re.test(l.trim()));
   if (at < 0) return null;
   const body = [];
-  for (const l of lines.slice(at + 1)) { if (/^#{1,2}\s/.test(l.trim())) break; body.push(l); }
+  for (let i = at + 1; i < lines.length; i++) { if (fenced?.[i]) continue; if (/^#{1,2}\s/.test(lines[i].trim())) break; body.push(lines[i]); }
   return body;
 };
 // a row's cells as the kit reads every table (tableCells): an escaped \| is a pipe inside a cell, not a border
@@ -861,49 +862,92 @@ export function mdTables(lines) {
 // ids are one ruling by their date-time part, so m-20261201-101500123 and its -supervisor form match.
 export const RULING_ID = /\bm-\d{8}-\d{9}(?:-[a-z0-9]+)*\b/g;
 export const rulingKey = (id) => id.match(/^m-\d{8}-\d{9}/)[0];
-// A task's own Model line: the line opens with the field (a list marker or emphasis before it at most),
-// never a mention in prose or in inline code; value is fast or strong, rest what follows it on the line.
-export const MODEL_LINE = /^\s{0,3}(?:[-*+]\s+)?[*_]{0,2}Model[*_]{0,2}\s*:\s*[*_]{0,2}\s*(`?)\s*(fast|strong)\b\s*\1[*_]{0,2}(.*)$/i;
-// Which lines are inside a fenced code block, its fence lines included (``` or ~~~, closed by a
-// fence of the same character at least as long with nothing after it; unclosed runs to the end).
+// Which lines are inside a fenced code block, its fence lines included, as CommonMark reads one: an
+// opener is up to three spaces, then three or more ` or ~ (a backtick fence's info string holds no
+// backtick, else it is inline code); its closer is up to three spaces, the same character at least as
+// many times, and nothing after it but spaces. An opener never closed is no fence (it would hide the
+// rest of the plan): its lines read as text. A fence nested deeper in a list isn't seen, so its lines
+// read as text too, as they did before fences were read.
 export function fencedLines(lines) {
-  let fence = null;
-  return lines.map((raw) => {
-    const f = raw.match(/^\s{0,3}(`{3,}|~{3,})/);
-    if (fence) { if (f && f[1][0] === fence[0] && f[1].length >= fence.length && !raw.trim().slice(f[1].length).trim()) fence = null; return true; }
-    if (f) { fence = f[1]; return true; }
-    return false;
+  const out = lines.map(() => false);
+  for (let i = 0; i < lines.length; i++) {
+    const o = lines[i].match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
+    if (!o || (o[1][0] === '`' && o[2].includes('`'))) continue;
+    let j = i + 1;
+    for (; j < lines.length; j++) {
+      const c = lines[j].match(/^ {0,3}(`{3,}|~{3,})[ \t]*$/);
+      if (c && c[1][0] === o[1][0] && c[1].length >= o[1].length) break;
+    }
+    if (j >= lines.length) continue;
+    for (let k = i; k <= j; k++) out[k] = true;
+    i = j;
+  }
+  return out;
+}
+// The plan's tasks: ### Task N (any heading depth from 2 to 4), each to the next heading of that depth or
+// higher, outside fenced blocks (a heading inside one is its text). n -> { body (the text the Files: and
+// Model: checks read), lines ([{ text, fenced }]) }.
+export function planTasks(lines) {
+  const fenced = fencedLines(lines);
+  const tasks = new Map();
+  lines.forEach((l, i) => {
+    const m = !fenced[i] && l.trim().match(/^(#{2,4})\s+Task\s+(\d+)\b/i);
+    if (!m) return;
+    const depth = m[1].length;
+    const body = [];
+    for (let j = i + 1; j < lines.length; j++) { const h = !fenced[j] && lines[j].trim().match(/^(#{1,6})\s/); if (h && h[1].length <= depth) break; body.push({ text: lines[j], fenced: fenced[j] }); }
+    tasks.set(m[2], { body: body.map((x) => x.text).join('\n'), lines: body });
   });
+  return tasks;
+}
+// A Model: line as tasks-buildable reads it (anywhere in a task), and the parts fast-on-high reads.
+export const MODEL_FIELD = /\bModel\b[*_]*\s*:\s*[*_`]*\s*(fast|strong)\b/i;
+// before the field: nothing but indent, quoting, a list or task-list marker and emphasis; or another
+// field or sentence ending in ; , . or | (`- Files: a.mjs; Model: fast`, `Files: a.mjs. Model: fast`)
+const MODEL_LEAD = /^\s*(?:>\s*)*(?:(?:[-*+]|\d{1,3}[.)])\s+)?(?:\[[ xX]\]\s+)?[*_]*$/;
+const MODEL_AFTER_FIELD = /[;,.|][*_`]*\s+[*_]*$/;
+// another field after the tier: a capitalised name and a colon after ; , . | or the line's start, or a
+// task field's name after a space (`fast Files: a.mjs`); a reason's own colon (`fast (a subagent: …)`) isn't one
+const NEXT_FIELD = [/(?:^|[;,.|])\s*[*_]*(?!(?:Reason|Why|Because)\b)[A-Z][A-Za-z-]*(?: [A-Za-z-]+)?[*_]*\s*:/, /\s[*_]*(?:files?|tests?|commands?|run|steps?|depends(?: on)?|review|expected|verify|built here|who|owner)[*_]*\s*:/i];
+// A task's tier declaration, read from its first Model: field outside fenced blocks and inline code:
+// null when it has none; else { tier, parsed (the field opens its line or follows another field),
+// rest (what follows the tier on the line) }.
+export function modelDecl(task) {
+  for (const { text, fenced } of task.lines) {
+    if (fenced) continue;
+    for (const m of text.matchAll(new RegExp(MODEL_FIELD.source, 'gi'))) {
+      const before = text.slice(0, m.index);
+      if ((before.match(/`/g) ?? []).length % 2) continue; // inside inline code
+      return { tier: m[1].toLowerCase(), parsed: MODEL_LEAD.test(before) || MODEL_AFTER_FIELD.test(before), rest: text.slice(m.index + m[0].length) };
+    }
+  }
+  return null;
+}
+// The words after the tier that say why fast is enough: the line's rest with what isn't a reason taken
+// out (an HTML comment, a <placeholder>, another field and all after it, "or strong", TBD and the like).
+export function modelReason(rest) {
+  let r = String(rest ?? '').replace(/<!--[\s\S]*?(-->|$)/g, ' ').replace(/<[^<>]*>/g, ' ');
+  r = r.split('|')[0];
+  for (const re of NEXT_FIELD) { const at = r.search(re); if (at >= 0) r = r.slice(0, at); }
+  r = r.replace(/\bor\s+[*_`]*strong\b/gi, ' ').replace(/\b(?:tbd|tbc|todo|fixme|n\/a|tba|xxx)\b/gi, ' ');
+  return /[a-z]{2,}/i.test(r) ? r.trim() : '';
 }
 // fast-on-high (worker.md §3): on a ticket whose risk or uncertainty is high every task is strong unless
-// its Model line says why fast is enough (any words after fast) or cites a ruling the plan carries under
-// ## Rulings. Fenced blocks are skipped whole: a task heading or a Model line in one counts for nothing.
+// its Model line says why fast is enough or cites a ruling the plan carries under ## Rulings (outside
+// fenced blocks). A fast declaration the parser can't read as a task's own field fails too.
 export function fastOnHighTasks(lines) {
-  const ruled = new Set((mdSection(lines, /^##\s+Rulings\b/i) ?? []).join('\n').match(RULING_ID)?.map(rulingKey) ?? []);
+  const ruled = new Set((mdSection(lines, /^##\s+Rulings\b/i, fencedLines(lines)) ?? []).join('\n').match(RULING_ID)?.map(rulingKey) ?? []);
   const bad = [];
-  const fenced = fencedLines(lines);
-  let task = null; // { n, depth, model }
-  const close = () => { if (task?.model && task.model.tier === 'fast' && !task.model.ok) bad.push(task.n); };
-  for (const [i, raw] of lines.entries()) {
-    if (fenced[i]) continue;
-    const h = raw.trim().match(/^(#{1,6})\s/);
-    if (h) {
-      if (task && h[1].length <= task.depth) { close(); task = null; }
-      const t = raw.trim().match(/^(#{2,4})\s+Task\s+(\d+)\b/i);
-      if (t) { close(); task = { n: t[2], depth: t[1].length, model: null }; }
-      continue;
-    }
-    if (!task || task.model) continue;
-    const m = raw.match(MODEL_LINE);
-    if (!m) continue;
-    const rest = m[3];
-    const ids = rest.match(RULING_ID) ?? [];
-    // a line citing an id stands on the ruling alone; otherwise any word after the tier is its reason
-    const ok = ids.length ? ids.some((id) => ruled.has(rulingKey(id))) : /[a-z]{2,}/i.test(rest);
-    task.model = { tier: m[2].toLowerCase(), ok };
+  for (const [n, task] of planTasks(lines)) {
+    const d = modelDecl(task);
+    if (!d || d.tier !== 'fast') continue;
+    const head = d.rest.split('|')[0];
+    const ids = head.match(RULING_ID) ?? [];
+    // a line citing an id stands on the ruling alone; otherwise its reason
+    const ok = d.parsed && (ids.length ? ids.some((id) => ruled.has(rulingKey(id))) : !!modelReason(d.rest));
+    if (!ok) bad.push(n);
   }
-  close();
-  return [...new Set(bad)];
+  return bad;
 }
 // The mechanical checks on a draft: [{ check, ok, why }]. Pure, so a test can hold each to its mutant.
 // ticket ({ risk, uncertainty }), when given, adds fast-on-high to a plan's checks if either is high.
@@ -935,17 +979,8 @@ export function selfCheckDraft(stage, text, ticket = null) {
   }
   add('tldr-shape', tldrGap(text));
   // tasks: ### Task N (any heading depth from 2), each to the next heading of that depth or higher
-  // a heading inside a fenced block is the block's text, not a task or a task's end
-  const tasks = new Map();
-  const fenced = fencedLines(lines);
-  lines.forEach((l, i) => {
-    const m = !fenced[i] && l.trim().match(/^(#{2,4})\s+Task\s+(\d+)\b/i);
-    if (!m) return;
-    const depth = m[1].length;
-    const body = [];
-    for (let j = i + 1; j < lines.length; j++) { const x = lines[j]; const h = !fenced[j] && x.trim().match(/^(#{1,6})\s/); if (h && h[1].length <= depth) break; body.push(x); }
-    tasks.set(m[2], body.join('\n'));
-  });
+  // a heading inside a fenced block is the block's text, not a task or a task's end (planTasks)
+  const tasks = new Map([...planTasks(lines)].map(([n, t]) => [n, t.body]));
   const tldr = mdSection(lines, /^##\s+TL;?DR\b/i) ?? [];
   const HEADER_FIELD = /^\s{0,3}[-*+]\s+(?:\*\*|__)?(?:goal|architecture|tech[\s-]?stack|spec)(?:\*\*|__)?\s*:/i;
   // (Task N…) at the end, or (no task: <why>), whose why may hold parentheses of its own
@@ -960,7 +995,7 @@ export function selfCheckDraft(stage, text, ticket = null) {
   }
   add('tldr-cites-tasks', uncited.length ? `${uncited.length} TL;DR bullet(s) end with no (Task N) or (no task: <why>): "${uncited[0]}…"` : missing.size ? `the TL;DR cites Task ${[...missing].join(', ')}, which the plan doesn't have` : !tasks.size ? 'the plan has no "### Task N" headings' : null);
   const noFiles = [...tasks].filter(([, b]) => !/\bFiles\b[*_]*\s*:/i.test(b)).map(([n]) => n);
-  const noModel = [...tasks].filter(([, b]) => !/\bModel\b[*_]*\s*:\s*[*_`]*\s*(fast|strong)\b/i.test(b)).map(([n]) => n);
+  const noModel = [...tasks].filter(([, b]) => !MODEL_FIELD.test(b)).map(([n]) => n);
   add('tasks-buildable', noFiles.length ? `Task ${noFiles.join(', ')} name(s) no files (a Files: line)` : noModel.length ? `Task ${noModel.join(', ')} carry no Model: fast or strong line` : null);
   const high = ['risk', 'uncertainty'].filter((k) => ticket?.[k] === 'high');
   if (high.length) {

@@ -110,6 +110,34 @@ test('A2b: a bare fast task on a ticket rated high fails; a reason or a ruling o
   } finally { F.done(); }
 });
 
+test('A2c: fast-on-high reads fences as CommonMark does, every Model line form, and no placeholder as a reason', () => {
+  const { F, add, commit, sc, failed } = setup('selfcheck-fast-forms');
+  const why = (o) => o.checks.find((c) => c.check === 'fast-on-high')?.why;
+  // a plan whose task N carries tasks[N-1] (its Files line included unless the entry has one)
+  const planOf = (tasks, tail = '') => `# Plan\n\n## TL;DR\n\n- Build it (Task 1)\n\n## Tasks\n\n${tasks.map((t, i) => `### Task ${i + 1}: t\n\n${/Files:/.test(t) ? '' : '**Files:** src/a.mjs\n'}${t}\n`).join('\n')}${tail}`;
+  const named = (plan) => { commit('sc-34-forms', { 'plan.md': plan }); const o = sc('sc-34-forms', ['plan']).out; return failed(o).includes('fast-on-high') ? why(o).match(/^Task ([\d, ]+) (?:is|are)/)[1] : ''; };
+  try {
+    add('sc-34-forms', { risk: 'high', uncertainty: 'low' });
+    // a task-list item, a numbered item, a field after another field, a line indented four spaces: each read
+    assert.equal(named(planOf(['- [ ] Model: fast', '1. Model: fast', '- Files: src/a.mjs; Model: fast', '    Model: fast', 'Model: strong'])), '1, 2, 3, 4', 'every Model line form is read');
+    assert.equal(named(planOf(['- [ ] Model: fast (moves a file)', '1. Model: fast (moves a file)', '- Files: src/a.mjs; Model: fast (moves a file)', '    Model: fast (moves a file)'])), '', 'and each form with a reason passes');
+    // a fast declaration that isn't a task's own field (prose) fails rather than passing unread
+    assert.equal(named(planOf(['Every task here is Model: fast by default.', 'Model: strong'])), '1', 'an unparsed fast declaration fails');
+    // none of these is a reason
+    assert.equal(named(planOf(['Model: fast (<why>)', 'Model: fast <!-- say why later -->', 'Model: fast | Files: src/a.mjs', 'Model: fast (TBD)', 'Model: fast or strong', 'Model: fast. Files: src/a.mjs', 'Model: fast (a port by fixed rules)'])), '1, 2, 3, 4, 5, 6', 'a placeholder, a comment, another field, TBD and "or strong" are no reason; a real one is');
+    // an opener whose info string holds a backtick is inline code, not a fence: the task after it is read
+    assert.equal(named(planOf(['Model: strong\n  ```sh run `npm test` here', 'Model: fast'], '\n```\ncode\n```\n')), '2', 'a backtick in the info string opens no fence');
+    // a closer with text after it closes nothing, and a fence never closed is no fence: the task after it is read
+    assert.equal(named(planOf(['Model: strong\n```js\nx()\n``` not a closer', 'Model: fast'])), '2', 'an unclosed fence hides no task');
+    // a fence that does close hides its Task heading and its Model line
+    assert.equal(named(planOf(['```md\n### Task 9: example\nModel: fast\n```\nModel: strong'])), '', 'a closed fence is skipped');
+    // a ruling inside a fenced example under ## Rulings is no ruling
+    const ID = 'm-20261201-101500123';
+    assert.equal(named(planOf([`Model: fast (${ID})`], `\n## Rulings\n\n\`\`\`\n- ${ID}: an example\n\`\`\`\n`)), '1', 'a ruling in a fenced block does not count');
+    assert.equal(named(planOf([`Model: fast (${ID})`], `\n## Rulings\n\n- ${ID}: Task 1 may be fast\n`)), '', 'the same ruling outside the fence does');
+  } finally { F.done(); }
+});
+
 test('A3: the rules come from this fleet\'s top blocking rules, else the kit-wide ones', () => {
   const { F, add, commit, sc } = setup('selfcheck-rules');
   try {
