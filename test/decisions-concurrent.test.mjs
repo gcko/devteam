@@ -487,14 +487,19 @@ test("the owner's own impact for a goal that lands first is not replaced by the 
   const owners = await alone('--rationale', 'the project depends on it');
   refused(owners, new RegExp(`the owner set ${g}'s impact to 2`));
   assert.doesNotMatch(owners.err, /warning/);
+  refused(await alone(), /goal impact needs --rationale/);
   F.owner(['goal', 'decide', g, 'let-go']);
   refused(await alone(), new RegExp(`${g} is let go; its impact orders nothing now`));
+  // let go meanwhile
+  const h = ready('Impact, let go');
+  refused(await between(['goal', 'impact', h, '3', '--rationale', 'moves a number'], SUP, () => F.owner(['goal', 'decide', h, 'let-go'])), new RegExp(`${h} is let go; its impact orders nothing now`));
+  assert.equal(lines().filter((l) => l.type === 'decision' && l.refs?.includes(h)).length, 0);
 });
 
-test('a refine whose answer the disk refuses names a command that answers it', async () => {
+test('a goal decided whose answer the disk refuses says how to answer it, and that works', async () => {
   const [g, q] = asked('Refined, not answered'), r = await full(['goal', 'decide', g, 'refine', '--notes', 'shorter'], {}, '"answer":"Refine');
   saved(r, new RegExp(`${g}: refine`));
-  assert.match(r.err, new RegExp(`${q} is still open: .*\\(goal decide ${g} refine --notes "…"\\)`));
+  assert.match(r.err, new RegExp(`${q} is still open: .*running this same goal decide again, with every flag you gave it`));
   F.owner(['goal', 'decide', g, 'refine', '--notes', 'shorter']);
   assert.equal(sets(q, 'answer').length, 1);
 });

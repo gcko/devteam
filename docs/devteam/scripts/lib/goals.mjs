@@ -843,7 +843,7 @@ export function cmdGoal() {
     if (r.missing.includes(goalPlan.line)) die(`${id} was not decided: only a part of your notes was written (${r.why}), which counts for nothing; send it again`);
     if (!said && !turn) nudgeSupervisor(`[devteam goal ${verdict} ${id} from owner] read it with: devteam.mjs goal show ${id}${verdict === 'let-go' ? `; its sessions park: goal park-sessions ${id}` : ''}${droppedWords(files)}`, droppedPaths(files));
     out(`${id}: ${verdict}${status ? ` (${status})` : ''}${verdict === 'let-go' ? '; its sessions park and its questions leave the inbox (goal decide restore undoes it)' : ''}`);
-    if (answerPlan && r.missing.includes(answerPlan.line)) return partly(r, `${id} is decided, but ${ask.id} is still open: its answer was not written; answer it by deciding again (goal decide ${id} ${verdict}${notes ? ' --notes "…"' : ''})`);
+    if (answerPlan && r.missing.includes(answerPlan.line)) return partly(r, `${id} is decided, but ${ask.id} is still open: its answer was not written; answer it by running this same goal decide again, with every flag you gave it`);
     sayThreads(ask?.id, threads, r, turn);
     return;
   }
