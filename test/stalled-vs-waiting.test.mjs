@@ -206,11 +206,11 @@ test('a dependency that doesn\'t exist, or was closed unmerged, and a cycle are 
   assert.deepEqual(mine, ['ticket:ch-02-bad fix-dependency:ch-01-gone', 'ticket:ch-03-ca break-cycle:ch-04-cb']);
 });
 
-test('blocked behind a dependency closed unmerged or in a cycle: status never reads it as waiting TO MERGE', () => {
-  world([{ id: 'ch-01-gone', superseded: 'ch-09-other' }, { id: 'ch-02-bad', deps: ['ch-01-gone'], phase: 'blocked' }, { id: 'ch-03-ca', deps: ['ch-04-cb'], phase: 'blocked' }, { id: 'ch-04-cb', deps: ['ch-03-ca'], phase: 'blocked' }, { id: 'ch-05-root' }, { id: 'ch-06-fine', deps: ['ch-05-root'], phase: 'blocked' }], H);
+test('blocked behind a dependency closed unmerged or in a cycle, or down a chain to one: status never reads it as waiting TO MERGE', () => {
+  world([{ id: 'ch-01-gone', superseded: 'ch-09-other' }, { id: 'ch-02-bad', deps: ['ch-01-gone'], phase: 'blocked' }, { id: 'ch-03-ca', deps: ['ch-04-cb'], phase: 'blocked' }, { id: 'ch-04-cb', deps: ['ch-03-ca'], phase: 'blocked' }, { id: 'ch-05-root' }, { id: 'ch-06-fine', deps: ['ch-05-root'], phase: 'blocked' }, { id: 'ch-07-on-cycle', deps: ['ch-03-ca'], phase: 'blocked' }, { id: 'ch-08-on-bad', deps: ['ch-02-bad'], phase: 'blocked' }], H);
   const rows = ok(old, ['status'], SUP).split('\n');
   const row = (id) => rows.find((l) => l.includes(` ${id} `)) ?? '';
-  for (const id of ['ch-02-bad', 'ch-03-ca', 'ch-04-cb']) assert.doesNotMatch(row(id), /TO MERGE/, `${id}: ${row(id)}`);
+  for (const id of ['ch-02-bad', 'ch-03-ca', 'ch-04-cb', 'ch-07-on-cycle', 'ch-08-on-bad']) assert.doesNotMatch(row(id), /TO MERGE/, `${id}: ${row(id)}`);
   assert.match(row('ch-06-fine'), /WAITING ON ch-05-root TO MERGE\]/, 'the control');
 });
 

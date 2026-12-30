@@ -1,11 +1,9 @@
 /* imports start */
-import { SETTINGS_DEFAULTS } from './settings-defaults.mjs';
 import { agentExited } from './panes.mjs';
 import { brokenDeps } from './holds.mjs';
 import { finalsHold } from './reviews.mjs';
 import { landedSha } from './graph.mjs';
 import { linesOfWriter } from './graph.mjs';
-import { loadSettings } from './settings.mjs';
 import { memo } from './graph.mjs';
 import { openAsks } from './next-moves.mjs';
 import { openCycles } from './holds.mjs';
@@ -26,35 +24,48 @@ const asksOf = (id) => memo('dep-wait-asks', () => {
   for (const x of openAsks()) for (const who of new Set([x.created_by, x.ticket])) if (who) (m.get(who) ?? m.set(who, []).get(who)).push(x);
   return m;
 }).get(id) ?? [];
-// The ids in an open dependency cycle, read once a run.
-const inCycle = (id) => memo('dep-wait-cycles', () => openCycles(tickets())).has(id);
+// Whether a ticket's open dependency chain is broken: it is in a cycle, or it or any unmerged
+// dependency down its chain has a dependency closed unmerged or missing (planAheadStarts' rule, walked
+// down the chain). Read once a run.
+const chainBroken = (id) => memo('dep-wait-broken', () => {
+  const ts = tickets(), cyc = openCycles(ts), seen = new Map();
+  const walk = (x) => {
+    if (seen.has(x)) return seen.get(x);
+    seen.set(x, false);
+    const t = ts.get(x);
+    const bad = !!t && (cyc.has(x) || brokenDeps(t, ts).length > 0 || unmergedDeps(t).some((d) => ts.get(d) && walk(d)));
+    seen.set(x, bad);
+    return bad;
+  };
+  return { walk };
+}).walk(id);
 // A worker in final review is mid-work, so its phase, moves and staleness stand, when its window is gone
-// or its agent exited, it is silent past stale_after_minutes, or it wrote anything since its merge-request
-// but a liveness ping (a phase line to the phase it was in).
+// or its agent exited, or it wrote anything since its merge-request but a liveness ping (a phase line to
+// the phase it was in). Silence is not: with its finals approved and its request sent, it idles on its
+// dependencies as worker.md has it.
 function midWork(id, since) {
-  const w = workerState(id);
-  if (!w) return false;
-  const stale = loadSettings().stale_after_minutes ?? SETTINGS_DEFAULTS.stale_after_minutes;
-  if (windowGone(id) || agentExited(id) || w.minutes_silent > stale) return true;
+  if (!workerState(id)) return false;
+  if (windowGone(id) || agentExited(id)) return true;
   return linesOfWriter(id).some((l) => l.at > since && !(l.type === 'phase' && l.from === l.to));
 }
 // The unmerged dependencies a ticket in phase waits on when that is its only wait, else []. Never with a
 // dependency closed unmerged or missing, or in a cycle (their own moves say so), and never with an open
 // ask but the kit's merge-request: a blocked note or question is free text the supervisor answers, even
-// one naming a dependency. Blocked: its only open asks, if any, merge-requests. Awaiting the word: an
-// open merge-request sent while they were unmerged, or finals approving its head (the word owed is the
-// merge). Final review: both, and its worker not mid-work. Merging, or any other phase: never (a
-// working phase keeps its moves).
+// one naming a dependency. Blocked, or merging (merge refuses a ticket whose dependencies haven't
+// merged, check-ticket): its only open asks, if any, merge-requests. Awaiting the word: an open
+// merge-request sent while they were unmerged, or finals approving its head (the word owed is the
+// merge). Final review: both, and its worker not mid-work. Any other phase: never (a working phase
+// keeps its moves).
 export function depWait(idOrTicket, phase) {
-  if (!['blocked', 'awaiting-word', 'final-review'].includes(phase)) return [];
+  if (!['blocked', 'merging', 'awaiting-word', 'final-review'].includes(phase)) return [];
   const ts = tickets();
   const t = typeof idOrTicket === 'string' ? ts.get(idOrTicket) : idOrTicket;
   const deps = unmergedDeps(t);
-  if (!t || !deps.length || brokenDeps(t, ts).length || inCycle(t.id)) return [];
+  if (!t || !deps.length || chainBroken(t.id)) return [];
   const asks = asksOf(t.id);
   if (asks.some((m) => m.kind !== 'merge-request')) return [];
   const early = asks.filter((m) => m.kind === 'merge-request').map((m) => m.created_at).sort();
-  if (phase === 'blocked') return deps;
+  if (phase === 'blocked' || phase === 'merging') return deps;
   if (phase === 'awaiting-word') return early.length || finalsHold(t) ? deps : [];
   return early.length && finalsHold(t) && !midWork(t.id, early[0]) ? deps : [];
 }

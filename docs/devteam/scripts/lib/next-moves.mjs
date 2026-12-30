@@ -1317,8 +1317,8 @@ export function mergeLines() {
     const lines = new Map();
     // a worker that sent its merge-request and then logged merging or blocked waits on its merge as one in
     // awaiting-word does: in line while that request stands (made since its finals approved it, with no
-    // ruling to it since). Whatever its phase, one whose dependencies haven't all landed is out: it can't
-    // land before them, so it keeps its chain wait (depWait) and neither heads the line nor runs its clock.
+    // ruling to it since). Whatever its phase, one whose dependencies haven't all landed is out: merge
+    // refuses it (check-ticket), so it keeps its chain wait (depWait) and neither heads the line nor runs its clock.
     // A fixed one (finalsHold's fixed) is linePlace's to place, its confirm included, as in awaiting-word.
     const lastRuled = new Map(), lastAsked = new Map();
     for (const m of told) {
@@ -1579,7 +1579,7 @@ export function ticketMoves() {
       }
       const w = workerState(id);
       // its only wait its unmerged dependencies (depWait): its rows are a blocked one's, so its move is its
-      // chain's (T9), and its early merge-request is no ask (T5, T6); merging keeps T4
+      // chain's (T9), and its early merge-request is no ask (T5, T6): merging too, which merge refuses (T4)
       const depsOnly = depWait(t, w?.phase ?? null).length > 0;
       const phase = depsOnly ? 'blocked' : w?.phase ?? null;
       const run = w?.phase_started_at ?? null;

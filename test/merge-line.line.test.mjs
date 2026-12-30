@@ -321,23 +321,31 @@ test('approved and asking to merge before its dependency merged: out of line, WA
   assert.equal(move('ch-01-a').move, 'answer-message');
 });
 
-test('a working phase keeps its moves with a dependency unmerged: merging is merge-it, request or not; final-review silent past stale keeps its moves and findings', () => {
+test('merging behind an unmerged dependency is a dependency wait (merge refuses it); final review idle after its request waits on it however silent, and works again with a new line', () => {
   const W0 = { ...SEVEN[0], ticket: { depends_on: ['ch-40-dep'] } };
   for (const req of [false, true]) {
     world([W0, SEVEN[1]]);
     ticket('ch-40-dep');
     if (req) ask('ch-01-a', 30 * MIN);
     phase('ch-01-a', 'merging', 20 * MIN);
-    assert.equal(move('ch-01-a').move, 'merge-it', `merging, request ${req}`);
+    const m = move('ch-01-a');
+    assert.deepEqual([m.move !== 'merge-it', m.ref?.id], [true, 'ch-40-dep'], `merging, request ${req}: ${JSON.stringify(m)}`);
   }
+  // finals approved, its request sent, then idle on the dependency (worker.md): silent past stale with its
+  // window and agent live is no stall
   world([{ ...W0, phase: 'final-review' }, SEVEN[1]]);
   ticket('ch-40-dep');
   const req = ask('ch-01-a', 2 * H);
-  const ms = movesNow();
-  // silent past stale (no tmux here, so no window to read): mid-work, so its own moves stand; its open
-  // request is answered first (T6, as for any working phase; with its window gone the words say resume it first)
+  let ms = movesNow();
+  assert.equal(move('ch-01-a', ms).ref?.id, 'ch-40-dep', JSON.stringify(move('ch-01-a', ms)));
+  assert.match(statusOf('ch-01-a'), /\[final-review, 120m WAITING ON ch-40-dep TO MERGE\]/);
+  let k = said().filter((x) => x.includes('ch-01-a') || x.includes(req));
+  assert.deepEqual(k, [], 'no stale-worker, unanswered-message or move finding');
+  // a real line since its request: it is working again, so its own moves and findings stand
+  message('ch-01-a', { kind: 'info', text: 'found a bug, fixing it' }, 30 * MIN);
+  ms = movesNow();
   assert.equal(move('ch-01-a', ms).move, 'answer-message', JSON.stringify(move('ch-01-a', ms)));
-  // nothing hidden: its request is owed as unanswered (which stands in for stale-worker while a request is open)
-  assert.ok(said().includes(`unanswered-message ${req}`), 'its request is still owed');
   assert.doesNotMatch(statusOf('ch-01-a'), /TO MERGE/);
+  k = said();
+  assert.ok(k.includes(`unanswered-message ${req}`), k.join('; '));
 });
