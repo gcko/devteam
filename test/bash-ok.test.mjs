@@ -327,11 +327,15 @@ test('a crash in the cd check lets the call go on, and the rm check still holds'
 // file named for it and logs its folder and words; it never merges: the hook only reads
 const MHOME = path.join(fs.realpathSync(cwd), 'merge-home');
 const GH = path.join(fs.realpathSync(cwd), 'gh-bin');
+const NOREPO = path.join(fs.realpathSync(cwd), 'no-repo'); // gh answers nothing here
+const OTHER = path.join(fs.realpathSync(cwd), 'other-repo'); // another repo's checkout: gh answers from its own .gh-prs
+fs.mkdirSync(NOREPO);
+fs.mkdirSync(path.join(OTHER, '.gh-prs'), { recursive: true });
 linkScripts(MHOME);
 for (const a of [['init', '-q'], ['remote', 'add', 'origin', 'git@github.com:Acme/home.git']]) assert.equal(spawnSync('git', a, { cwd: MHOME }).status, 0);
 fs.mkdirSync(path.join(MHOME, 'sub'));
 fs.mkdirSync(path.join(GH, 'prs'), { recursive: true });
-fs.writeFileSync(path.join(GH, 'gh'), `#!/bin/sh\necho "$PWD|$*" >> '${GH}/log'\ncase "$3" in -*) w=current;; *) w=$(printf %s "$3" | tr '/:' '__');; esac\n[ -f '${GH}/slow' ] && sleep 6 >/dev/null\nexec cat "${GH}/prs/$w"\n`, { mode: 0o755 });
+fs.writeFileSync(path.join(GH, 'gh'), `#!/bin/sh\necho "$PWD|$*" >> '${GH}/log'\ncase "$3" in -*) w=current;; *) w=$(printf %s "$3" | tr '/:' '__');; esac\n[ -f '${GH}/slow' ] && sleep 6 >/dev/null\n[ -d "$PWD/.gh-prs" ] && exec cat "$PWD/.gh-prs/$w"\n[ "$PWD" = '${NOREPO}' ] && exit 1\nexec cat "${GH}/prs/$w"\n`, { mode: 0o755 });
 const pr = (which, headRefName, more = {}) => fs.writeFileSync(path.join(GH, 'prs', String(which).replace(/[/:]/g, '_')), JSON.stringify({ headRefName, isCrossRepository: false, url: `https://github.com/acme/home/pull/${Number(which) || 1522}`, files: [{ path: 'README.md' }], ...more }));
 const ghLog = () => { const f = path.join(GH, 'log'); const l = fs.existsSync(f) ? fs.readFileSync(f, 'utf8').split('\n').filter(Boolean) : []; fs.rmSync(f, { force: true }); return l; };
 const mergeHook = (command, { env = { DEVTEAM_ROLE: 'supervisor' }, from = MHOME, ...more } = {}) => {
@@ -436,6 +440,45 @@ test('a cd the line opens with twice is judged as one: the folder is the one the
   fs.mkdirSync(path.join(S, 'sub'));
   mergeHook('cd sub; cd sub; gh pr merge 7');
   assert.deepEqual(ghLog(), [`${S}/sub|pr view 7 --json headRefName,isCrossRepository,url,files`]);
+});
+
+test('a cd into a folder the line itself makes: the PR is read where the shell goes, and where it stays if the cd fails', () => {
+  const other = (n, headRefName) => fs.writeFileSync(path.join(OTHER, '.gh-prs', String(n)), JSON.stringify({ headRefName, isCrossRepository: false, url: `https://github.com/acme/other/pull/${n}`, files: [{ path: 'README.md' }] }));
+  const asked = () => ghLog().map((l) => l.split('|')[0]);
+  other(1522, 'fix-other');
+  other(7, 'ticket/kit-7-other');
+  ghLog();
+  // PR 1522 is home's to land and nothing in the other repo; PR 7 is the other way round
+  for (const c of [`A=$(mkdir ${MHOME}/new); cd ${MHOME}/new; gh pr merge 1522`, `A=$(mkdir ${MHOME}/new) && cd ${MHOME}/new && gh pr merge 1522`, `A=\`mkdir ${MHOME}/new\`; cd ${MHOME}/new; gh pr merge 1522`, `export A=$(mkdir -p ${MHOME}/new/in); cd ${MHOME}/new; cd in; gh pr merge 1522`, `cd /; A="$(mkdir ${MHOME}/new)"; cd ${OTHER}; cd ${MHOME}/new; gh pr merge 1522`]) {
+    assert.match(mergeHook(c, { from: OTHER }) ?? '', /merge --session/, c);
+    assert.deepEqual(asked(), [OTHER, MHOME], c);
+  }
+  // the way back out of it: from the folder it was made in, or from where the shell stayed
+  const back = `A=$(mkdir ${MHOME}/new); cd ${MHOME}/new; cd ..; gh pr merge 1522`;
+  assert.match(mergeHook(back, { from: path.join(OTHER, '.gh-prs') }) ?? '', /merge --session/, back);
+  assert.deepEqual(asked(), [OTHER, MHOME], back);
+  // not under home: decided as for a folder that is there
+  const to = (d, n) => `A=$(mkdir ${d}/new); cd ${d}/new; gh pr merge ${n}`;
+  pr(20, 'fix-home');
+  other(20, 'fix-other');
+  assert.equal(mergeHook(to(OTHER, 20)), null, 'no PR the merge command lands');
+  assert.deepEqual(asked(), [MHOME, OTHER]);
+  assert.match(mergeHook(to(OTHER, 7)) ?? '', /merge kit-7-other`/, "the other repo's");
+  assert.match(mergeHook(to(OTHER, 1522)) ?? '', /merge --session/, "home's, if the mkdir fails");
+  assert.match(mergeHook(to(NOREPO, 20)) ?? '', /could not read that PR/, 'no checkout there');
+  assert.match(mergeHook(`cd ${NOREPO}; gh pr merge 20`) ?? '', /could not read that PR/, 'as for that folder itself');
+  // nothing on the line could have made it: the cd fails, and the shell stays
+  ghLog();
+  for (const c of [`cd ${MHOME}/new; gh pr merge 1522`, `A=1; cd ${NOREPO}/new; gh pr merge 1522`, `cd ${NOREPO}/new; A=$(date); gh pr merge 1522`, `A='$(date)'; cd ${NOREPO}/new; gh pr merge 1522`]) {
+    assert.equal(mergeHook(c, { from: OTHER }), null, c);
+    assert.deepEqual(asked(), [OTHER], c);
+  }
+  // a folder it may make, after one that isn't known: still not known
+  assert.match(mergeHook(`cd $D; A=$(date); cd ${NOREPO}/new; gh pr merge 20`) ?? '', /can't tell which PR it merges/);
+  // more folders than a real line has: not known, and quickly
+  const t = Date.now();
+  assert.match(mergeHook(`A=$(date); ${'cd a; cd b; '.repeat(1500)}gh pr merge 20`) ?? '', /can't tell which PR it merges/);
+  assert.ok(Date.now() - t < 20000);
 });
 
 test('the merge check comes after the cd check, and a crash in it lets the command through', () => {
