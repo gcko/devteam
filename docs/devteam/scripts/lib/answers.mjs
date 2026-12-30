@@ -15,7 +15,7 @@ import { acksList } from './acks.mjs';
 import { afterReply } from './engine/answer.mjs';
 import { answerChecks } from './engine/answer.mjs';
 import { answerRead } from './engine/answer.mjs';
-import { appendLog } from './log-sync.mjs';
+import { archiveLocked } from './goals.mjs';
 import { artifactLinkNow } from './log-sync.mjs';
 import { byTime } from './log-sync.mjs';
 import { capBytes } from './threads.mjs';
@@ -49,11 +49,13 @@ import { logWriter } from './log.mjs';
 import { mainSha } from './log.mjs';
 import { markThreadWorking } from './threads.mjs';
 import { markedRead } from './log-sync.mjs';
+import { mintId } from './log-sync.mjs';
 import { nameThere } from './log-sync.mjs';
 import { namingOf } from './threads.mjs';
 import { notAnswerMark } from './log-sync.mjs';
 import { nowIso } from './base.mjs';
 import { nudgeSupervisor } from './sessions.mjs';
+import { onWholeLog } from './engine/answer.mjs';
 import { openQuestion } from './decide.mjs';
 import { out } from './base.mjs';
 import { ownerAnswerOf } from './log-sync.mjs';
@@ -584,7 +586,7 @@ export function openStill(id, okStatuses) {
   return die(`${id} is already ${v.status}${words.length ? `: "${words.length > 200 ? `${words.slice(0, 200).join('')}…` : words.join('')}"` : ''} (${v.status === 'withdrawn' ? 'the supervisor' : v.status === 'defaulted' ? 'its default' : 'the owner'}, ${v.answered_at})`);
 }
 // What decideAndAppend threw, with nothing saved: said once the guard is let go.
-const notSaved = (e) => (e?.code === 'failed' ? die(e.message) : sayRefusal(e));
+export const notSaved = (e) => (e?.code === 'failed' ? die(e.message) : sayRefusal(e));
 // The line that decides is on disk, so the command has saved, whatever fails after it: each step that did is named.
 const STEP_WORDS = { rule: 'its standing rule', acks: 'setting its finding aside, which the owner can still do with ack --owner', 'goal-met': "the goal's own lines", 'thread-resolve': 'its thread', 'tell-asker': 'telling who waits on it', act: 'the act that records it', draft: 'removing its saved draft', held: 'saying which other question its turn holds' };
 // It goes on the reply too when a page asked: the page is sent only that, and an exit of 0 says all is well.
@@ -619,26 +621,37 @@ export function cmdAnswer() {
     const [label, cite, cls] = ['read', 'cite', 'class'].map(flagStr);
     if (!id || !label || !cite || !cls || restWords.length) die('usage: answer <qid> --read "<label>" --cite "<the owner\'s words it rests on>" --class <the question\'s class>   (supervisor)');
     for (const f of ['choice', 'in-words', 'defaulted', 'from-chat', 'from-turn', 'review-result', 'decline', 'files', 'autonomy', 'rule']) if (flags[f] !== undefined) die(`answer --read records the supervisor's reading of the owner's words: not with --${f}`);
-    const q = logGet(id);
-    const v = q?.type === 'question' ? questionView(q) : null;
-    if (!v) die(`no question ${id}`);
-    if (v.detail) die(`${id} is a detail question: run detail ${id}, and record the work that carries their answer there (--pick "<option>" says which option it carries)`);
-    if (v.status !== 'answered') die(`${id} is not answered by the owner (${v.status}): a reading reads the owner's own words, never silence or a default`);
-    if (v.in_words === null) die(`${id}'s answer carries no pick of its own (an older line, or one from the terminal, chat or a thread): its leading label is the answer; nothing to read`);
-    if (!v.in_words) die(`${id} was answered with a pick ("${v.choice}"): that is the owner's choice; nothing to read`);
-    if (v.reading) die(`${id} is already read as "${v.reading.choice}" (${v.reading.act}): a misreading is corrected (correct ${v.reading.act}), never read over`);
-    const picked = pickedLabel(v, label, '--read');
-    if (cls !== (v.class ?? v.kind)) die(`--class ${cls}: ${id} was asked in ${v.class ?? v.kind}; a reading is a call in the question's class`);
-    if (OWNER_ACTS.includes(cls)) die(`${cls} acts are the owner's: ask back in its thread`);
-    // a job change lands only on the owner's own Yes, never on a reading (d-20261120-195829274-supervisor)
-    if (cls === 'recurring-edit') die(`${id} is a recurring-edit question: only the owner's own pick of Yes approves a job change, never a reading of their words; ask back in its thread, or ask again`);
-    // the cite as the view will check it: everything else here already passes, so only the cite can fail
-    const said = cite.replace(/\s+/g, ' ').trim();
-    const reading = { choice: picked, cite: said, class: cls, of: v.answered_at };
-    if (!questionView({ ...q, updates: [...q.updates, { at: nowIso(), by: 'supervisor', reading: { ...reading, act: '' } }] }).reading) die(`--cite "${said.slice(0, 80)}" is not the owner's words on ${id} as whole words: quote 1 to 600 characters of them exactly`);
-    const act = appendLog({ type: 'act', class: cls, what: `read the owner's words on ${id} ("${said}") as "${picked}"`, refs: [id], reversible: true }, 'supervisor');
-    appendLog({ type: 'question', op: 'set', id, reading: { ...reading, act: act.id } }, 'supervisor');
-    out(`read ${id} as "${picked}" (${act.id}); the owner can correct it with correct ${act.id}`);
+    let picked, said;
+    const check = () => {
+      const q = logGet(id);
+      const v = q?.type === 'question' ? questionView(q) : null;
+      if (!v) die(`no question ${id}`);
+      if (v.detail) die(`${id} is a detail question: run detail ${id}, and record the work that carries their answer there (--pick "<option>" says which option it carries)`);
+      if (v.status !== 'answered') die(`${id} is not answered by the owner (${v.status}): a reading reads the owner's own words, never silence or a default`);
+      if (v.in_words === null) die(`${id}'s answer carries no pick of its own (an older line, or one from the terminal, chat or a thread): its leading label is the answer; nothing to read`);
+      if (!v.in_words) die(`${id} was answered with a pick ("${v.choice}"): that is the owner's choice; nothing to read`);
+      if (v.reading) die(`${id} is already read as "${v.reading.choice}" (${v.reading.act}): a misreading is corrected (correct ${v.reading.act}), never read over`);
+      picked = pickedLabel(v, label, '--read');
+      if (cls !== (v.class ?? v.kind)) die(`--class ${cls}: ${id} was asked in ${v.class ?? v.kind}; a reading is a call in the question's class`);
+      if (OWNER_ACTS.includes(cls)) die(`${cls} acts are the owner's: ask back in its thread`);
+      // a job change lands only on the owner's own Yes, never on a reading (d-20261120-195829274-supervisor)
+      if (cls === 'recurring-edit') die(`${id} is a recurring-edit question: only the owner's own pick of Yes approves a job change, never a reading of their words; ask back in its thread, or ask again`);
+      // the cite as the view will check it: everything else here already passes, so only the cite can fail
+      said = cite.replace(/\s+/g, ' ').trim();
+      const reading = { choice: picked, cite: said, class: cls, of: v.answered_at };
+      if (!questionView({ ...q, updates: [...q.updates, { at: nowIso(), by: 'supervisor', reading: { ...reading, act: '' } }] }).reading) die(`--cite "${said.slice(0, 80)}" is not the owner's words on ${id} as whole words: quote 1 to 600 characters of them exactly`);
+      return reading;
+    };
+    let r;
+    try {
+      r = decideAndAppend({ ...decisionOn(id, { load: () => wholeLog('not-plain') }), by: 'supervisor', check, lines: (reading) => {
+        const act = mintId('act', 'supervisor');
+        return [{ type: 'act', id: act, class: cls, what: `read the owner's words on ${id} ("${said}") as "${picked}"`, refs: [id], reversible: true }, { type: 'question', op: 'set', id, reading: { ...reading, act } }];
+      } });
+    } catch (e) { return notSaved(e); }
+    const act = r.written[0].id;
+    if (r.missing.length) die(`${act} is saved, but not the reading of ${id} it records (${r.why}): correct ${act}, then read ${id} again`);
+    out(`read ${id} as "${picked}" (${act}); the owner can correct it with correct ${act}`);
   };
   if (flags.read !== undefined) return readWords();
   // fix 19: the owner says an answer the supervisor recorded with --rebind (their turn, sent while answering
@@ -648,11 +661,14 @@ export function cmdAnswer() {
     const { by } = ownerWriter();
     for (const f of ['choice', 'in-words', 'defaulted', 'from-chat', 'from-turn', 'review-result', 'decline', 'files', 'autonomy', 'rule', 'rebind']) if (flags[f] !== undefined) die(`answer --unrebind takes back an answer recorded from your turn with --rebind: not with --${f}`);
     if (!id || restWords.length) die('usage: answer <qid> --unrebind   (owner: an answer the supervisor recorded from your turn with --rebind was not your answer to it)');
-    const q = logGet(id);
-    if (q?.type !== 'question') die(`no question ${id}`);
-    const last = ownerAnswerOf(q);
-    if (!last || typeof last.rebind !== 'string' || questionView(q).status !== 'answered') die(`${id}'s answer wasn't recorded with --rebind: nothing to take back (correct a decision with correct <id>)`);
-    appendLog({ type: 'question', op: 'set', id, rebind_void: last.turn }, by);
+    let last;
+    const check = () => {
+      const q = logGet(id);
+      if (q?.type !== 'question') die(`no question ${id}`);
+      last = ownerAnswerOf(q);
+      if (!last || typeof last.rebind !== 'string' || questionView(q).status !== 'answered') die(`${id}'s answer wasn't recorded with --rebind: nothing to take back (correct a decision with correct <id>)`);
+    };
+    try { decideAndAppend({ ...decisionOn(id, { load: () => wholeLog('not-plain') }), by, check, lines: () => [{ type: 'question', op: 'set', id, rebind_void: last.turn }] }); } catch (e) { return notSaved(e); }
     // round 20 (finals O and P, F1): the planner was typed the rebound answer, so it hears the take-back too, at once,
     // as it hears every other word on its question (tellAsker); not at work, the supervisor relays it, as an answer
     const told = tellAsker(id, `[devteam answer ${id} --unrebind from owner] the owner said turn ${last.turn} wasn't their answer to ${id}: ${id} is open again; don't build on the answer recorded from that turn; read it with: devteam.mjs questions --id ${id}`);
@@ -745,29 +761,42 @@ export function cmdAnswer() {
   if (!fromTurn) for (const k of ['at', 'seen-turn']) if (flags[k] !== undefined) die(`answer --${k} goes with --from-turn <u-id> --said`);
   const { by } = fromChat || fromTurn ? ownerWriter(null, { heard: true }) : ownerWriter();
   const files = filesFlag();
-  let d, r;
-  try {
-    const check = answerChecks({ id, by, fromChat, fromTurn, picks, inWords, pickFlag, restWords, files, reviewResult, decline });
-    const told = fromChat || fromTurn;
-    r = decideOnRead((load) => decideAndAppend({ ...decisionOn(id, { heard: told, turn: flagStr('from-turn') ?? null, load }), by, check: (state) => (d = check(state)), lines: () => {
+  // What an answer that marks a goal met rests on beside the question, and what its check says until the lock is held.
+  const MET_LINES = ['goal', 'feature', 'ticket', 'artifact'];
+  const TO_MEET = 'TO_MEET';
+  let d, r, locked = false;
+  const checks = answerChecks({ id, by, fromChat, fromTurn, picks, inWords, pickFlag, restWords, files, reviewResult, decline });
+  const heard = fromChat || fromTurn;
+  const decide = () => decideOnRead((load) => {
+    const on = decisionOn(id, { heard, turn: flagStr('from-turn') ?? null, load });
+    return decideAndAppend({ ...on, watch: (l, state) => on.watch(l, state) || (!!d.met?.goal && MET_LINES.includes(l.type)), by, check: (state) => {
+      if (fromChat) chatAnswer('answer'); // as above, on the log as it is now
+      d = checks(state);
+      if (d.metPlan) d.met = goalMetApply(d.v, d.metPlan, by, fromChat ? { channel: 'chat' } : d.turn ? { channel: 'thread' } : {});
+      // the goal is to be marked met: its check has run, which takes minutes, so the Library's lock is taken only now, and
+      // before the guard (log-engine@1 §3); then it is all decided again, but for the check
+      if (d.met?.goal && !locked) throw Object.assign(new Error('the goal is to be marked met'), { code: TO_MEET });
+      return d;
+    }, lines: () => {
       if (d.again) return [];
       d.keep?.(); // the review's result, on disk before the answer that names its hash, and never before the answer is sure
-      return [...d.plan.parts, d.plan.line, ...(d.rule ? [d.rule] : []), ...d.threads.flatMap((t) => t.lines)];
-    } }), told ? null : () => answerRead(id));
+      return [...d.plan.parts, d.plan.line, ...(d.rule ? [d.rule] : []), ...(d.met?.lines ?? []), ...d.threads.flatMap((t) => t.lines)];
+    } });
+  }, heard ? null : () => answerRead(id));
+  try {
+    try { r = decide(); } catch (e) {
+      if (e?.cause?.code !== TO_MEET) throw e;
+      r = archiveLocked(() => { locked = true; return decide(); });
+    }
   } catch (e) { return notSaved(e); }
   if (d.again) return detailReanswer(d.again, { by, fromChat, fromTurn, files, typed: restWords.join(' ').trim(), picks });
-  const { v, turn, reviewFields, settled, asker, metPlan } = d;
+  const { v, turn, reviewFields, settled, asker, met } = d;
   // a long answer's parts mean nothing without the line that names them
   if (r.missing.includes(d.plan.line)) die(`${id} could not be answered: only a part of your words was written (${r.why}), which counts for nothing; send the answer again`);
   const missing = [];
   if (d.rule && r.missing.includes(d.rule)) missing.push({ step: 'rule', why: r.why });
-  const metNote = metPlan ? afterSave('goal-met', missing, () => {
-    try { return goalMetApply(v, metPlan, by, fromChat ? { channel: 'chat' } : turn ? { channel: 'thread' } : {}); } catch (e) {
-      // its lines are written, and only the archiving after them failed: the goal is met, and says so
-      if (!metPlan.g || logGet(metPlan.g.id)?.status !== 'met') throw e;
-      return `${metPlan.g.id} is met, but the Library items drawn for it were not all archived (${e.message}): artifact archive <slug> does the rest`;
-    }
-  }) : null;
+  const metNote = met ? met.said(r) : null;
+  if (met && metNote === null && met.lines.some((l) => r.missing.includes(l))) missing.push({ step: 'goal-met', why: r.why });
   // an --acks question: the owner's Yes sets each finding it names aside (ackFromAnswer). The answer stands
   // whatever happens here; the owner can still run ack --owner.
   const ackNote = acksList(v.acks).length ? afterSave('acks', missing, () => ackFromAnswer(id, by)) : null;
@@ -814,50 +843,54 @@ export function cmdAnswer() {
 // said/said_at/turn as an act's correction from their words), with any files beside it. The first
 // answer stays as it was; it is one more answer, owed until an act names
 // it (detailOutcome). A detail question approves nothing, so nothing else changes with it.
-export function detailReanswer(v, { by, fromChat, fromTurn, files, typed, picks }) {
-  for (const f of ['autonomy', 'rule', 'rule-scope', 'review-result', 'decline']) if (flags[f] !== undefined) die(`${v.id} is an answered detail question: a new answer is the owner's words or pick, without --${f}`);
-  if (flagStr('seen') && flagStr('seen') !== v.hash) die(`${v.id} changed since you saw it; reload and read it again before you answer`);
-  const picked = picks ? pickedLabel(v, flagStr('choice')) : null;
+export function detailReanswer({ id }, { by, fromChat, fromTurn, files, typed, picks }) {
   let corrected;
-  let channel = null;
-  if (fromTurn) {
-    const uid = flagStr('from-turn');
-    if (!TURN_ID.test(uid ?? '')) die("answer --from-turn <u-id>: the owner's turn whose words answer it");
-    const u = logGet(uid);
-    if (u?.type !== 'turn') die(`--from-turn ${uid}: no such turn`);
-    if (u.created_by !== 'owner') die(`--from-turn ${uid}: that turn is the ${u.created_by}'s; only the owner's words answer a question`);
-    // kit-74: nor a computer's, without owner:act
-    { const g = grantTurnWhy(u, uid); if (g) die(g); }
-    // said to this question: in its own thread, a thread on it (the card's "Start a thread"), or a
-    // thread where the supervisor named it before the turn
-    const ref = logGet(u.thread)?.subject?.ref ?? null;
-    // round 24 (AT F2): the turn rules every answer from a turn keeps (fix 19): a turn the owner sent with another
-    // open question's answering chip is kept for that answer; one written to another question answers this one only
-    // once that one is free; and one turn is the source of one decision at most
-    { const kept = reservedFor(u); if (kept && kept !== v.id) die(`--from-turn ${uid}: ${reservedWords(u, kept, `a new answer to ${v.id}`)}`); }
-    if (boundElsewhere(u, v.id) && !(boundTo(u) && !reservedFor(u))) die(boundElsewhereWhy(u, v.id));
-    { const one = turnDecisionWhy(u, v.id); if (one) die(`--from-turn ${uid}: ${one}`); }
-    if (!(v.thread && u.thread === v.thread) && ref !== `question:${v.id}` && !questionNamed(readLog().objects, u.thread, v.id, u.created_at)) die(`--from-turn ${uid}: that thread is about ${ref ?? 'nothing in particular'}, and no reply of yours there named ${v.id} before the turn; reply there first, with --refs question:${v.id}, and record the owner's answer to that`);
-    const c = flags.said !== undefined ? turnClause(u.text, flagStr('said'), clauseAt()) : { said: String(u.text), said_at: [0, String(u.text).length] };
-    if (c.why) die(`--said: ${c.why}`);
-    const clash = turnBindings(readLog().lines, uid).find((b) => spansOverlap(b.span, c.said_at));
-    if (clash) die(`--from-turn ${uid}: those words already ${clash.kind === 'answer' ? 'settled' : 'corrected'} ${clash.id}; one span settles one thing`);
-    corrected = { reason: c.said, said: c.said, said_at: c.said_at, turn: uid };
-    channel = 'thread';
-  } else if (fromChat) {
-    const said = flagStr('said').trim();
-    corrected = { reason: said, said };
-    channel = 'chat';
-  } else {
-    const words = typed || (files?.length && !picked ? `${plural(files.length, 'file')} dropped` : '');
-    if (!words && !picked) die(`answer ${v.id} "<your answer now>": give the words, or --choice "<label>"`);
-    corrected = { reason: (words || picked).replace(/\s+/g, ' ').trim(), ...(picked ? { choice: picked } : {}) };
-  }
-  const line = { type: 'question', op: 'set', id: v.id, ...(channel ? { channel } : {}), corrected, files };
-  if (!lineFits(line, by)) die(`${v.id}: that new answer is too long to keep on one line with what sits beside it; nothing was saved. Shorten it${files?.length ? ', or attach fewer files' : ''}`);
-  appendLog(line, by);
-  if (!fromChat && !fromTurn) nudgeSupervisor(`[devteam answer ${v.id} again from owner] their answer now: "${String(corrected.reason).slice(0, 200)}"; read it with: devteam.mjs detail ${v.id}${droppedWords(files)}`, droppedPaths(files));
-  out(`answered ${v.id} again${fromChat ? ' (from chat; listed on the dashboard for the owner to check)' : fromTurn ? ` (from ${corrected.turn}; listed on the dashboard for the owner to check)` : ''}: their answer now, read in place of the first (detail ${v.id})`);
+  const check = () => {
+    const v = openStill(id, ['answered']);
+    for (const f of ['autonomy', 'rule', 'rule-scope', 'review-result', 'decline']) if (flags[f] !== undefined) die(`${v.id} is an answered detail question: a new answer is the owner's words or pick, without --${f}`);
+    if (flagStr('seen') && flagStr('seen') !== v.hash) die(`${v.id} changed since you saw it; reload and read it again before you answer`);
+    const picked = picks ? pickedLabel(v, flagStr('choice')) : null;
+    let channel = null;
+    if (fromTurn) {
+      const uid = flagStr('from-turn');
+      if (!TURN_ID.test(uid ?? '')) die("answer --from-turn <u-id>: the owner's turn whose words answer it");
+      const u = logGet(uid);
+      if (u?.type !== 'turn') die(`--from-turn ${uid}: no such turn`);
+      if (u.created_by !== 'owner') die(`--from-turn ${uid}: that turn is the ${u.created_by}'s; only the owner's words answer a question`);
+      // kit-74: nor a computer's, without owner:act
+      { const g = grantTurnWhy(u, uid); if (g) die(g); }
+      // said to this question: in its own thread, a thread on it (the card's "Start a thread"), or a
+      // thread where the supervisor named it before the turn
+      const ref = logGet(u.thread)?.subject?.ref ?? null;
+      // round 24 (AT F2): the turn rules every answer from a turn keeps (fix 19): a turn the owner sent with another
+      // open question's answering chip is kept for that answer; one written to another question answers this one only
+      // once that one is free; and one turn is the source of one decision at most
+      { const kept = reservedFor(u); if (kept && kept !== v.id) die(`--from-turn ${uid}: ${reservedWords(u, kept, `a new answer to ${v.id}`)}`); }
+      if (boundElsewhere(u, v.id) && !(boundTo(u) && !reservedFor(u))) die(boundElsewhereWhy(u, v.id));
+      { const one = turnDecisionWhy(u, v.id); if (one) die(`--from-turn ${uid}: ${one}`); }
+      if (!(v.thread && u.thread === v.thread) && ref !== `question:${v.id}` && !questionNamed(readLog().objects, u.thread, v.id, u.created_at)) die(`--from-turn ${uid}: that thread is about ${ref ?? 'nothing in particular'}, and no reply of yours there named ${v.id} before the turn; reply there first, with --refs question:${v.id}, and record the owner's answer to that`);
+      const c = flags.said !== undefined ? turnClause(u.text, flagStr('said'), clauseAt()) : { said: String(u.text), said_at: [0, String(u.text).length] };
+      if (c.why) die(`--said: ${c.why}`);
+      const clash = turnBindings(readLog().lines, uid).find((b) => spansOverlap(b.span, c.said_at));
+      if (clash) die(`--from-turn ${uid}: those words already ${clash.kind === 'answer' ? 'settled' : 'corrected'} ${clash.id}; one span settles one thing`);
+      corrected = { reason: c.said, said: c.said, said_at: c.said_at, turn: uid };
+      channel = 'thread';
+    } else if (fromChat) {
+      const said = chatAnswer('answer'); // asked again here: a computer may have posted those words by now
+      corrected = { reason: said, said };
+      channel = 'chat';
+    } else {
+      const words = typed || (files?.length && !picked ? `${plural(files.length, 'file')} dropped` : '');
+      if (!words && !picked) die(`answer ${v.id} "<your answer now>": give the words, or --choice "<label>"`);
+      corrected = { reason: (words || picked).replace(/\s+/g, ' ').trim(), ...(picked ? { choice: picked } : {}) };
+    }
+    const line = { type: 'question', op: 'set', id: v.id, ...(channel ? { channel } : {}), corrected, files };
+    if (!lineFits(line, by)) die(`${v.id}: that new answer is too long to keep on one line with what sits beside it; nothing was saved. Shorten it${files?.length ? ', or attach fewer files' : ''}`);
+    return line;
+  };
+  try { decideAndAppend({ ...decisionOn(id, { heard: fromChat || fromTurn, turn: flagStr('from-turn') ?? null, load: () => wholeLog('not-plain') }), by, check, lines: (line) => [line] }); } catch (e) { return notSaved(e); }
+  if (!fromChat && !fromTurn) nudgeSupervisor(`[devteam answer ${id} again from owner] their answer now: "${String(corrected.reason).slice(0, 200)}"; read it with: devteam.mjs detail ${id}${droppedWords(files)}`, droppedPaths(files));
+  out(`answered ${id} again${fromChat ? ' (from chat; listed on the dashboard for the owner to check)' : fromTurn ? ` (from ${corrected.turn}; listed on the dashboard for the owner to check)` : ''}: their answer now, read in place of the first (detail ${id})`);
 }
 // Answering a question resolves its thread (kit-720, question-threads D2): each open thread whose
 // subject is the question (question:<qid>, "Ask about this") ends with the answer. The owner's own
@@ -900,7 +933,7 @@ export function questionThreadLines(qid, answer, by, { turn = null, objects = re
   });
 }
 // What became of each thread of questionThreadLines, once its lines are written or missing.
-function sayThreads(qid, threads, { missing, why }, turn) {
+export function sayThreads(qid, threads, { missing, why }, turn) {
   for (const t of threads) {
     const byHand = turn ? 'propose it yourself (thread ready)' : 'resolve it by hand (thread resolve)';
     if (t.why) { warn(`${t.id} stays open (${t.why}); ${qid} is answered, so ${byHand}`); continue; }
@@ -957,25 +990,30 @@ export function cmdRate() {
   const usage = 'usage: rate <qid> [--stake 1-3] [--urgency 1-3] [--settles <qid>… | --settles none] [--unsettles <qid>…] [--settles-if "<the answer that settles them>"]';
   if (!id) die(usage);
   supervisorOnly('rate');
-  const v = openQuestion(id);
-  // a detail question settles nothing: the owner's answer to it lands in its work, never another's (PR #961 H3)
-  if (v.detail && idsFlag('settles').length) die(`--settles: ${id} is a detail question, which settles nothing (its answer only says what a detail of ${v.ticket ?? 'its work'} should be); ask the other question on its own`);
-  const r = ratingFlags();
-  // a detail question stays stake 1, urgency 1: its card says it blocks nothing (round 7, N)
-  if (v.detail) for (const k of ['stake', 'urgency']) if (r[k] !== undefined && r[k] !== 1) die(`--${k} ${r[k]}: ${id} is a detail question, which is ${k} 1 (it blocks nothing, and its card says so); ask a question that does without --detail`);
-  const clear = flagStr('settles') === 'none';
-  const added = clear ? [] : idsFlag('settles').filter((x) => !v.settles.includes(x));
-  const drop = idsFlag('unsettles');
-  if (flags.settles === true || flags.unsettles === true) die(usage);
-  if (r.stake === undefined && r.urgency === undefined && flags.settles === undefined && !drop.length && flags['settles-if'] === undefined) die(usage);
-  for (const d of drop) if (!v.settles.includes(d)) die(`${id} doesn't settle ${d}`);
-  const settles = clear ? [] : [...v.settles, ...added].filter((x) => !drop.includes(x));
-  const stake = r.stake ?? v.stake ?? undefined;
-  const settlesIf = flagStr('settles-if') ?? v.settles_if ?? undefined;
-  if (flags['settles-if'] !== undefined && !settles.length) die('--settles-if needs --settles <qid>…: the questions that answer settles');
-  settleChecks({ self: id, kind: v.kind, stake, settles, added, settlesIf, choices: v.choices, about: questionAbout(v) });
-  const changed = clear || added.length || drop.length;
-  appendLog({ type: 'question', op: 'set', id, ...r, settles: changed ? settles : undefined, settles_if: flagStr('settles-if') }, 'supervisor');
+  let v, r, stake;
+  const check = () => {
+    v = openQuestion(id);
+    // a detail question settles nothing: the owner's answer to it lands in its work, never another's (PR #961 H3)
+    if (v.detail && idsFlag('settles').length) die(`--settles: ${id} is a detail question, which settles nothing (its answer only says what a detail of ${v.ticket ?? 'its work'} should be); ask the other question on its own`);
+    r = ratingFlags();
+    // a detail question stays stake 1, urgency 1: its card says it blocks nothing (round 7, N)
+    if (v.detail) for (const k of ['stake', 'urgency']) if (r[k] !== undefined && r[k] !== 1) die(`--${k} ${r[k]}: ${id} is a detail question, which is ${k} 1 (it blocks nothing, and its card says so); ask a question that does without --detail`);
+    const clear = flagStr('settles') === 'none';
+    const added = clear ? [] : idsFlag('settles').filter((x) => !v.settles.includes(x));
+    const drop = idsFlag('unsettles');
+    if (flags.settles === true || flags.unsettles === true) die(usage);
+    if (r.stake === undefined && r.urgency === undefined && flags.settles === undefined && !drop.length && flags['settles-if'] === undefined) die(usage);
+    for (const d of drop) if (!v.settles.includes(d)) die(`${id} doesn't settle ${d}`);
+    const settles = clear ? [] : [...v.settles, ...added].filter((x) => !drop.includes(x));
+    stake = r.stake ?? v.stake ?? undefined;
+    const settlesIf = flagStr('settles-if') ?? v.settles_if ?? undefined;
+    if (flags['settles-if'] !== undefined && !settles.length) die('--settles-if needs --settles <qid>…: the questions that answer settles');
+    settleChecks({ self: id, kind: v.kind, stake, settles, added, settlesIf, choices: v.choices, about: questionAbout(v) });
+    const changed = clear || added.length || drop.length;
+    return { type: 'question', op: 'set', id, ...r, settles: changed ? settles : undefined, settles_if: flagStr('settles-if') };
+  };
+  // what it settles is any question's line; whether one is about the same work, a ticket's or a feature's
+  try { decideAndAppend({ ...onWholeLog((l) => ['question', 'ticket', 'feature'].includes(l.type)), by: 'supervisor', check, lines: (line) => [line] }); } catch (e) { return notSaved(e); }
   ratingWarnings({ stake, urgency: r.urgency, blocks: v.blocks, def: v.default });
   const rank = inboxRanks(questions().filter(inInbox)).get(id);
   out(`rated ${id}${rank ? `: ${rank.position} of ${rank.of} in the Inbox, score ${rank.score}${rank.reason ? ` (${rank.reason})` : ''}` : ''}`);

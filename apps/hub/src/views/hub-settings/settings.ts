@@ -8,7 +8,7 @@ import { OA, SEC, oaBusy, oaDrawGrants, oaDrawPeople, oaDrawSignIn, oaFreshNote,
 import { boxLine, el } from '../hub-overview';
 import { tLine } from '../hub-threads';
 import { hubSettingsState } from './state';
-import { flash, toast, unflash } from '@shared/flash/flash';
+import { flash, flashState, toast, unflash } from '@shared/flash/flash';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- nodes with attached fields, and the box's JSON
 type Loose = any;
@@ -120,6 +120,8 @@ const notifyOn = () => (hs.box?.push ? Boolean(hubSettingsState.pushSub) : hs.NO
 export function paintSettings(): void {
   if (hs.selected !== hs.SETTINGS) return;
   const page = $('hub-settings');
+  // kit-2080: a message raised, cleared or dismissed shows in its row at once (failed, below)
+  if (!watching) flashState().on(paintSettings);
   watchPresses(page);
   // read before anything moves: a row made again takes its control out of the old one
   const had: Loose = page.contains(document.activeElement) ? document.activeElement : null;
@@ -128,6 +130,12 @@ export function paintSettings(): void {
   const sec = (name: string, rows: HTMLElement[][]) => { const [d] = keep(`sec:${name}`, [], () => { const s = el('div', 'sec'); s.append(el('div', 'lbl', name), el('div', 'rows')); return [s]; }); place(d.lastElementChild as HTMLElement, rows.flat()); return d; };
   // a row, by its key and name: made again only when its words, or the words, class or address of its value, change
   const row = (name: string, key: string, value: HTMLElement, desc: string, yours = false) => keep(`row:${key}:${name}`, [value === testBtn ? 'test' : value.id || value.outerHTML, desc, yours], () => setRow(name, key, value, desc, yours));
+  // kit-2080: why the last try on a row failed, under it. The flash that says so shows on the Overview alone (flash@3);
+  // the row reads the same message, so the two go together: at the next try, or once it is dismissed there
+  const failed = (key: string) => {
+    const f = flashState().list().find((x) => x.key === key);
+    return f ? keep(`failed:${key}`, [f.text], () => { const d = el('div', 'set-desc oa-err', f.text); d.setAttribute('role', 'alert'); Object.assign(d.style, { marginTop: '-8px', overflowWrap: 'anywhere' }); return [d]; }) : [];
+  };
   const text = (t: string, cls = '') => el('span', cls, t);
   const link = (href: string, words: string) => { const a = document.createElement('a'); a.href = href; a.textContent = words; a.dataset.k = `settings:${words}`; return a; };
   // This machine: on a box, the box line's parts; on a laptop, which kit serves this hub
@@ -167,7 +175,7 @@ export function paintSettings(): void {
     notifyNode.onclick = () => oaToast('View only: notifications are for Full people');
   }
   // View can't change it, so it isn't marked yours (the mock's own())
-  const notes = [row('New Inbox items', 'on this device', notifyNode, 'a notification on this device when any project asks you something', !view)];
+  const notes = [row('New Inbox items', 'on this device', notifyNode, 'a notification on this device when any project asks you something', !view), view ? [] : failed('push-perm')];
   if (notifyOn() && !view) {
     // one button, kept: its answer ("Test sent") and its focus outlive the 10 s repaint
     if (!testBtn) {
@@ -190,7 +198,7 @@ export function paintSettings(): void {
       };
     }
     const b = testBtn;
-    notes.push(row('Test', 'on this device', b, 'send one now, to see that this device gets them'));
+    notes.push(row('Test', 'on this device', b, 'send one now, to see that this device gets them'), failed('push-test'));
   }
   groups.push(sec('Notifications', notes));
   if (hs.box?.previews) {

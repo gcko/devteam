@@ -992,6 +992,9 @@ test('an output pipe that closes stops the run and cleans up every running file'
 });
 
 test('a killed runner\'s scratch folder is removed an hour on, once its file\'s process is gone', async (t) => {
+  // first, so no other teardown's failure skips it: a stopped process never ends by itself
+  let owner = 0;
+  t.after(() => { if (owner && /--test .*hang\.mjs/.test(argsOf(owner))) try { process.kill(owner, 'SIGKILL'); } catch {} });
   const f = hangEnv(t), { out } = f;
   const env = { ...f.env, DEVTEAM_TEST_SHARED_TMP: shortShared(t) };
   const run = runRunner([fx('hang.mjs')], { env, deadline: 60000 });
@@ -999,13 +1002,16 @@ test('a killed runner\'s scratch folder is removed an hour on, once its file\'s 
   const o = readJson(path.join(out, 'pids.json'));
   const twoHoursOld = () => { const at = Date.now() / 1000 - 7200; fs.utimesSync(o.scratch, at, at); };
   const next = async () => { const r = await runRunner([fx('pass.mjs')], { env }); assert.equal(r.code, 0, r.stdout + r.stderr); };
+  // The file's process, not the runner. Stopped here: with its runner dead, node --test ends itself
+  // (exit 7) at its next line of output, and it may not have reported the first test yet.
+  owner = Number(cliRead(fs.readFileSync, fs, path.join(o.scratch, '.dtr-owner'), 'utf8').split(' ')[0]);
+  assert.match(argsOf(owner), /--test .*hang\.mjs/, 'the owner is the file\'s process, not the runner');
+  process.kill(owner, 'SIGSTOP');
   process.kill(run.child.pid, 'SIGKILL');
   assert.equal((await run).signal, 'SIGKILL');
   twoHoursOld();
   await next();
   assert.equal(fs.existsSync(o.scratch), true, 'its file still runs there: left');
-  const owner = Number(cliRead(fs.readFileSync, fs, path.join(o.scratch, '.dtr-owner'), 'utf8').split(' ')[0]);
-  assert.match(argsOf(owner), /--test .*hang\.mjs/, 'the owner is the file\'s process, not the runner');
   process.kill(owner, 'SIGKILL');
   assert.ok(await deadSoon(owner));
   twoHoursOld();

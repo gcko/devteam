@@ -109,7 +109,7 @@ function install(home, version, { layout = 2, verified = true, cli = true } = {}
   const dir = path.join(home, '.devteam', 'hub', folder);
   const pkg = path.join(dir, 'node_modules', ...NAME.split('/'));
   fs.mkdirSync(pkg, { recursive: true });
-  const pair = pinPair({ name: NAME, version, integrity, resolved: `https://registry.npmjs.org/${NAME}/-/devteam-${version}.tgz`, layout });
+  const pair = pinPair({ name: NAME, version, integrity, resolved: `https://github.com/sanctuarycomputer/devteam/releases/download/v${version}/sanctuarycomputer-devteam-${version}.tgz`, layout });
   for (const [f, t] of Object.entries(pair)) fs.writeFileSync(path.join(dir, f), t);
   fs.writeFileSync(path.join(pkg, 'package.json'), `${JSON.stringify({ name: NAME, version, devteam: { layout } })}\n`);
   fs.cpSync(path.join(KIT, 'docs', 'devteam'), path.join(pkg, 'docs', 'devteam'), { recursive: true, filter: (p) => !/[\\/]docs[\\/]devteam[\\/](project|run)([\\/]|$)/.test(p) });

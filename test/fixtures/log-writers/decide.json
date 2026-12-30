@@ -3,10 +3,7 @@
   "functions": {
     "cmdDetail": {
       "kind": "decides",
-      "reads": "the detail question's newest answer, and whether work already carries it",
-      "tickets": [
-        "kit-1561"
-      ]
+      "reads": "the detail question's newest answer, and whether work already carries it"
     },
     "plannerNamesAsked": {
       "kind": "decides",

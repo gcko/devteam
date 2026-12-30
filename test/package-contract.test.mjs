@@ -1,5 +1,5 @@
-// kit-install@1 and apps-build@1 (kit-952): the pin pair's generator, the install trees, the fake
-// registry and npm, the apps' build's fake, the serving cases, and the package command's skeleton. The
+// kit-install@1 and @2 and apps-build@1 (kit-952): the pin pair's generator, the install trees, the fake
+// GitHub and npm, the apps' build's fake, the serving cases, and the package command's skeleton. The
 // contract is the comment above packagePinPair in docs/devteam/scripts/devteam.mjs; the fakes are
 // test/fixtures/kit-install/, test/fixtures/app-build/, test/fixtures/app-serving.json and
 // test/lib/fake-registry.mjs. Checks are numbered as in the ticket's spec (C1 to C16).
@@ -12,7 +12,7 @@ import vm from 'node:vm';
 import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { kit, testDir, bareProject } from './lib/kit.mjs';
-import { startFakeRegistry, FAILURES, FIXTURES, NAME, PUBLIC, statement } from './lib/fake-registry.mjs';
+import { startFakeRegistry, FAILURES, FIXTURES, NAME, packName } from './lib/fake-registry.mjs';
 import { cliRead } from './lib/cli-source.mjs';
 
 const SRC = cliRead(fs.readFileSync, fs, path.join(kit, 'scripts', 'devteam.mjs'), 'utf8');
@@ -46,6 +46,8 @@ function contractComment() {
 const prose = (c) => c.replace(/\n\/\/ */g, ' ');
 const pinOf = (m, layout) => ({ name: m.name, version: m.version, integrity: m.dist.integrity, resolved: m.dist.tarball, layout });
 const MANIFEST = readJson(path.join(KI, 'manifest.json'));
+const GH = 'https://github.com/sanctuarycomputer/devteam/releases/download';
+const assetOf = (version) => `${GH}/v${version}/sanctuarycomputer-devteam-${version}.tgz`;
 const sha512 = (b) => crypto.createHash('sha512').update(b).digest();
 // every file under dir, relative, with its bytes; symlinks as { link }
 function tree(dir) {
@@ -103,7 +105,7 @@ test('C3 the lockfile is version 3 with the root and the package only; package.j
     const e = lock.packages[`node_modules/${NAME}`];
     assert.deepEqual(Object.keys(e), ['version', 'resolved', 'integrity'], 'C3 the package entry: version, resolved, integrity, and no dependencies');
     assert.equal(e.version, MANIFEST.version, 'C3 its version');
-    assert.ok(e.resolved.startsWith(PUBLIC), 'C3 resolved on the public registry');
+    assert.equal(e.resolved, assetOf(MANIFEST.version), 'C3 resolved is the release asset');
     assert.equal(e.integrity, MANIFEST.dist.integrity, 'C3 its integrity');
     assert.ok(pair['package.json'].endsWith('}\n') && pair['package-lock.json'].endsWith('}\n'), 'C3 a final newline');
   }
@@ -117,11 +119,11 @@ test('C4 real npm ci --ignore-scripts --dry-run accepts the pair offline', { ski
   const u = path.join(tmp, `${n}-user-npmrc`), g = path.join(tmp, `${n}-global-npmrc`);
   fs.writeFileSync(u, ''); fs.writeFileSync(g, '');
   const env = { PATH: process.env.PATH, HOME: d, npm_config_userconfig: u, npm_config_globalconfig: g, npm_config_cache: path.join(d, '.cache') };
-  const r = spawnSync('npm', ['ci', '--ignore-scripts', '--dry-run', '--offline', `--registry=${PUBLIC}`, `--prefix=${d}`, '--workspaces=false'], { cwd: d, env, encoding: 'utf8', timeout: 120000 });
+  const r = spawnSync('npm', ['ci', '--ignore-scripts', '--dry-run', '--offline', `--prefix=${d}`, '--workspaces=false'], { cwd: d, env, encoding: 'utf8', timeout: 120000 });
   assert.equal(r.status, 0, `C4 npm ci accepts the pair: ${r.stdout}\n${r.stderr}`);
   assert.match(r.stdout, /added 1 package/, 'C4 one package');
   // D22: with --prefix=<its folder> and --workspaces=false real npm reads nothing above that folder
-  const dry = (cwd, flags) => spawnSync('npm', ['ci', '--ignore-scripts', '--dry-run', '--offline', `--registry=${PUBLIC}`, ...flags], { cwd, env, encoding: 'utf8', timeout: 120000 });
+  const dry = (cwd, flags) => spawnSync('npm', ['ci', '--ignore-scripts', '--dry-run', '--offline', ...flags], { cwd, env, encoding: 'utf8', timeout: 120000 });
   const root = scratch('npm-ws-root');
   const v = path.join(root, 'v', 'pin');
   fs.mkdirSync(v, { recursive: true });
@@ -133,7 +135,7 @@ test('C4 real npm ci --ignore-scripts --dry-run accepts the pair offline', { ski
     'node_modules/devteam-instance': { resolved: 'v/pin', link: true },
     'v/pin': { name: 'devteam-instance', dependencies: { [NAME]: entry.version, 'left-pad': '1.3.0' } },
     [`v/pin/node_modules/${NAME}`]: entry,
-    'v/pin/node_modules/left-pad': { version: '1.3.0', resolved: `${PUBLIC}left-pad/-/left-pad-1.3.0.tgz`, integrity: 'sha512-XI5MPzVNApjAyhQzphX8BkmKsKUxD4LdyK24iZeQEVcGHdNQ7wkvFiJcAJLZPpH0/SCNbwVFCcD9yJM4fwKiUjQ==' },
+    'v/pin/node_modules/left-pad': { version: '1.3.0', resolved: 'https://registry.npmjs.org/left-pad/-/left-pad-1.3.0.tgz', integrity: 'sha512-XI5MPzVNApjAyhQzphX8BkmKsKUxD4LdyK24iZeQEVcGHdNQ7wkvFiJcAJLZPpH0/SCNbwVFCcD9yJM4fwKiUjQ==' },
   } }));
   assert.match(dry(v, []).stdout, /added 2 packages/, "C4 without the flags npm takes a workspace root's lock above (the control)");
   const kept = dry(v, [`--prefix=${v}`, '--workspaces=false']);
@@ -173,36 +175,23 @@ test('C5 packagePinPair refuses bad input, guards in order, quoting nothing it w
   for (let i = 0; i + 1 < order.length; i++) refused({ ...pin, [order[i]]: bad[order[i]], [order[i + 1]]: bad[order[i + 1]] }, order[i], `${order[i]} before ${order[i + 1]}`);
   for (const v of ['v0.101.0', '0.101', '0.101.0-rc.1', '01.0.0', '1234567890.0.0']) refused({ ...pin, version: v }, 'version', `version ${v}`);
   for (const i of ['sha1-abc', `sha512-${'A'.repeat(86)}`, `${MANIFEST.dist.integrity}x`]) refused({ ...pin, integrity: i }, 'integrity', 'integrity not one sha512');
-  for (const r of ['http://registry.npmjs.org/@sanctuarycomputer/devteam/-/devteam-0.101.0.tgz', 'https://registry.example/@sanctuarycomputer/devteam/-/devteam-0.101.0.tgz', `${PUBLIC}@sanctuarycomputer/devteam/-/devteam-0.100.0.tgz`])
+  for (const r of ['http://registry.npmjs.org/@sanctuarycomputer/devteam/-/devteam-0.101.0.tgz', 'https://registry.example/@sanctuarycomputer/devteam/-/devteam-0.101.0.tgz', 'https://registry.npmjs.org/@sanctuarycomputer/devteam/-/devteam-0.101.0.tgz'])
     refused({ ...pin, resolved: r }, 'resolved', `resolved ${r}`);
   for (const l of [0, 3, '1', 1.5]) refused({ ...pin, layout: l }, 'layout', `layout ${JSON.stringify(l)}`);
   try { fn({ ...pin, version: 'SECRET-WORD' }); } catch (e) { assert.ok(!e.message.includes('SECRET-WORD'), 'C5 a refusal never quotes what it refused'); }
-  assert.equal(fn({ ...pin, name: 'devteam', resolved: `${PUBLIC}devteam/-/devteam-0.101.0.tgz` })['package.json'].includes('"devteam": "0.101.0"'), true, 'C5 an unscoped name');
+  assert.equal(fn({ ...pin, name: 'devteam', resolved: `${GH}/v0.101.0/devteam-0.101.0.tgz` })['package.json'].includes('"devteam": "0.101.0"'), true, 'C5 an unscoped name');
 });
 
 // ---- kit-install@2 (kit-1050) -------------------------------------------------------------------
 
-const GH = 'https://github.com/sanctuarycomputer/devteam/releases/download';
 const ghPin = (m, layout, repo = 'sanctuarycomputer/devteam') => ({ ...pinOf(m, layout), resolved: `https://github.com/${repo}/releases/download/v${m.version}/sanctuarycomputer-devteam-${m.version}.tgz` });
 
-test('C17 packagePinPair takes the GitHub release URL: test/fixtures/kit-install/github/ byte for byte, only the lock\'s resolved differing', () => {
+test('C17 packagePinPair takes the GitHub release URL, of any owner/repo, the pack named as npm pack names it', () => {
   const fn = pinPairFn();
   // npm pack's file name: a scoped name without its @ and with its / as -, an unscoped one as it is
   for (const [name, file] of [[NAME, `sanctuarycomputer-devteam-${MANIFEST.version}.tgz`], ['devteam', `devteam-${MANIFEST.version}.tgz`]]) {
     assert.doesNotThrow(() => fn({ ...pinOf(MANIFEST, 1), name, resolved: `${GH}/v${MANIFEST.version}/${file}` }), 'C17 the pack name is npm pack\'s');
   }
-  const pair = fn(ghPin(MANIFEST, 1));
-  assert.equal(pair['package.json'], read(path.join(KI, 'github', 'package.json')), 'C17 package.json is the github fixture\'s, byte for byte');
-  assert.equal(pair['package-lock.json'], read(path.join(KI, 'github', 'package-lock.json')), 'C17 the lock is the github fixture\'s, byte for byte');
-  const npm = fn(pinOf(MANIFEST, 1));
-  assert.equal(pair['package.json'], npm['package.json'], 'C17 package.json is the same in both forms');
-  const a = JSON.parse(pair['package-lock.json']), b = JSON.parse(npm['package-lock.json']);
-  const e = `node_modules/${NAME}`;
-  assert.equal(a.packages[e].resolved, `${GH}/v${MANIFEST.version}/sanctuarycomputer-devteam-${MANIFEST.version}.tgz`, 'C17 resolved is the release asset');
-  a.packages[e].resolved = b.packages[e].resolved;
-  assert.deepEqual(a, b, 'C17 only resolved differs');
-  assert.deepEqual(Object.keys(JSON.parse(pair['package-lock.json']).packages[e]), ['version', 'resolved', 'integrity'], 'C17 the same key order');
-  assert.deepEqual(JSON.parse(pair['package-lock.json']).packages[''].dependencies, { [NAME]: MANIFEST.version }, 'C17 the lock root\'s spec is the version');
   // which repository is right is each caller's check, against main's upstream_repo
   let other;
   assert.doesNotThrow(() => { other = fn(ghPin(MANIFEST, 2, 'acme/devteam-fork.v2')); }, 'C17 another owner/repo is taken');
@@ -233,14 +222,15 @@ test('C19 the comment above packagePinPair states kit-install@2', () => {
   const c = prose(contractComment());
   for (const [what, re] of [
     ['its name', /kit-install@2/],
-    ['the setting and its default', /package_source is github or npm, an owner setting \(governance-edit\)[\s\S]*Unset \(kit-1975\), [\s\S]*github, until npm has name@version with the integrity of its GitHub release[\s\S]*then npm/],
+    ['the only source', /GitHub's release files\. Since kit-2284[\s\S]*it is the only one: the kit's package is never read or fetched from npm's registry/],
+    ['the setting', /package_source stays an owner setting \(governance-edit\)[\s\S]*it picks nothing: unset, github, npm or any other value, the source is GitHub/],
+    ['a pair of npm\'s tarball', /A pair naming anything else, npm's tarball too, is no pin: package install and merge refuse it/],
     ['the release URL', /https:\/\/github\.com\/<upstream_repo>\/releases\/download\/v<version>\/<pack>/],
     ['the pack name', /<pack> is npm pack's file name: the name without its @, its \/ as -, then -<version>\.tgz/],
-    ['only resolved differs', /Only resolved differs between the forms/],
     ['the fetcher\'s rules', /githubAsset[\s\S]*empty environment[\s\S]*at most 5 redirects[\s\S]*github\.com or a host ending in \.githubusercontent\.com[\s\S]*15 s from its creation to its headers[\s\S]*120 s[\s\S]*64 MiB for a pack and 1 MiB for a bundle[\s\S]*no Authorization header or token/],
     ['what an answer means', /a 404 is unpublished; no answer in time, a network error, a 5xx or 429 is unreachable/],
     ['the test origin', /DEVTEAM_GITHUB_DOWNLOAD[\s\S]*exactly http:\/\/127\.0\.0\.1:<port>\/[\s\S]*EDEVTEAMGITHUB[\s\S]*<base>-\/githubusercontent\/<host>\/<p>/],
-    ['the test trust root', /DEVTEAM_SIGSTORE_TEST_CA[\s\S]*only beside a loopback DEVTEAM_NPM_REGISTRY or DEVTEAM_GITHUB_DOWNLOAD/],
+    ['the test trust root', /DEVTEAM_SIGSTORE_TEST_CA[\s\S]*only beside a loopback DEVTEAM_GITHUB_DOWNLOAD/],
     ['the pack\'s manifest', /packManifest\(bytes\) reads a pack's package\/package\.json[\s\S]*only what npm pack writes[\s\S]*refused, never misread/],
     ['its files and bins', /files is every file as \{ path, size, sha256 \} and bins each key npm links in node_modules\/\.bin\//],
     ['the second check after install', /The second check after install[\s\S]*kit-1054[\s\S]*exactly files and bins[\s\S]*refuses the install and removes it/],
@@ -259,7 +249,7 @@ function checkFolder(dir, { version, layout, verified }) {
   const name = path.basename(dir);
   assert.equal(name, folderOf(version), `C6 ${name}: <version>-<first 12 hex of the integrity's sha512>`);
   const integrity = `sha512-${sha512(TARBALLS[version]).toString('base64')}`;
-  const pair = fn({ name: NAME, version, integrity, resolved: `${PUBLIC}${NAME}/-/devteam-${version}.tgz`, layout });
+  const pair = fn({ name: NAME, version, integrity, resolved: assetOf(version), layout });
   for (const f of ['package.json', 'package-lock.json']) assert.equal(read(path.join(dir, f)), pair[f], `C6 ${name}/${f} is packagePinPair's`);
   const script = read(path.join(dir, 'node_modules', NAME, 'docs', 'devteam', 'scripts', 'devteam.mjs')).split('\n');
   const pkg = readJson(path.join(dir, 'node_modules', NAME, 'package.json'));
@@ -309,7 +299,7 @@ test('C6 test/fixtures/kit-install/ holds each tree kit-install@1 names, and C7 
   assert.equal(fs.readlinkSync(path.join(H, 'current')), folderOf('1.0.0'), 'C6 hub/current names the hub folder');
 });
 
-// ---- kit-install@1: the fake registry and npm -------------------------------------------------
+// ---- the fake GitHub and npm --------------------------------------------------------------------
 
 const npmEnv = (reg, extra = {}) => {
   const u = path.join(reg.dir, 'user-npmrc'), g = path.join(reg.dir, 'global-npmrc');
@@ -319,279 +309,120 @@ const npmEnv = (reg, extra = {}) => {
 };
 // HERE stands for --prefix=<the folder the call runs in>; npm() fills it in
 const HERE = '--prefix=<here>';
-const FLAGS = (reg) => [`--registry=${reg.url}`, '--ignore-scripts', HERE, '--workspaces=false'];
-// view's folder: made for the call, holding only a package.json the step writes
-const viewDir = (name = 'view') => { const d = scratch(name); fs.writeFileSync(path.join(d, 'package.json'), '{}\n'); return d; };
-const npm = (reg, args, { cwd = viewDir(), env = npmEnv(reg) } = {}) => spawnSync('npm', args.map((a) => (a === HERE ? `--prefix=${cwd}` : a)), { cwd, env, encoding: 'utf8', timeout: 60000 });
-const pinDir = (version = '0.101.0', layout = 1) => {
-  const d = scratch(`pin-${version}`);
-  const integrity = `sha512-${sha512(TARBALLS[version]).toString('base64')}`;
-  const pair = pinPairFn()({ name: NAME, version, integrity, resolved: `${PUBLIC}${NAME}/-/devteam-${version}.tgz`, layout });
-  for (const [f, t] of Object.entries(pair)) fs.writeFileSync(path.join(d, f), t);
-  return d;
+const FLAGS = ['--offline', '--ignore-scripts', HERE, '--workspaces=false'];
+const npm = (reg, args, { cwd, env = npmEnv(reg) }) => spawnSync('npm', args.map((a) => (a === HERE ? `--prefix=${cwd}` : a)), { cwd, env, encoding: 'utf8', timeout: 60000 });
+// the scratch folder the install step runs npm in: the pack, and a pair whose dependency is that file
+const packDir = (version = '0.101.0', at = scratch(`pack-${version}`)) => {
+  const file = packName(NAME, version);
+  const dependencies = { [NAME]: `file:${file}` };
+  fs.mkdirSync(at, { recursive: true });
+  fs.writeFileSync(path.join(at, file), TARBALLS[version]);
+  fs.writeFileSync(path.join(at, 'package.json'), `${JSON.stringify({ name: 'devteam-instance', private: true, dependencies })}\n`);
+  fs.writeFileSync(path.join(at, 'package-lock.json'), `${JSON.stringify({ name: 'devteam-instance', lockfileVersion: 3, requires: true, packages: { '': { name: 'devteam-instance', dependencies }, [`node_modules/${NAME}`]: { version, resolved: `file:${file}`, integrity: `sha512-${sha512(TARBALLS[version]).toString('base64')}` } } })}\n`);
+  return at;
 };
-const slsa = async (reg, version = '0.101.0') => {
-  const r = await fetch(`${reg.url}-/npm/v1/attestations/${NAME.replace('/', '%2f')}@${version}`);
-  if (r.status !== 200) return { status: r.status };
-  const b = await r.json();
-  const a = b.attestations.find((x) => x.predicateType === 'https://slsa.dev/provenance/v1');
-  return { status: 200, st: JSON.parse(Buffer.from(a.bundle.dsseEnvelope.payload, 'base64')) };
-};
-const readFacts = (st) => ({
-  digest: st.subject[0].digest.sha512,
-  repo: st.predicate.buildDefinition.externalParameters.workflow.repository.replace(/^https:\/\/github\.com\//, ''),
-  workflow: st.predicate.buildDefinition.externalParameters.workflow.path,
-  ref: st.predicate.buildDefinition.externalParameters.workflow.ref,
-  commit: st.predicate.buildDefinition.resolvedDependencies[0].digest.gitCommit,
-});
-const hex = (integrity) => Buffer.from(integrity.replace(/^sha512-/, ''), 'base64').toString('hex');
 
-test('C12 the fake registry serves the manifest, the tarball and the attestations; its npm is first on PATH and installs the pin', async () => {
+test('C12 the fake GitHub is a loopback one the environment names, its npm is first on PATH, and that npm installs a fetched pack', async () => {
   const reg = await startFakeRegistry();
   try {
     assert.match(reg.url, /^http:\/\/127\.0\.0\.1:\d+\/$/, 'C12 a loopback port');
     const which = spawnSync('sh', ['-c', 'command -v npm'], { env: reg.env(), encoding: 'utf8' });
     assert.equal(which.stdout.trim(), path.join(reg.bin, 'npm'), 'C12 the fake npm is first on PATH');
-    assert.equal(reg.env().DEVTEAM_NPM_REGISTRY, reg.url, 'C12 env() names the registry for the kit');
-    const bundle = await (await fetch(`${reg.url}-/npm/v1/attestations/${NAME.replace('/', '%2f')}@0.101.0`)).json();
-    assert.deepEqual(bundle.attestations.map((a) => a.predicateType), ['https://github.com/npm/attestation/tree/main/specs/publish/v0.1', 'https://slsa.dev/provenance/v1'], 'C12 the bundle is two attestations, publish and one SLSA, as real npm serves');
+    assert.equal(reg.env().DEVTEAM_GITHUB_DOWNLOAD, reg.url, 'C12 env() names the fake GitHub for the kit');
     assert.equal(reg.env({ ...process.env, HOME: os.homedir() }).HOME, reg.home, "C12 env() sets a HOME of the fake's own");
     assert.ok(reg.home.startsWith(reg.dir) && fs.statSync(reg.home).isDirectory(), "C12 inside the fake's folder");
-    const m = await (await fetch(`${reg.url}${NAME.replace('/', '%2f')}/0.101.0`)).json();
-    assert.deepEqual(m, MANIFEST, 'C12 the manifest is the fixture manifest');
-    assert.deepEqual(m.devteam, { layout: 1 }, "C12 the manifest carries the package's layout");
-    const m2 = await (await fetch(`${reg.url}${NAME.replace('/', '%2f')}/1.0.0`)).json();
-    assert.deepEqual([m2.devteam, m2.bin], [{ layout: 2 }, { devteam: 'docs/devteam/scripts/cli.mjs' }], "C12 1.0.0's manifest: layout 2, and bin");
-    const t = Buffer.from(await (await fetch(`${reg.url}${NAME}/-/devteam-0.101.0.tgz`)).arrayBuffer());
-    assert.equal(`sha512-${sha512(t).toString('base64')}`, MANIFEST.dist.integrity, "C12 the tarball is the manifest's integrity");
-    const v = npm(reg, ['view', `${NAME}@0.101.0`, '--json', ...FLAGS(reg)]);
-    assert.equal(v.status, 0, v.stderr);
-    assert.deepEqual(JSON.parse(v.stdout), MANIFEST, 'C12 npm view answers the manifest');
-    const vi = npm(reg, ['view', `${NAME}@0.101.0`, 'dist.integrity', ...FLAGS(reg)]);
-    assert.equal(vi.stdout.trim(), MANIFEST.dist.integrity, 'C12 npm view <field>');
-    const d = pinDir();
-    const ci = npm(reg, ['ci', ...FLAGS(reg)], { cwd: d });
-    assert.equal(ci.status, 0, `C12 npm ci installs the pin: ${ci.stderr}`);
+    // npm's registry is not served: no manifest, no tarball, no attestation (kit-2284)
+    for (const p of [`${NAME.replace('/', '%2f')}/0.101.0`, `${NAME}/-/devteam-0.101.0.tgz`, `-/npm/v1/attestations/${NAME.replace('/', '%2f')}@0.101.0`]) assert.equal((await fetch(`${reg.url}${p}`)).status, 404, `C12 ${p}: a 404`);
+    const n0 = reg.requests().length;
+    const d = packDir();
+    const ci = npm(reg, ['ci', ...FLAGS], { cwd: d });
+    assert.equal(ci.status, 0, `C12 npm ci installs the pack: ${ci.stderr}`);
     sameTree(tree(path.join(d, 'node_modules', NAME)), tree(path.join(KI, 'kit-link', folderOf('0.101.0'), 'node_modules', NAME)), "C12 npm ci gives the verified tree's package");
-    const au = npm(reg, ['audit', 'signatures', ...FLAGS(reg)], { cwd: d });
-    assert.equal(au.status, 0, au.stderr);
-    assert.match(au.stdout, /1 package has a verified attestation/, 'C12 audit signatures verifies the attestation');
-    const { st } = await slsa(reg);
-    assert.deepEqual(readFacts(st), { digest: hex(MANIFEST.dist.integrity), ...readJson(path.join(KI, 'kit-link', folderOf('0.101.0'), 'verified.json')).provenance }, "C12 the statement: the integrity's digest, and the verified tree's provenance");
+    assert.equal(reg.requests().length, n0, 'C12 npm asked for nothing');
     const calls = reg.calls();
-    assert.deepEqual(calls.map((c) => [c.argv[0], c.status]), [['view', 0], ['view', 0], ['ci', 0], ['audit', 0]], 'C12 every call is recorded, with its exit');
-    assert.deepEqual(Object.keys(calls[0].npm_env).sort(), ['npm_config_globalconfig', 'npm_config_userconfig'], "C12 with the npm config it saw");
+    assert.deepEqual(calls.map((c) => [c.argv[0], c.status]), [['ci', 0]], 'C12 every call is recorded, with its exit');
+    assert.deepEqual(Object.keys(calls[0].npm_env).sort(), ['npm_config_globalconfig', 'npm_config_userconfig'], 'C12 with the npm config it saw');
   } finally { await reg.close(); }
-  const sha = 'c'.repeat(40);
-  const own = await startFakeRegistry({ commits: { '0.101.0': sha } });
-  try {
-    assert.equal(readFacts((await slsa(own)).st).commit, sha, "C12 commits: a test's own upstream commit is the statement's");
-  } finally { await own.close(); }
 });
 
 test('C13 each failure, driven once', async () => {
-  assert.deepEqual(FAILURES, ['unreachable', 'integrity', 'no-attestation', 'repo', 'workflow', 'ref', 'commit', 'digest', 'old-npm', 'hostile-env', 'server-error', 'attestation-gone', 'redirect'], 'C13 the failures kit-install@1 names, an outage, an advertised bundle gone, and a redirect');
+  assert.deepEqual(FAILURES, ['unreachable', 'old-npm', 'hostile-env', 'server-error'], 'C13 the failures: GitHub gone or down, an old npm, a hostile environment (GitHub\'s own are GITHUB_FAILURES)');
   const reg = await startFakeRegistry();
-  const seen = [];
+  const pack = `${reg.url}sanctuarycomputer/devteam/releases/download/v0.101.0/${packName(NAME, '0.101.0')}`;
+  const get = () => fetch(pack, { redirect: 'manual' }).then((r) => r.status, () => 'no answer');
   try {
-    const d = pinDir();
-    const base = await slsa(reg);
-    const want = readFacts(base.st);
-    for (const f of FAILURES) {
-      await reg.fail(f);
-      if (f === 'unreachable') {
-        await assert.rejects(fetch(`${reg.url}${NAME.replace('/', '%2f')}/0.101.0`), 'C13 unreachable: nothing answers');
-        const v = npm(reg, ['view', `${NAME}@0.101.0`, '--json', ...FLAGS(reg)]);
-        assert.equal(v.status, 1, 'C13 unreachable: npm view fails');
-        assert.match(v.stderr, /npm error code (ECONN|UND_ERR)/, 'C13 unreachable: as a dropped connection');
-      } else if (f === 'integrity') {
-        const v = npm(reg, ['view', `${NAME}@0.101.0`, 'dist.integrity', ...FLAGS(reg)]);
-        assert.notEqual(v.stdout.trim(), MANIFEST.dist.integrity, "C13 integrity: the registry's integrity differs from the pin's");
-        const ci = npm(reg, ['ci', ...FLAGS(reg)], { cwd: pinDir() });
-        assert.equal(ci.status, 1, 'C13 integrity: npm ci refuses');
-        assert.match(ci.stderr, /EINTEGRITY/, 'C13 integrity: EINTEGRITY');
-      } else if (f === 'no-attestation') {
-        assert.equal((await slsa(reg)).status, 404, 'C13 no-attestation: the bundle is a 404');
-        const mf = await (await fetch(`${reg.url}${NAME.replace('/', '%2f')}/0.101.0`)).json();
-        assert.equal(mf.dist.attestations, undefined, 'C13 no-attestation: and the manifest advertises none');
-        const au = npm(reg, ['audit', 'signatures', ...FLAGS(reg)], { cwd: (await installed(reg)) });
-        assert.equal(au.status, 0, 'C13 no-attestation: audit signatures passes on registry signatures, as real npm does for none advertised (the kit must refuse it itself)');
-        assert.doesNotMatch(au.stdout, /attestation/, 'C13 no-attestation: and verifies none');
-      } else if (['repo', 'workflow', 'ref', 'commit', 'digest'].includes(f)) {
-        const got = readFacts((await slsa(reg)).st);
-        const differs = Object.keys(want).filter((k) => got[k] !== want[k]);
-        assert.deepEqual(differs, [f], `C13 ${f}: the statement differs in ${f} only`);
-        const au = npm(reg, ['audit', 'signatures', ...FLAGS(reg)], { cwd: (await installed(reg)) });
-        assert.equal(au.status, f === 'digest' ? 1 : 0, `C13 ${f}: audit signatures ${f === 'digest' ? 'refuses a subject that is not the package' : 'passes: the signature is valid, the claim is not'}`);
-      } else if (f === 'old-npm') {
-        assert.equal(npm(reg, ['--version']).stdout.trim(), '9.4.2', 'C13 old-npm: npm --version is under 9.5');
-        const au = npm(reg, ['audit', 'signatures', ...FLAGS(reg)], { cwd: (await installed(reg)) });
-        assert.doesNotMatch(au.stdout, /attestation/, 'C13 old-npm: audit signatures checks no attestation');
-      } else if (f === 'server-error') {
-        assert.equal((await fetch(`${reg.url}${NAME.replace('/', '%2f')}/0.101.0`)).status, 503, 'C13 server-error: a 503');
-        assert.equal((await slsa(reg)).status, 503, 'C13 server-error: the bundle too');
-        const v = npm(reg, ['view', `${NAME}@0.101.0`, '--json', ...FLAGS(reg)]);
-        assert.equal(v.status, 1, 'C13 server-error: npm view fails');
-        assert.match(v.stderr, /npm error code E503/, 'C13 server-error: with E503');
-        const cid = npm(reg, ['ci', '--dry-run', ...FLAGS(reg)], { cwd: d });
-        assert.equal(cid.status, 1, 'C13 server-error: npm ci fails');
-        assert.match(cid.stderr, /npm error code E503/, 'C13 server-error: npm ci with E503, never E404 (unpublished)');
-        const au = npm(reg, ['audit', 'signatures', ...FLAGS(reg)], { cwd: (await installed(reg)) });
-        assert.equal(au.status, 1, 'C13 server-error: audit signatures fails');
-        assert.match(au.stderr, /npm error code E503/, 'C13 server-error: audit with E503, never E404 (attestation gone)');
-      } else if (f === 'attestation-gone') {
-        const mf = await (await fetch(`${reg.url}${NAME.replace('/', '%2f')}/0.101.0`)).json();
-        assert.ok(mf.dist.attestations, 'C13 attestation-gone: the manifest advertises attestations');
-        assert.equal((await slsa(reg)).status, 404, 'C13 attestation-gone: the bundle is a 404');
-        const au = npm(reg, ['audit', 'signatures', ...FLAGS(reg)], { cwd: (await installed(reg)) });
-        assert.equal(au.status, 1, 'C13 attestation-gone: audit signatures fails, as real npm does');
-        assert.match(au.stderr, /npm error code E404/, 'C13 attestation-gone: E404');
-      } else if (f === 'redirect') {
-        const at = `${reg.url}-/npm/v1/attestations/${NAME.replace('/', '%2f')}@0.101.0`;
-        const r = await fetch(at, { redirect: 'manual' });
-        assert.equal(r.status, 302, 'C13 redirect: the bundle is a 302');
-        const to = new URL(r.headers.get('location'));
-        assert.ok(to.origin === new URL(reg.url).origin && to.pathname !== new URL(at).pathname, `C13 redirect: to another path the fake serves (${to})`);
-        const followed = await fetch(at);
-        assert.equal(followed.status, 200, 'C13 redirect: a fetch that follows it gets the bundle, so a kit that follows goes red');
-        const fb = await followed.json();
-        const fa = fb.attestations.find((x) => x.predicateType === 'https://slsa.dev/provenance/v1');
-        assert.deepEqual(readFacts(JSON.parse(Buffer.from(fa.bundle.dsseEnvelope.payload, 'base64'))), want, 'C13 redirect: the same bundle, every guard passing');
-        assert.equal((await fetch(`${reg.url}${NAME.replace('/', '%2f')}/0.101.0`)).status, 200, 'C13 redirect: the bundle only');
-      } else if (f === 'hostile-env') {
-        const e = reg.env();
-        assert.ok(Object.keys(e).some((k) => /^npm_config_registry$/i.test(k)) && Object.keys(e).some((k) => /^NPM_CONFIG_/.test(k)), 'C13 hostile-env: env() carries npm config pointing elsewhere');
-        assert.equal(e['npm_config_@sanctuarycomputer:registry'], 'http://127.0.0.1:9/', "C13 hostile-env: and a scoped registry for the package's scope");
-        const vd = viewDir('hostile-view');
-        const raw = spawnSync('npm', ['view', `${NAME}@0.101.0`, '--json', `--registry=${reg.url}`, '--ignore-scripts', `--prefix=${vd}`, '--workspaces=false'], { cwd: vd, env: { ...e, ...npmEnv(reg) }, encoding: 'utf8', timeout: 60000 });
-        assert.equal(raw.status, 1, 'C13 hostile-env: npm refuses a call that passed the config on');
-        assert.match(raw.stderr, /npm config from the environment reached npm/, 'C13 hostile-env: and says so');
-        assert.match(raw.stderr, /npm_config_@sanctuarycomputer:registry/, 'C13 hostile-env: naming the scoped registry too');
-        // npm reads the npm_config_ prefix in any letter case, so the hostile env holds a mixed-case name
-        const MIXED = 'Npm_Config_@sanctuarycomputer:registry';
-        assert.equal(e[MIXED], 'http://127.0.0.1:9/', 'C13 hostile-env: env() carries a mixed-case npm_config_ name');
-        // a kit that strips only the two spellings npm_config_* and NPM_CONFIG_*
-        const two = Object.fromEntries(Object.entries(e).filter(([k]) => !k.startsWith('npm_config_') && !k.startsWith('NPM_CONFIG_')));
-        const vd2 = viewDir('hostile-view-two-spellings');
-        const half = spawnSync('npm', ['view', `${NAME}@0.101.0`, '--json', `--registry=${reg.url}`, '--ignore-scripts', `--prefix=${vd2}`, '--workspaces=false'], { cwd: vd2, env: { ...two, npm_config_userconfig: npmEnv(reg).npm_config_userconfig, npm_config_globalconfig: npmEnv(reg).npm_config_globalconfig }, encoding: 'utf8', timeout: 60000 });
-        assert.equal(half.status, 1, 'C13 hostile-env: a kit that strips only npm_config_* and NPM_CONFIG_* is refused');
-        assert.match(half.stderr, /npm config from the environment reached npm: Npm_Config_@sanctuarycomputer:registry/, 'C13 hostile-env: naming the mixed-case name it left');
-        assert.equal(npm(reg, ['view', `${NAME}@0.101.0`, '--json', ...FLAGS(reg)]).status, 0, 'C13 hostile-env: the same call with the config dropped passes');
-      }
-      seen.push(f);
-    }
+    assert.equal(await get(), 302, 'C13 no failure: the release answers');
+    await reg.fail('unreachable');
+    assert.equal(await get(), 'no answer', 'C13 unreachable: the connection is reset');
+    await reg.fail('server-error');
+    assert.equal(await get(), 503, 'C13 server-error: a 503');
+    await reg.fail('old-npm');
+    assert.equal(npm(reg, ['--version'], { cwd: scratch('v') }).stdout.trim(), '9.4.2', 'C13 old-npm: npm --version is under 9.5');
+    await reg.fail('hostile-env');
+    const e = reg.env();
+    const MIXED = 'Npm_Config_@sanctuarycomputer:registry';
+    assert.deepEqual([e.npm_config_registry, e['npm_config_@sanctuarycomputer:registry'], e[MIXED]], Array(3).fill('http://127.0.0.1:9/'), 'C13 hostile-env: env() carries npm config pointing elsewhere, scoped and mixed-case too');
+    const own = Object.fromEntries(Object.entries(npmEnv(reg)).filter(([k]) => /^npm_config_/.test(k)));
+    const raw = npm(reg, ['ci', ...FLAGS], { cwd: packDir(), env: { ...e, ...own } });
+    assert.equal(raw.status, 1, 'C13 hostile-env: npm refuses a call that passed the config on');
+    assert.match(raw.stderr, /npm config from the environment reached npm: .*npm_config_@sanctuarycomputer:registry/, 'C13 hostile-env: and says so');
+    // a kit that strips only the two spellings npm_config_* and NPM_CONFIG_*
+    const two = Object.fromEntries(Object.entries(e).filter(([k]) => !k.startsWith('npm_config_') && !k.startsWith('NPM_CONFIG_')));
+    const half = npm(reg, ['ci', ...FLAGS], { cwd: packDir(), env: { ...two, ...own } });
+    assert.match(half.stderr, new RegExp(`npm config from the environment reached npm: ${MIXED}`), 'C13 hostile-env: a kit that leaves the mixed-case name is refused, naming it');
+    assert.equal(npm(reg, ['ci', ...FLAGS], { cwd: packDir() }).status, 0, 'C13 hostile-env: the same call with the config dropped passes');
     await reg.fail(null);
-    assert.equal(npm(reg, ['view', `${NAME}@0.101.0`, '--json', ...FLAGS(reg)]).status, 0, 'C13 no failure again: answered');
-    assert.equal(npm(reg, ['ci', ...FLAGS(reg)], { cwd: d }).status, 0, 'C13 no failure again: installed');
-  } finally {
-    await Promise.all([reg.close(), reg.close()]).catch((e) => assert.fail(`C13 close(), twice at once, stops the fake once: ${e.message}`));
-  }
-  assert.ok(!fs.existsSync(reg.dir), 'C13 close(), even twice at once, removes the fake\'s folder');
-  assert.deepEqual(seen, FAILURES, 'C13 every failure was driven');
+    assert.equal(await get(), 302, 'C13 no failure again: answered');
+    await assert.rejects(reg.fail('nope'), /no failure called nope/, 'C13 an unknown failure is an error');
+  } finally { await reg.close(); }
 });
-// a pin installed while no failure is set, for audit signatures to read
-async function installed(reg) {
-  const was = JSON.parse(cliRead(fs.readFileSync, fs, path.join(reg.dir, 'state.json'), 'utf8')).fail;
-  await reg.fail(null);
-  const d = pinDir();
-  const ci = npm(reg, ['ci', ...FLAGS(reg)], { cwd: d });
-  assert.equal(ci.status, 0, ci.stderr);
-  await reg.fail(was);
-  return d;
-}
 
 test('C14 the fake npm refuses a call that breaks the calling rules', async () => {
   const reg = await startFakeRegistry();
   try {
-    const view = ['view', `${NAME}@0.101.0`, '--json'];
     const refused = (args, opts, re, what) => {
-      const r = npm(reg, args, opts);
-      assert.equal(r.status, 1, `C14 ${what}: refused`);
+      const r = npm(reg, args, { cwd: packDir(), ...opts });
+      assert.equal(r.status, 1, `C14 ${what}: refused (${r.stdout})`);
       assert.match(r.stderr, re, `C14 ${what}: ${r.stderr}`);
     };
-    refused([...view, '--ignore-scripts'], {}, /exactly one --registry=/, 'no --registry');
-    refused([...view, '--registry=http://127.0.0.1:9/', '--ignore-scripts'], {}, /exactly one --registry=/, 'another registry');
-    refused([...view, `--registry=${PUBLIC}`, '--ignore-scripts'], {}, /exactly one --registry=/, 'the public registry while DEVTEAM_NPM_REGISTRY names the fake');
-    refused([...view, `--registry=${reg.url}`, `--registry=${reg.url}`, '--ignore-scripts'], {}, /exactly one --registry=/, 'two --registry=');
-    refused([...view, `--registry=${reg.url}`], {}, /--ignore-scripts/, 'no --ignore-scripts');
-    refused([...view, ...FLAGS(reg)], { env: npmEnv(reg, { npm_config_cache: '/tmp/x' }) }, /npm config from the environment reached npm: npm_config_cache/, 'any other npm_config_ variable');
-    refused([...view, ...FLAGS(reg)], { env: npmEnv(reg, { NPM_CONFIG_REGISTRY: 'http://127.0.0.1:9/' }) }, /npm config from the environment reached npm: NPM_CONFIG_REGISTRY/, 'an upper-case NPM_CONFIG_ variable');
-    refused([...view, ...FLAGS(reg)], { env: npmEnv(reg, { Npm_Config_Registry: 'http://127.0.0.1:9/' }) }, /npm config from the environment reached npm: Npm_Config_Registry/, 'a mixed-case Npm_Config_ variable');
-    refused([...view, ...FLAGS(reg)], { env: npmEnv(reg, { 'npm_config_@sanctuarycomputer:registry': 'http://127.0.0.1:9/' }) }, /npm config from the environment reached npm: npm_config_@sanctuarycomputer:registry/, 'a scoped registry variable, a name no shell keeps');
+    const reg0 = /no call names a registry/, exact = /every call is --version or exactly ci/, dirs = /every call passes --prefix=<the folder it runs in> and --workspaces=false, once each/;
+    refused(['ci', ...FLAGS.slice(1)], {}, /every call passes --offline, once/, 'no --offline');
+    refused(['ci', ...FLAGS, '--offline'], {}, /every call passes --offline, once/, '--offline twice');
+    refused(['ci', ...FLAGS, `--registry=${reg.url}`], {}, reg0, 'a registry, the fake itself');
+    refused(['ci', ...FLAGS, '--registry', 'http://127.0.0.1:9/'], {}, reg0, 'a registry in the space form');
+    refused(['ci', ...FLAGS, '--@sanctuarycomputer:registry=http://127.0.0.1:9/'], {}, reg0, 'a scoped registry');
+    refused(['ci', '--offline', HERE, '--workspaces=false'], {}, /--ignore-scripts/, 'no --ignore-scripts');
+    refused(['ci', '--offline', '--ignore-scripts', '--workspaces=false'], {}, dirs, 'no --prefix');
+    refused(['ci', '--offline', '--ignore-scripts', `--prefix=${scratch('another')}`, '--workspaces=false'], {}, dirs, '--prefix naming another folder');
+    refused(['ci', '--offline', '--ignore-scripts', HERE], {}, dirs, 'no --workspaces=false');
+    refused(['ci', ...FLAGS, HERE], {}, dirs, '--prefix twice');
+    for (const extra of ['--reg=http://127.0.0.1:9/', '--ignore-scripts=false', '--no-ignore-scripts', '--ignore-scripts', '--userconfig=/x', '--globalconfig=/x', '--json', '--dry-run', '--workspaces', '--workspace=x']) refused(['ci', ...FLAGS, extra], {}, exact, `ci with ${extra} too`);
+    for (const cmd of [['install'], ['view', `${NAME}@0.101.0`], ['audit', 'signatures'], ['publish']]) refused([...cmd, ...FLAGS], {}, exact, `npm ${cmd.join(' ')}`);
     const env = npmEnv(reg);
-    refused([...view, ...FLAGS(reg)], { env: { ...env, npm_config_globalconfig: env.npm_config_userconfig } }, /double-loading config/, 'one file for both configs');
+    refused(['ci', ...FLAGS], { env: npmEnv(reg, { npm_config_cache: '/tmp/x' }) }, /npm config from the environment reached npm: npm_config_cache/, 'any other npm_config_ variable');
+    refused(['ci', ...FLAGS], { env: npmEnv(reg, { NPM_CONFIG_REGISTRY: 'http://127.0.0.1:9/' }) }, /npm config from the environment reached npm: NPM_CONFIG_REGISTRY/, 'an upper-case NPM_CONFIG_ variable');
+    refused(['ci', ...FLAGS], { env: { ...env, npm_config_globalconfig: env.npm_config_userconfig } }, /double-loading config/, 'one file for both configs');
     const full = path.join(reg.dir, 'full-npmrc');
-    fs.writeFileSync(full, 'registry=http://127.0.0.1:9/\n');
-    refused([...view, ...FLAGS(reg)], { env: { ...env, npm_config_userconfig: full } }, /is an empty file/, 'a config file that is not empty');
-    refused(['install', ...FLAGS(reg)], {}, /isn't answered/, 'a command the contract does not use');
-    const exact = /every call is exactly view <name>@<version> \[<field>\] \[--json\], ci \[--dry-run\] or audit signatures/;
-    refused([...view, ...FLAGS(reg), '--registry', 'http://127.0.0.1:9/'], {}, exact, 'a second registry in the space form');
-    refused([...view, ...FLAGS(reg), '--@sanctuarycomputer:registry=http://127.0.0.1:9/'], {}, exact, 'a scoped registry');
-    refused([...view, ...FLAGS(reg), '--reg=http://127.0.0.1:9/'], {}, exact, 'an abbreviated registry');
-    refused([...view, ...FLAGS(reg), '--ignore-scripts=false'], {}, exact, '--ignore-scripts=false after it');
-    refused([...view, ...FLAGS(reg), '--no-ignore-scripts'], {}, exact, '--no-ignore-scripts after it');
-    refused([...view, ...FLAGS(reg), '--ignore-scripts'], {}, exact, '--ignore-scripts twice');
-    refused([...view, ...FLAGS(reg), `--userconfig=${full}`], {}, exact, 'a --userconfig flag');
-    refused([...view, ...FLAGS(reg), `--globalconfig=${full}`], {}, exact, 'a --globalconfig flag');
-    refused(['ci', '--json', ...FLAGS(reg)], {}, exact, 'ci with another flag');
-    refused(['audit', 'signatures', '--json', ...FLAGS(reg)], {}, exact, 'audit with another flag');
-    refused(['view', `${NAME}@0.101.0`, 'dist', 'extra', ...FLAGS(reg)], {}, exact, 'view with a fourth word');
-    refused([...view, ...FLAGS(reg)], { env: { ...env, npm_config_userconfig: '/dev/null' } }, /is an empty file/, 'a config that is not a regular file');
-    const bare = Object.fromEntries(Object.entries(env).filter(([k]) => !/^npm_config_/i.test(k)));
-    refused([...view, ...FLAGS(reg)], { env: bare }, /npm_config_userconfig and npm_config_globalconfig both name an empty file/, 'no config files');
-    const flagsRule = /every call passes --prefix=<the folder it runs in> and --workspaces=false, once each/;
-    const reg1 = [`--registry=${reg.url}`, '--ignore-scripts'];
-    refused([...view, ...reg1, '--workspaces=false'], {}, flagsRule, 'no --prefix');
-    refused([...view, ...reg1, `--prefix=${scratch('another')}`, '--workspaces=false'], {}, flagsRule, '--prefix naming another folder');
-    refused([...view, ...reg1, HERE], {}, flagsRule, 'no --workspaces=false');
-    refused([...view, ...FLAGS(reg), HERE], {}, flagsRule, '--prefix twice');
-    refused([...view, ...FLAGS(reg), '--workspaces=false'], {}, flagsRule, '--workspaces=false twice');
-    refused([...view, ...reg1, HERE, '--workspaces=true'], {}, flagsRule, '--workspaces=true in its place');
-    refused([...view, ...FLAGS(reg), '--workspaces'], {}, exact, '--workspaces after it');
-    refused(['ci', ...FLAGS(reg), '--workspace=x'], {}, exact, 'ci naming a workspace');
-    const viewRule = /view runs in its own folder holding only a package\.json/;
-    const busy = viewDir('view-busy');
-    fs.writeFileSync(path.join(busy, 'x'), '');
-    refused([...view, ...FLAGS(reg)], { cwd: busy }, viewRule, 'view in a folder holding more than its package.json');
-    refused([...view, ...FLAGS(reg)], { cwd: scratch('view-bare') }, viewRule, 'view in a folder with no package.json');
-    const wsView = scratch('view-ws');
-    fs.writeFileSync(path.join(wsView, 'package.json'), '{"workspaces":["x"],"packageManager":"npm@10.9.9"}\n');
-    refused([...view, ...FLAGS(reg)], { cwd: wsView }, viewRule, "view whose package.json isn't {}");
-    const linkView = scratch('view-link');
-    fs.writeFileSync(path.join(linkView, '..', 'view-link-target.json'), '{}\n');
-    fs.symlinkSync(path.join(linkView, '..', 'view-link-target.json'), path.join(linkView, 'package.json'));
-    refused([...view, ...FLAGS(reg)], { cwd: linkView }, viewRule, 'view whose package.json is a symlink');
-    const wsRoot = scratch('ws-root');
-    fs.writeFileSync(path.join(wsRoot, 'package.json'), `${JSON.stringify({ name: 'proj', private: true, workspaces: ['v/*'] })}\n`);
-    const wsPin = path.join(wsRoot, 'v', 'pin');
-    fs.mkdirSync(wsPin, { recursive: true });
-    for (const f of ['package.json', 'package-lock.json']) fs.copyFileSync(path.join(pinDir(), f), path.join(wsPin, f));
-    const wsCi = npm(reg, ['ci', ...FLAGS(reg)], { cwd: wsPin });
-    assert.equal(wsCi.status, 0, `C14 a workspace root above changes nothing: ${wsCi.stderr}`);
-    assert.ok(fs.existsSync(path.join(wsPin, 'node_modules', NAME, 'package.json')), 'C14 a workspace root above: ci installs the pin in its own folder');
-    const rcRoot = scratch('rc-root');
-    fs.writeFileSync(path.join(rcRoot, '.npmrc'), '@sanctuarycomputer:registry=http://127.0.0.1:9/\n');
-    const rcView = path.join(rcRoot, 'a', 'view');
-    fs.mkdirSync(rcView, { recursive: true });
-    fs.writeFileSync(path.join(rcView, 'package.json'), '{}\n');
-    assert.equal(npm(reg, [...view, ...FLAGS(reg)], { cwd: rcView }).status, 0, 'C14 an .npmrc above changes nothing');
-    const rc = scratch('with-npmrc');
+    fs.writeFileSync(full, 'x=1\n');
+    refused(['ci', ...FLAGS], { env: { ...env, npm_config_userconfig: full } }, /is an empty file/, 'a config file that is not empty');
+    refused(['ci', ...FLAGS], { env: { ...env, npm_config_userconfig: '/dev/null' } }, /is an empty file/, 'a config that is not a regular file');
+    refused(['ci', ...FLAGS], { env: Object.fromEntries(Object.entries(env).filter(([k]) => !/^npm_config_/i.test(k))) }, /npm_config_userconfig and npm_config_globalconfig both name an empty file/, 'no config files');
+    const rc = packDir();
     fs.writeFileSync(path.join(rc, '.npmrc'), 'strict-ssl=false\n');
-    refused([...view, ...FLAGS(reg)], { cwd: rc }, /runs in a folder with no \.npmrc/, 'a .npmrc where npm runs');
-    // what real npm refuses or does (spec S9), so a consumer's broken pair fails as it would for real
-    const npmSays = (d, args, re, what) => {
-      const r = npm(reg, args, { cwd: d });
-      assert.equal(r.status, 1, `C14 ${what}: fails`);
-      assert.match(r.stderr, re, `C14 ${what}: ${r.stderr}`);
-    };
-    const edited = (f) => { const d = pinDir(); const l = JSON.parse(cliRead(fs.readFileSync, fs, path.join(d, 'package-lock.json'), 'utf8')); f(l); fs.writeFileSync(path.join(d, 'package-lock.json'), JSON.stringify(l)); return d; };
-    npmSays(edited((l) => { l.packages[`node_modules/${NAME}`].version = '0.100.0'; }), ['ci', '--dry-run', ...FLAGS(reg)], /npm error code ENOTCACHED/, 'a pair out of sync');
-    npmSays(edited((l) => { l.packages[`node_modules/${NAME}`].dependencies = { x: '1.0.0' }; }), ['ci', '--dry-run', ...FLAGS(reg)], /npm error code ENOTCACHED/, 'an entry with dependencies');
-    npmSays(edited((l) => { l.packages[`node_modules/${NAME}`].resolved = 'http://127.0.0.1:9/x.tgz'; }), ['ci', '--dry-run', ...FLAGS(reg)], /resolved is on the public registry/, 'a resolved off the public registry');
-    npmSays(viewDir('view-404'), ['view', `${NAME}@9.9.9`, '--json', ...FLAGS(reg)], /npm error code E404/, 'an unpublished version');
-    const dry = pinDir();
-    assert.equal(npm(reg, ['ci', '--dry-run', ...FLAGS(reg)], { cwd: dry }).status, 0, 'C14 ci --dry-run passes');
-    assert.ok(!fs.existsSync(path.join(dry, 'node_modules')), 'C14 ci --dry-run installs nothing');
+    refused(['ci', ...FLAGS], { cwd: rc }, /runs in a folder with no \.npmrc/, 'a .npmrc where npm runs');
+    // a workspace root and an .npmrc above change nothing
+    const above = scratch('above');
+    fs.writeFileSync(path.join(above, 'package.json'), `${JSON.stringify({ name: 'proj', private: true, workspaces: ['v/*'] })}\n`);
+    fs.writeFileSync(path.join(above, '.npmrc'), '@sanctuarycomputer:registry=http://127.0.0.1:9/\n');
+    const inner = packDir('0.101.0', path.join(above, 'v', 'pin'));
+    const r = npm(reg, ['ci', ...FLAGS], { cwd: inner });
+    assert.equal(r.status, 0, `C14 a workspace root and an .npmrc above change nothing: ${r.stderr}`);
+    assert.ok(fs.existsSync(path.join(inner, 'node_modules', NAME, 'package.json')), 'C14 ci installs in its own folder');
+    // what real npm refuses (spec S9), so a consumer's broken pair fails as it would for real
+    const edited = (f) => { const d = packDir(); const l = readJson(path.join(d, 'package-lock.json')); f(l.packages[`node_modules/${NAME}`]); fs.writeFileSync(path.join(d, 'package-lock.json'), JSON.stringify(l)); return d; };
+    refused(['ci', ...FLAGS], { cwd: edited((e) => { e.resolved = 'file:another.tgz'; }) }, /npm error code ENOTCACHED/, 'a pair out of sync');
+    refused(['ci', ...FLAGS], { cwd: edited((e) => { e.dependencies = { x: '1.0.0' }; }) }, /npm error code ENOTCACHED/, 'an entry with dependencies');
+    refused(['ci', ...FLAGS], { cwd: edited((e) => { e.integrity = `sha512-${sha512(TARBALLS['1.0.0']).toString('base64')}`; }) }, /npm error code EINTEGRITY/, 'other bytes than the lock\'s');
   } finally { await reg.close(); }
 });
 
@@ -767,35 +598,29 @@ test('C16 the comment above packagePinPair states kit-install@1, and the apps-bu
     ['its name', /kit-install@1/],
     ['the settings', /package_name[\s\S]*(?:settingsAt\(main\)|main's committed settings)/],
     ['the pair and its expected version', /docs\/devteam\/package\.json[\s\S]*package-lock\.json[\s\S]*upstream_base/],
-    ['the forced registry and the scrubbed config', /--registry=[\s\S]*--ignore-scripts[\s\S]*npm_config_userconfig and npm_config_globalconfig naming two different empty files[\s\S]*no other variable whose name starts with npm_config_ in any letter case/],
+    ['offline and the scrubbed config', /--offline, --ignore-scripts[\s\S]*npm_config_userconfig and npm_config_globalconfig naming two different empty files[\s\S]*no other variable whose name starts with npm_config_ in any letter case/],
     ['the two config names are lower-case', /those two names are lower-case, and NPM_CONFIG_USERCONFIG or any other spelling is another variable to drop/],
     ['npm reads the prefix in any case', /npm reads the prefix in any letter case: npm_config_\*, NPM_CONFIG_\* and a mixed spelling such as Npm_Config_\* alike/],
-    ['the test registry, loopback only', /DEVTEAM_NPM_REGISTRY[\s\S]*exactly http:\/\/127\.0\.0\.1:<port>\/[\s\S]*any other value \(localhost, \[::1\], https, a path\)[\s\S]*exit 1 naming the variable[\s\S]*never used or passed over for the public one/],
     ['npm 9.5', /older than 9\.5[\s\S]*a finding before layout 2, a refusal from it/],
-    ['npm\'s answers', /npm E404 for the version is unpublished: a finding before layout 2, a refusal from it\. EINTEGRITY is\s+a refusal/],
-    ['an outage is unreachable, never a refusal', /any status but 200 and 404 \(a 5xx, a 429\)[\s\S]*E5xx\/E429, are unreachable, never a refusal\. Unreachable is a finding\s+before layout 2; from it the step stops, changes nothing[\s\S]*nothing records the version as refused\), and the next run tries again/],
+    ['the answers', /A 404 is unpublished: a finding before layout 2, a refusal from it/],
+    ['a bad pack', /EINTEGRITY is a refusal/],
+    ['an outage is unreachable, never a refusal', /\(no answer in time, a network error, a 5xx, a 429\) is unreachable, never a refusal\. Unreachable is a finding before layout 2; from it the step stops, changes nothing[\s\S]*nothing records the version as refused\), and the next run tries again/],
     ['never committed', /docs\/devteam\/\.kit must be a real folder \(lstat\); a symlink or anything else there is read as nothing installed\. Its ignore line is \.kit, with no slash[\s\S]*merge refuses a PR that adds or changes docs\/devteam\/\.kit itself or any path under it/],
     ['the hub folder is a real folder', /~\/\.devteam\/hub must be a real folder \(lstat\)/],
-    ['an empty registry variable', /Unset or empty, it is the public registry; any other value/],
     ['the port, the slash, nothing after', /\(port 1 to 65535, no leading zero, the final slash, nothing after it\)/],
-    ['no redirect', /never follow a redirect \(redirect: 'manual'\): a 3xx is unreachable/],
-    ['the exact calls', /exactly npm view <name>@<version> \[<field>\] \[--json\], npm ci \[--dry-run\] and npm audit signatures[\s\S]*no other argument in any form \(no second or scoped registry/],
-    ['nothing above npm\'s folder', /--registry=<the registry>, --ignore-scripts, --prefix=<the folder it runs in> and --workspaces=false, each once[\s\S]*npm never walks up to a package\.json, its workspaces, its lock or an \.npmrc above that folder/],
-    ['the folders npm runs in', /in a folder the step made that holds no \.npmrc: ci and audit in \.kit\/<version>-<hash>\/, view in its own folder made outside the checkout \(mkdtemp under os\.tmpdir\(\)\) holding only a package\.json the step writes \(\{\}\)/],
-    ['nothing above is refused', /so a workspace root or an \.npmrc above changes nothing and is not refused \(C4 runs real npm to show it\)/],
+    ['the exact calls', /the calls are exactly npm --version and npm ci, each with --offline[\s\S]*no other argument in any form \(no registry, no --userconfig or --globalconfig\)/],
+    ['nothing above npm\'s folder', /--offline, --ignore-scripts, --prefix=<the folder it runs in> and --workspaces=false, each once[\s\S]*npm never walks up to a package\.json, its workspaces, its lock or an \.npmrc above that folder/],
+    ['the folders npm runs in', /in a folder the step made that holds no \.npmrc/],
+    ['nothing above is refused', /so a workspace root or an \.npmrc above changes nothing and is not refused/],
     ['merge compares .kit as git compares .git', /each of a path's first three components is compared as git compares \.git on any file system: case-insensitively, after Unicode NFC normalisation, with the code points HFS\+ ignores removed[\s\S]*a trailing run of dots and spaces dropped[\s\S]*NTFS 8\.3 short name[\s\S]*\.KIT\/, Docs\/DevTeam\/\.kit\/, \.kit\.\/ and KIT~1\/ are \.kit/],
     ['the NTFS stream and backslash spellings', /a component is cut at its first ':' \(an NTFS stream: \.kit::\$INDEX_ALLOCATION, \.kit:x\) and a '\\' is read as a separator \(\.kit\\x\)/],
     ['the ignore line does not fold case', /The ignore line does not fold case[\s\S]*merge's refusal is what stops \.KIT/],
-    ['audit reports the attestation', /npm audit signatures must then pass on the installed tree and report the package's attestation verified/],
-    ['the bundle fetched once in 15 s', /is fetched once \(15 s, at most 1 MiB\)/],
     ['the install lock', /Folders are made under withLock\(\.kit\/\.lock\)/],
     ['the hub lock', /withLock\(~\/\.devteam\/hub\/\.lock\)/],
     ['current switched by an atomic rename', /every reader takes both, and switches it by an atomic rename/],
     ['current\'s absolute and ../ targets', /Anything else \(an absolute or \.\.\/ target/],
-    ['layout read from the manifest', /layout is the manifest's devteam\.layout[\s\S]*never guessed/],
-    ['provenance: the statement and its five facts', /-\/npm\/v1\/attestations[\s\S]*https:\/\/slsa\.dev\/provenance\/v1[\s\S]*sha512[\s\S]*release\.yml[\s\S]*refs\/tags\/v[\s\S]*gitCommit[\s\S]*default branch/],
-    ['the bundle\'s guards', /at most 1 MiB[\s\S]*answers 200 or\s+404 \(else unreachable, as above\)[\s\S]*not a 404 \(no attestation\)[\s\S]*exactly one entry whose predicateType[\s\S]*subject is exactly one entry/],
-    ['the named limit', /fetched separately/],
+    ['layout read from the pack', /layout is the pack's devteam\.layout[\s\S]*never guessed/],
+    ['provenance: what the bundle must name', /signed bundle must name exactly the pack, upstream_repo, its \.github\/workflows\/release\.yml at refs\/tags\/v<version>, and the tag's commit in upstream_repo, on its default branch/],
     ['the install tree', /\.kit\/<version>-<first 12 hex/],
     ['current and its refusals', /relative symlink whose target is one folder's name[\s\S]*at most 64 bytes[\s\S]*real folder \(not a symlink\) directly beside current[\s\S]*never followed/],
     ['verified.json', /verified\.json[\s\S]*integrity_ok[\s\S]*provenance_ok[\s\S]*at most 4 KiB[\s\S]*writes it last[\s\S]*never writes an _ok that is false[\s\S]*name, version, layout and integrity agree with the folder's name and its pair[\s\S]*anything else[\s\S]*is unverified/],

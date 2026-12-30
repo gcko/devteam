@@ -1041,7 +1041,8 @@ export function markThreadWorking(t, w, { pickup = false, part = null, own = fal
     return null;
   };
   // found before the lock: up to 12 `ps` calls must not run while it is held (a slow one would outlast its stale time)
-  const pid = w ? agentPid() : null;
+  // take is asked under the log's guard: its pid was found with the parts it takes
+  const pid = take ? take.pid : w ? agentPid() : null;
   // kit-797: a holder is live while its pid is (or the walk found none) and its beat is under 10
   // minutes old, as threadWorking shows it; a partial is the holder's alone (by, pid, turn)
   const alive = (p) => {
@@ -1057,7 +1058,7 @@ export function markThreadWorking(t, w, { pickup = false, part = null, own = fal
     return isObj(m) ? m : {};
   };
   // this session's own partial for the turn, unwritten (--after-parts): { partial, parts } or null
-  if (own) { const v = read()[t]; return mine(v) && live(v, Date.now()) ? { partial: v.partial, parts: v.parts } : null; }
+  if (own) { const v = read()[t]; return mine(v) && live(v, Date.now()) ? { partial: v.partial, parts: v.parts, pid } : null; }
   // a partial whose holder died or went stale loses its words; a mark stays, so the card can say a
   // reply was started and not finished, until a reply clears it, a write replaces it, or the prune
   const drop = (m, now) => {
@@ -1112,7 +1113,7 @@ export function markThreadWorking(t, w, { pickup = false, part = null, own = fal
   // nothing to clear with no file: no lock taken, no file made
   if (!w && !fs.existsSync(THREAD_WORKING_FILE)) return false;
   fs.mkdirSync(path.dirname(THREAD_WORKING_FILE), { recursive: true });
-  return pickup || sweep ? tryLock(THREAD_WORKING_FILE, change) ?? false : withLock(THREAD_WORKING_FILE, change);
+  return pickup || sweep ? tryLock(THREAD_WORKING_FILE, change) ?? false : withLock(THREAD_WORKING_FILE, change, take ? { waitMs: 3000 } : {});
 }
 // The stages to show: { "<t-id>": { by, stage, turn, at, beat } }, each from a session still alive
 // (or one whose pid the walk couldn't find) that wrote it within 10 minutes. kit-797: one with a

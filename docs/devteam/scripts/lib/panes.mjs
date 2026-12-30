@@ -39,6 +39,7 @@ import { currentMilestone } from './goals.mjs';
 import { currentTicketId } from './log.mjs';
 import { cwdGit } from './base.mjs';
 import { devteamLine } from './links.mjs';
+import { droppedPaths } from './sessions.mjs';
 import { execFileSync } from 'node:child_process';
 import { exteriorValidateLines } from './world-model.mjs';
 import { featureReviews } from './reviews.mjs';
@@ -122,6 +123,7 @@ import { sensorProblems } from './sensors.mjs';
 import { sessionEndedAt } from './sessions.mjs';
 import { settingsInForce } from './reviews.mjs';
 import { sh } from './base.mjs';
+import { shellQuote } from './hub/operator.mjs';
 import { slug } from './base.mjs';
 import { stdioServer } from './accounts.mjs';
 import { stoppedLaunch } from './graph.mjs';
@@ -132,6 +134,7 @@ import { testsOutsideTouches } from './graph.mjs';
 import { threadLog } from './log-sync.mjs';
 import { threadSessionBusy } from './responder.mjs';
 import { threadSessionUp } from './responder.mjs';
+import { threadSessionWindows } from './responder.mjs';
 import { ticketBranchRef } from './repos.mjs';
 import { ticketMainBranch } from './fleet.mjs';
 import { ticketNumber } from './sessions.mjs';
@@ -399,7 +402,15 @@ export function resendLostEnter(key, target, lines) {
   try { rec = readJson(file); } catch { return; }
   const tail = squash(rec.text ?? '').slice(-40);
   if (!tail || !ripe(rec)) return;
-  const body = paneBody(lines, tail);
+  // kit-2285: pressed only while the input box holds the kit's line and nothing else, whoever's pane it is
+  const holds = lineIn(target, rec);
+  // paneBody reads a pane's last 8 lines, and the paths of a few files after the line are more: then the input box, whole
+  let body = paneBody(lines, tail);
+  if (holds === 'kit' && !body.text.includes(tail)) {
+    const box = squash(boxDraft(target) ?? '');
+    body = { text: box, digest: crypto.createHash('sha1').update(box).digest('hex') };
+    lines = paneScreen(target); // the spinner is above a tall box, a task list between
+  }
   const digest = body.digest;
   const claimed = `${file}.claim-${process.pid}`;
   const drop = () => { try { fs.unlinkSync(claimed); } catch {} };
@@ -416,7 +427,10 @@ export function resendLostEnter(key, target, lines) {
     putBack();
     return null;
   };
-  if (!body.text.includes(tail)) { if (claim()) drop(); return; } // submitted: nothing left to press
+  if (holds === 'gone') { if (claim()) drop(); return; } // submitted: nothing left to press
+  if (holds !== 'kit') return; // words after the line are theirs to send (unsentDeliveries names it), and a dialog takes an Enter: looked at again once it is gone
+  // kit-2285: every press spent and the text still in the input box: the record stays, for unsentDeliveries
+  if (Number(rec.tries) >= LOST_ENTER_TRIES) return;
   // every line captured, chrome and all: a footer's or a spinner's busy marker counts
   if (lines.some((l) => PANE_BUSY.test(l) || /Enter to confirm/i.test(l)) || paneAsking(target)) return; // a menu takes that Enter as its answer
   if (clientActiveOn(target)) return; // someone at the pane: their next key or Enter is theirs
@@ -431,12 +445,19 @@ export function resendLostEnter(key, target, lines) {
     if (!cur) return null;
     const done = Math.max(0, Number(cur.tries) || 0);
     // after a press, only an untouched pane: a reply, a submission or a line being typed ends the rescue
-    if (done >= LOST_ENTER_TRIES || (done > 0 && cur.bottom !== digest)) return void drop();
+    if (done >= LOST_ENTER_TRIES || (done > 0 && cur.bottom !== digest)) {
+      // no more presses; still in the input box, it is kept (tries spent) so unsentDeliveries names it
+      if (lineIn(target, cur) !== 'gone') { try { writeJson(claimed, { ...cur, tries: LOST_ENTER_TRIES }); putBack(); } catch { drop(); } } else drop();
+      return null;
+    }
+    // looked at again with the lock held, right before the key: someone may have typed since
+    if (lineIn(target, cur) !== 'kit') { putBack(); return null; }
     const pressed = tmux(['send-keys', '-t', target, 'Enter']);
     const tries = done + 1;
     const typedAt = cur.typed_at ?? cur.at;
-    // another try later, unless that was the last or the key failed; a newer delivery keeps the slot
-    if (pressed && tries < LOST_ENTER_TRIES) { try { writeJson(claimed, { ...cur, tries, bottom: digest, at: nowIso(), typed_at: typedAt }); putBack(); } catch { drop(); } } else drop();
+    // kept for another try, or, after the last, for unsentDeliveries to name, and as it was when the key
+    // failed; a newer delivery keeps the slot
+    if (pressed) { try { writeJson(claimed, { ...cur, tries, bottom: digest, at: nowIso(), typed_at: typedAt }); putBack(); } catch { drop(); } } else putBack();
     return pressed ? { cur, tries, typedAt } : null;
   });
   if (!held.value) return;
@@ -456,6 +477,190 @@ export function resendSupervisorLostEnter() {
   resendLostEnter(key, target, lines);
 }
 export const paneWaiting = (id) => (activeWorker(id) ? paneWaitingIn(id) : null);
+// OpenCode's input, or null with none on the screen: the rows with a bar at their left over its closing edge, as
+// wide as that edge (a sidebar can stand beside it), less its last filled one, the model's. An edge with a prompt
+// mark or a rule under it is a quote of one, above the pane's own box. text: what is typed there ('' when empty).
+// full: it has the 6 rows it scrolls from at the least, so its start may be out of sight.
+export function barBox(screen) {
+  const e = screen.findLastIndex((l) => /^\s*╹▀{8,}/.test(l));
+  if (e < 0 || otherBox(screen.slice(e + 1))) return null;
+  const from = screen[e].indexOf('╹');
+  const to = from + /^╹▀+/.exec(screen[e].slice(from))[0].length;
+  const rows = [];
+  for (let i = e - 1; i >= 0 && screen[i][from] === '┃'; i--) rows.unshift(screen[i].slice(from + 1, to).trim());
+  const typed = rows.slice(1, rows.findLastIndex(Boolean)); // under its blank top row, over the model's
+  if (typed.length && !typed.at(-1)) typed.pop();
+  return rows.some(Boolean) ? { text: typed.filter(Boolean).join(' '), full: typed.length >= 6 } : null;
+}
+// Rows with a prompt mark or a rule: another agent's own box, so what looks like OpenCode's above it is a quote.
+export const otherBox = (rows) => rows.some((l) => ANY_RULE.test(l) || PANE_INPUT.test(l.trim()));
+// A list of OpenCode's over its screen, or a row that reads like one's title: it ends in the key that closes it.
+// With OpenCode's input not to be seen, one with another agent's prompt mark under it is a quote; a rule alone is
+// the conversation's.
+export function barMenu(screen) {
+  const t = screen.findLastIndex((l) => /\S\s{2,}esc(\s{3,}.*)?$/.test(l));
+  return t >= 0 && (!!barBox(screen) || !screen.slice(t + 1).some((l) => PANE_INPUT.test(l.trim())));
+}
+// What is typed in a pane's input box ('' when empty), or null with none: OpenCode's, or the lowest box between two rules, to
+// the first rule under it drawn as its top one is (one typed in the draft is words), else, for an agent that draws none, what paneDraftIn
+// reads and the rows right under it, to a blank one or the harness's chrome (a long line wrapped).
+export function boxDraft(target) {
+  const screen = paneScreen(target);
+  if (paneAskingIn(screen)) return null; // a dialog stands where the box was: what is above it is the conversation
+  const bar = barBox(screen);
+  if (bar) return bar.text;
+  const lines = unboxed(screen);
+  for (let i = lines.length - 1; i >= 0; i--) {
+    if (!PANE_INPUT.test(lines[i].trim()) || inputBoxAt(lines, i, lines.length) === null) continue;
+    const edge = (l) => `${l.length - l.trimStart().length} ${l.trim().length}`;
+    const top = edge(lines.slice(0, i).findLast((l) => l.trim()));
+    const same = lines.findIndex((l, k) => k > i && ANY_RULE.test(l) && edge(l) === top);
+    const last = same > 0 ? same : lines.findLastIndex((l) => ANY_RULE.test(l));
+    return lines.slice(i, last).map((l, k) => (k === 0 ? l.trim().slice(1) : ANY_RULE.test(l) ? '(rule)' : l).trim()).filter(Boolean).join(' ');
+  }
+  const first = paneDraftIn(lines);
+  if (!first) return first;
+  const under = lines.slice(lines.findLastIndex((l) => PANE_INPUT.test(l.trim())) + 1);
+  const end = under.findIndex(rowEnds);
+  return [first, ...under.slice(0, end < 0 ? under.length : end).map((l) => l.trim())].join(' ');
+}
+// a row that is no part of what is typed above it: blank, a border, or the harness's chrome (paneBody's)
+export const rowEnds = (l) => BOX_ONLY.test(l) || PANE_TOKENS.test(l) || !paneNorm(l);
+// Where the line of a sent record is, for the rescue on any agent's pane: 'kit' it is in the input with nothing
+// after it but the kit's own paste, 'words' in there with something after it, or in a box that can't be read to
+// its top, or under an open list, 'gone' submitted, or nothing of it to be seen, 'asking' a dialog is up,
+// 'unseen' nothing to read. On a pane with no box or mark round it nothing tells a draft
+// or a reply from a footer: pressed only when nothing at all follows it, raised when up to
+// 8 rows do, and past that the conversation has moved on.
+export function lineIn(target, rec) {
+  const box = sessionBox(target, rec);
+  if (!box) return 'gone';
+  const shown = paneScreen(target);
+  // an Enter in a list picks from it, and it can hide the input: none is pressed, and the line is raised unless the input reads empty
+  if (barMenu(shown)) return barBox(shown)?.text === '' ? 'gone' : 'words';
+  if (box.kind === 'kit') return 'kit';
+  if (box.kind === 'words' && box.ours) return 'words';
+  const screen = paneScreen(target);
+  if (paneAskingIn(screen)) return 'asking';
+  const lines = unboxed(screen);
+  if (barBox(screen)) return 'gone';
+  if (!lines.some((l) => l.trim())) return 'unseen'; // tmux didn't answer, or the pane isn't drawn yet
+  const tail = squash(rec.text).slice(-40);
+  const mark = lines.findLastIndex((l) => PANE_INPUT.test(l.trim()));
+  // a mark is the input's unless the line is under it with no rules round either: then it is a quote's
+  if (mark >= 0 && (inputBoxAt(lines, mark, lines.length) !== null || !squash(lines.slice(mark + 1).join('')).includes(tail))) return 'gone';
+  let at = lines.length - 1; // the lowest row the line ends on
+  while (at >= 0 && !squash(lines.slice(at).join('')).includes(tail)) at--;
+  if (at < 0) return 'gone';
+  const from = at;
+  while (!squash(lines.slice(from, at + 1).join('')).includes(tail)) at++;
+  const under = lines.slice(at + 1);
+  const rows = under.filter((l) => !rowEnds(l)).length;
+  if (rows > 8) return 'gone';
+  const text = squash(lines.slice(from, at + 1).join(''));
+  if (pastedAfter(text.slice(text.lastIndexOf(tail) + tail.length), rec.text) || (under.length && !rowEnds(under[0])) || under.some((l) => ANY_RULE.test(l))) return 'words';
+  return rows ? 'words' : 'kit';
+}
+// kit-2285: what keeps a thread session's input box from taking a line (sessionLineTaken), or null when
+// it reads empty: { kind: 'kit', text, at } a line the kit typed, unsent, and nothing after it but what the
+// kit pasted with it (a picture's chip, another file's path); { kind: 'words', ours } someone else's words,
+// ours the kit's line when it is in there too; { kind: 'unread', last } no box the kit can read (a dialog, a
+// draft taller than the pane), last the line it typed there last, if that may be what fills it. rec: the
+// record of that line, for a caller that holds it claimed.
+export function sessionBox(target, rec = null) {
+  if (!sessionLineTaken(target)) return null;
+  const draft = squash(boxDraft(target) ?? '');
+  if (!rec) try { rec = readJson(sentFile(paneKey(target))); } catch {}
+  const mine = typeof rec?.text === 'string' && !rec.taken && squash(rec.text) ? { text: rec.text, at: rec.typed_at ?? rec.at } : null;
+  if (!draft) return { kind: 'unread', last: mine };
+  if (!mine) return { kind: 'words', ours: null };
+  const sent = squash(mine.text);
+  if (draft.startsWith(sent)) {
+    if (!pastedAfter(draft.slice(sent.length), mine.text)) return { kind: 'kit', ...mine };
+  }
+  // OpenCode's input scrolled: the line's end is all that shows of it, or words after it have pushed it out of sight
+  if (barBox(paneScreen(target))?.full) {
+    const tail = sent.slice(-40);
+    const at = draft.lastIndexOf(tail);
+    return at >= 0 && sent.endsWith(draft.slice(0, at + tail.length)) && !pastedAfter(draft.slice(at + tail.length), mine.text) ? { kind: 'kit', ...mine } : { kind: 'words', ours: mine };
+  }
+  // the whole line among other words, or the start of one too long for the box to be read to its end
+  return { kind: 'words', ours: draft.includes(sent) || (draft.length >= 40 && sent.startsWith(draft)) ? mine : null };
+}
+// What follows a line the kit typed (squashed), less what it pasted with it: a chip or a path for each file of its
+// turn, or, for an answer, as many as its line says were dropped, each path a file in the folder it was stored in.
+// One more is something someone pasted after it.
+export function pastedAfter(after, line) {
+  const files = threadLog().objects.get(typedTurnId(line))?.files;
+  let left = files?.length ?? Number(/ \((\d+) files? dropped\)$/.exec(line)?.[1] ?? 0);
+  let over = after.replace(/\[Image#\d+\]|\[Pastedtext#\d+[^\]]*\]/g, (m) => (left-- > 0 ? '' : m));
+  const stored = () => { const dir = /^'?(\/.*?\/\d{4}-\d{2}-\d{2}-[0-9a-f]{24})\//.exec(over)?.[1]; try { return fs.readdirSync(dir).map((n) => path.join(dir, n)); } catch { return []; } };
+  const taken = (p) => { const q = squash(shellQuote(p)); return over.startsWith(q) && !!(over = over.slice(q.length) || ' '); };
+  for (const p of droppedPaths(files) ?? []) if (left > 0 && taken(p)) { left--; over = over.trim(); }
+  while (!files && left > 0 && stored().sort((a, b) => b.length - a.length).some(taken)) { left--; over = over.trim(); }
+  return over;
+}
+// The turn a line the kit types into a thread's session is for, or null.
+export const typedTurnId = (line) => /^\[devteam thread \S+ turn (u-[a-z0-9-]+)/.exec(String(line ?? ''))?.[1] ?? null;
+// The turn of the last line the kit typed into a window (run/sent), or null: a turn typed from the held
+// lines gets no typed_at in the log.
+export const lastTypedTurn = (key) => { try { return typedTurnId(readJson(sentFile(key)).text); } catch { return null; } };
+// A line seen gone from a session's box was taken: marked, not dropped (lastTypedMs reads it), so the same
+// words there later (a prompt recalled with Up) are someone's, never the kit's lost line.
+function markTaken(key, rec) {
+  const file = sentFile(key);
+  dropDeadClaims(file);
+  const claimed = `${file}.claim-${process.pid}`;
+  try { fs.renameSync(file, claimed); } catch { return; }
+  try { const now = readJson(claimed); if (now.text === rec.text && now.at === rec.at) writeJson(claimed, { ...now, taken: nowIso() }); } catch {}
+  try { fs.linkSync(claimed, file); } catch {} // never over a newer delivery's record
+  try { fs.unlinkSync(claimed); } catch {}
+}
+// The lost-Enter rescue for thread sessions (the accounts tick): a worker's rule, and only while the box
+// holds the kit's line and nothing else, so no Enter of the kit's sends anyone's words (IT-2).
+export function rescueThreadSessions() {
+  for (const [name, target] of threadSessionWindows()) {
+    if (threadSessionUp(name, target) !== true) continue;
+    const key = paneKey(target);
+    if (!key) continue;
+    let rec = null;
+    try { rec = readJson(sentFile(key)); } catch {}
+    const box = sessionBox(target);
+    if (!box && rec && !rec.taken && Date.now() - Date.parse(rec.at) >= LOST_ENTER_SECONDS * 1000) markTaken(key, rec);
+    if (box?.kind !== 'kit') continue;
+    if (paneScreen(target).some((l) => PANE_BUSY.test(l))) continue; // a long task list puts the spinner above the lines resendLostEnter reads
+    resendLostEnter(key, target, (sh('tmux', ['capture-pane', '-p', '-t', target]) ?? '').split('\n').map((l) => l.trim()).filter(Boolean).slice(-15));
+  }
+}
+// What a typed line is, in a finding's words: the owner's turn, the message, else its thread or its first words.
+export function deliveryNamed(text) {
+  const m = /^\[devteam .*?\b([um]-\d{8}-\d{9}-[a-z0-9-]+)/.exec(text) ?? /^\[devteam thread (t-\d{8}-\d{9}-[a-z0-9-]+)/.exec(text);
+  return !m ? `"${paneShown(text, 60)}"` : m[1].startsWith('u-') ? `turn ${m[1]}` : m[1].startsWith('m-') ? `message ${m[1]}` : `a turn in ${m[1]}`;
+}
+// How long a line the rescue may not press Enter for (the owner's floor, words after it, an agent at
+// work) is in an input box before it is raised all the same.
+export const UNSENT_MS = 5 * 60000;
+// Lines the kit typed that are still in an agent's input box, LOST_ENTER_SECONDS after the rescue pressed
+// Enter for them or UNSENT_MS after they were typed: [{ name, what, min, pressed }], for the
+// delivery-unsent finding. Only looks; a pane is read only for a record that old.
+export function unsentDeliveries(now = Date.now()) {
+  let names = [];
+  try { names = fs.readdirSync(path.join(runDir, 'sent')).filter((n) => n.endsWith('.json')); } catch {}
+  const found = [];
+  for (const n of names) {
+    try {
+      const rec = readJson(path.join(runDir, 'sent', n));
+      if (rec.taken) continue;
+      const pressed = Number(rec.tries) >= 1;
+      if (!(now - Date.parse(rec.at) >= (pressed ? LOST_ENTER_SECONDS * 1000 : UNSENT_MS))) continue;
+      const key = decodeURIComponent(n.slice(0, -'.json'.length));
+      const { target } = resolvePane(key);
+      if (!target || !['kit', 'words'].includes(lineIn(target, rec))) continue;
+      found.push({ name: key.slice(key.indexOf(':') + 1), what: deliveryNamed(rec.text), min: Math.max(0, Math.floor((now - Date.parse(rec.typed_at ?? rec.at)) / 60000)), pressed });
+    } catch {}
+  }
+  return found;
+}
 
 // A question in a pane: a dialog the agent's CLI put up and is waiting on (a tool that wants a
 // person's yes, a permission prompt), read from what the pane shows, never from colors.
@@ -552,12 +757,12 @@ export function paneQuestionIn(rawLines) {
 // The agent's input box, from the line with its prompt mark: a rule right above it, and a rule under
 // it and whatever of a long draft wrapped onto more lines. What is typed in it, or null when that
 // line is not an input box.
-export function inputBoxAt(lines, i) {
+export function inputBoxAt(lines, i, most = 12) {
   let a = i - 1;
   while (a >= 0 && !lines[a].trim()) a--;
   if (a < 0 || !ANY_RULE.test(lines[a])) return null;
   const words = [lines[i].trim().slice(1).trim()];
-  for (let b = i + 1; b < lines.length && b <= i + 12; b++) {
+  for (let b = i + 1; b < lines.length && b <= i + most; b++) {
     if (ANY_RULE.test(lines[b])) return words.join('');
     if (lines[b].trim()) words.push(lines[b].trim());
   }
@@ -642,7 +847,10 @@ export function paneAskingIn(rawLines) {
     if (!m) continue;
     const after = idx.filter((j) => j > i).map((j) => lines[j].trim());
     if (after.some((l) => PANE_WORKING.test(l) || PANE_INPUT.test(l) || SHELL_PROMPT.test(l))) return null;
-    if (inputBoxAt(lines, i) !== null) continue;
+    // a draft of any height is the input box: past 12 rows only one whose first row is long enough to have wrapped
+    // (half the rule above it), never a menu's choice between two rules far apart
+    const rule = lines.slice(0, i).findLast((l) => l.trim()) ?? '';
+    if (inputBoxAt(lines, i, MENU_OPTION.test(lines[i]) || lines[i].trim().length * 2 < rule.trim().length ? 12 : lines.length) !== null) continue;
     const at = m[1].length + m[2].length + m[3].length;
     // the nearest line above or below it (a blank line between them or not) starts where its words do
     const near2 = [idx[idx.indexOf(i) - 1], idx[idx.indexOf(i) + 1]].filter((j) => j !== undefined && Math.abs(j - i) <= 2);
@@ -746,7 +954,7 @@ export function fleetPrompts(budgetMs = 4000) {
 // a minute (a pid can be someone else's by then), goes back as it was: a line is typed twice only if
 // its process stopped between its keys and its unlink, and is never lost. A line a day old, or one
 // whose pane has been gone ten minutes, is let go and the supervisor's log says so: its recipient
-// reads it in the log.
+// reads it in the log. Not one for an open thread's session (sessionLineKept).
 export const HELD_MAX_MS = 24 * 3600 * 1000;
 export const HELD_GONE_MS = 10 * 60 * 1000;
 export const HELD_NO_INPUT_MS = 2 * 60 * 1000;
@@ -817,10 +1025,17 @@ export const heldAge = (name) => Date.now() - Number(name.slice(0, 15));
 // A line held for a suspended session (holdForSuspended) is what wakes it: kept past a day, and past
 // its pane being gone (a wake whose agent is not up yet, or died: agent-exited says so), until it is
 // typed, since nothing else would bring that session back (suspended-not-woken says when it waits
-// long). Until the session is ended: then it is let go like any other. Read only for a line already
-// past the day, or whose pane is gone.
+// long). Until the session is ended: then it is let go like any other. A thread session's line is kept
+// while its thread is open, ended or not (sessionLineKept). Read only for a line past the day, or whose pane is gone.
 export const heldSessionEnded = (key) => { const name = key.slice(key.indexOf(':') + 1); const l = lastLaunches().get(name); return !!l && sessionEndedAt(name) >= l.at; };
-export const heldKept = (file, key) => { try { return readJson(file)?.suspended === true && !heldSessionEnded(key); } catch { return false; } };
+export const heldKept = (file, key) => { try { const rec = readJson(file); return sessionLineKept(key) || (rec?.suspended === true && !heldSessionEnded(key)); } catch { return false; } };
+// kit-2285: a line held for a thread's session, the owner's turn or a message, is kept while the thread is
+// open, however old and whether or not its window is there: a restart, or the tick's start, types it
+export function sessionLineKept(key) {
+  if (!/:session-t-/.test(key)) return false;
+  const t = threadLog().objects.get(key.slice(key.indexOf(':') + 'session-'.length + 1));
+  return t?.type === 'thread' && t.status !== 'resolved';
+}
 export const heldLive = (dir, n, key) => heldAge(n) < HELD_MAX_MS || heldKept(path.join(dir, n), key);
 export const heldClaims = (key) => {
   const pre = `${encodeURIComponent(key)}.claim-`;
@@ -849,6 +1064,10 @@ export function supervisorHeld(key) {
 export let heldSeq = 0;
 export function holdLine(key, target, line, paste = null, extra = null, atMs = Date.now()) {
   const dir = heldDir(key);
+  // kit-2285: a turn already held for its session is held once, whoever holds it again (a restart, its Send)
+  const turn = /:session-t-/.test(key) ? typedTurnId(line) : null;
+  const had = turn && [dir, ...heldClaims(key).map((c) => c.dir)].flatMap((d) => heldFiles(d).map((n) => path.join(d, n))).find((f) => { try { return typedTurnId(readJson(f).line) === turn; } catch { return false; } });
+  if (had) return had;
   const name = `${String(Number.isFinite(atMs) ? Math.min(atMs, Date.now()) : Date.now()).padStart(15, '0')}-${String(process.pid).padStart(8, '0')}-${String(++heldSeq).padStart(5, '0')}`;
   try {
     fs.mkdirSync(dir, { recursive: true });
@@ -937,7 +1156,7 @@ export function flushHeld(key, { release = false } = {}) {
       let pane = typeof rec.target === 'string' ? resolvePane(rec.target) : { problem: 'no pane recorded' };
       if (pane.problem || paneKey(pane.target) !== key) pane = resolvePane(key);
       // a suspended session's pane is gone on purpose, and its held lines are what wake it: kept
-      if (pane.problem) { if (heldAge(n) > HELD_GONE_MS && !suspendedKey(key) && !(rec.suspended === true && !heldSessionEnded(key)) && !(rec.session_wait === true && threadLog().objects.get(key.slice(key.indexOf(':') + 'session-'.length + 1))?.status !== 'resolved') && dropHeld(key, f, `its pane is gone: ${pane.problem}`)) continue; stopped = true; break; }
+      if (pane.problem) { if (heldAge(n) > HELD_GONE_MS && !suspendedKey(key) && !(rec.suspended === true && !heldSessionEnded(key)) && !sessionLineKept(key) && dropHeld(key, f, `its pane is gone: ${pane.problem}`)) continue; stopped = true; break; }
       // a paste only as typeNow takes one, paths as text: anything else in the file is typed as a line alone
       const paste = Array.isArray(rec.paste) && rec.paste.length && rec.paste.every((p) => typeof p === 'string') ? rec.paste : null;
       // under the pane's typing lock (kit-618): the owner's floor first, so it holds the line even past

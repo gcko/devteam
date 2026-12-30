@@ -153,7 +153,7 @@ const rootWith = (html) => { const r = new El('div'); r.innerHTML = html; return
 
 test('shell.md says @3 and defines what the design lists', () => {
   // kit-1007: kit-712's edit to this case only (shell.md is @4, the th list moved to @4's section); its two @4 cases need the app's port (ruling m-20261130-230652788)
-  assert.match(SHELL_MD, /^Contract `dashboard-shell@11`\./m, 'shell.md is headed dashboard-shell@11');
+  assert.match(SHELL_MD, /^Contract `dashboard-shell@12`\./m, 'shell.md is headed dashboard-shell@12');
   assert.match(SHELL_MD, /^- \*\*@2\*\* \(`kit-267`\): /m, 'a @2 line in its History');
   assert.match(SHELL_MD, /^- \*\*@3\*\* \(`kit-611`\): /m, 'a @3 line in its History');
   // @3 (kit-611): the tab bar's panels and sub size, the terminal th values, a file peek's view, tab choices as history, §10 amended.
@@ -164,7 +164,8 @@ test('shell.md says @3 and defines what the design lists', () => {
   assert.match(SHELL_MD, /^## 10\. The hub frame$/m, 'a §10');
   // §6, §7, §8 and §10 name what the design's 'Contract dashboard-shell@2' section says
   for (const n of ['`p=q/<id>`', '`i`', '`u`', 'SHELL_ROUTES.peeks', 'peekHead', 'legacy: true', '`tree/<id>`', '`wt/<worktree>`', '`path`', '`route`', '`talk/<t-id>?u=<u-id>`', 'th=inbox&i=', 'URLSearchParams', 'artifactPathOk', 'reads its page from the head', '`hub-route`', '`hub-base`', '2,048', '`null`', 'postHead()', '`box: 2`', '#<key>/<head>', '`#overview?ot=<id>`', 'test/fixtures/hub-frame-fake.html', 'test/fixtures/dashboard-frame-fake.html', 'An empty value is a value']) assert.ok(SHELL_MD.includes(n), `shell.md says ${n}`);
-  assert.match(SHELL_MD, /`box: 2`\) it is the project's own host, `https:\/\/<project>\.<box>\/#`/, "hub-base's base on a box: 2 box");
+  assert.match(SHELL_MD, /a box whose gateway gives ids .* `https:\/\/<box>\/<id>\/`/, "hub-base's base on a box whose gateway gives ids");
+  assert.match(SHELL_MD, /`box: 2` box whose rows carry none, it is the project's own host, `https:\/\/<project>\.<box>\/#`/, "hub-base's base on a box: 2 box whose rows carry no id");
   assert.match(SHELL_MD, /under `box: 1`, and on a laptop, it is the hub's own address/, "hub-base's base under box: 1 and on a laptop");
   assert.match(SHELL_MD, /§8 governs freshness/);
   for (const t of ['--page-max', '--page-top', '--page-pad', '--header-pad', '--panel-pad', '--head-h', '--backdrop', '--gap', '--ease', '--dur', '--threads-w', '--bar-h', '--measure']) {
@@ -973,7 +974,7 @@ test('the hub frame: hub-base on every load, the hub follows hub-route from its 
 });
 
 test('shell.md says @4 (kit-712): the side panel has two tabs, Inbox and Terminal, and th names the filter and the terminal', () => {
-  assert.match(SHELL_MD, /^Contract `dashboard-shell@11`\./m, 'shell.md is headed dashboard-shell@11');
+  assert.match(SHELL_MD, /^Contract `dashboard-shell@12`\./m, 'shell.md is headed dashboard-shell@12');
   assert.match(SHELL_MD, /^- \*\*@4\*\* \(`kit-712`\): /m, 'a @4 line in its History');
   const body = SHELL_MD.split(/^## History$/m)[0];
   for (const n of ['two tabs, Inbox and Terminal', '`inbox`, `questions`, `threads`, `resolved`, `supervisor`, `shell`', '`open` is read as `threads`', 'kept only with `th=inbox` or `th=questions`', 'its chat `t=<thread id>`', "an old `i` link opens the question's view", 'Each change of `th` is a history entry', 'The Inbox filter is a segmented control', "a `tabBar` of `size: 'sub'`"]) assert.ok(body.includes(n), `shell.md says ${n}`);
@@ -987,7 +988,7 @@ test('@4 i is kept with th=inbox or th=questions, and dropped with any other th'
 });
 
 test('shell.md says @5 (kit-715): th=inbox keeps t and u, a question thread\'s t comes with its i, and a question thread\'s talk/ link opens that view', () => {
-  assert.match(SHELL_MD, /^Contract `dashboard-shell@11`\./m, 'shell.md is headed dashboard-shell@11');
+  assert.match(SHELL_MD, /^Contract `dashboard-shell@12`\./m, 'shell.md is headed dashboard-shell@12');
   assert.match(SHELL_MD, /^- \*\*@5\*\* \(`kit-715`\): /m, 'a @5 line in its History');
   const body = SHELL_MD.split(/^## History$/m)[0];
   for (const n of ['keep `t` and `u`', 'comes with that question\'s `i`', 'opens that question\'s view on its chat side', 'replaces `i` with that record\'s peek']) assert.ok(body.includes(n), n);
@@ -995,14 +996,14 @@ test('shell.md says @5 (kit-715): th=inbox keeps t and u, a question thread\'s t
 });
 
 test('shell.md says @6 (kit-635): the presence object, its builders, faces, popover and marks', () => {
-  assert.match(SHELL_MD, /^Contract `dashboard-shell@11`\./m, 'shell.md is headed dashboard-shell@11');
+  assert.match(SHELL_MD, /^Contract `dashboard-shell@12`\./m, 'shell.md is headed dashboard-shell@12');
   assert.match(SHELL_MD, /^- \*\*@6\*\* \(`kit-635`\): /m, 'a @6 line in its History');
   const body = SHELL_MD.split(/^## History$/m)[0];
   for (const n of ['`presence.start(', '`presence.setAt(', '`presence.recheck(', '`presence.send(', '`presence.onChanged(', '`presence.onLive(', '`presence.onDrop(', '`presence.onPeople(', '`presence.onMove(', '`presenceAt(', '`data-presence`', '`pres-pop`', "`framed: 'shown'`"]) assert.ok(body.includes(n), `shell.md says ${n}`);
 });
 
 test('shell.md says @7 (Progress\'s Changelog tab): Progress keeps pt and maint, and pt is its presence tab', () => {
-  assert.match(SHELL_MD, /^Contract `dashboard-shell@11`\./m, 'shell.md is headed dashboard-shell@11');
+  assert.match(SHELL_MD, /^Contract `dashboard-shell@12`\./m, 'shell.md is headed dashboard-shell@12');
   assert.match(SHELL_MD, /^- \*\*@7\*\* \(Progress's Changelog tab\): /m, 'a @7 line in its History');
   assert.deepEqual([...S.STATE_KEYS.progress], ['goal', 'narrow', 'show', 'pt', 'maint']);
   assert.deepEqual(plain2(S.parseHead('#progress?pt=changelog&maint=1&x=1', R)), { page: 'progress', state: { pt: 'changelog', maint: '1' }, redirected: true });
@@ -1011,21 +1012,21 @@ test('shell.md says @7 (Progress\'s Changelog tab): Progress keeps pt and maint,
 });
 
 test('shell.md says @9 (kit-636): the cursors, send, drawCursors and the record marks', () => {
-  assert.match(SHELL_MD, /^Contract `dashboard-shell@11`\./m, 'shell.md is headed dashboard-shell@11');
+  assert.match(SHELL_MD, /^Contract `dashboard-shell@12`\./m, 'shell.md is headed dashboard-shell@12');
   assert.match(SHELL_MD, /^- \*\*@9\*\* \(`kit-636`\): /m, 'a @9 line in its History');
   const body = SHELL_MD.split(/^## History$/m)[0];
   for (const n of ['`presence.drawCursors(', '`{ k, x, y }`', '`{ el, clientX, clientY }`', '`.pres-layer`', '`<type>:<id>~2`']) assert.ok(body.includes(n), `shell.md says ${n}`);
 });
 
 test('shell.md says @8 (kit-641): the small faces, where, small, onDraw and the popover at a face', () => {
-  assert.match(SHELL_MD, /^Contract `dashboard-shell@11`\./m, 'shell.md is headed dashboard-shell@11');
+  assert.match(SHELL_MD, /^Contract `dashboard-shell@12`\./m, 'shell.md is headed dashboard-shell@12');
   assert.match(SHELL_MD, /^- \*\*@8\*\* \(`kit-641`\): /m, 'a @8 line in its History');
   const body = SHELL_MD.split(/^## History$/m)[0];
   for (const n of ['`presenceFaces.where(', '`presenceFaces.small(', '`presence.onDraw(', '`pres-sm`', '`tabindex="-1"`']) assert.ok(body.includes(n), `shell.md says ${n}`);
 });
 
 test('shell.md says @10 (kit-1438): the quiet timer, in the block and in §11', () => {
-  assert.match(SHELL_MD, /^Contract `dashboard-shell@11`\./m, 'shell.md is headed dashboard-shell@11');
+  assert.match(SHELL_MD, /^Contract `dashboard-shell@12`\./m, 'shell.md is headed dashboard-shell@12');
   assert.match(SHELL_MD, /^- \*\*@10\*\* \(`kit-1438`\): /m, 'a @10 line in its History');
   const body = SHELL_MD.split(/^## History$/m)[0];
   for (const n of ['quiet for 35 s', 'counts as closed at once']) assert.ok(body.includes(n), `shell.md says ${n}`);
@@ -1124,7 +1125,7 @@ test('dashboard-shell@10 in vm: the quiet timer, one at a time, restarted by eve
 const rewritten = (list) => { for (const [h, want] of list) { const p = S.parseHead(h, R); assert.equal(S.headFor(p), want, `${h} gives ${want}`); assert.equal(p.redirected, true, `${h} is redirected`); } };
 
 test('@11 S1 shell.md is headed dashboard-shell@11, with the grammar and an @11 History line', () => {
-  assert.match(SHELL_MD, /^Contract `dashboard-shell@11`\./m, 'shell.md is headed dashboard-shell@11');
+  assert.match(SHELL_MD, /^Contract `dashboard-shell@12`\./m, 'shell.md is headed dashboard-shell@12');
   assert.match(SHELL_MD, /^- \*\*@11\*\* \(`kit-1563`\): /m, 'an @11 line in its History');
   assert.ok(SHELL_MD.split(/^## History$/m)[0].includes('`#<page>[/<subpage>][?<state>]`'), '§6 gives the grammar');
 });

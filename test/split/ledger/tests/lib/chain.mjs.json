@@ -1,7 +1,7 @@
 {
   "file": "test/lib/chain.mjs",
-  "ticket": "kit-2185-library-archived-tab",
-  "sha256": "65be98e81140cdd327b88dafd0aca504ff6357613ec2b09f5c5c716a7fc14a99",
-  "source_sha256": "65be98e81140cdd327b88dafd0aca504ff6357613ec2b09f5c5c716a7fc14a99",
-  "note": "kit-2185-library-archived-tab: the Library step's section holds the tab bar, then a panel with the line above the grid and the grid; no other step changed. Before: kit-1859-tree-fixtures-old-layout: the upstream-sync step gives main an old-layout kit for that step (test/lib/old-layout.mjs) and puts the launcher back after it, the same edit in the source and in this copy. Before: kit-1442-owner-answer-per-class, whose note read: PR #1332 (operator/door-wording), an operator PR with no ticket: the chain's re-ask step expects \"cite the answer instead, and only if it allows this plan\", the same edit in the source and in this copy. Before: kit-1442-owner-answer-per-class: the chain's owner-settings step asserts the split refusal."
+  "ticket": "kit-2284-package-github-only",
+  "sha256": "32343ec6ef5212ad48fd2c30771db2c22a1a38ccaaf3ad17aeb8134e7814aa42",
+  "source_sha256": "1a0f9168a7413f7140255c743048c5b531af9a233864345cd0c350df1d2e76b9",
+  "note": "kit-2284-package-github-only: the sync chore's pin is stopped by a bad DEVTEAM_GITHUB_DOWNLOAD, not DEVTEAM_NPM_REGISTRY, which nothing reads now; the same edit in the source and in this copy. Before: kit-2185-library-archived-tab: the Library step's section holds the tab bar, then a panel with the line above the grid and the grid; no other step changed. Before: kit-1859-tree-fixtures-old-layout: the upstream-sync step gives main an old-layout kit for that step (test/lib/old-layout.mjs) and puts the launcher back after it, the same edit in the source and in this copy. Before: kit-1442-owner-answer-per-class, whose note read: PR #1332 (operator/door-wording), an operator PR with no ticket: the chain's re-ask step expects \"cite the answer instead, and only if it allows this plan\", the same edit in the source and in this copy. Before: kit-1442-owner-answer-per-class: the chain's owner-settings step asserts the split refusal."
 }

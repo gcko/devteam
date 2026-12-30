@@ -1,7 +1,7 @@
 {
   "file": "test/progress-changelog.chrome.test.mjs",
-  "ticket": "kit-1770-apps-port-changelog",
-  "sha256": "a6b5ce4d3fe43296e3c596f440817b974a32a3a3ddee9e56b63480931c48d932",
-  "source_sha256": "2db21997a4f3e019658fb462050b0fcc28602787b86e8ea46a519e45cc556c7a",
-  "note": "kit-1770-apps-port-changelog: the goal-filter test holds /api/data itself in place of stubbing window.render, which the app's reads do not call; every assertion as main has it"
+  "ticket": "kit-2299-six-longest-files",
+  "sha256": "8aa14876c2cdc876322b9b3469e7ed07b393cddb8628addd03236ce9a8996a17",
+  "source_sha256": "8aa14876c2cdc876322b9b3469e7ed07b393cddb8628addd03236ce9a8996a17",
+  "note": "kit-2299-six-longest-files: twelve of its test blocks move to progress-changelog.chrome.layout.test.mjs, each as it was, and a file's tests share one dashboard and one Chrome. Before: kit-1770-apps-port-changelog: the goal-filter test holds /api/data itself in place of stubbing window.render, which the app's reads do not call; every assertion as main has it"
 }

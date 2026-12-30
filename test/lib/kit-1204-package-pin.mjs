@@ -13,7 +13,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { spawn } from 'node:child_process';
 import { kit, bareProject } from './kit.mjs';
 import { kitFileOf } from './kit-line.mjs';
-import { startFakeRegistry, FIXTURES, NAME, PUBLIC } from './fake-registry.mjs';
+import { startFakeRegistry, FIXTURES, NAME } from './fake-registry.mjs';
 import { GITHUB_REPO, packName, releaseUrl } from './fake-registry.mjs';
 import { cliRead } from './cli-source.mjs';
 
@@ -82,17 +82,12 @@ export async function setup() {
     };
     return { base, root, kitDir, g, clean, dt, pair, observations, findings, settle };
   }
-  // the pair packagePinPair makes from the registry's manifest of NAME@version
-  async function expected(reg, version) {
-    const r = await fetch(`${reg.url}${NAME.replace('/', '%2f')}/${version}`);
-    assert.equal(r.status, 200, `the fake registry serves ${NAME}@${version}`);
-    const m = await r.json();
-    // spread: the function runs in a vm context of its own, whose objects have another prototype
-    return { pair: { ...packagePinPair({ name: m.name, version: m.version, integrity: m.dist.integrity, resolved: m.dist.tarball, layout: m.devteam.layout }) }, layout: m.devteam.layout };
-  }
+  // the pair package pin writes for the fixture's version: its pack's own sha512 and layout
+  const LAYOUT = { '0.99.0': 1, '0.100.0': 1, '0.101.0': 1, '1.0.0': 2 };
+  const expected = (version) => ({ pair: ghPair(version, tgzOf(version), LAYOUT[version]), layout: LAYOUT[version] });
 
   // ---- kit-1053: the GitHub form (kit-install@2) ---------------------------------------------------
-  // With main's package_source github, package pin fetches <pack> from main's upstream_repo's release
+  // package pin fetches <pack> from main's upstream_repo's release
   // v<version> through githubAsset, reads it with packManifest, and writes packagePinPair's GitHub form.
   // Checks are numbered as in the ticket's spec (G1 to G8).
   const sri = (b) => `sha512-${crypto.createHash('sha512').update(b).digest('base64')}`;

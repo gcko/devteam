@@ -1,4 +1,13 @@
 {
   "about": "Known flaky test files: test/run.mjs retries each once when it fails, prints FLAKY when the retry passes; an unlisted file that fails is retried too, but fails the run either way and prints the entry it would need (NOT LISTED FLAKY). At most 20. Each entry: reason (the evidence it is a flake: the same commit went green on a rerun, by run id), cause (what is known, what is not, and the ticket or PR that owns the fix), until (the last day it counts, at most 31 days ahead; past it the file is not retried, so fix it or renew it with fresh evidence), and optionally tests (the tests known to flake, each by its path: its parents' names and its own joined by ' > '; only a failure of those is retried). A reason or cause starting with TODO is refused.",
-  "files": {}
+  "files": {
+    "test/artifact-annotations-e2e.stepper.from-b.test.mjs": {
+      "reason": "run 52707541179 attempt 1 on 2026-12-30 (job kit, chrome 8/8, Node 24, commit 40ac90d1): failed in step 7 (e), then passed on its retry in the run",
+      "cause": "Chrome left the page on the stage without layout, so every element says 0x0 and N2's pin has no place. In this run the pin was still missing after 5 s, landsOn's window nudge (kit-2078) and 5 s more. Slowing the dashboard forces the same state in a fresh frame before its first animation frame, but it ends within 1 s. Why it lasted here: not found. kit-2309-from-b-7e-zero-rects has the traces; since kit-2311-from-b-7e-nudge-evidence a failed nudge says what was on the stage; kit-2317-from-b-7e-cause owns the fix",
+      "until": "2027-01-29",
+      "tests": [
+        "artifact annotations, end to end: 7 (e), 7 (f) > step 7 (e): from N4's card on b.html, ‹ lands on a.html#tab2 with N2's pin and card"
+      ]
+    }
+  }
 }

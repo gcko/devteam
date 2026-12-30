@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import zlib from 'node:zlib';
+import { PROJECT_ID } from './base.mjs';
 import { PUSH_BURST } from './base.mjs';
 import { PUSH_SEEN_MAX } from './base.mjs';
 import { PUSH_URL_MAX } from './base.mjs';
@@ -343,10 +344,11 @@ export function inboxNews(seen, instances, ports, resting = new Set()) {
       next[x.root] = x.inbox;
       if (x.inbox <= before) continue;
       const name = wellFormed(String(x.name ?? x.root).slice(0, 80));
-      // the hub page's address for this tab (its keyOf): two of one name are told apart by their root
+      // the hub page's address for this tab (its keyOf): two of one name are told apart by their root;
+      // beside it, for a worker that knows ids, the project's own (project-ids@1)
       const key = named.get(x.name) > 1 ? `${String(x.name)}-${crypto.createHash('sha1').update(x.root).digest('hex').slice(0, 6)}` : String(x.name);
       const url = `/#${encodeURIComponent(wellFormed(key))}`;
-      messages.push({ title: `${name}: ${x.inbox - before} new in the Inbox`, body: wellFormed(x.root.slice(0, 200)), tag: wellFormed(`devteam-${x.root}`.slice(0, 256)), url: url.length > PUSH_URL_MAX ? '/' : url });
+      messages.push({ title: `${name}: ${x.inbox - before} new in the Inbox`, body: wellFormed(x.root.slice(0, 200)), tag: wellFormed(`devteam-${x.root}`.slice(0, 256)), url: url.length > PUSH_URL_MAX ? '/' : url, ...(typeof x.id === 'string' && PROJECT_ID.test(x.id) ? { at: `/${x.id}` } : {}) });
       roots.push(x.root);
       names.push(name);
     } catch {}
@@ -390,23 +392,27 @@ export function iconPng(size) {
 }
 export const ICON_SIZES = [180, 192, 512];
 export const MANIFEST = JSON.stringify({ name: 'devteam', short_name: 'devteam', start_url: '/', scope: '/', display: 'standalone', background_color: '#000000', theme_color: '#000000', icons: ICON_SIZES.map((n) => ({ src: `/icon-${n}.png`, sizes: `${n}x${n}`, type: 'image/png' })) });
-// It shows every push (iOS ends a subscription that pushes without showing) and opens the tab the
-// notification names. It has no fetch handler, so it never stands between a page and the box.
+// It shows every push (iOS ends a subscription that pushes without showing) and opens the project the
+// notification names: `at`, its id's address, or `url` when there is none. A hub tab may be at / or
+// at any project's address, and one loaded before ids takes the hash (project-ids@1). It has no
+// fetch handler, so it never stands between a page and the box.
 export const SERVICE_WORKER = `self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
 self.addEventListener('push', (e) => {
   let d = {};
   try { d = e.data.json(); } catch {}
-  e.waitUntil(self.registration.showNotification(d.title || 'devteam: new in the Inbox', { body: d.body, tag: d.tag, data: { url: d.url || '/' } }));
+  e.waitUntil(self.registration.showNotification(d.title || 'devteam: new in the Inbox', { body: d.body, tag: d.tag, data: { url: d.url || '/', at: d.at } }));
 });
 self.addEventListener('notificationclick', (e) => {
   e.notification.close();
-  const url = new URL(e.notification.data.url, self.location.origin);
+  const { url, at } = e.notification.data;
+  const to = (x) => new URL(x, self.location.origin);
+  const isHub = (p) => ['/', '/index.html'].includes(p) || /^\\/p-[a-z2-7]{8}(\\/|$)/.test(p);
   e.waitUntil((async () => {
-    const hub = (await self.clients.matchAll({ type: 'window', includeUncontrolled: true })).find((c) => ['/', '/index.html'].includes(new URL(c.url).pathname));
-    if (!hub) return self.clients.openWindow(url.href);
+    const hub = (await self.clients.matchAll({ type: 'window', includeUncontrolled: true })).find((c) => isHub(new URL(c.url).pathname));
+    if (!hub) return self.clients.openWindow(to(at ?? url).href);
     try { await hub.focus(); } catch {}
-    hub.postMessage({ hash: url.hash });
+    hub.postMessage({ hash: to(url).hash, ...(at ? { url: at } : {}) });
   })());
 });
 `;
@@ -745,11 +751,11 @@ export function serveGatewayHub(req, res, hub, policy) {
 // /operator/…, /push/…). An html file carries staticCsp(policy.csp, <its route's hashes>); every answer
 // carries x-frame-options DENY, no referrer and policy.hsts. staticServe's own 404 is never sent: false,
 // and the gateway's 404 goes out as at main, so a path the build has no file for answers as before.
+export const OWN_FIRST = ['.devteam', 'api', 'auth', 'box-health.json', 'box.json', 'build', 'c', 'dev', 'instances.json', 'manifest.webmanifest', 'memory.json', 'next', 'operator', 'public', 'push', 'sw.js', 'token', 'upload', 'w'];
 export function serveGatewayAsset(req, res, hub, policy) {
-  const RESERVED = ['.devteam', 'api', 'auth', 'box-health.json', 'box.json', 'build', 'c', 'dev', 'instances.json', 'manifest.webmanifest', 'memory.json', 'next', 'operator', 'public', 'push', 'sw.js', 'token', 'upload', 'w'];
   let first;
   try { first = decodeURIComponent(String(req.url).split('?')[0].split('/')[1] ?? '').toLowerCase(); } catch { return false; }
-  if (RESERVED.includes(first)) return false;
+  if (OWN_FIRST.includes(first)) return false;
   let got = null;
   const held = { writeHead(code, headers) { got = { code, headers }; return held; }, end(body) { if (got) got.body = body; } };
   staticServe(hub.dir, '', req, held, (route) => staticCsp(policy.csp, staticHashes(hub.dir, route)), { 'x-frame-options': 'DENY', 'referrer-policy': 'no-referrer', ...policy.hsts });
@@ -757,6 +763,16 @@ export function serveGatewayAsset(req, res, hub, policy) {
   res.writeHead(got.code, got.headers);
   res.end(got.body);
   return true;
+}
+// project-ids@1: whether a first segment (decoded once, any case) is the gateway's own, so never a
+// project's name: the list above, the other paths it answers itself, what installing the hub fetches,
+// and whatever the built hub's folder holds, a page of it with or without its .html.
+export function ownSegment(hub, segment) {
+  const first = segment.toLowerCase();
+  if (OWN_FIRST.includes(first) || ['mcp', '.well-known', 'healthz', 'index.html'].includes(first) || INSTALL[`/${first}`]) return true;
+  let held = [];
+  try { held = fs.readdirSync(hub.dir); } catch {}
+  return held.some((f) => [f, f.replace(/\.html$/, '')].some((x) => x.toLowerCase() === first));
 }
 /* client-metadata start */
 // hub-grant@1 §6 (test/contracts/hub-grant.md), the client-metadata fetch (kit-72), the gateway's

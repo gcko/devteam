@@ -68,10 +68,10 @@ test('A1: goal status <id> met archives, as the supervisor, exactly archivableAr
   assert.deepEqual(want, ['g-one', 'g-two'], 'the rule names the two items for G alone');
   const l = artLines(F);
   assert.deepEqual(l.map((x) => x.id).sort(), want.map((s) => `artifact:${s}`), 'one artifact line per archivable item, no more');
-  const met = logLines(F).filter((x) => x.type === 'goal' && x.id === F.goal && x.status === 'met').pop();
+  assert.equal(logLines(F).filter((x) => x.type === 'goal' && x.id === F.goal && x.status === 'met').length, 1);
   for (const x of l) {
     assert.deepEqual({ op: x.op, by: x.by, archived: x.archived, goal: x.goal }, { op: 'new', by: 'supervisor', archived: true, goal: F.goal }, x.id);
-    assert.match(x.reason, new RegExp(`${F.goal} is met \\(goal status met, ${met.at}\\)`), `${x.id} cites the status change`);
+    assert.match(x.reason, new RegExp(`${F.goal} is met \\(goal status met\\)`), `${x.id} cites the status change`);
   }
   assert.match(out, /archived 2 Library items drawn for it: g-one, g-two \(artifact restore <slug> brings one back\)/);
   assert.deepEqual(archivedNow(F), ['g-one', 'g-two']);

@@ -504,6 +504,12 @@ export function drain(stream, ms) {
   });
 }
 
+// The folder every session on the machine shares: a session's own temp folder, <temp>/dt/<8 hex>
+// (session-bounds@1 §8), less that part; any other as it is. The port locks and the compile cache are in
+// it. lib/ports.mjs and lib/cli-runner.mjs have the same line (shared-temp.test.mjs holds the three alike):
+// this file is also run copied with nothing of lib/ but cli-source.mjs.
+export const sharedRoot = (dir) => dir.replace(/(\/dt\/[0-9a-f]{8})+\/*$/, '') || '/';
+
 // The port locks (lib/ports.mjs, in <shared>/devteam-kit-ports) held by the named pids that are
 // gone. A process the runner SIGKILLs never runs its exit hook, and lib/ports.mjs frees a dead
 // owner's lock only after an hour, so without this a few timeouts fill every block on the machine.
@@ -513,7 +519,7 @@ const isAlive = (pid) => {
   return !/Z/.test(spawnSync('ps', ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf8', timeout: 2000 }).stdout ?? '');
 };
 export function freeLocks(shared, pids, alive = isAlive) {
-  const d = path.join(shared, 'devteam-kit-ports');
+  const d = path.join(sharedRoot(shared), 'devteam-kit-ports');
   const want = new Set(pids.map(String));
   let names;
   try { names = fs.readdirSync(d); } catch { return []; }
@@ -749,7 +755,7 @@ export function schedule(plan, concurrency, chromeConcurrency = concurrency) {
 // else ever removes them (6.7 GB on one box). Trimmed at the start of each run, oldest first, to
 // half of maxBytes once it passes maxBytes: a missing entry only means V8 compiles that file again.
 export function pruneCompileCache(shared, maxBytes = 512 * 1024 * 1024) {
-  const root = path.join(shared, 'devteam-kit-compile-cache');
+  const root = path.join(sharedRoot(shared), 'devteam-kit-compile-cache');
   // the shared dir may be /tmp, which others write to: trim only a real folder of this user's, never
   // what a link put there points at (links inside it aren't followed either: the walk takes files only)
   let st;

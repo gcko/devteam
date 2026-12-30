@@ -42,12 +42,11 @@ test('G5 what npm installed is held to the pack\'s files: any file added, missin
   assert.equal(right.status, 0, `G5 a bin linked to the pack's own file is taken (${right.stderr})`);
 });
 
-test('G12 real npm: a GitHub-form install with no network (the registry a closed port), and EINTEGRITY for a file: tarball whose bytes aren\'t the lock\'s', { skip: realNpm.skip ?? false }, async () => {
+test('G12 real npm: a GitHub-form install with no network (npm\'s registry a closed port), and EINTEGRITY for a file: tarball whose bytes aren\'t the lock\'s', { skip: realNpm.skip ?? false }, async () => {
   const b = await box('g12');
-  // the fake's npm off PATH; DEVTEAM_NPM_REGISTRY a loopback port nothing listens on, so any npm request fails
+  // the fake's npm off PATH: the machine's own runs, its registry and every proxy a closed port (DEAD)
   const env = b.reg.env(clean());
   env.PATH = env.PATH.split(path.delimiter).filter((p) => p !== b.reg.bin).join(path.delimiter);
-  env.DEVTEAM_NPM_REGISTRY = 'http://127.0.0.1:9/';
   Object.assign(env, DEAD);
   const r = b.run(['--version', L2, '--into', b.into, '--source', 'github'], env);
   assert.equal(r.status, 0, `G12 real npm ${realNpm.version}: the GitHub-form install passes with no network (${r.out})`);
@@ -76,7 +75,6 @@ test('G13 real npm: a pack npm itself unpacks other than packManifest read is re
   await b.reg.githubPack(L1, unpackedOtherwise());
   const env = b.reg.env(clean());
   env.PATH = env.PATH.split(path.delimiter).filter((p) => p !== b.reg.bin).join(path.delimiter);
-  env.DEVTEAM_NPM_REGISTRY = 'http://127.0.0.1:9/';
   Object.assign(env, DEAD);
   const r = b.run(['--version', L1, '--into', b.into, '--source', 'github'], env);
   assert.equal(r.status, 1, `G13 exit 1 (${r.out})`);

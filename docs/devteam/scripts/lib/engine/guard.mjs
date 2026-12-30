@@ -458,19 +458,28 @@ export function decideAndAppend({ read, watch, outside, check, lines, keepWaitin
 const guardMs = (v) => Math.max(0, Math.round(v));
 // The command's own words, from the kit's table and its help, never as typed; 'kit' for code run with neither.
 let guardNamed;
-export function commandWords() {
-  if (guardNamed) return guardNamed;
-  const c = typeof command === 'string' && COMMANDS && Object.hasOwn(COMMANDS, command) && /^[a-z][a-z-]{0,39}$/.test(command) ? command : null;
+export function commandWords(words = null) {
+  // words: another command's (one a dashboard runs), its name and its first word; with none, this process's own
+  if (guardNamed && !words) return guardNamed;
+  const [name, first] = words ?? [command, positional?.[0]];
+  const c = typeof name === 'string' && COMMANDS && Object.hasOwn(COMMANDS, name) && /^[a-z][a-z-]{0,39}$/.test(name) ? name : null;
   if (!c) return 'kit';
-  const sub = [...String(HELP ?? '').matchAll(/^ {2}([a-z][a-z-]*) ([a-z][a-z-]{0,39})(?![\w-])/gm)].find((m) => m[1] === c && m[2] === positional[0])?.[2];
-  return (guardNamed = sub ? `${c} ${sub}` : c);
+  const sub = [...String(HELP ?? '').matchAll(/^ {2}([a-z][a-z-]*) ([a-z][a-z-]{0,39})(?![\w-])/gm)].find((m) => m[1] === c && m[2] === first)?.[2];
+  const said = sub ? `${c} ${sub}` : c;
+  return words ? said : (guardNamed = said);
 }
-export const saveId = () => (/^s-[0-9a-f]{16}$/.test(process.env.DEVTEAM_SAVE_ID ?? '') ? process.env.DEVTEAM_SAVE_ID : `s-${crypto.randomBytes(8).toString('hex')}`);
+// The one it was given is taken out of the environment, so nothing this command starts, a terminal or a watcher that
+// outlives it, goes on writing under it (cli.mjs asks before the command begins).
+export const saveId = () => {
+  if (process.env.DEVTEAM_SAVE_ID !== undefined) { saveId.given = process.env.DEVTEAM_SAVE_ID; delete process.env.DEVTEAM_SAVE_ID; }
+  return /^s-[0-9a-f]{16}$/.test(saveId.given ?? '') ? saveId.given : `s-${crypto.randomBytes(8).toString('hex')}`;
+};
 export const timingFile = () => path.join(runDir, 'cache', 'saves.jsonl');
 // One timing line: a cache, so one that can't be written never fails a save.
-function saveTiming(fields) {
+// words: the command it is about, when that is another process's (a dashboard's action).
+export function saveTiming(fields, words = null) {
   try {
-    const text = `${JSON.stringify({ v: 1, at: new Date().toISOString(), command: commandWords(), ...fields })}\n`;
+    const text = `${JSON.stringify({ v: 1, at: new Date().toISOString(), command: commandWords(words), ...fields })}\n`;
     if (Buffer.byteLength(text) > GUARD_LIMITS.timingBytes) return;
     const file = timingFile();
     fs.mkdirSync(path.dirname(file), { recursive: true });
