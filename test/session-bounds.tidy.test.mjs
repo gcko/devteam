@@ -92,6 +92,14 @@ test('five or more in one session\'s scratch are one line that names that scratc
     for (const r of [roots[0], own]) age(r, 4);
     const fs2 = of(F.prune(), 'scratch-stale');
     assert.deepEqual(fs2.map((f) => [f.where, f.items?.map((i) => i.where).sort()]).sort(), roots.map((r, i) => [r, at[i].sort()]).sort());
+    // nor does a folder in a session's that can be listed but not entered, and that session's stays
+    const odd = F.session('ch-2-t'), shut = path.join(odd, 'a');
+    fs.chmodSync(shut, 0o600);
+    const there = F.prune();
+    fs.chmodSync(shut, 0o700);
+    assert.deepEqual([...of(there, 'scratch-stale').map((f) => f.where)].sort(), [...roots].sort(), 'a folder can\'t be entered: the rest is found all the same');
+    assert.deepEqual(F.lines(F.prune(), odd), SAFE, 'and its session\'s is found once it can be');
+    fs.rmSync(odd, { recursive: true });
     // one that can't be read hides nothing else
     fs.chmodSync(roots[1], 0);
     const left = F.prune();

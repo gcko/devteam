@@ -131,6 +131,7 @@ export function pruneScratchFindings(x) {
   (x.memo ??= {}).scratch = [];
   if (!x.scratchRoot || !x.busy) return x.memo.scratch;
   const real = (d) => { try { return !!fs.lstatSync(d, { throwIfNoEntry: false })?.isDirectory(); } catch { return false; } }; // not a link to one
+  const newest = (d) => { try { return pruneNewest(d, 3); } catch { return Infinity; } }; // not known: as if written now, so it stays
   // the keys of .worktrees/ entries here now, and the prefix of each root's .worktrees/
   const prefixes = x.roots.flatMap((r) => [r, realPath(r)]).map((r) => claudeScratchKey(path.join(r, '.worktrees'))).filter(Boolean).map((k) => `${k}-`);
   const liveWt = x.roots.flatMap((r) => { let ws = []; try { ws = fs.readdirSync(path.join(r, '.worktrees')); } catch {} return ws.flatMap((w) => [path.join(r, '.worktrees', w), path.join(realPath(r), '.worktrees', w)]); }).map(claudeScratchKey).filter(Boolean);
@@ -141,7 +142,7 @@ export function pruneScratchFindings(x) {
   for (const dt of pruneTemps().map((t) => path.join(t, 'dt')).filter(real)) for (const c of pruneLs(dt).sort()) {
     const w = path.join(dt, c), quiet = 86400;
     if (!/^[0-9a-f]{8}$/.test(c) || !real(w)) continue;
-    const age = Math.round((x.now - pruneNewest(w, 3)) / 1000);
+    const age = Math.round((x.now - newest(w)) / 1000);
     const j = age >= quiet ? pruneJudge(w, 'scratch-stale', quiet * 1000, x, x.now) : { fresh: true };
     if (!j.live && !j.fresh) cands.push({ d: w, k: 'dt', c, parent: dt, age, quiet, temp: true });
     if (!j.ok && !j.restored) roots.push(path.join(w, path.basename(x.scratchRoot)));
@@ -157,14 +158,14 @@ export function pruneScratchFindings(x) {
       if (!PRUNE_SESSION.test(c) || !real(w) || pruneSessionLive(x, w, 'scratch-stale')) continue;
       // a session is dead when its transcript is quiet too: one parked or between turns may still come back to its scratch
       const said = fs.statSync(path.join(pruneProjectsDir(), k, `${c}.jsonl`), { throwIfNoEntry: false })?.mtimeMs ?? 0;
-      const age = Math.round((x.now - Math.max(said, pruneNewest(w, 3))) / 1000);
+      const age = Math.round((x.now - Math.max(said, newest(w))) / 1000);
       if (age >= quiet) cands.push({ d: w, k, c, parent: d, age, goneWt, quiet });
     }
   }
   for (const s of roots.filter(real).map((r) => path.join(r, 's')).filter(real)) for (const c of pruneLs(s).sort()) {
     const w = path.join(s, c), quiet = PRUNE_SCRATCH_DAYS * 86400;
     if (!PRUNE_SHORT.test(c) || !real(w)) continue;
-    const age = Math.round((x.now - pruneNewest(w, 3)) / 1000);
+    const age = Math.round((x.now - newest(w)) / 1000);
     if (age >= quiet && !pruneLive(x, w) && !pruneSessionLive(x, w, 'scratch-stale')) cands.push({ d: w, k: 's', c, parent: s, age, quiet, short: true });
   }
   const sizes = x.du(cands.map((c) => c.d));
