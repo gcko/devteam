@@ -528,15 +528,15 @@ export function boxDraft(target) {
 export const rowEnds = (l) => BOX_ONLY.test(l) || PANE_TOKENS.test(l) || !paneNorm(l);
 // Where the line of a sent record is, for the rescue on any agent's pane: 'kit' it is in the input with nothing
 // after it but the kit's own paste, 'words' in there with something after it, or in a box that can't be read to
-// its top, 'gone' submitted, 'asking' a dialog is up, 'unseen' nothing to
-// read. On a pane with no box or mark round it nothing tells a draft
+// its top, or under an open list, 'gone' submitted, or nothing of it to be seen, 'asking' a dialog is up,
+// 'unseen' nothing to read. On a pane with no box or mark round it nothing tells a draft
 // or a reply from a footer: pressed only when nothing at all follows it, raised when up to
 // 8 rows do, and past that the conversation has moved on.
 export function lineIn(target, rec) {
   const box = sessionBox(target, rec);
   if (!box) return 'gone';
   const shown = paneScreen(target);
-  // an Enter in a list picks from it, and it can hide the input: none is pressed, and the line is raised
+  // an Enter in a list picks from it, and it can hide the input: none is pressed, and the line is raised unless the input reads empty
   if (barMenu(shown)) return barBox(shown)?.text === '' ? 'gone' : 'words';
   if (box.kind === 'kit') return 'kit';
   if (box.kind === 'words' && box.ours) return 'words';
@@ -954,7 +954,7 @@ export function fleetPrompts(budgetMs = 4000) {
 // a minute (a pid can be someone else's by then), goes back as it was: a line is typed twice only if
 // its process stopped between its keys and its unlink, and is never lost. A line a day old, or one
 // whose pane has been gone ten minutes, is let go and the supervisor's log says so: its recipient
-// reads it in the log.
+// reads it in the log. Not one for an open thread's session (sessionLineKept).
 export const HELD_MAX_MS = 24 * 3600 * 1000;
 export const HELD_GONE_MS = 10 * 60 * 1000;
 export const HELD_NO_INPUT_MS = 2 * 60 * 1000;
@@ -1025,8 +1025,8 @@ export const heldAge = (name) => Date.now() - Number(name.slice(0, 15));
 // A line held for a suspended session (holdForSuspended) is what wakes it: kept past a day, and past
 // its pane being gone (a wake whose agent is not up yet, or died: agent-exited says so), until it is
 // typed, since nothing else would bring that session back (suspended-not-woken says when it waits
-// long). Until the session is ended: then it is let go like any other. Read only for a line already
-// past the day, or whose pane is gone.
+// long). Until the session is ended: then it is let go like any other. A thread session's line is kept
+// while its thread is open, ended or not (sessionLineKept). Read only for a line past the day, or whose pane is gone.
 export const heldSessionEnded = (key) => { const name = key.slice(key.indexOf(':') + 1); const l = lastLaunches().get(name); return !!l && sessionEndedAt(name) >= l.at; };
 export const heldKept = (file, key) => { try { const rec = readJson(file); return sessionLineKept(key) || (rec?.suspended === true && !heldSessionEnded(key)); } catch { return false; } };
 // kit-2285: a line held for a thread's session, the owner's turn or a message, is kept while the thread is
