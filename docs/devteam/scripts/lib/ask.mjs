@@ -456,7 +456,7 @@ export function askClassCheck(cls) {
 }
 // about (thread ask --turn): the owner's turn it asks about, the newest owner turn read, and a hold's
 // lift from a clause of that turn (owner_said as the raw slice), all checked by cmdThread first.
-export function askLine({ thread, about, reask } = {}) {
+export function askLine({ thread, about, reask, save = appendLog } = {}) {
   const by = askWriter(thread);
   // --from (kit-1084): the one log record this question came from, checked before anything is written
   const from = (() => {
@@ -1194,6 +1194,6 @@ export function askLine({ thread, about, reask } = {}) {
     out(`dry run: nothing asked or written. It would ask:\n  kind: ${kind}\n  class: ${cls ?? '(none)'}\n  rung: ${rungNow ?? '(none: not on the ladder)'}\n  default: ${def !== null ? `"${def}"` : noDefault ? `none (${noDefault})` : wantsDefault ? 'none' : 'not needed'}\n  question: ${q}`);
     return { dry: true };
   }
-  return appendLog(asked, by);
+  return save(asked, by); // thread ask saves it with its turn, in one hold (kit-1561)
 }
 

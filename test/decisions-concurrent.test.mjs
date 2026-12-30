@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fixture, item } from './lib/planner-asks-fixture.mjs';
+import { FEAT, fixture, item } from './lib/planner-asks-fixture.mjs';
 import { write } from './lib/kit.mjs';
 import { cliRead } from './lib/cli-source.mjs';
 
@@ -101,6 +101,26 @@ test('two goal decide commands released together: one decision, and one refusal 
   const verdict = sets(g, 'decision')[0].decision.verdict;
   assert.ok(won.out.includes(`${g}: ${verdict}`), won.out);
   refused(lost, new RegExp(`${g} was decided while this ran: ${verdict}.*the owner, 20`));
+});
+
+test('two thread resolves released together: one resolves it, and the other says it is resolved', async () => {
+  const t = first(F.owner(['thread', 'new', 'Shall we?', '--subject', item(`goal:${F.goal}`)]));
+  const [won, lost] = await together([['thread', 'resolve', t, '--outcome', 'done']], [['thread', 'resolve', t, '--outcome', 'never mind']]);
+  assert.equal(sets(t, 'status').length, 1, 'one end in the log');
+  assert.equal(lines().filter((l) => l.kind === 'thread-resolved' && l.subject === `thread:${t}`).length, 1);
+  assert.ok(won.out.includes(`resolved ${t}: ${sets(t, 'status')[0].outcome}`));
+  refused(lost, new RegExp(`${t} is resolved`));
+});
+
+test('two openings of one subject released together: one thread with its first turn, and the other names it', async () => {
+  const g = newGoal('One subject');
+  const open = (words) => [['thread', 'new', words, '--subject', item(`goal:${g}`)]];
+  const [won, lost] = await together(open('First'), open('Second'), { at: 'thread-subject' });
+  const t = first(won.out);
+  assert.equal(lines().filter((l) => l.type === 'thread' && l.op === 'new' && l.subject?.ref === `goal:${g}`).length, 1);
+  assert.equal(lines().filter((l) => l.type === 'turn' && l.op === 'new' && l.thread === t).length, 1);
+  refused(lost, new RegExp(`${t} is already open on this subject`));
+  assert.deepEqual(won.order.slice(0, 2), ['thread-subject', 'guard']);
 });
 
 // ---- a goal marked met ----
@@ -249,6 +269,39 @@ test('a rating of a question answered meanwhile is refused; so is a second readi
 // ---- threads ----
 const thread = (words) => first(F.owner(['thread', 'new', words, '--title', words]));
 
+test("a reply, a proposal and the owner's words to a thread they resolved meanwhile are refused, and write nothing", async () => {
+  for (const [args, role] of [[['reply', '--no-ask', 'x', '--', 'On it']], [['ready', '--outcome', 'done']], [['say', '--', 'And one more'], {}]].map(([a, r = SUP]) => [a, r])) {
+    const t = thread(`About ${args[0]}`);
+    const [sub, ...more] = args;
+    refused(await between(['thread', sub, t, ...more], role, () => F.owner(['thread', 'resolve', t, '--outcome', 'never mind'])), new RegExp(`${t} is resolved`));
+    assert.equal(lines().filter((l) => l.type === 'turn' && l.thread === t && l.op === 'new').length, 1, `${sub}: the first turn alone`);
+    assert.equal(sets(t, 'ready').length, 0);
+  }
+});
+
+test('two reopens of one thread, and one Send twice: each is taken once', async () => {
+  const t = thread('Again'), send = 'c-0123456789abcdef';
+  F.owner(['thread', 'resolve', t]);
+  const [, lost] = await together([['thread', 'reopen', t]], [['thread', 'reopen', t]], { at: 'guard' });
+  refused(lost, new RegExp(`${t} is open`));
+  assert.equal(sets(t, 'status').filter((l) => l.status === 'open').length, 1);
+  const both = [0, 1].map(() => command(['thread', 'say', t, `--client=${send}`, '--', 'Once'], {}));
+  for (const c of both) await c.paused();
+  for (const c of both) c.go();
+  const ends = await Promise.all(both.map((c) => c.end));
+  assert.deepEqual(ends.map((r) => r.status), [0, 0]);
+  assert.equal(ends.filter((r) => /already taken: this Send/.test(r.out)).length, 1);
+  assert.equal(lines().filter((l) => l.type === 'turn' && l.client === send).length, 1);
+});
+
+test("a supervisor's thread opens with its first words in one hold", async () => {
+  const g = newGoal('Told');
+  const r = await command(['thread', 'new', '--subject', item(`goal:${g}`), '--no-ask', 'news', '--', 'It is drafted.'], SUP, { at: 'nothing' }).end;
+  saved(r);
+  assert.deepEqual(r.order, ['thread-subject', 'guard']);
+  assert.equal(lines().filter((l) => l.type === 'turn' && l.thread === first(r.out)).length, 1);
+});
+
 // ---- a later line that can't be written ----
 const full = (args, role, fail) => command(args, role, { at: 'nothing', fail }).end;
 
@@ -262,10 +315,25 @@ test('a goal decided whose act or answer the disk refuses: it says what is saved
   assert.match(s.err, new RegExp(`${m} is met, but ${q} is still open: answer it Yes \\(ENOSPC\\)`));
 });
 
+test("a thread whose first words the disk refuses: the command fails, and says the thread is there and how to say them", async () => {
+  const g = newGoal('Half opened');
+  refused(await full(['thread', 'new', 'Lost words', '--subject', item(`goal:${g}`)], {}, '"text":"Lost words"'), /t-[\w-]+ is started, but your words were not written \(ENOSPC\): say them there/);
+  const t = thread('Half reopened');
+  F.owner(['thread', 'resolve', t]);
+  refused(await full(['thread', 'reopen', t, 'More words'], {}, 'More words'), new RegExp(`${t} is reopened, but your words were not written \\(ENOSPC\\)`));
+});
+
 test('nothing is saved when the first line is refused, and the command says so', async () => {
   const g = newGoal('Not saved'), n = lines().length;
   refused(await full(['goal', 'decide', g, 'let-go'], {}, '"verdict":"let-go"'), /nothing was saved: ENOSPC/);
   assert.equal(lines().length, n);
+});
+
+// ---- the lists of what saves (log-engine@1 §6) ----
+test('no list of what saves names a function that still waits for this ticket, or an exception made for it', () => {
+  const dir = new URL('./fixtures/log-writers/', import.meta.url);
+  const waiting = fs.readdirSync(dir).flatMap((f) => Object.entries(JSON.parse(fs.readFileSync(new URL(f, dir), 'utf8')).functions).filter(([, e]) => JSON.stringify(e).includes('kit-1561')).map(([name]) => `${f} ${name}`));
+  assert.deepEqual(waiting, []);
 });
 
 // ---- found by the spec's review ----
@@ -284,6 +352,70 @@ test('a goal restored twice is restored once', async () => {
   refused(lost, /was decided while this ran: restore/);
 });
 
+test('a question asked in a thread: it and its turn in one hold, and none in a thread the owner resolved meanwhile', async () => {
+  const ask = (t) => ['thread', 'ask', t, '--question', 'Shall the header stay on every page?', '--choices', JSON.stringify([{ label: 'Yes' }, { label: 'No' }]), '--recommendation', 'Yes', '--stake', '1', '--urgency', '1'];
+  const t = thread('Which header?');
+  refused(await between(ask(t), SUP, () => F.owner(['thread', 'resolve', t, '--outcome', 'never mind'])), new RegExp(`${t} is resolved`));
+  assert.equal(lines().filter((l) => l.type === 'question' && l.thread === t).length, 0);
+  const u = thread('Which footer?'), r = await command(ask(u), SUP, { at: 'nothing' }).end;
+  saved(r);
+  assert.deepEqual(r.order, ['guard']);
+  assert.equal(lines().filter((l) => l.type === 'turn' && l.thread === u && l.question === first(r.out)).length, 1);
+});
+
+test("a streamed reply's parts are taken under the guard: no process and no read of the log there, and a short wait", async () => {
+  const t = thread('In parts');
+  F.sup(['thread', 'reply', t, '--part', '1', 'One.']);
+  const r = await command(['thread', 'reply', t, '--after-parts', 'Two.', '--no-ask', 'x'], SUP, { at: 'nothing', ps: true }).end;
+  saved(r);
+  assert.ok(r.order.includes('ps'), 'the pid is looked for');
+  assert.equal(r.order.at(-1), 'guard', 'and before the guard');
+  // the parts' own lock taken by another once the reply waits for the guard, and kept fresh, so it never counts as left
+  // behind: the guard is held for the 3 s the wait may last and what the command does there, never the 15 s of any other
+  F.owner(['thread', 'say', t, 'And then?']);
+  F.sup(['thread', 'reply', t, '--part', '1', 'Three.']);
+  const lock = path.join(F.old, 'docs/devteam/run/thread-working.json.lock'), n = lines().length;
+  const c = command(['thread', 'reply', t, '--after-parts', 'Four.', '--no-ask', 'x'], SUP);
+  await c.paused();
+  fs.mkdirSync(lock);
+  const fresh = setInterval(() => { try { fs.utimesSync(lock, new Date(), new Date()); } catch {} }, 500);
+  try { c.go(); refused(await c.end, /could not be taken .*nothing was written, and they are kept; send it again/); } finally { clearInterval(fresh); fs.rmSync(lock, { recursive: true, force: true }); }
+  const held = cliRead(fs.readFileSync, fs, path.join(F.old, 'docs/devteam/run/cache/saves.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((l) => l.part === 'guard').at(-1).held_ms;
+  assert.ok(held >= 3000 && held < 5000, `the guard was held for ${held} ms`);
+  assert.equal(lines().length, n);
+  F.sup(['thread', 'reply', t, '--after-parts', 'Four.', '--no-ask', 'x']);
+  assert.match(lines().filter((l) => l.type === 'turn' && l.thread === t).at(-1).text, /Three\.[^]*Four\./);
+});
+
+test("the owner's newer words stop a question about the turn before them, and a reply written in parts for it", async () => {
+  const t = thread('Which menu?'), u = lines().find((l) => l.type === 'turn' && l.thread === t).id;
+  const about = ['thread', 'ask', t, '--turn', u, '--question', 'Shall the menu stay?', '--choices', JSON.stringify([{ label: 'Yes' }, { label: 'No' }]), '--recommendation', 'Yes', '--stake', '1', '--urgency', '1'];
+  refused(await between(about, SUP, () => F.owner(['thread', 'say', t, 'No wait, forget that'])), new RegExp(`the owner wrote in ${t} after ${u}`));
+  F.sup(['thread', 'reply', t, '--part', '1', 'One.']);
+  refused(await between(['thread', 'reply', t, '--after-parts', 'Two.', '--no-ask', 'x'], SUP, () => F.owner(['thread', 'say', t, 'Something new: please stop'])), new RegExp(`no parts of yours in ${t} for the owner's newest turn`));
+  assert.equal(lines().filter((l) => l.type === 'question' && l.thread === t).length, 0);
+  assert.equal(lines().filter((l) => l.type === 'turn' && l.thread === t && l.created_by !== 'owner' && l.by !== 'owner').length, 0);
+});
+test("two decisions asked about one turn of the owner's at the same moment: one is asked", async () => {
+  const t = F.start(`planner:${FEAT}`, 'Keep it to two tiers'), q = first(F.pask('Should prices include tax?').out);
+  const u = F.say(t, 'Yes, and drop the legacy table');
+  F.sup(['withdraw', q, '--reason', 'test']);
+  const ask = (...more) => [['thread', 'ask', t, '--turn', u, '--recommendation', 'Yes', ...more], SUP];
+  const [r, no] = await together(ask('--kind', 'one-way-door', '--question', 'Drop the legacy table?'), ask('--kind', 'owner-decision', '--class', 'new-dependency', '--question', 'Add stripe-node as a dependency?'));
+  refused(no, new RegExp(`${u} is already the source of ${first(r.out)}, and one owner turn is the source of at most one decision record`));
+});
+test("a supervisor's thread whose question the owner answers meanwhile is not started, when its words ask it again", async () => {
+  const q = first(F.sup(['ask', '--goal', F.goal, '--question', 'Round icons?', '--choices', JSON.stringify([{ label: 'Yes' }, { label: 'No' }]), '--recommendation', 'Yes', '--stake', '1', '--urgency', '1']));
+  const args = ['thread', 'new', '--subject', item(`question:${q}`), '--title', 'Icons', '--', 'Which one do you prefer, round or square?'];
+  refused(await between(args, SUP, () => F.owner(['answer', q, 'Yes'])), /these first words ask the owner something no Inbox question holds/);
+  assert.equal(lines().filter((l) => l.type === 'thread' && l.subject?.ref === `question:${q}`).length, 0);
+});
+test("a worker's reply to a thread moved off its ticket meanwhile is refused", async () => {
+  const t = first(F.owner(['thread', 'new', 'Is it on its way?', '--title', 'About the ticket', '--subject', item('ticket:web-01-price')]));
+  const r = await between(['thread', 'reply', t, '--anyway', '--refs', 'ticket:web-01-price', '--', 'From the worker'], { DEVTEAM_ROLE: 'worker', DEVTEAM_TICKET: 'web-01-price' }, () => F.sup(['thread', 'reply', t, 'Made it a goal.', '--made', `goal:${newGoal('Made of it')}`, '--no-ask', 'x']));
+  refused(r, /this thread isn't about your work/);
+  assert.equal(lines().filter((l) => l.type === 'turn' && l.thread === t && l.text === 'From the worker').length, 0);
+});
 test("words a computer posts meanwhile are not recorded as the owner's from chat, on a question open or answered", async () => {
   const GRANT = { DEVTEAM_GRANT: JSON.stringify({ id: 'g-x', label: "Alex's laptop", owner_act: false }) };
   const open = first(F.sup(['ask', '--goal', F.goal, '--question', 'Keep the price light?', '--choices', JSON.stringify([{ label: 'Yes' }, { label: 'No' }]), '--recommendation', 'Yes', '--stake', '1', '--urgency', '1'])), answered = first(F.sup(['ask', '--detail', '--ticket', 'web-01-price', '--question', 'Is the price light on the plan card?', '--choices', JSON.stringify([{ label: 'Yes' }, { label: 'No' }]), '--recommendation', 'Yes']));
@@ -293,6 +425,12 @@ test("words a computer posts meanwhile are not recorded as the owner's from chat
     refused(await between(['answer', q, words, '--from-chat', '--said', words], SUP, () => F.owner(['thread', 'new', words, '--title', `From the laptop, ${words}`], GRANT), { skip }), /a post from a computer is not the owner's ruling/);
     assert.equal(lines().filter((l) => l.id === q && l.op === 'set' && (l.said === words || l.corrected?.said === words)).length, 0);
   }
+});
+test('a reply that rests on an open handoff is refused once the handoff is settled', async () => {
+  const t = thread('Handed over');
+  F.sup(['thread', 'reply', t, 'Noted.', '--no-ask', 'x']);
+  const h = first(F.run(F.old, ['send', 'supervisor', 'there is more to say here', '--kind', 'handoff', '--thread', t], { DEVTEAM_ROLE: 'responder' }).out);
+  refused(await between(['thread', 'reply', t, 'Here is more on it.', '--no-ask', 'x'], SUP, () => F.sup(['send', 'web-01-price', 'taken care of', '--re', h])), new RegExp(`nothing in ${t} is waiting on you`));
 });
 test('a hand check of a goal let go meanwhile is not dropped', async () => {
   const g = ready('Let go with a check owed'), o = first(F.sup(['goal', 'hand-check', g, '--what', 'It opens', '--steps', 'Open it']));

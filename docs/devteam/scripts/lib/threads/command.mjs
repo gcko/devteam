@@ -41,6 +41,7 @@ import { clauseAt } from '../answers.mjs';
 import { command } from '../state.mjs';
 import { commonDir } from '../state.mjs';
 import { dashboardActions } from '../dashboard/routes.mjs';
+import { decideAndAppend } from '../engine/guard.mjs';
 import { deliverOwnerTurn } from '../threads.mjs';
 import { deliveredWords } from '../threads.mjs';
 import { die } from '../base.mjs';
@@ -74,9 +75,12 @@ import { logTurns } from '../responder.mjs';
 import { logWriter } from '../log.mjs';
 import { markShot } from '../artifacts.mjs';
 import { markThreadWorking } from '../threads.mjs';
+import { mintId } from '../log-sync.mjs';
+import { notSaved } from '../answers.mjs';
 import { notePlannerSeen } from '../log-sync.mjs';
 import { nowIso } from '../base.mjs';
 import { nudgeSupervisor } from '../sessions.mjs';
+import { onThreads } from '../engine/answer.mjs';
 import { openHandoffs } from '../responder.mjs';
 import { openThreadCount } from '../threads.mjs';
 import { out } from '../base.mjs';
@@ -110,6 +114,7 @@ import { rest } from '../state.mjs';
 import { routeObjects } from '../responder.mjs';
 import { runDir } from '../state.mjs';
 import { runPath } from '../state.mjs';
+import { seedOwnerCursor } from '../sessions.mjs';
 import { seenPlaces } from '../log-sync.mjs';
 import { sendLine } from '../sessions.mjs';
 import { sessionFloorFresh } from '../panes.mjs';
@@ -120,6 +125,7 @@ import { sessionThreadOf } from '../log.mjs';
 import { sessionTurnAt } from '../threads.mjs';
 import { sessionWords } from '../responder.mjs';
 import { setDieThrows } from '../base.mjs';
+import { setLogCache } from '../log-sync.mjs';
 import { sh } from '../base.mjs';
 import { sha256 } from '../lens.mjs';
 import { shotAnswers } from '../artifacts.mjs';
@@ -184,6 +190,7 @@ export function cmdThread() {
   // then kept on the turn line (and a new thread's line). With none the turn is written unsigned,
   // as before: it is the owner's in every way but one, it never settles an owner's-word question
   // (answer --from-turn on a thread ask --paths question).
+  const pressFree = (p) => { if (p && [...threadLog().objects.values()].some((o) => ['turn', 'thread'].includes(o.type) && o.proof?.nonce === p.nonce)) die(`thread ${sub}: the gateway's signature on this turn doesn't hold: that press was taken already; nothing was written`); };
   const turnProof = () => {
     if (process.env.DEVTEAM_TURN_PROOF !== 'stdin' || process.stdin.isTTY) return null;
     let given = null;
@@ -197,7 +204,7 @@ export function cmdThread() {
     try { want = body ? dashboardActions().ACTIONS[`thread-${sub}`]?.(body) ?? null : null; } catch {}
     if (!want || JSON.stringify(want) !== JSON.stringify([command, ...argv])) no('the gateway signed another press than this one');
     if (p.port !== ownDashboardPort()) no('that signature is for another dashboard');
-    if ([...readLog().objects.values()].some((o) => ['turn', 'thread'].includes(o.type) && o.proof?.nonce === p.nonce)) no('that press was taken already');
+    pressFree(p);
     return { port: p.port, ts: p.ts, nonce: p.nonce, sig: p.sig, body: p.body, route: `thread-${sub}` };
   };
   // a proof kept only where the line still fits the log's line limit: a long turn with files may not,
@@ -258,16 +265,6 @@ export function cmdThread() {
     return had;
   };
   const sentBefore = (client, hash, thread = null) => (client ? sentAs([...threadLog().objects.values()].find((o) => o.type === 'turn' && o.created_by === 'owner' && o.client === client && (thread === null || o.thread === thread)) ?? null, client, hash) : null);
-  const sentUnder = (client, thread = null) => (cur) => {
-    if (!client) return null;
-    for (const l of cur.split('\n')) {
-      if (!l.includes(`"client":"${client}"`)) continue;
-      let x;
-      try { x = JSON.parse(l); } catch { continue; }
-      if (x.type === 'turn' && (x.op ?? 'new') === 'new' && x.client === client && writerClass(x.by) === 'owner' && (thread === null || x.thread === thread)) return x;
-    }
-    return null;
-  };
   // kit-1611: the proof as kept: the signed press with the words this line holds cut out (keptProofBody rebuilds
   // it), never a second copy of them; a press that can't be rebuilt byte for byte (words that aren't the line's,
   // a body JSON.stringify wouldn't write) keeps its body whole, as before. A thread's line takes its first turn's words.
@@ -407,6 +404,23 @@ export function cmdThread() {
     if (!process.env.DEVTEAM_ROLE || process.env.DEVTEAM_CHANNEL === 'dashboard') return null;
     return logWriter();
   };
+  // Checked and saved in one step (log-engine@1 §4): check refuses, or returns { lines, … }, and is asked again when a
+  // line it may rest on lands before they are saved. Every thread command reads threads, turns, questions and messages
+  // alone (threadLog), so a reply waits for no whole read of the log; a check that reads more has it read whole. What
+  // it read is kept for the save, so nothing is read under the guard. lines may be a function, asked once, under it.
+  // It throws what stopped it: decided says it, openWith once its lock is let go.
+  const deciding = (check, { by, on = null, main = false }) => {
+    if (by === 'supervisor') seedOwnerCursor(); // the floor it pins is read from the whole log, never from this part
+    const thread = (l) => on === null || l.id === on || l.thread === on;
+    let d;
+    const r = decideAndAppend({
+      ...onThreads((l) => l.type === 'question' || (['thread', 'turn', 'message'].includes(l.type) && thread(l)) || (l.type === 'message' && l.re !== undefined) || (d.also ?? []).includes(l.type), { main }),
+      by, check: () => { d = check(); setLogCache(threadLog()); return d; },
+      lines: () => (typeof d.lines === 'function' ? d.lines() : d.lines),
+    });
+    return { ...d, ...r };
+  };
+  const decided = (check, more) => { try { return deciding(check, more); } catch (e) { return notSaved(e); } };
   // the holder spoke (or the owner closed the thread): its stage goes
   // a failed clear never fails a command already written (a retry would post twice): the card ignores a record older than the reply anyway
   const spoke = (t) => { try { markThreadWorking(t.id, null); } catch {} };
@@ -506,30 +520,18 @@ export function cmdThread() {
     const all = self !== null && isNews(self, objects);
     return key === null ? undefined : [...objects.values()].find((x) => x.type === 'thread' && x.status !== 'resolved' && x.subject && subjectKey(x.subject) === key && (all || !isNews(x, objects)));
   };
-  // kit-336: the line that opens a thread on its subject (new's, reopen's), written only while no other
-  // is open on it: the log read fresh and the line written under one lock every writer takes (appendLog's
-  // own is per file, and the owner's and the supervisor's lines go to two). refusal(had) is the message.
-  // Its limits outlast the 15 s appendLog may wait under it, so a holder at work is never taken for dead.
-  // sent(): the turn this very Send already wrote (#830's --client), read first, so a resend is given its turn, not refused.
-  // self: the thread a reopen opens (openOn).
-  const openWith = (subject, refusal, write, sent = () => null, self = null) => {
-    if (!subject) return write();
+  // kit-336: what opens a thread on its subject (new's, reopen's, a reply's --made) is checked and saved under one lock
+  // every writer takes, so of two at once the second finds the first's thread (openOn) and is refused, naming it. A kit
+  // before the log's guard takes this lock too.
+  const openWith = (subject, write) => {
+    if (!subject) { try { return write(); } catch (e) { return notSaved(e); } }
     fs.mkdirSync(runDir, { recursive: true });
     // a die in here throws until the lock is let go (die exits, past withLock's finally), then is said
     const was = dieThrows;
-    let r;
+    let failed;
     setDieThrows((true));
-    try {
-      r = withLock(runPath('thread-subject'), () => {
-        dropLogCache();
-        const held = sent();
-        if (held) return { line: { held } };
-        const had = openOn(subject, threadLog().objects, self);
-        return had ? { no: refusal(had) } : { line: write() };
-      }, { staleMs: 25000, waitMs: 30000 });
-    } catch (e) { r = { no: e.message }; } finally { setDieThrows((was)); }
-    if (r.no) die(r.no);
-    return r.line;
+    try { return withLock(runPath('thread-subject'), write, { staleMs: 25000, waitMs: 30000 }); } catch (e) { failed = e; } finally { setDieThrows((was)); }
+    return notSaved(failed);
   };
   const sayThere = (had) => `${had.id} is already open on this subject: say it there (thread say ${had.id} "<words>")`;
   // kit-108: the supervisor's own thread, about a question or a goal: a thread line and a first turn,
@@ -552,26 +554,24 @@ export function cmdThread() {
     const title = threadTitle(given ?? words);
     if (!title) die('--title: the thread needs a name');
     const replyThere = (had) => `${had.id} is already open on this subject: say it there (thread reply ${had.id} "<words>" --refs ${subject.ref})`;
-    const had = openOn(subject, readLog().objects);
-    if (had) die(replyThere(had));
-    const capped = supervisorThreadCap(threadViews(readLog().objects));
-    if (capped) die(capped);
     const noAsk = noAskFlag();
     const line = { type: 'turn', thread: 't-00000000-000000000-supervisor', text: words, refs: [subject.ref], no_ask: noAsk };
     if (!lineFits(line, 'supervisor')) die('That first turn is too long with its link; shorten it.');
-    // its first words ask nothing no Inbox question holds, as a reply's (supervisor.md §6): a thread
-    // about a question shows that one
-    if (noAsk === undefined) {
-      const left = unfiledOwnerAsks(words, kind === 'question' && questions().find((q) => q.id === sid)?.status === 'open' ? [sid] : []);
-      if (left.length) die(`these first words ask the owner ${left.length === 1 ? 'something' : `${left.length} things`} no Inbox question holds, and ${UNFILED_ASKS_WHY}:\n${left.slice(0, 8).map((l) => `  - ${l}`).join('\n')}\nAsk it first (ask), then start the thread about that question (--subject '{"kind":"item","ref":"question:<q-id>"}'); or, when the words ask nothing the owner must answer, --no-ask "<why>"`);
-    }
-    // the cap again under openWith's lock, on the log it has just read fresh: two at once passed the first look
-    const t = openWith(subject, replyThere, () => {
-      const over = supervisorThreadCap(threadViews(readLog().objects));
-      if (over) die(over);
-      return appendLog({ type: 'thread', title, subject }, 'supervisor');
-    });
-    appendLog({ ...line, thread: t.id }, 'supervisor');
+    const r = openWith(subject, () => deciding(() => {
+      // its first words ask nothing no Inbox question holds, as a reply's (supervisor.md §6): a thread
+      // about a question shows that one
+      if (noAsk === undefined) {
+        const left = unfiledOwnerAsks(words, kind === 'question' && questions().find((q) => q.id === sid)?.status === 'open' ? [sid] : []);
+        if (left.length) die(`these first words ask the owner ${left.length === 1 ? 'something' : `${left.length} things`} no Inbox question holds, and ${UNFILED_ASKS_WHY}:\n${left.slice(0, 8).map((l) => `  - ${l}`).join('\n')}\nAsk it first (ask), then start the thread about that question (--subject '{"kind":"item","ref":"question:<q-id>"}'); or, when the words ask nothing the owner must answer, --no-ask "<why>"`);
+      }
+      const had = openOn(subject, threadLog().objects);
+      if (had) die(replyThere(had));
+      const capped = supervisorThreadCap(threadViews(threadLog().objects));
+      if (capped) die(capped);
+      return { lines: () => { const t = mintId('thread', 'supervisor'); return [{ type: 'thread', id: t, title, subject }, { ...line, thread: t }]; } };
+    }, { by: 'supervisor' }));
+    const t = r.written[0];
+    if (r.missing.length) die(`${t.id} is started, but its first words were not written (${r.why}): say them there (thread reply ${t.id} "<words>" --refs ${subject.ref})`);
     return out(t.id);
   };
   if (sub === 'new') {
@@ -609,34 +609,39 @@ export function cmdThread() {
     const files = early ?? filesFlag();
     // the Send's id with what it sent: its words, pick and files, and the thread's subject and title as given
     const sent = client ? { client, client_hash: clientHashOf(words, answering, files, [subject === undefined ? null : subjectKey(subject), given ?? null]) } : {};
-    { const had = sentBefore(client, sent.client_hash); if (had) { out(had.thread); return out(`already taken: this Send (${client}) started ${had.thread} with ${had.id}; nothing new was written`); } }
-    // a second on an open subject is refused, naming the one to say it in (and again as it is written: openWith)
-    const had = openOn(subject, readLog().objects);
-    if (had) die(sayThere(had));
-    const n = openThreadCount();
-    if (n >= THREAD_OPEN_MAX) die(`${n} threads are open, the most a project keeps: resolve some first (thread list --open)`);
-    // routed before either line is written (kit-104), and both lines checked with the route on the
-    // turn's: a refused first turn leaves no thread with none
-    const route = responderRoute({ subject });
-    // with the owner's name on both (kit-252) too, which only files made too long before
-    // (round 20, final O's minor: with the Send's id, which the turn carries too)
-    const turn0 = { type: 'turn', thread: `t-00000000-000000000-${by}`, text: words, files, ...routedFields(route), ...sent };
-    if ((files || (by === 'owner' && (envPerson() || envGrant()))) && !(lineFits({ type: 'thread', title, subject, frame }, by) && lineFits(turn0, by))) die(files ? FILES_TOO_LONG : PERSON_TOO_LONG);
-    // round 20 (final O's minor): words that won't fit one line beside the Send's id are refused here, before the
-    // thread line, so a refused first turn never leaves a thread with none (which would hold its subject)
-    if (client && !lineFits(turn0, by)) die(ownerTooLong(Buffer.byteLength(`${JSON.stringify(logLineFor(turn0, by, `u-00000000-000000000-${by}`))}\n`) - LINE_MAX));
-    // what the kit saw, taken before the thread line, and left off if the turn won't hold it beside the
-    // gateway's signature (plannerSaw), which keeps the signature
-    const saw = by === 'owner' ? plannerSaw({ id: null, subject }, turn0, keptProof(proof, words), null, answering) : {};
-    // IT-2: both lines keep the signature whole (keptSigned), the turn's session named as it will be
-    if (keptSigned(by, proof, route, isSpot(subject) ? subject : null)) fitsSigned([{ type: 'thread', title, subject, frame }, { ...turn0, ...routedFields(route.to === 'session' && route.own && !route.session ? { ...route, session: threadSessionName(`t-00000000-000000000-${by}`) } : route), ...saw }], proof, isSpot(subject) ? subject : null, by, words);
-    const t = openWith(subject, sayThere, () => appendLog(withProof({ type: 'thread', title, subject, frame }, proof, by, words), by, { unless: sentUnder(client) }), () => sentBefore(client, sent.client_hash));
-    if (t.held) { sentAs(t.held, client, sent.client_hash); out(t.held.thread); return out(`already taken: this Send (${client}) started ${t.held.thread} with ${t.held.id}; nothing new was written`); }
-    // IT-1: rule 3's session is named for the thread just written
-    if (route.to === 'session' && route.own && !route.session) route.session = threadSessionName(t.id);
-    const u = appendLog(withProof({ type: 'turn', thread: t.id, text: words, files, ...routedFields(route), ...sent, ...saw }, proof, by), by, { unless: sentUnder(client) });
-    // (two requests with one id at once: the other took it between this thread's line and its turn)
-    if (u.held) { sentAs(u.held, client, sent.client_hash); warn(`${t.id} was started, but another request with this Send's id (${client}) wrote its turn first (${u.held.id} in ${u.held.thread}): resolve ${t.id}`); out(u.held.thread); return out(`already taken: this Send (${client}) started ${u.held.thread} with ${u.held.id}; nothing new was written`); }
+    const r = openWith(subject, () => deciding(() => {
+      const held = sentBefore(client, sent.client_hash);
+      if (held) return { held, lines: [] };
+      pressFree(proof);
+      // a second on an open subject is refused, naming the one to say it in
+      const had = openOn(subject, threadLog().objects);
+      if (had) die(sayThere(had));
+      const n = openThreadCount(threadViews(threadLog().objects));
+      if (n >= THREAD_OPEN_MAX) die(`${n} threads are open, the most a project keeps: resolve some first (thread list --open)`);
+      // routed before either line is written (kit-104), and both lines checked with the route on the
+      // turn's: a refused first turn leaves no thread with none
+      const route = responderRoute({ subject }, routeObjects(subject));
+      const start = { type: 'thread', title, subject, frame };
+      // with the owner's name on both (kit-252) too, which only files made too long before
+      // (round 20, final O's minor: with the Send's id, which the turn carries too)
+      const turn0 = { type: 'turn', thread: `t-00000000-000000000-${by}`, text: words, files, ...routedFields(route), ...sent };
+      if ((files || (by === 'owner' && (envPerson() || envGrant()))) && !(lineFits(start, by) && lineFits(turn0, by))) die(files ? FILES_TOO_LONG : PERSON_TOO_LONG);
+      // words that won't fit one line beside the Send's id are refused before the thread line
+      if (!lineFits(turn0, by)) die(ownerTooLong(Buffer.byteLength(`${JSON.stringify(logLineFor(turn0, by, `u-00000000-000000000-${by}`))}\n`) - LINE_MAX));
+      // what the kit saw, left off if the turn won't hold it beside the gateway's signature (plannerSaw), which keeps
+      // the signature
+      const saw = by === 'owner' ? plannerSaw({ id: null, subject }, turn0, keptProof(proof, words), null, answering) : {};
+      // IT-1: rule 3's session is named for the thread, whose id is known as it is written
+      const routed = (t) => (route.to === 'session' && route.own && !route.session ? { ...route, session: threadSessionName(t) } : route);
+      const turn = (t) => ({ ...turn0, thread: t, ...routedFields(routed(t)), ...saw });
+      // IT-2: both lines keep the signature whole (keptSigned), the turn's session named as it will be
+      if (keptSigned(by, proof, route, isSpot(subject) ? subject : null)) fitsSigned([start, turn(turn0.thread)], proof, isSpot(subject) ? subject : null, by, words);
+      return { routed, lines: () => { const t = mintId('thread', by); return [withProof({ ...start, id: t }, proof, by, words), withProof(turn(t), proof, by)]; } };
+    }, { by }));
+    if (r.held) { out(r.held.thread); return out(`already taken: this Send (${client}) started ${r.held.thread} with ${r.held.id}; nothing new was written`); }
+    const [t, u] = r.written;
+    if (!u) die(`${t.id} is started, but your words were not written (${r.why}): say them there (thread say ${t.id} "<words>")`);
+    const route = r.routed(t.id);
     out(t.id);
     return out(deliver(t, u, words, files, route));
   }
@@ -690,17 +695,20 @@ export function cmdThread() {
     const t = threadOpen(id, by);
     // kit-109: a session replies only in a thread its subject binds to it, live or not (a parked
     // session resumed may still answer)
-    if (session && !threadSession && boundWriter(t.subject) !== by) die(`this thread isn't about your work; send supervisor instead (send supervisor "…")${supervisorWayOut()}`);
+    const bound = (t) => { if (session && !threadSession && boundWriter(t.subject) !== by) die(`this thread isn't about your work; send supervisor instead (send supervisor "…")${supervisorWayOut()}`); };
+    bound(t);
+    const about = JSON.stringify(t.subject ?? null);
     // --after-parts: the session's own parts for the newest owner turn, then its last words, if any
     let joined;
     let own = null;
     let ownTurn = null;
+    const noParts = (t) => `no parts of yours in ${t.id} for the owner's newest turn (none taken, the owner wrote since, or they went stale): write the whole reply with thread reply ${t.id} "<words>"`;
     if (streamed) {
       const last = [flagStr('after-parts') ?? '', wordsFrom(2)].map((x) => x.trim()).filter(Boolean);
       if (last.length > 1) die('--after-parts "<last words>": the words once, after the flag or after the thread id, not both');
       ownTurn = ownerTurnOf(t, by);
       own = markThreadWorking(t.id, { by, stage: 'responding', turn: ownTurn.id }, { own: true });
-      if (!own) die(`no parts of yours in ${t.id} for the owner's newest turn (none taken, the owner wrote since, or they went stale): write the whole reply with thread reply ${t.id} "<words>"`);
+      if (!own) die(noParts(t));
       joined = last.length ? `${own.partial}\n\n${last[0]}` : own.partial;
     }
     // --pending (a reply that says work follows) is a reply's; --anyway is the responder's alone
@@ -737,7 +745,7 @@ export function cmdThread() {
       const ref = flagStr('made') ?? '';
       const m = /^(goal|ticket|question):(.+)$/.exec(ref);
       if (!m || !TURN_REF.test(ref)) die('--made is a goal, a ticket or a question: goal:<id>, ticket:<id>, question:<id>');
-      // the thread as read (tt) and the whole log: the reason it can't take the object, or null; again under the lock
+      // the thread as read (tt) and the whole log: the reason it can't take the object, or null; again whenever it is decided
       const why = (all, tt) => {
         const o = all.get(m[2]);
         if (o?.type !== m[1]) return `--made: no ${m[1]} ${m[2]} in the log`;
@@ -759,96 +767,99 @@ export function cmdThread() {
     const files = early ?? filesFlag();
     // (round 21: the Send's id binds its files too)
     const clientHash = client ? clientHashOf(words, answering, files, spot ?? null) : undefined;
-    { const had = sentBefore(client, clientHash, t.id); if (had) { out(had.id); return out(`already taken: this Send (${client}) is ${had.id}; nothing new was written`); } }
-    const objects0 = by === 'owner' ? null : threadLog().objects;
-    if (by !== 'owner' && plannerThreads(objects0).has(t.id)) {
-      // review 14: the supervisor's kit stamps the planner's turns here first, so its reply sits below
-      // the ones it read (notePlannerSeen writes nothing for any other writer)
-      notePlannerSeen();
-      // and a planner keeps at most PLANNER_TURNS_MAX turns here unseen by the supervisor's kit: past
-      // them, readers hold its turns back (seenPlaces), so the next waits for the kit to read
-      if (writerClass(by) === 'planner') {
-        const seen = seenPlaces(objects0);
-        const unseen = [...objects0.values()].filter((o) => o.type === 'turn' && o.thread === t.id && o.created_by === by && unseenTurn(o, seen)).length;
-        if (unseen >= PLANNER_TURNS_MAX) die(`${unseen} of your turns in ${t.id} wait for the supervisor's kit to read them, the most a thread shows unread: say the rest once it has (thread show ${t.id} shows them placed), or send the supervisor what you have`);
+    let taken = false;
+    const said = () => deciding(() => {
+      const t = threadOpen(id, by); // as it is now: resolved meanwhile, it takes no more words
+      if (JSON.stringify(t.subject ?? null) !== about) bound(t); // and moved off this session's work (--made), none of its
+      if (own && ownerTurnOf(t, by).id !== ownTurn.id) die(noParts(t)); // the parts answer the turn they were written for
+      const told = [];
+      { const had = sentBefore(client, clientHash, t.id); if (had) return { held: had, lines: [] }; }
+      pressFree(proof);
+      const objects0 = by === 'owner' ? null : threadLog().objects;
+      if (by !== 'owner' && plannerThreads(objects0).has(t.id)) {
+        // review 14: the supervisor's kit stamps the planner's turns here first, so its reply sits below
+        // the ones it read (notePlannerSeen writes nothing for any other writer)
+        notePlannerSeen();
+        // and a planner keeps at most PLANNER_TURNS_MAX turns here unseen by the supervisor's kit: past
+        // them, readers hold its turns back (seenPlaces), so the next waits for the kit to read
+        if (writerClass(by) === 'planner') {
+          const seen = seenPlaces(objects0);
+          const unseen = [...objects0.values()].filter((o) => o.type === 'turn' && o.thread === t.id && o.created_by === by && unseenTurn(o, seen)).length;
+          if (unseen >= PLANNER_TURNS_MAX) die(`${unseen} of your turns in ${t.id} wait for the supervisor's kit to read them, the most a thread shows unread: say the rest once it has (thread show ${t.id} shows them placed), or send the supervisor what you have`);
+        }
       }
-    }
-    const re = by === 'owner' ? undefined : reOf(t, by, objects0);
-    const off = by === 'owner' ? undefined : offSubjectFlag();
-    const noAsk = by === 'supervisor' || by === 'responder' ? noAskFlag() : undefined;
-    // words at the encoded cap fit a line alone, not always with eight links or ten files: the line
-    // as appendLog will build it, checked here so the refusal says what to do about it
-    // the owner's turn is routed before its line is written (kit-104), and the size check sees the route
-    const route = by === 'owner' ? responderRoute(t, routeObjects(t.subject)) : null;
-    const line0 = { type: 'turn', thread: t.id, text: words, refs: refs.length ? refs : undefined, files, pending: by !== 'owner' && flags.pending ? true : undefined, ...(route ? routedFields(route) : {}), re, off_subject: off, no_ask: noAsk, asks: threadSession && flags.asks ? true : undefined, client: client ?? undefined, client_hash: clientHash, spot: spot ?? undefined };
-    // what the kit saw (plannerSaw), left off a turn it won't fit beside the gateway's signature
-    const line = { ...line0, ...(by === 'owner' ? plannerSaw(t, line0, keptProof(proof, line0.text), shown, answering) : {}) };
-    if ((refs.length || line.pending || re || off || noAsk) && !lineFits(line, by)) die('That reply is too long with its links; shorten it.');
-    if (files && !lineFits(line, by)) die(FILES_TOO_LONG);
-    // the owner's turn carries their name from a server (kit-252): a turn at the page's cap with a
-    // long name is refused here, saying so, rather than at the log's line limit
-    if (!files && by === 'owner' && (envPerson() || envGrant()) && !lineFits(line, by)) die(PERSON_TOO_LONG);
-    if (keptSigned(by, proof, route, spot)) fitsSigned([line], proof, spot, by);
-    if (by !== 'owner') {
-      const objects = threadLog().objects;
-      if ((by === 'responder' || (session && !threadSession)) && !flags.anyway && supervisorAnswered(t.id, objects, by)) die(`the supervisor has answered this (thread show ${t.id}): reply only to add something new, with --anyway`);
-      // every ask of the owner is an Inbox question, linked to this thread (supervisor.md §6): a reply
-      // whose words ask the owner something no question holds is refused, saying what to do.
-      // --no-ask "<why>" lets through words that read as an ask and aren't one ("Anything else?")
-      if (by === 'supervisor' || by === 'responder') {
-        // a question shown covers an ask only while it is open, or when it was asked in this thread
-        // the Inbox's questions are read (the whole log) only when the reply shows one
-        const named = refs.filter((r) => r.startsWith('question:')).map((r) => r.slice('question:'.length));
-        const qs = new Map(named.length ? questions().map((q) => [q.id, q]) : []);
-        const shown = named.filter((q) => qs.get(q)?.status === 'open' || qs.get(q)?.thread === t.id);
-        const left = noAsk ? [] : unfiledOwnerAsks(words, shown);
-        if (left.length) die(`this reply asks the owner ${left.length === 1 ? 'something' : `${left.length} things`} no Inbox question holds, and ${UNFILED_ASKS_WHY}:\n${left.slice(0, 8).map((l) => `  - ${l}`).join('\n')}\n${by === 'responder' ? `Hand ${left.length === 1 ? 'it' : 'them'} to the supervisor to ask here (send supervisor "…" --kind handoff --thread ${t.id}): only it asks the owner` : `Ask ${left.length === 1 ? 'it' : 'each'} here with thread ask ${t.id} --question "…" (an Inbox question that links back to this thread), or decide what is your call and say what you decided`}; show one already asked with --refs question:<q-id> or its q-… id in the line; or, when the words ask nothing the owner must answer, --no-ask "<why>"`);
+      const re = by === 'owner' ? undefined : reOf(t, by, objects0);
+      const off = by === 'owner' ? undefined : offSubjectFlag();
+      const noAsk = by === 'supervisor' || by === 'responder' ? noAskFlag() : undefined;
+      // words at the encoded cap fit a line alone, not always with eight links or ten files: the line
+      // as appendLog will build it, checked here so the refusal says what to do about it
+      // the owner's turn is routed before its line is written (kit-104), and the size check sees the route
+      const route = by === 'owner' ? responderRoute(t, routeObjects(t.subject)) : null;
+      const line0 = { type: 'turn', thread: t.id, text: words, refs: refs.length ? refs : undefined, files, pending: by !== 'owner' && flags.pending ? true : undefined, ...(route ? routedFields(route) : {}), re, off_subject: off, no_ask: noAsk, asks: threadSession && flags.asks ? true : undefined, client: client ?? undefined, client_hash: clientHash, spot: spot ?? undefined };
+      // what the kit saw (plannerSaw), left off a turn it won't fit beside the gateway's signature
+      const line = { ...line0, ...(by === 'owner' ? plannerSaw(t, line0, keptProof(proof, line0.text), shown, answering) : {}) };
+      if ((refs.length || line.pending || re || off || noAsk) && !lineFits(line, by)) die('That reply is too long with its links; shorten it.');
+      if (files && !lineFits(line, by)) die(FILES_TOO_LONG);
+      // the owner's turn carries their name from a server (kit-252): a turn at the page's cap with a
+      // long name is refused here, saying so, rather than at the log's line limit
+      if (!files && by === 'owner' && (envPerson() || envGrant()) && !lineFits(line, by)) die(PERSON_TOO_LONG);
+      if (keptSigned(by, proof, route, spot)) fitsSigned([line], proof, spot, by);
+      if (by !== 'owner') {
+        const objects = threadLog().objects;
+        if ((by === 'responder' || (session && !threadSession)) && !flags.anyway && supervisorAnswered(t.id, objects, by)) die(`the supervisor has answered this (thread show ${t.id}): reply only to add something new, with --anyway`);
+        // every ask of the owner is an Inbox question, linked to this thread (supervisor.md §6): a reply
+        // whose words ask the owner something no question holds is refused, saying what to do.
+        // --no-ask "<why>" lets through words that read as an ask and aren't one ("Anything else?")
+        if (by === 'supervisor' || by === 'responder') {
+          // a question shown covers an ask only while it is open, or when it was asked in this thread
+          // the Inbox's questions are read (the whole log) only when the reply shows one
+          const named = refs.filter((r) => r.startsWith('question:')).map((r) => r.slice('question:'.length));
+          const qs = new Map(named.length ? questions().map((q) => [q.id, q]) : []);
+          const shown = named.filter((q) => qs.get(q)?.status === 'open' || qs.get(q)?.thread === t.id);
+          const left = noAsk ? [] : unfiledOwnerAsks(words, shown);
+          if (left.length) die(`this reply asks the owner ${left.length === 1 ? 'something' : `${left.length} things`} no Inbox question holds, and ${UNFILED_ASKS_WHY}:\n${left.slice(0, 8).map((l) => `  - ${l}`).join('\n')}\n${by === 'responder' ? `Hand ${left.length === 1 ? 'it' : 'them'} to the supervisor to ask here (send supervisor "…" --kind handoff --thread ${t.id}): only it asks the owner` : `Ask ${left.length === 1 ? 'it' : 'each'} here with thread ask ${t.id} --question "…" (an Inbox question that links back to this thread), or decide what is your call and say what you decided`}; show one already asked with --refs question:<q-id> or its q-… id in the line; or, when the words ask nothing the owner must answer, --no-ask "<why>"`);
+        }
+        const implied = {};
+        // a thread's own session speaks in its thread whenever it has something to say (IT-1)
+        if (!threadSession) askedFor(t, by, objects, { refs, re, off, implied, made: made?.ref });
+        // written as the follow-up it is, so show marks it and reOf sees the turn followed up (task-3-2 F2-1)
+        if (implied.re) { line.re = implied.re; if (!lineFits(line, by)) die('That reply is too long with its links; shorten it.'); }
+        // the owner's turns this reply answers, before it is written: on stderr, so the id stays the first line out
+        for (const o of owedTurns(t.id, objects).filter((o) => answersTurn(o, by))) told.push(`answering ${o.id}${viaWords(o) ? ` (owner${viaWords(o)})` : ''}: "${turnGist(o.text)}"\n`);
+        // and the responder's open promise it closes (pendingOpen), so the supervisor sees it takes that
+        // work over: the responder's follow-up is refused after it (final-3 F2, final-3b F1)
+        if (by === 'supervisor') {
+          const ts = logTurns(t.id, objects);
+          const p = pendingOpen(ts, objects.get(t.id), objects);
+          if (p && !pendingOpen([...ts, { created_by: 'supervisor', created_at: nowIso() }], objects.get(t.id), objects)) told.push(`taking over ${p.id}: "${turnGist(p.text)}"\n`);
+        }
       }
-      const implied = {};
-      // a thread's own session speaks in its thread whenever it has something to say (IT-1)
-      if (!threadSession) askedFor(t, by, objects, { refs, re, off, implied, made: made?.ref });
-      // written as the follow-up it is, so show marks it and reOf sees the turn followed up (task-3-2 F2-1)
-      if (implied.re) { line.re = implied.re; if (!lineFits(line, by)) die('That reply is too long with its links; shorten it.'); }
-      // the owner's turns this reply answers, before it is written: on stderr, so the id stays the first line out
-      for (const o of owedTurns(t.id, objects).filter((o) => answersTurn(o, by))) process.stderr.write(`answering ${o.id}${viaWords(o) ? ` (owner${viaWords(o)})` : ''}: "${turnGist(o.text)}"\n`);
-      // and the responder's open promise it closes (pendingOpen), so the supervisor sees it takes that
-      // work over: the responder's follow-up is refused after it (final-3 F2, final-3b F1)
-      if (by === 'supervisor') {
-        const ts = logTurns(t.id, objects);
-        const p = pendingOpen(ts, objects.get(t.id), objects);
-        if (p && !pendingOpen([...ts, { created_by: 'supervisor', created_at: nowIso() }], objects.get(t.id), objects)) process.stderr.write(`taking over ${p.id}: "${turnGist(p.text)}"\n`);
+      if (made) {
+        { const w = made.why(readLog().objects, t); if (w) die(w); }
+        const had = openOn({ kind: 'item', ref: made.ref }, threadLog().objects);
+        if (had) die(`${had.id} is already open on this subject: say it there (thread reply ${had.id} "<words>" --refs ${made.ref})`);
       }
-    }
-    // every guard passed: the parts are taken under the lock just before the turn is written (kit-797); with
-    // --made, under the subject lock too, after its guards there, so a refusal there keeps them (task-3 F1)
-    const take = () => { if (own) { const r = markThreadWorking(t.id, { by, stage: 'responding', turn: ownTurn.id }, { take: own }); if (r?.refused) die(r.refused); } };
-    // kit-799: once taken, the parts are gone; a write that fails after the take (appendLog dies, say its lock
-    // timed out) says so, and how to post the reply again. die throws in here, so it is caught (and, inside
-    // openWith's lock, said by it after the lock is let go)
-    const write = () => {
-      take();
-      const append = () => appendLog(withProof(line, proof, by), by, { unless: by === 'owner' ? sentUnder(client, t.id) : null });
-      if (!own) return append();
-      const was = dieThrows;
-      setDieThrows((true));
-      try { return append(); } catch (e) {
-        setDieThrows((was));
-        die(`your parts in ${t.id} were taken and no turn was written (${e?.message ?? e}): post the reply again, all of it, with thread reply ${t.id} "<words>" and the flags you gave it`);
-      } finally { setDieThrows((was)); }
-    };
-    // kit-761: the reply and the subject's move, under the subject lock (kit-336), while no other thread is open on
-    // the new subject and this one is as it was read: its subject unchanged, and open
-    const u = !made ? write() : openWith({ kind: 'item', ref: made.ref }, (had) => `${had.id} is already open on this subject: say it there (thread reply ${had.id} "<words>" --refs ${made.ref})`, () => {
-      // the guards again on the log as it is now (spec-1 F8): the subject it replaces is the one read here
-      const all = readLog().objects;
-      const now = all.get(t.id);
-      if (now?.type !== 'thread' || now.status === 'resolved') die(`${t.id} was resolved while this reply was written: nothing was written`);
-      { const w = made.why(all, now); if (w) die(w); }
-      const x = write();
-      appendLog({ type: 'thread', op: 'set', id: t.id, subject: { kind: 'item', ref: made.ref }, subject_was: now.subject ?? null, made_in: x.id, ready: { outcome: made.outcome, at: nowIso() } }, 'supervisor');
-      return x;
-    });
-    if (u.held) { sentAs(u.held, client, clientHash); out(u.held.id); return out(`already taken: this Send (${client}) is ${u.held.id}; nothing new was written`); }
+      return { route, told, also: made || refs.length ? ['goal', 'ticket', 'feature'] : [], lines: () => {
+        // every check passed: the parts are taken just before the turn is written (kit-797), so a refusal keeps them
+        // (kit-1561's named exception to log-engine@1 §4: run/thread-working.json alone, its lock waited for 3 s at most)
+        if (own) {
+          let r;
+          try { r = markThreadWorking(t.id, { by, stage: 'responding', turn: ownTurn.id }, { take: own }); } catch (e) { die(`your parts in ${t.id} could not be taken (${e?.message ?? e}): nothing was written, and they are kept; send it again`); }
+          if (r?.refused) die(r.refused);
+          taken = true;
+        }
+        const u = made ? mintId('turn', by) : undefined;
+        return [withProof({ ...line, id: u }, proof, by), ...(made ? [[{ type: 'thread', op: 'set', id: t.id, subject: { kind: 'item', ref: made.ref }, subject_was: t.subject ?? null, made_in: u, ready: { outcome: made.outcome, at: nowIso() } }, 'supervisor']] : [])];
+      } };
+    }, { by, on: made ? null : t.id });
+    // kit-799: once taken, the parts are gone; a write that fails after that says so, and how to post the reply again
+    const kept = () => { try { return said(); } catch (e) { if (!taken) throw e; throw new Error(`your parts in ${t.id} were taken and no turn was written (${e?.message ?? e}): post the reply again, all of it, with thread reply ${t.id} "<words>" and the flags you gave it`); } };
+    // kit-761: the reply and the subject's move, under the subject lock (kit-336), while no other thread is open on it
+    const r = openWith(made ? { kind: 'item', ref: made.ref } : null, kept);
+    if (r.held) { out(r.held.id); return out(`already taken: this Send (${client}) is ${r.held.id}; nothing new was written`); }
+    for (const l of r.told) process.stderr.write(l);
+    const u = r.written[0], { route } = r;
+    if (r.missing.length) die(`${u.id} is written, but ${t.id} was not moved to ${made.ref} (${r.why}): propose resolving it with thread ready ${t.id} --outcome "<line>"`);
     out(u.id);
     if (made) out(`proposed resolving ${t.id}: ${made.outcome}`);
     if (by === 'owner') out(deliver(t, u, words, files, route));
@@ -871,6 +882,7 @@ export function cmdThread() {
     // --owner-said with it lifts a held remediation with a whole clause of that turn, said after the no.
     let about = null;
     let lead = '';
+    let free = () => {}, still = () => {};
     // kit-165: a recurring-edit question cites the owner's turn only to ask a declined job again in a
     // thread they started after the decline; askLine runs that exception's checks (reask, never about)
     const reask = flags.turn !== undefined && flagStr('class') === 'recurring-edit' ? flagStr('turn') : undefined;
@@ -896,13 +908,18 @@ export function cmdThread() {
         const kind = flagStr('kind') ?? (flagStr('class') === 'one-way-door' ? 'one-way-door' : 'owner-decision');
         const approving = (() => { try { return [].concat(flags.choices === undefined ? [] : JSON.parse(String(flags.choices))).some((c) => isObj(c) && c.approves !== undefined); } catch { return false; } })();
         const why = kind !== 'clarification' ? `--kind ${kind}` : BOUND_ASK_REFUSED.find((k) => flags[k] !== undefined) ? `--${BOUND_ASK_REFUSED.find((k) => flags[k] !== undefined)}` : approving ? 'a choice that approves' : asList(flags.reasons).some((r) => ['one-way-door', 'owner-only'].includes(r)) ? 'a one-way-door or owner-only reason' : flags['owner-said'] !== undefined ? '--owner-said: lifting their no on a remediation' : null;
-        const kept = why ? reservedFor(u) : null;
-        if (kept) die(`--turn ${uid}: a question about it records only their plain instruction (--kind clarification, no --class, nothing it approves) while ${kept} is open: ${reservedWords(u, kept, why)}`);
-        const one = why ? turnDecisionWhy(u, null) : null;
-        if (one) die(`--turn ${uid}: ${one}`);
+        // asked again in the check that saves: the turn may be kept, or spent, by then
+        free = () => {
+          const kept = why ? reservedFor(u) : null;
+          if (kept) die(`--turn ${uid}: a question about it records only their plain instruction (--kind clarification, no --class, nothing it approves) while ${kept} is open: ${reservedWords(u, kept, why)}`);
+          const one = why ? turnDecisionWhy(u, null) : null;
+          if (one) die(`--turn ${uid}: ${one}`);
+        };
+        free();
       }
       if (flags.at !== undefined && flags['owner-said'] === undefined) die('--at goes with --owner-said: which match of a repeated clause');
       about = { about_turn: uid };
+      let unlifted = () => {};
       if (flags['owner-said'] !== undefined) {
         // kit-74: a computer's turn, without owner:act, lifts nothing
         { const g = grantTurnWhy(u, uid, '--turn'); if (g) die(g); }
@@ -911,11 +928,15 @@ export function cmdThread() {
         if (c.why) die(`--owner-said: ${c.why}`);
         const blocks = asList(flags.blocks);
         const rem = blocks.find((b) => b.startsWith('remediation:'));
-        const no = rem ? remediationAnswers(rem, blocks.find((b) => b.startsWith('release:')) ?? null).filter((a) => !a.run).pop() : null;
-        if (no && !(u.created_at > no.at)) die(`--turn ${uid}: the turn is older than the owner's no (${no.id}, ${no.at}); only words said after it lift it`);
+        unlifted = () => {
+          const no = rem ? remediationAnswers(rem, blocks.find((b) => b.startsWith('release:')) ?? null).filter((a) => !a.run).pop() : null;
+          if (no && !(u.created_at > no.at)) die(`--turn ${uid}: the turn is older than the owner's no (${no.id}, ${no.at}); only words said after it lift it`);
+        };
+        unlifted();
         Object.assign(about, { owner_said: c.said, owner_said_turn: uid, owner_said_at: c.said_at });
       }
       about.seen = ownerTurnsRead(t.id, u);
+      still = () => { free(); unlifted(); ownerTurnsRead(t.id, u); };
       const flat = Array.from(String(u.text).replace(UNSAFE_TEXT_ALL, ' ').replace(/\s+/g, ' ').trim());
       lead = `About your message: "${flat.slice(0, 80).join('')}${flat.length > 80 ? '…' : ''}"\n`;
     } else for (const k of ['seen-turn', 'at']) if (flags[k] !== undefined) die(`thread ask --${k} goes with --turn <u-id>`);
@@ -933,13 +954,26 @@ export function cmdThread() {
     if (encodedBytes(capBytes(`${lead}${flagStr('question') ?? ''}`, TURN_MAX)) > TURN_ENCODED_MAX) die('this question has too many quotation marks, backslashes or control characters to keep in one log line; ask it with fewer');
     // whether the question was asked for, once its own words are known to fit (kit-108)
     askedFor(t, 'supervisor', readLog().objects, { off, goal: flagStr('goal'), asks: true });
-    const q = askLine({ thread: t.id, about, reask });
-    // the question's turn answers every owed owner turn before it, as a reply does (final-1b F1): named
-    // on stderr before it is written, so the supervisor sees each one, the responder's included
-    for (const o of owedTurns(t.id).filter((o) => answersTurn(o, 'supervisor'))) process.stderr.write(`answering ${o.id}${viaWords(o) ? ` (owner${viaWords(o)})` : ''}: "${turnGist(o.text)}"\n`);
     // its turn sits below the planner's turns the supervisor's kit had before it (review 14)
     if (plannerThreads(readLog().objects).has(t.id)) notePlannerSeen();
-    appendLog({ type: 'turn', thread: t.id, text: capBytes(`${lead}${q.question}`, TURN_MAX), question: q.id, off_subject: off }, 'supervisor');
+    // the question and its turn in one hold, on the thread as it is then: resolved meanwhile, it takes no question
+    const q = askLine({ thread: t.id, about, reask, save: (asked, by) => {
+      const r = decided(() => {
+        const objects = threadLog().objects;
+        askedFor(threadOpen(t.id, by), by, readLog().objects, { off, goal: flagStr('goal'), asks: true });
+        still(); // and the owner's turn it is about: their newest here, not kept, its one decision not taken
+        // it answers every owed owner turn before it, as a reply does (final-1b F1): each is named on stderr, the
+        // responder's included
+        const told = owedTurns(t.id, objects).filter((o) => answersTurn(o, by)).map((o) => `answering ${o.id}${viaWords(o) ? ` (owner${viaWords(o)})` : ''}: "${turnGist(o.text)}"\n`);
+        return { told, also: ['goal', 'ticket', 'feature', 'decision', 'act'], lines: () => {
+          const id = mintId('question', by);
+          return [{ ...asked, id }, { type: 'turn', thread: t.id, text: capBytes(`${lead}${asked.question}`, TURN_MAX), question: id, off_subject: off }];
+        } };
+      }, { by, on: t.id });
+      for (const l of r.told) process.stderr.write(l);
+      if (r.missing.length) warn(`${r.written[0].id} is asked, but its turn in ${t.id} was not written (${r.why}): it is in the Inbox alone`);
+      return r.written[0];
+    } });
     out(q.id);
     spoke(t);
     return;
@@ -949,6 +983,12 @@ export function cmdThread() {
   if (sub === 'ready') {
     supervisorOnly('thread ready');
     const t = threadOpen(id, 'supervisor');
+    // proposed on the thread as it is when the line is saved: open, and about what it was
+    const propose = (fields, check = () => {}) => decided(() => {
+      const now = threadOpen(t.id, 'supervisor');
+      check(now);
+      return { lines: [{ type: 'thread', op: 'set', id: t.id, ...fields }] };
+    }, { by: 'supervisor', on: t.id, main: true });
     const outcome = (flagStr('outcome') ?? '').replace(UNSAFE_TEXT_ALL, ' ').replace(/\s+/g, ' ').trim();
     if (!outcome) die('thread ready needs --outcome "<one line: how it ended>"');
     if (Buffer.byteLength(outcome) > OUTCOME_MAX) die(`--outcome is at most ${OUTCOME_MAX} bytes`);
@@ -962,14 +1002,14 @@ export function cmdThread() {
       const said = `${outcome} (no change to the page: ${why})`;
       if (Buffer.byteLength(said) > OUTCOME_MAX) die(`--outcome with --no-change's reason is at most ${OUTCOME_MAX} bytes`);
       // nothing to picture: the page is as the owner saw it (kit-147's picture never runs for it)
-      appendLog({ type: 'thread', op: 'set', id: t.id, ready: { outcome: said, at: nowIso() }, noshot: 'no-change' }, 'supervisor');
+      propose({ ready: { outcome: said, at: nowIso() }, noshot: 'no-change' });
       out(`proposed resolving ${t.id}: ${said}`);
       spoke(t);
       return;
     }
     // kit-239: an artifact note is proposed only once main shows the change, before any picture is taken
-    const still = artifactUnchangedOnMain(t.subject);
-    if (still) die(`${t.id} is a note on the artifact ${still}, and main's copy is still the one the owner noted: the change isn't on main yet. Land it first, then propose; if the note needed no change to the page, thread ready ${t.id} --outcome "<line>" --no-change "<why>"`);
+    const landed = (now) => { const still = artifactUnchangedOnMain(now.subject); if (still) die(`${t.id} is a note on the artifact ${still}, and main's copy is still the one the owner noted: the change isn't on main yet. Land it first, then propose; if the note needed no change to the page, thread ready ${t.id} --outcome "<line>" --no-change "<why>"`); };
+    landed(t);
     // an artifact note's proposal carries the kit's picture of the spot: no picture, no line (kit-147)
     if (t.subject?.kind === 'artifact') return (async () => {
       const before = threadViewOf(t.id);
@@ -979,10 +1019,10 @@ export function cmdThread() {
       let written = false;
       process.once('exit', () => { if (!written) for (const f of r.files) fs.rmSync(f, { force: true }); });
       // the picture takes seconds: the owner may have closed the thread meanwhile
-      dropLogCache();
-      const now = threadOpen(t.id, 'supervisor');
-      if (shotAnswers(threadViewOf(t.id), now) !== answers) die(`${t.id} changed while its picture was taken (a new turn of the owner's, a hand-over or a mark): read it, then propose again`);
-      appendLog({ type: 'thread', op: 'set', id: t.id, ready: { outcome, at: nowIso() }, shot: r.shot }, 'supervisor');
+      propose({ ready: { outcome, at: nowIso() }, shot: r.shot }, (now) => {
+        if (shotAnswers(threadViewOf(t.id), now) !== answers) die(`${t.id} changed while its picture was taken (a new turn of the owner's, a hand-over or a mark): read it, then propose again`);
+        landed(now);
+      });
       written = true;
       try { shotSweep(t.id, Date.now()); } catch (e) { warn(`old pictures not removed: ${e.message}`); }
       out(`proposed resolving ${t.id}: ${outcome}`);
@@ -990,7 +1030,7 @@ export function cmdThread() {
       spoke(t);
     })();
     // a new proposal replaces a standing one: the newest ready line is the one the card shows
-    appendLog({ type: 'thread', op: 'set', id: t.id, ready: { outcome, at: nowIso() } }, 'supervisor');
+    propose({ ready: { outcome, at: nowIso() } }, landed);
     out(`proposed resolving ${t.id}: ${outcome}`);
     spoke(t);
     return;
@@ -1003,9 +1043,12 @@ export function cmdThread() {
     const reason = uncapped((flagStr('reason') ?? '').trim());
     if (UNSAFE_TEXT.test(reason)) die('--reason is one line');
     if (Buffer.byteLength(reason) < 12 || Buffer.byteLength(reason) > 300) die('--reason is 12 to 300 bytes');
-    const v = threadViewOf(t.id);
-    if (!v.check) die(`${t.id} has nothing to check: ${v.subject?.kind === 'artifact' ? 'no proposal or addressed mark stands' : "only an artifact note's mark is withdrawn"}`);
-    appendLog({ type: 'thread', op: 'set', id: t.id, ready: null, unready: { at: nowIso(), reason } }, 'supervisor');
+    const { v } = decided(() => {
+      threadOpen(t.id, 'supervisor');
+      const v = threadViewOf(t.id);
+      if (!v.check) die(`${t.id} has nothing to check: ${v.subject?.kind === 'artifact' ? 'no proposal or addressed mark stands' : "only an artifact note's mark is withdrawn"}`);
+      return { v, lines: [{ type: 'thread', op: 'set', id: t.id, ready: null, unready: { at: nowIso(), reason } }] };
+    }, { by: 'supervisor', on: t.id });
     if (v.check === 'addressed' && v.addressed.by !== 'supervisor') {
       sendLine({ to: v.addressed.by, kind: 'info', thread: t.id, from: 'supervisor', kit: true, text: `Your mark on ${t.id} was withdrawn: ${reason}. Fix it and mark it again: \`devteam.mjs artifact notes ${LINK_ID.test(String(v.subject?.slug)) ? v.subject.slug : '<slug>'}${typeof v.subject?.at === 'string' && ARTIFACT_AT.test(v.subject.at) ? ` --at ${v.subject.at}` : ''}\`.` });
       out(`withdrew ${v.addressed.by}'s mark on ${t.id}, and told ${v.addressed.by}`);
@@ -1017,29 +1060,32 @@ export function cmdThread() {
   // thread resolved again keeps no old outcome), and an observation the loop reads with the rest.
   if (sub === 'resolve') {
     const { by } = threadOwner();
-    const t = threadOpen(id, 'owner');
-    const v = threadViewOf(t.id);
-    let outcome = flags.outcome !== undefined ? (flagStr('outcome') ?? '').replace(/\s+/g, ' ').trim() : '';
-    if (flags.accept && flags['accept-addressed']) die('--accept takes the supervisor\'s proposal and --accept-addressed a session\'s mark: one of them');
-    if (flags.accept) {
-      if (!v.ready) die(`${t.id} has no proposal from the supervisor to accept; resolve it with your own --outcome`);
-      // --at names the proposal the owner saw (the dashboard always sends it), as answer's --seen does
-      if (flags.at !== undefined && flagStr('at') !== v.ready.at) die('The supervisor changed its proposal; read it again.');
-      outcome = v.ready.outcome;
-    }
-    // the session's mark on an artifact note, bound to the one the owner read
-    if (flags['accept-addressed']) {
-      if (typeof flags.at !== 'string') die('--accept-addressed needs --at <the addressed note\'s time>, so you accept the note you read');
-      // a mark of that time that no longer stands: withdrawn, handed over again, or the owner wrote since
-      if (!v.addressed && logObjects('message').some((m) => m.kind === 'addressed' && m.thread === t.id && m.created_at === flags.at)) die('The note changed; read it again');
-      if (!v.addressed) die(`${t.id} has no addressed note to accept`);
-      if (flags.at !== v.addressed.at) die('The note changed; read it again');
-      outcome = v.addressed.note;
-    }
-    if (UNSAFE_TEXT.test(outcome)) die('--outcome is one line of plain text');
-    if (Buffer.byteLength(outcome) > OUTCOME_MAX) die(`--outcome is at most ${OUTCOME_MAX} bytes`);
-    appendLog({ type: 'thread', op: 'set', id: t.id, status: 'resolved', outcome: outcome || null }, by);
-    appendLog({ type: 'observation', source: 'owner', subject: `thread:${t.id}`, kind: 'thread-resolved', detail: outcome || 'resolved', refs: [t.id, ...subjectIds(t.subject)] }, by);
+    const { t, v, outcome, ...r } = decided(() => {
+      const t = threadOpen(id, 'owner');
+      const v = threadViewOf(t.id);
+      let outcome = flags.outcome !== undefined ? (flagStr('outcome') ?? '').replace(/\s+/g, ' ').trim() : '';
+      if (flags.accept && flags['accept-addressed']) die('--accept takes the supervisor\'s proposal and --accept-addressed a session\'s mark: one of them');
+      if (flags.accept) {
+        if (!v.ready) die(`${t.id} has no proposal from the supervisor to accept; resolve it with your own --outcome`);
+        // --at names the proposal the owner saw (the dashboard always sends it), as answer's --seen does
+        if (flags.at !== undefined && flagStr('at') !== v.ready.at) die('The supervisor changed its proposal; read it again.');
+        outcome = v.ready.outcome;
+      }
+      // the session's mark on an artifact note, bound to the one the owner read
+      if (flags['accept-addressed']) {
+        if (typeof flags.at !== 'string') die('--accept-addressed needs --at <the addressed note\'s time>, so you accept the note you read');
+        // a mark of that time that no longer stands: withdrawn, handed over again, or the owner wrote since
+        if (!v.addressed && logObjects('message').some((m) => m.kind === 'addressed' && m.thread === t.id && m.created_at === flags.at)) die('The note changed; read it again');
+        if (!v.addressed) die(`${t.id} has no addressed note to accept`);
+        if (flags.at !== v.addressed.at) die('The note changed; read it again');
+        outcome = v.addressed.note;
+      }
+      if (UNSAFE_TEXT.test(outcome)) die('--outcome is one line of plain text');
+      if (Buffer.byteLength(outcome) > OUTCOME_MAX) die(`--outcome is at most ${OUTCOME_MAX} bytes`);
+      return { t, v, outcome, lines: [{ type: 'thread', op: 'set', id: t.id, status: 'resolved', outcome: outcome || null },
+        { type: 'observation', source: 'owner', subject: `thread:${t.id}`, kind: 'thread-resolved', detail: outcome || 'resolved', refs: [t.id, ...subjectIds(t.subject)] }] };
+    }, { by, on: threadOpen(id, 'owner').id });
+    if (r.missing.length) warn(`${t.id} is resolved, but not noted for the supervisor's next look (${r.why})`);
     out(`resolved ${t.id}${outcome ? `: ${outcome}` : ''}`);
     // IT-2: its spots' pictures (thread show --shot) go with it
     spotShotsGone(t.id);
@@ -1063,7 +1109,8 @@ export function cmdThread() {
     const proof = words0 ? turnProof() : null;
     const taken = (had) => { out(`reopened ${t.id}`); return out(`already taken: this Send (${client}) is ${had.id} in ${t.id}; nothing new was written`); };
     const hash0 = client ? clientHashOf(turnText(words0), answeringFlag(by)) : undefined;
-    { const had = sentBefore(client, hash0, t.id); if (had) return taken(had); }
+    // told first when it is this very Send again: every other refusal is said on a thread not yet reopened by it
+    if (sentBefore(client, hash0, t.id)) return taken(sentBefore(client, hash0, t.id));
     if (t.status !== 'resolved') die(`${t.id} is open`);
     if (flags.re !== undefined || flags['off-subject'] !== undefined) die('--re goes with a reply (thread reply), and so does --off-subject: never the owner\'s own turn');
     const shown = shownFlag(t, by);
@@ -1073,19 +1120,28 @@ export function cmdThread() {
     const words = words0;
     if (words) turnText(words);
     // a thread the supervisor started counts toward its own cap, never the owner's: no cap refuses the owner's reopen of it
-    const n = t.created_by === 'supervisor' ? 0 : openThreadCount();
-    if (n >= THREAD_OPEN_MAX) die(`${n} threads are open, the most a project keeps: resolve some first (thread list --open)`);
-    // its words routed before either line is written (kit-104), as the thread will be once open
-    const route = words ? responderRoute(t) : null;
-    // kit-336: not while another is open on its subject; the page shows the owner these words, so they name it by its title
     const openNow = (had) => (had.id === t.id ? `${t.id} is open` : `"${had.title}" is already open on this subject: reply there, or resolve it first (${had.id})`);
-    const line = words ? { type: 'turn', thread: t.id, text: words, ...routedFields(route), ...(client ? { client, client_hash: hash0 } : {}) } : null;
-    const saw = words && by === 'owner' ? plannerSaw(t, line, keptProof(proof, line.text), shown, answering) : {};
-    if (words && keptSigned(by, proof, route, null)) fitsSigned([{ ...line, ...saw }], proof, null, by);
-    const st = openWith(t.subject, openNow, () => appendLog({ type: 'thread', op: 'set', id: t.id, status: 'open' }, by, { unless: sentUnder(client, t.id) }), () => sentBefore(client, hash0, t.id), t);
-    if (st.held) { sentAs(st.held, client, hash0); return taken(st.held); }
-    const u = words ? appendLog(withProof({ ...line, ...saw }, proof, by), by, { unless: sentUnder(client, t.id) }) : null;
-    if (u?.held) { sentAs(u.held, client, hash0); return taken(u.held); }
+    const r = openWith(t.subject, () => deciding(() => {
+      const held = sentBefore(client, hash0, t.id);
+      if (held) return { held, lines: [] };
+      pressFree(proof);
+      const now = threadLog().objects.get(t.id);
+      if (now.status !== 'resolved') die(`${t.id} is open`);
+      // the supervisor's own thread takes its cap, which never refuses a reopen
+      const n = now.created_by === 'supervisor' ? 0 : openThreadCount(threadViews(threadLog().objects));
+      if (n >= THREAD_OPEN_MAX) die(`${n} threads are open, the most a project keeps: resolve some first (thread list --open)`);
+      const had = now.subject ? openOn(now.subject, threadLog().objects, now) : null;
+      if (had) die(openNow(had));
+      const route = words ? responderRoute(now, routeObjects(now.subject)) : null;
+      const line = words ? { type: 'turn', thread: t.id, text: words, ...routedFields(route), ...(client ? { client, client_hash: hash0 } : {}) } : null;
+      const saw = words && by === 'owner' ? plannerSaw(now, line, keptProof(proof, line.text), shown, answering) : {};
+      if (words && !lineFits(line, by)) die(ownerTooLong(Buffer.byteLength(`${JSON.stringify(logLineFor(line, by, `u-00000000-000000000-${by}`))}\n`) - LINE_MAX));
+      if (words && keptSigned(by, proof, route, null)) fitsSigned([{ ...line, ...saw }], proof, null, by);
+      return { route, lines: () => [{ type: 'thread', op: 'set', id: t.id, status: 'open' }, ...(words ? [withProof({ ...line, ...saw }, proof, by)] : [])] };
+    }, { by }));
+    if (r.held) return taken(r.held);
+    if (r.missing.length) die(`${t.id} is reopened, but your words were not written (${r.why}): say them there (thread say ${t.id} "<words>")`);
+    const u = r.written[1], { route } = r;
     out(`reopened ${t.id}`);
     if (words) return out(deliver(t, u, words, undefined, route));
     return nudgeSupervisor(`[devteam thread ${t.id} reopened by owner] devteam.mjs thread show ${t.id}`);
