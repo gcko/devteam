@@ -653,39 +653,130 @@ export const viaWords = (u) => { const g = turnGrant(u); return g ? ` via ${flat
 // as soon as the child says it is done (its reply pipe, fd 3), before it types into a pane; what it
 // says on stderr after that goes to the log. A child that exits without replying (refused, or an
 // older script) is answered from its exit.
-export function runOwnerAction(args, { env, timeout = 0, input = null, log = () => {}, cwd = mainRoot } = {}) {
+// spare: a spareKeeper's, whose waiting process serves it when there is one; person and grant (with a spare alone) are
+// the raw DEVTEAM_PERSON and DEVTEAM_GRANT or null, both always said, and said here alone, never in env. took: when
+// the server took the request (process.hrtime.bigint()), for its times. timed: called once, as it is answered, with
+// { spare, start_ms, reply_ms } (log-engine@1 §9).
+export function runOwnerAction(args, { env, timeout = 0, input = null, log = () => {}, cwd = mainRoot, spare = null, person, grant, took = process.hrtime.bigint(), timed = () => {} } = {}) {
   return new Promise((resolve) => {
-    // a child that can't start (E2BIG: an argument over 128 KiB; EAGAIN, ENOMEM) is this action's
-    // failure, never a throw out of the server's request, which would end the dashboard
-    let child;
-    try { child = trackChild(spawn(process.execPath, [ENTRY, ...args], { cwd, env: { ...env, DEVTEAM_REPLY_FD: '3' }, stdio: ['pipe', 'pipe', 'pipe', 'pipe'] })); } catch (e) { return resolve({ ok: false, code: 1, stdout: '', stderr: `devteam: ${args.slice(0, 2).join(' ')} could not start (${e?.code ?? 'error'}); nothing was saved` }); }
-    let so = '';
-    let se = '';
-    let rp = '';
+    const what = args.slice(0, 2).join(' ');
+    const since = () => Number((process.hrtime.bigint() - took) / 1000000n);
+    let child = null;
+    let served = false;
+    let started = null;
     let done = false;
     let killed = false;
-    const finish = (r) => { if (!done) { done = true; resolve(r); } };
-    const timer = timeout ? setTimeout(() => { killed = true; child.kill('SIGKILL'); }, timeout) : null;
-    child.stdin.on('error', () => {});
-    child.stdout.on('data', (c) => { so += c; });
-    child.stderr.on('data', (c) => { se += c; });
-    child.stdio[3].on('data', (c) => {
-      rp += c;
-      if (!rp.includes('\n')) return;
-      let o = null;
-      try { o = JSON.parse(rp.slice(0, rp.indexOf('\n'))); } catch {}
-      if (o && typeof o.out === 'string') { if (timer) clearTimeout(timer); finish({ ok: true, code: 0, stdout: o.out, stderr: '' }); }
-    });
-    child.stdio[3].on('error', () => {});
-    child.on('error', (e) => finish({ ok: false, code: 1, stdout: so, stderr: `devteam: ${e.message}` }));
-    child.on('close', (code) => {
-      if (timer) clearTimeout(timer);
-      if (done) { const late = se.split('\n').filter(Boolean); if (late.length) log(`${args.slice(0, 2).join(' ')}: ${late.join(' | ')}`); return; }
-      finish({ ok: code === 0, code: code ?? 1, stdout: so, stderr: killed ? `devteam: ${args.slice(0, 2).join(' ')} took over ${timeout / 1000} s and was stopped` : se });
-    });
-    child.stdin.end(input ?? undefined);
+    const finish = (r) => { if (done) return; done = true; const reply_ms = since(); resolve(r); timed({ spare: served, start_ms: started ?? reply_ms, reply_ms }); };
+    const timer = timeout ? setTimeout(() => { killed = true; child?.kill('SIGKILL'); }, timeout) : null;
+    const own = { ...env, ...(typeof person === 'string' ? { DEVTEAM_PERSON: person } : {}), ...(typeof grant === 'string' ? { DEVTEAM_GRANT: grant } : {}), DEVTEAM_REPLY_FD: '3' };
+    const cannot = (e) => { if (timer) clearTimeout(timer); finish({ ok: false, code: 1, stdout: '', stderr: `devteam: ${what} could not start (${e?.code ?? 'error'}); nothing was saved` }); };
+    const attempt = (waiting) => {
+      served = !!waiting; // before a start can fail: a dead spare served nothing
+      // a child that can't start (E2BIG: an argument over 128 KiB; EAGAIN, ENOMEM) is this action's
+      // failure, never a throw out of the server's request, which would end the dashboard
+      try { child = trackChild(waiting ?? spawn(process.execPath, [ENTRY, ...args], { cwd, env: { ...own, DEVTEAM_START_FD: '4' }, stdio: ['pipe', 'pipe', 'pipe', 'pipe', 'pipe'] })); } catch (e) { return cannot(e); }
+      if (!child.stdio) return void child.on('error', cannot); // no descriptor left for its pipes (EMFILE, ENFILE): said by its error, with none made
+      let so = '';
+      let se = '';
+      let rp = '';
+      let word = '';
+      child.stdin.on('error', () => {});
+      child.stdout.on('data', (c) => { so += c; });
+      child.stderr.on('data', (c) => { se += c; });
+      child.stdio[3].on('data', (c) => {
+        rp += c;
+        if (!rp.includes('\n')) return;
+        let o = null;
+        try { o = JSON.parse(rp.slice(0, rp.indexOf('\n'))); } catch {}
+        if (o && typeof o.out === 'string') { if (timer) clearTimeout(timer); finish({ ok: true, code: 0, stdout: o.out, stderr: '' }); }
+      });
+      child.stdio[3].on('error', () => {});
+      // "run" as the command begins; "refused" from a spare that wasn't told who is acting
+      child.stdio[4].on('data', (c) => { word += c; if (word === 'run\n') started ??= since(); });
+      child.stdio[4].on('error', () => {});
+      child.on('error', (e) => finish({ ok: false, code: 1, stdout: so, stderr: `devteam: ${e.message}` }));
+      child.on('close', (code) => {
+        // a spare that ended before its command began did nothing: the command starts as it would with no spare
+        if (waiting && !word && !killed && !done) return attempt(null);
+        if (timer) clearTimeout(timer);
+        if (done) { const late = se.split('\n').filter(Boolean); if (late.length) log(`${what}: ${late.join(' | ')}`); return; }
+        finish({ ok: code === 0, code: code ?? 1, stdout: so, stderr: killed ? `devteam: ${what} took over ${timeout / 1000} s and was stopped` : se });
+      });
+      if (waiting) child.stdio[4].write(spareLine(args, env, person, grant));
+      child.stdin.end(input ?? undefined);
+    };
+    if (spare && !(isWho(person) && isWho(grant) && !Object.hasOwn(env, 'DEVTEAM_PERSON') && !Object.hasOwn(env, 'DEVTEAM_GRANT'))) { if (timer) clearTimeout(timer); return finish({ ok: false, code: 1, stdout: '', stderr: `devteam: ${what}: the dashboard did not say who is acting; nothing was saved` }); }
+    // what a start would refuse (a NUL, an argument over 128 KiB) is left to a start, which says so
+    attempt(spare && !args.some((a) => a.includes('\0')) && Buffer.byteLength(JSON.stringify(args)) < SPARE_ARGS_MAX ? spare.take() : null);
   });
 }
+/* spare start */
+// The spare (kit-2083): one process a dashboard starts ahead, `cli.mjs --spare`, which loads the kit and then waits
+// for one command on its own pipe (fd 4), runs it as a fresh process would, and exits. So a send skips the start-up.
+// One is kept while a page is open (its /presence socket) and for five minutes after the last one closes. It is
+// replaced when a kit file changes. One that is gone, or that ends before its command begins, costs an ordinary start.
+const SPARE_ARGS_MAX = 120 * 1024;
+export const SPARE_IDLE_MS = 5 * 60000;
+const isWho = (v) => v === null || typeof v === 'string';
+// an argument as a start would pass it: half a character is U+FFFD there
+const spareLine = (args, env, person, grant) => `${JSON.stringify({ args: args.map((a) => Buffer.from(a).toString()), env: { ...env, DEVTEAM_REPLY_FD: '3' }, person, grant })}\n`;
+// env, cwd: an owner action's; print(): the kit's files as they are now, a string; idleMs: how long with no page
+export function spareKeeper({ env, print, cwd = mainRoot, idleMs = SPARE_IDLE_MS, log = () => {} }) {
+  let waiting = null; // { child, kit }
+  let idle = null;
+  let off = false;
+  let lost = 0; // spares in a row that ended while they waited: after three, none until the kit changes
+  let lostKit = null;
+  const pages = new Set();
+  const wanted = () => !off && (pages.size > 0 || idle !== null) && lost < 3;
+  // stopped before any command reached it, so nothing is lost; by its handle, never a pid read back
+  const drop = () => { const w = waiting; waiting = null; w?.child.kill('SIGKILL'); };
+  const start = () => {
+    if (waiting || !wanted()) return;
+    const kit = print();
+    let child;
+    try { child = spawn(process.execPath, [ENTRY, '--spare'], { cwd, env: { ...env, DEVTEAM_START_FD: '4' }, stdio: ['pipe', 'pipe', 'pipe', 'pipe', 'pipe'] }); } catch { lost += 1; lostKit = kit; return; }
+    const w = (waiting = { child, kit });
+    for (const s of child.stdio ?? []) s.on('error', () => {}); // none when no descriptor is left: its error says so
+    const gone = (why) => { if (waiting !== w) return; waiting = null; lost += 1; lostKit = kit; log(`the spare process ended while it waited (${why})${lost < 3 ? '' : '; none is kept until the kit changes'}`); };
+    child.once('error', (e) => gone(e.code ?? e.message));
+    child.once('exit', (code, signal) => gone(signal ?? `exit ${code}`));
+  };
+  return {
+    // the waiting process, for one command, or null: gone, or loaded from a kit that has changed since
+    take() {
+      const w = waiting;
+      if (!w) return null;
+      if (w.child.exitCode !== null || w.child.signalCode !== null || w.kit !== print()) { drop(); return null; }
+      waiting = null;
+      lost = 0;
+      return w.child;
+    },
+    // after a command, and every few seconds: the next one, or one from the kit as it is now
+    tick() {
+      if (waiting && waiting.kit !== print()) drop();
+      if (lost >= 3 && lostKit !== print()) lost = 0;
+      start();
+    },
+    // a page's socket, counted until it closes
+    page(socket) {
+      if (socket.destroyed || socket.writableEnded || pages.has(socket)) return; // turned away
+      pages.add(socket);
+      clearTimeout(idle);
+      idle = null;
+      socket.once('close', () => {
+        pages.delete(socket);
+        if (pages.size || off) return;
+        idle = setTimeout(() => { idle = null; drop(); }, idleMs);
+        idle.unref();
+      });
+      start();
+    },
+    stop() { off = true; clearTimeout(idle); idle = null; drop(); },
+    resume() { off = false; start(); },
+  };
+}
+/* spare end */
 // The environment an owner action runs in: nothing that says an agent's session started the server.
 // TMUX_PANE too: a server started in the supervisor's pane would have ownerWriter refuse every
 // action as the supervisor's (TMUX stays, so the children's tmux finds the same server).

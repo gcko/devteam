@@ -29,6 +29,12 @@ delete process.env.DEVTEAM_LAUNCHED;
 const loadRetry = process.env.DEVTEAM_LOAD_RETRY;
 const LOAD_FAILED = 87; // used by nothing else in the kit (75 is the setup-slot wait's)
 delete process.env.DEVTEAM_LOAD_RETRY;
+// The dashboard's own pipe to a command it runs (runOwnerAction, lib/dashboard/data.mjs): "run" is written on it as
+// the command begins, and it is closed, so nothing the command starts holds it. A spare (kit-2083: `--spare`, only
+// ever with this pipe) is also handed its command on it. Taken out of the environment, as the marker above.
+const START_FD = /^[3-9]$/.test(process.env.DEVTEAM_START_FD ?? '') ? Number(process.env.DEVTEAM_START_FD) : null;
+delete process.env.DEVTEAM_START_FD;
+const isSpare = process.argv[2] === '--spare' && START_FD !== null;
 
 // The *.mjs files under dir, recursively, by relative path (no dot folders, no node_modules).
 const scriptFiles = (dir, rel = '') => {
@@ -194,6 +200,7 @@ function guard() {
   if (me === real(mainCli) || installed) return;
   const same = sameScripts(path.dirname(self), path.join(kitMain, 'scripts'));
   if (!fs.existsSync(path.join(kitMain, 'package.json')) && same) return;
+  if (isSpare) process.exit(1); // main's kit would run the command, and this pipe doesn't reach it: an ordinary start does
   const mainScript = path.join(kitMain, 'scripts', 'devteam.mjs');
   if (!same) process.stderr.write(`devteam: this checkout's kit (${self}) differs from the main checkout's (${mainScript}), so the command goes to the main checkout's; DEVTEAM_OWN_KIT=1 runs this one\n`);
   const once = (flag) => {
@@ -603,16 +610,49 @@ function sayOnce(why, { folder, key } = {}, reason = why) {
   process.stderr.write(`devteam: started from the modules, not one file: ${why}\n`);
 }
 
+const tellStart = (word) => { try { fs.writeSync(START_FD, `${word}\n`); } catch {} try { fs.closeSync(START_FD); } catch {} };
+// A spare's command (kit-2083): one line of JSON, { args, env, person, grant }, read here, before init() reads the
+// arguments and the environment, so what follows is what a fresh process does. person and grant are the raw
+// DEVTEAM_PERSON and DEVTEAM_GRANT or null, always both: one left out is refused, never taken as the owner's. The
+// words stay on stdin. A pipe that closes first is a dashboard that has gone.
+function refuseSpare(why) {
+  process.stderr.write(`devteam: ${why}; nothing was saved\n`);
+  tellStart('refused');
+  process.exit(1);
+}
+function handedCommand() {
+  try { module.flushCompileCache?.(); } catch {} // a waiting spare may be stopped at any time, with no exit of its own
+  const parts = [], buf = Buffer.alloc(65536);
+  for (;;) {
+    const n = fs.readSync(START_FD, buf, 0, buf.length, null);
+    if (n === 0) process.exit(0);
+    parts.push(Buffer.from(buf.subarray(0, n)));
+    if (buf[n - 1] === 10) break;
+  }
+  let m = null;
+  try { m = JSON.parse(Buffer.concat(parts).toString('utf8')); } catch {}
+  const text = (v) => typeof v === 'string';
+  if (!m || !Array.isArray(m.args) || !m.args.length || !m.args.every(text) || !m.env || !Object.values(m.env).every(text)) refuseSpare('the spare process was handed no command');
+  for (const k of ['person', 'grant']) if (!(m[k] === null || text(m[k])) || Object.hasOwn(m.env, `DEVTEAM_${k.toUpperCase()}`)) refuseSpare(`the spare process was not told the ${k === 'person' ? 'person' : 'computer'} acting`);
+  for (const k of Object.keys(process.env)) delete process.env[k];
+  Object.assign(process.env, m.env);
+  if (m.person !== null) process.env.DEVTEAM_PERSON = m.person;
+  if (m.grant !== null) process.env.DEVTEAM_GRANT = m.grant;
+  for (const k of ['DEVTEAM_LAUNCHED', 'DEVTEAM_LOAD_RETRY', 'DEVTEAM_START_FD']) delete process.env[k];
+  process.argv.splice(2, Infinity, ...m.args);
+  return m;
+}
+
 keepCompiled();
 globalThis[ENTRY_KEY] = self;
-let init, dispatch;
+let init, dispatch, envPerson, envGrant, saveId;
 if (process.env.DEVTEAM_ONE_FILE !== 'off') {
   let one;
   try { one = oneFile(); } catch (e) { one = { refused: `the one-file start failed (${String(e?.message ?? e).split('\n')[0]})` }; }
   if (one.file && one.folder && fs.existsSync(path.join(one.folder, `fails-${one.key.slice(0, 16)}`))) one = { ...one, file: null, refused: `${one.file} did not load`, reason: 'load' };
   if (one.file) {
     try {
-      ({ init, dispatch } = await import(pathToFileURL(one.file).href));
+      ({ init, dispatch, envPerson, envGrant, saveId } = await import(pathToFileURL(one.file).href));
       if (typeof init !== 'function' || typeof dispatch !== 'function') throw new Error('it has no init or dispatch');
       globalThis[Symbol.for('devteam.start')] = 'one';
     } catch (e) {
@@ -632,12 +672,26 @@ if (!init) {
   try {
     ({ init } = await import('./lib/state.mjs'));
     ({ dispatch } = await import('./lib/dispatch.mjs'));
+    ({ envPerson, envGrant } = await import('./lib/dashboard/data.mjs'));
+    ({ saveId } = await import('./lib/engine/guard.mjs'));
   } catch (e) {
     if (loadRetry) { try { fs.writeFileSync(loadRetry, '', { flag: 'wx' }); process.exit(LOAD_FAILED); } catch {} }
     throw e;
   } finally {
     quick?.deregister();
   }
+}
+
+if (START_FD !== null) {
+  const handed = isSpare ? handedCommand() : null, run = dispatch;
+  // After init(): a spare reads who is acting back from the kit, as every line it writes will, and what comes back is
+  // what the dashboard said, or nothing runs. Then the dashboard is told that the command begins.
+  dispatch = () => {
+    if (handed) for (const [k, now] of [['person', envPerson()], ['grant', envGrant()]]) if ((now === null ? null : JSON.stringify(now)) !== handed[k]) refuseSpare(`the spare process read back another ${k === 'person' ? 'person' : 'computer'} than it was handed`);
+    saveId(); // takes the save's id out of the environment, before anything this command starts could keep it
+    tellStart('run');
+    run();
+  };
 }
 
 await init();
