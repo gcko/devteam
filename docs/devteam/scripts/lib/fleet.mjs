@@ -298,7 +298,7 @@ export function cmdPruneScratch() {
   if (!claudeHarness()) return out('prune-scratch: the agent harness is not Claude Code, whose scratch this is; nothing to do');
   const root = claudeScratchRoot(), dt = path.join(os.tmpdir(), 'dt');
   const real = (d) => { try { return !!fs.lstatSync(d, { throwIfNoEntry: false })?.isDirectory(); } catch { return false; } }; // not a link to one
-  const ls = (d) => { try { return fs.readdirSync(d); } catch { return []; } }; // another user's, or moved away meanwhile
+  const ls = (d) => { try { return fs.readdirSync(d); } catch (e) { warn(`couldn't read ${d}: ${e.code ?? e.message}`); return []; } }; // another user's, or moved away meanwhile
   // the shared one, and the one in the temp folder of each session started here: its name is known only from
   // the prompt file every start leaves (session-bounds@1 §8)
   let prompts = [];

@@ -130,7 +130,7 @@ export function pruneScratchFindings(x) {
   if (x.memo?.scratch) return x.memo.scratch;
   (x.memo ??= {}).scratch = [];
   if (!x.scratchRoot || !x.busy) return x.memo.scratch;
-  const real = (d) => !!fs.lstatSync(d, { throwIfNoEntry: false })?.isDirectory(); // not a link to one
+  const real = (d) => { try { return !!fs.lstatSync(d, { throwIfNoEntry: false })?.isDirectory(); } catch { return false; } }; // not a link to one
   // the keys of .worktrees/ entries here now, and the prefix of each root's .worktrees/
   const prefixes = x.roots.flatMap((r) => [r, realPath(r)]).map((r) => claudeScratchKey(path.join(r, '.worktrees'))).filter(Boolean).map((k) => `${k}-`);
   const liveWt = x.roots.flatMap((r) => { let ws = []; try { ws = fs.readdirSync(path.join(r, '.worktrees')); } catch {} return ws.flatMap((w) => [path.join(r, '.worktrees', w), path.join(realPath(r), '.worktrees', w)]); }).map(claudeScratchKey).filter(Boolean);
@@ -146,7 +146,7 @@ export function pruneScratchFindings(x) {
     if (!j.live && !j.fresh) cands.push({ d: w, k: 'dt', c, parent: dt, age, quiet, temp: true });
     if (!j.ok && !j.restored) roots.push(path.join(w, path.basename(x.scratchRoot)));
   }
-  for (const root of roots.filter(real)) for (const k of fs.readdirSync(root).sort()) {
+  for (const root of roots.filter(real)) for (const k of pruneLs(root).sort()) {
     const d = path.join(root, k);
     if (!/^-[A-Za-z0-9-]+$/.test(k) || !real(d) || x.liveKeys.has(k) || [...x.liveKeys.keys()].some((l) => l.startsWith(`${k}-`))) continue;
     if (busyIn(x.busy, [d]) || busyKeys.some((b) => b === k || b.startsWith(`${k}-`))) continue;

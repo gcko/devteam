@@ -92,6 +92,11 @@ test('five or more in one session\'s scratch are one line that names that scratc
     for (const r of [roots[0], own]) age(r, 4);
     const fs2 = of(F.prune(), 'scratch-stale');
     assert.deepEqual(fs2.map((f) => [f.where, f.items?.map((i) => i.where).sort()]).sort(), roots.map((r, i) => [r, at[i].sort()]).sort());
+    // one that can't be read hides nothing else
+    fs.chmodSync(roots[1], 0);
+    const left = F.prune();
+    fs.chmodSync(roots[1], 0o700);
+    assert.deepEqual(of(left, 'scratch-stale').map((f) => f.where), [roots[0]], 'a session\'s scratch can\'t be read: the shared one is found all the same');
   } finally { F.done(); }
 });
 
@@ -274,9 +279,10 @@ test('Claude Code\'s short scratch folders in a session\'s temp folder are judge
       age(p, 4);
       return p;
     };
-    const over = [ended(1, F.tmp, true), ended(2, own, true)], held = [ended(3, F.tmp, false), ended(4, own, false)];
+    const over = [ended(1, F.tmp, true), ...[2, 5, 6, 7, 8].map((n) => ended(n, own, true))], held = [ended(3, F.tmp, false), ended(4, own, false)];
     const r = F.prune(), places = ['the shared one', 'the session\'s own'];
-    over.forEach((p, i) => assert.deepEqual(F.lines(r, p), SAFE, `merged, in ${places[i]}`));
+    over.forEach((p, i) => assert.deepEqual(F.lines(r, p), SAFE, `merged, in ${places[Math.min(i, 1)]}`));
+    assert.deepEqual(of(r, 'scratch-stale').map((f) => [f.where, f.items?.length]).sort(), [[over[0], undefined], [path.dirname(over[1]), 5]].sort(), 'five in one are a line that names their folder');
     held.forEach((p, i) => assert.ok(!F.lines(r, p).some(([, safe]) => safe), `can be resumed, in ${places[i]}`));
     F.prune(['--apply', '--only', 'scratch-stale']);
     for (const p of over) assert.ok(!fs.existsSync(p), p);
@@ -347,6 +353,7 @@ test('prune-scratch takes the scratch of removed worktrees from these folders to
       const r = F.run(['prune-scratch'], SUP, F.old);
       fs.chmodSync(d, 0o700);
       assert.deepEqual([r.status, fs.existsSync(shared)], [0, false], `${what} can't be read: the shared one is tidied all the same`);
+      assert.ok(r.err.includes(`couldn't read ${d}`), `${what} can't be read: it says so`);
     }
   } finally { F.done(); }
 });
