@@ -469,10 +469,12 @@ test('a cd into a folder the line itself makes: the PR is read where the shell g
   assert.match(mergeHook(`cd ${NOREPO}; gh pr merge 20`) ?? '', /could not read that PR/, 'as for that folder itself');
   // nothing on the line could have made it: the cd fails, and the shell stays
   ghLog();
-  for (const c of [`cd ${MHOME}/new; gh pr merge 1522`, `A=1; cd ${NOREPO}/new; gh pr merge 1522`, `cd ${NOREPO}/new; A=$(date); gh pr merge 1522`]) {
+  for (const c of [`cd ${MHOME}/new; gh pr merge 1522`, `A=1; cd ${NOREPO}/new; gh pr merge 1522`, `cd ${NOREPO}/new; A=$(date); gh pr merge 1522`, `A='$(date)'; cd ${NOREPO}/new; gh pr merge 1522`]) {
     assert.equal(mergeHook(c, { from: OTHER }), null, c);
     assert.deepEqual(asked(), [OTHER], c);
   }
+  // a folder it may make, after one that isn't known: still not known
+  assert.match(mergeHook(`cd $D; A=$(date); cd ${NOREPO}/new; gh pr merge 20`) ?? '', /can't tell which PR it merges/);
   // more folders than a real line has: not known, and quickly
   const t = Date.now();
   assert.match(mergeHook(`A=$(date); ${'cd a; cd b; '.repeat(1500)}gh pr merge 20`) ?? '', /can't tell which PR it merges/);
