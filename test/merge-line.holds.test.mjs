@@ -10,6 +10,10 @@ import { kitFns } from './lib/kit-code.mjs';
 import { cliRead } from './lib/cli-source.mjs';
 import { MIN, F, old, ok, SUP, sup, first, stamp, origin, G, RUN, LOG, sv, add, world, movesNow, move, metrics, said, statusOf, SEVEN, H } from './lib/merge-line-fixture.mjs';
 
+// When each merge-hold act in the supervisor's log was made, oldest first, as the log has it. held_since is
+// checked against these, never against a second clock reading: a run that crosses an hour would differ.
+const holdTimes = () => cliRead(fs.readFileSync, fs, path.join(LOG, sv), 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((l) => l.type === 'act' && l.class === 'merge-hold').map((l) => l.at);
+
 test('records in home: a code fix since its finals, answered with info, is in line; a final with no Records line keeps it out', () => {
   for (const withRecords of [true, false]) {
     const L = recordsFixture(`merge-line-fix-${withRecords}`);
@@ -137,7 +141,7 @@ test('a merge hold keeps old approvals in line, caps itself on read, wants a zon
   add(sv, { id: actAt(4 * H), type: 'act', by: 'supervisor', class: 'merge-hold', what: 'held', refs: [], reversible: true, merge_hold: { reason: 'renewed', until: new Date(Date.now() + 6 * H).toISOString() } }, 4 * H);
   assert.match(statusOf('ch-02-b'), /HELD: renewed \(until .*Z; held since .*Z, 2 d in all\)/);
   const m = metrics();
-  assert.equal(m.merge_holds[0].held_since.slice(0, 13), new Date(Date.now() - 50 * H).toISOString().slice(0, 13));
+  assert.equal(m.merge_holds[0].held_since, holdTimes()[0], 'held since the first hold');
   const f = m.findings.find((x) => x.kind === 'merge-hold-long');
   assert.ok(f, 'merge-hold-long raised');
   assert.equal(f.subject, 'home');
@@ -168,7 +172,7 @@ test('a merge hold run survives release-then-hold and end-then-hold, resets on a
     fn();
     const m = metrics();
     assert.equal(m.merge_holds[0].ended, false, why);
-    assert.equal(m.merge_holds[0].held_since.slice(0, 13) === new Date(Date.now() - 50 * H).toISOString().slice(0, 13), carried, `${why}: held_since ${m.merge_holds[0].held_since}`);
+    assert.equal(m.merge_holds[0].held_since, holdTimes().at(carried ? 0 : -1), `${why}: held_since`);
     assert.equal(m.findings.some((x) => x.kind === 'merge-hold-long'), carried, `${why}: merge-hold-long`);
     if (carried) assert.match(statusOf('ch-02-b'), /held since .*Z, 2 d in all/, why);
   }
@@ -210,7 +214,7 @@ test('a cached merge-held move stalls at its until; a corrected hold still count
   add(sv, { id: actAt(4 * H), type: 'act', by: 'supervisor', class: 'merge-hold', what: 'held', refs: [], reversible: true, merge_hold: { reason: 'renewed', until: new Date(Date.now() + 6 * H).toISOString() } }, 4 * H);
   ok(old, ['correct', first, '--retro', '--reason', 'held too long'], SUP);
   const m = metrics();
-  assert.equal(m.merge_holds[0].held_since.slice(0, 13), new Date(Date.now() - 50 * H).toISOString().slice(0, 13));
+  assert.equal(m.merge_holds[0].held_since, holdTimes()[0], 'held since the first hold');
   assert.ok(m.findings.some((x) => x.kind === 'merge-hold-long'), 'merge-hold-long still raised');
 });
 
