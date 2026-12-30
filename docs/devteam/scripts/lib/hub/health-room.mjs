@@ -130,6 +130,7 @@ import { runDir } from '../state.mjs';
 import { saveNudgeAt } from '../accounts.mjs';
 import { sessionMarks } from '../accounts.mjs';
 import { sessionMode } from '../holds.mjs';
+import { sessionTemp } from '../sessions.mjs';
 import { sessionsToRelaunch } from '../accounts.mjs';
 import { sh } from '../base.mjs';
 import { siblingOf } from '../recover.mjs';
@@ -1149,6 +1150,7 @@ export function startsInFlight() {
 // Mark this process's start in flight, in a file of its own (removed as it exits, however it exits
 // short of a signal; startsInFlight removes one whose process is gone).
 export function markStartInFlight(role, id, name, by) {
+  sessionTemp.of(role, id);
   try {
     fs.mkdirSync(STARTING_DIR, { recursive: true });
     const file = path.join(STARTING_DIR, `${name}.${process.pid}.json`);
