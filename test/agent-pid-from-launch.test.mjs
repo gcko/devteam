@@ -54,16 +54,14 @@ const hookOf = () => {
 };
 if (args[0] === 'app-server') {
   // Codex's: it answers while its input is open, and ends with it. codex-loud's answer comes in two parts,
-  // cut inside a letter, and a process of its own, which no signal to it reaches, goes on talking for a while.
+  // cut inside a letter; the second is from a process of its own, which no signal to it reaches and which goes on
+  // talking for a while.
   // codex-hung says nothing and stays with its input closed, half a minute at most.
   if (which === 'codex-hung') return void setTimeout(() => {}, 30000);
   if (which === 'codex-loud') {
     const h = hookOf(), a = Buffer.from(JSON.stringify({ id: 2, result: { data: [{ hooks: [{ key: 'k:é', source: 'sessionFlags', command: h.command, currentHash: h.hash }] }] } }) + '\\n'), cut = a.indexOf('é') + 1;
     fs.writeSync(1, a.subarray(0, cut));
-    return void setTimeout(() => {
-      fs.writeSync(1, a.subarray(cut));
-      cp.spawn(process.execPath, ['-e', 'process.stdout.on("error",()=>process.exit());let n=0;const i=setInterval(()=>{console.log(JSON.stringify({method:"x/y"}));if(++n===100)clearInterval(i)},10)'], { detached: true, stdio: ['ignore', 'inherit', 'ignore'] });
-    }, 100);
+    return void cp.spawn(process.execPath, ['-e', 'process.stdout.on("error",()=>process.exit());process.stdout.write(Buffer.from(process.argv[1],"hex"));let n=0;const i=setInterval(()=>{console.log(JSON.stringify({method:"x/y"}));if(++n===100)clearInterval(i)},10)', a.subarray(cut).toString('hex')], { detached: true, stdio: ['ignore', 'inherit', 'ignore'] });
   }
   let b = '';
   process.stdin.on('end', () => process.exit(0));
