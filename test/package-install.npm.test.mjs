@@ -1,7 +1,7 @@
 // package install and package status (kit-956; kit-install@1's install step, the hub tree and pruning).
 // Checks are numbered as in the ticket's spec (I1 to I12). Every run is the real CLI in a fixture
 // instance (or, for --into, a copy of the kit outside any repo, as the box has it) against
-// test/lib/fake-registry.mjs: a loopback registry, a fake npm first on PATH, and statements signed by
+// test/lib/fake-registry.mjs: a fake GitHub, a fake npm first on PATH, and statements signed by
 // the fake's own test CA, whose commits name an upstream repo of this file's (git reaches it through
 // the registry HOME's url.insteadOf). The fixture's kit copy gains a probe at cmdPackage's start: with
 // DT_FS_LOG set it logs every fs write it makes (mkdirSync, writeFileSync, renameSync, symlinkSync,
@@ -30,10 +30,10 @@ test('I1 package install installs main\'s pin through npmRun into .kit/<version>
   assert.deepEqual(Object.keys(rec), ['v', 'name', 'version', 'layout', 'integrity', 'integrity_ok', 'provenance_ok', 'provenance', 'at'], 'I1 verified.json holds its fields in order');
   assert.deepEqual({ ...rec, at: null }, { v: 1, name: NAME, version: L1, layout: 1, integrity: integrityOf(L1), integrity_ok: true, provenance_ok: true, provenance: { repo: REPO, workflow: '.github/workflows/release.yml', ref: `refs/tags/v${L1}`, commit: UP.commits[L1] }, at: null }, 'I1 verified.json says both checks passed, with the provenance');
   assert.equal(JSON.parse(cliRead(fs.readFileSync, fs, path.join(dir, 'node_modules', ...NAME.split('/'), 'package.json'), 'utf8')).version, L1, 'I1 the package is installed');
-  // through npmRun: ci and audit, each in the step's own folder beside the destination, each kept the rules
-  const calls = t.reg.calls().filter((c) => c.argv[0] === 'ci' || c.argv[0] === 'audit');
-  assert.deepEqual(calls.map((c) => [c.argv[0], c.status]), [['ci', 0], ['audit', 0]], 'I1 npm ci then npm audit signatures, each once, each passing the fake npm\'s calling rules');
-  for (const c of calls) assert.match(path.basename(c.cwd), new RegExp(`^\\.new-${F1.replace(/\./g, '\\.')}-`), 'I1 npm runs in the step\'s own folder');
+  // through npmRun: ci alone, in a scratch folder of the step's own beside the destination, kept to the rules
+  const calls = t.reg.calls().filter((c) => c.argv[0] !== '--version');
+  assert.deepEqual(calls.map((c) => [c.argv[0], c.status]), [['ci', 0]], 'I1 npm ci once and nothing else, passing the fake npm\'s calling rules');
+  assert.match(path.basename(calls[0].cwd), new RegExp(`^\\.new-${F1.replace(/\./g, '\\.')}-.*\\.npm$`), 'I1 npm runs in the step\'s own scratch folder');
   // under withLock(.kit/.lock); verified.json the last write before the folder goes into place
   const ops = r.fs.map((o) => [o.op, ...o.a.map((x) => (x ? path.relative(t.kitTree, x) : x))]);
   const lockAt = ops.findIndex(([op, a]) => op === 'mkdirSync' && a === '.lock');
@@ -45,12 +45,13 @@ test('I1 package install installs main\'s pin through npmRun into .kit/<version>
   assert.ok(rec1 > stageAt && rec1 === placed - 1, 'I1 verified.json is written last, by a rename, then the folder is put in place');
 });
 
-test('I2 integrity, npm audit signatures (failing, or verifying no attestation), npm older than 9.5 and a provenance refusal each leave no verified.json, current as it was, exit 1 naming it', async () => {
+test('I2 another pack at the release, no bundle, npm older than 9.5 and a provenance refusal each leave no verified.json, current as it was, exit 1 naming it', async () => {
   const t = await instance('i2');
   assert.equal(t.dt(['package', 'install']).status, 0, 'I2 the first install');
   t.pinTo(L2);
-  for (const [fail, cause] of [['integrity', 'integrity'], ['attestation-gone', 'audit'], ['no-attestation', 'audit'], ['old-npm', 'old-npm'], ['repo', 'provenance:repo']]) {
-    await t.reg.fail(fail);
+  for (const [fail, cause] of [['replaced', 'integrity'], ['no-bundle', 'unpublished'], ['old-npm', 'old-npm'], ['repo', 'provenance:repo']]) {
+    await t.reg.fail(fail === 'old-npm' ? fail : null);
+    await t.reg.githubFail(fail === 'old-npm' ? null : fail);
     const r = t.dt(['package', 'install']);
     assert.equal(r.status, 1, `I2 ${fail}: exit 1 (${r.stdout}${r.stderr})`);
     assert.match(r.stderr, new RegExp(`refused \\(${cause.replace(/[.:]/g, '\\$&')}\\)`), `I2 ${fail}: the failure is named ${cause} (${r.stderr})`);

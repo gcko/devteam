@@ -12,9 +12,10 @@ import { setup } from './lib/kit-1204-merge-pin-check.mjs';
 
 const { editSettings, instance, sync } = await setup();
 
-test('M2 a pin the registry answers differently is refused, with and without --approved, sync or not (the registry\'s answers)', async () => {
-  for (const [fail, why] of [['integrity', /differs from the registry: its integrity is/], ['no-attestation', /differs from the registry: its provenance is refused \(no-attestation\)/], ['repo', /differs from the registry: its provenance is refused \(repo\)/], ['digest', /differs from the registry: its provenance is refused \(digest\)/]]) {
-    const I = await instance(`m2-${fail}`, { fail });
+test('M2 a pin the release answers differently is refused, with and without --approved, sync or not (what the release holds)', async () => {
+  for (const [fail, why] of [['replaced', /differs from its GitHub release \([^)]*\): its sha512 is/], ['repo', /differs from its GitHub release \([^)]*\): its provenance is refused \(repo\)/], ['digest', /differs from its GitHub release \([^)]*\): its provenance is refused \(digest\)/]]) {
+    const I = await instance(`m2-${fail}`);
+    await I.reg.githubFail(fail);
     const before = I.tip();
     const S = sync(I, 'v0.101.0');
     const r = I.dt(S.args);
@@ -28,9 +29,6 @@ test('M2 a pin the registry answers differently is refused, with and without --a
     assert.match(c.out, why, `M2 ${fail}: a chore that isn't a sync is checked too`);
     assert.equal(I.tip(), before, `M2 ${fail}: nothing landed`);
   }
-  // the registry's answer to npm view, rewritten by an npm of the test's own (DT_VIEW names how; every
-  // other call is the fake's): a dependency, another name, no layout, a layout the tag's marker
-  // contradicts, an E401
 });
 
 test("M3 package_name and upstream_repo are main's, whatever the PR sets", async () => {
@@ -39,9 +37,10 @@ test("M3 package_name and upstream_repo are main's, whatever the PR sets", async
   const q = I.answered();
   const A = I.pr('rename', { pin: '0.101.0', set: 'v0.101.0', edit: (w) => editSettings(w, (s) => ({ ...s, package_name: '@acme/devteam' })) });
   const a = I.dt([...A.args, '--approved', q, '--dry-run']);
-  assert.match(a.out, /pin: @sanctuarycomputer\/devteam@0\.101\.0 \(layout 1\) is the registry's/, "M3 the pin is read with main's package_name");
+  assert.match(a.out, /pin: @sanctuarycomputer\/devteam@0\.101\.0 \(layout 1\) is its GitHub release's/, "M3 the pin is read with main's package_name");
   // the statement names someone-else/devteam; a PR setting that as upstream_repo is still checked against main's
-  const J = await instance('m3-repo', { fail: 'repo' });
+  const J = await instance('m3-repo');
+  await J.reg.githubFail('repo');
   const B = J.pr('upstream', { pin: '0.101.0', set: 'v0.101.0', edit: (w) => editSettings(w, (s) => ({ ...s, upstream_repo: 'someone-else/devteam' })) });
   const b = J.dt([...B.args, '--approved', J.answered(), '--dry-run']);
   assert.match(b.out, /its provenance is refused \(repo\)/, "M3 the provenance is checked against main's upstream_repo");

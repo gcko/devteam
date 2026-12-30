@@ -160,7 +160,7 @@ export const SETTINGS_WORDS = Object.freeze({
   upstream_sync: ['Upstream and releases', 'Kit updates', 'adopt each release on its own, or ask you first', 'value'],
   upstream_check_hours: ['Upstream and releases', 'Check for kit releases every', 'hours between checks for a new devteam release', 'value'],
   package_name: ['Upstream and releases', 'Kit package', 'the package devteam releases are published as and installed from', 'value'],
-  package_source: ['Upstream and releases', 'Kit package source', 'where kit releases are installed from; unset: GitHub\'s release files until npm has the same release, then npm by itself', 'value'],
+  package_source: ['Upstream and releases', 'Kit package source', 'where kit releases are installed from: always GitHub\'s release files; any other value here, npm too, is read as github', 'value'],
   release: ['Upstream and releases', 'How a release reaches production', 'a tag, a production branch, or every merge to main', 'value'],
   sensors: ['Production', 'Sensors', 'the production signals the supervisor reads', 'names'],
   production_sensors: ['Production', 'Production sensors', 'sensors the supervisor marked as watching production, each pinned to the check it runs', 'names'],
@@ -280,21 +280,16 @@ export function settingsAt(ref, { orNull = false } = {}) {
   if (!m) return orNull ? null : { ...SETTINGS_DEFAULTS };
   try { return { ...SETTINGS_DEFAULTS, ...JSON.parse(m[1]) }; } catch { return null; }
 }
-// package_source as a commit's own settings block has it (kit-1975): { set: true, value } when the block
-// sets it, whatever the value (its reader checks it), else { set: false, value: the default }; null when
-// the block isn't JSON or settings.md can't be read. settingsAt alone can't tell an unset one from the
-// owner's github, and only the unset one switches to npm by itself. Both answers come from one read, and
-// a read that failed is never "unset" (kit-1976): only a commit git says has no settings.md sets nothing,
-// or a project folder outside the repo, which no commit holds.
-export function packageSourceAt(ref) {
+// settingsAt for a reader that must not go on with the defaults when git failed: null then too, as for a
+// block that isn't JSON (kit-1976: the kit's package is never fetched from a repository main doesn't
+// name). A commit git says has no settings.md, and a project folder outside the repo, which no commit
+// holds, are the defaults.
+export function settingsRead(ref) {
   const file = `${projectRel}/settings.md`;
   const text = git(['show', `${ref}:${file}`]);
-  if (text === null && projectInRepo && git(['ls-tree', '--full-tree', '--name-only', ref, '--', file]) !== '') return null;
-  const block = text?.match(/```json devteam\s*\n([\s\S]*?)\n```/)?.[1];
-  let own = {};
-  if (block != null) { try { own = JSON.parse(block); } catch { return null; } }
-  const set = isObj(own) && Object.hasOwn(own, 'package_source');
-  return { set, value: set ? own.package_source : SETTINGS_DEFAULTS.package_source };
+  if (text === null) return projectInRepo && git(['ls-tree', '--full-tree', '--name-only', ref, '--', file]) !== '' ? null : { ...SETTINGS_DEFAULTS };
+  const block = text.match(/```json devteam\s*\n([\s\S]*?)\n```/)?.[1];
+  try { return { ...SETTINGS_DEFAULTS, ...(block === undefined ? {} : JSON.parse(block)) }; } catch { return null; }
 }
 // The classed settings a commit changes against a base: [{ key, cls }], or null if unreadable.
 // Whole keys as before, then the links registry entry by entry: an owner's class needs an
@@ -475,10 +470,7 @@ export function ownerSettingsChanged(base, head, { sync = null } = {}) {
   }
   // gates run in their order, one after another in one checkout, so their order is the owner's too:
   // compared as written (key order included), not canonically
-  // package_source set to its default's value isn't the same as unset, which switches to npm by itself
-  // (kit-1975): writing the line in, or taking it out, is a change whatever the value
-  const written = (ref) => { const j = JSON.parse(blocks.get(ref)); return isObj(j) && Object.hasOwn(j, 'package_source'); };
-  const differs = (k) => (k === 'package_source' && written(base) !== written(head)) || (k === 'gates' ? JSON.stringify(a[k]) !== JSON.stringify(b[k]) : canonical(a[k]) !== canonical(b[k])) && !added(k);
+  const differs = (k) => (k === 'gates' ? JSON.stringify(a[k]) !== JSON.stringify(b[k]) : canonical(a[k]) !== canonical(b[k])) && !added(k);
   const named = new Set(gone.map((c) => c.k));
   const changes = [...unread, ...gone.map(({ key, cls }) => ({ key, cls })), ...Object.entries(owner).filter(([k]) => !named.has(k) && differs(k)).map(([key, cls]) => ({ key: drifted(key) ?? key, cls })), ...linkOwnerChanges(a.links, b.links)];
   // read last: the comparisons above read too

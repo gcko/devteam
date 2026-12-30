@@ -18,7 +18,7 @@ import { NAME, packName } from './lib/fake-registry.mjs';
 import { setup } from './lib/kit-1204-package-install.mjs';
 import { cliRead } from './lib/cli-source.mjs';
 
-const { scratch, g, integrityOf, L1, L2, F1, F2, REPO, upstream, UP, registry, instance, current, listing, record, seedCurrent, packagePinPair, verifiedInstall, asked, ghPair, pinPair, ciCalls } = await setup();
+const { g, integrityOf, L1, L2, F1, F2, REPO, UP, instance, current, listing, record, seedCurrent, verifiedInstall, asked, ghPair, pinPair, ciCalls } = await setup();
 
 test('G1 a GitHub-form pin: the kit fetches the pack once, npm ci installs that file through a scratch file: pair beside the staged folder, no npm audit, the committed pair kept, verified.json of the same v1 fields', async () => {
   const t = await instance('g1', { source: 'github' });
@@ -105,38 +105,27 @@ test('G6 a layout-2 GitHub-form install also goes into the hub tree, from the sa
   assert.equal(asked(t.reg).packs.length - before, 1, 'G6 the pack fetched once for both');
 });
 
-test('G7 an install folder made from either form fits a pin of the other: verified, kept as it is, nothing fetched or run', async () => {
-  // npm-form folders under a GitHub-form pin
+test('G7 a verified install folder that fits the pin is kept as it is: nothing fetched, nothing run but npm --version', async () => {
   const t = await instance('g7', { source: 'github' });
-  const npmFolder = verifiedInstall(t.kitTree, L1, { integrity: integrityOf(L1), layout: 1 });
-  seedCurrent(t.kitTree, npmFolder);
+  seedCurrent(t.kitTree, verifiedInstall(t.kitTree, L1, { integrity: integrityOf(L1), layout: 1 }));
   const n0 = t.reg.requests().length;
   const r = t.dt(['package', 'install']);
   assert.equal(r.status, 0, `G7 exit 0 (${r.stderr})`);
-  assert.match(r.stdout, /installed, verified and current already/, 'G7 an npm-form folder fits a GitHub-form pin');
+  assert.match(r.stdout, /installed, verified and current already/, 'G7 the folder fits the pin');
   assert.equal(t.reg.requests().length, n0, 'G7 nothing fetched');
-  // and a GitHub-form folder under an npm-form pin
-  const u = await instance('g7b', { source: 'github' });
-  assert.equal(u.dt(['package', 'install']).status, 0, 'G7 a GitHub-form install');
-  const n1 = u.reg.calls().length;
-  pinPair(u, packagePinPair({ name: NAME, version: L1, integrity: integrityOf(L1), resolved: `https://registry.npmjs.org/${NAME}/-/devteam-${L1}.tgz`, layout: 1 }));
-  const v = u.dt(['package', 'install']);
-  assert.equal(v.status, 0, `G7 npm pin: exit 0 (${v.stderr})`);
-  assert.match(v.stdout, /installed, verified and current already/, 'G7 a GitHub-form folder fits an npm-form pin');
-  assert.equal(u.reg.calls().length, n1 + 1, 'G7 only npm --version ran');
+  assert.deepEqual(t.reg.calls().filter((c) => c.argv[0] !== '--version'), [], 'G7 npm installs nothing');
 });
 
 test('G8 package status names the pin\'s and each install\'s source; a folder whose GitHub pair names another repository than its provenance is unverified', async () => {
   const t = await instance('g8', { source: 'github' });
   assert.equal(t.dt(['package', 'install']).status, 0, 'G8 install');
-  const npmFolder = verifiedInstall(t.kitTree, '0.100.0', { layout: 1 });
+  const older = verifiedInstall(t.kitTree, '0.100.0', { layout: 1 });
   const s = JSON.parse(t.dt(['package', 'status', '--json']).stdout);
   assert.deepEqual(s.pin_source, { source: 'github', repo: REPO }, 'G8 the pin\'s source');
-  assert.deepEqual(s.kit.installs.map((i) => [i.folder, i.verified, i.source]), [[npmFolder, true, { source: 'npm' }], [F1, true, { source: 'github', repo: REPO }]], 'G8 each install\'s source');
+  assert.deepEqual(s.kit.installs.map((i) => [i.folder, i.verified, i.source]), [[older, true, { source: 'github', repo: REPO }], [F1, true, { source: 'github', repo: REPO }]], 'G8 each install\'s source');
   const text = t.dt(['package', 'status']).stdout;
   assert.match(text, new RegExp(`^pin: .*, from GitHub's release of ${REPO}$`, 'm'), `G8 the text names the pin's source (${text})`);
   assert.match(text, new RegExp(`^  ${F1.replace(/\./g, '\\.')}: verified .*, from GitHub's release of ${REPO}$`, 'm'), 'G8 and the GitHub install\'s');
-  assert.match(text, new RegExp(`^  ${npmFolder.replace(/\./g, '\\.')}: verified .*, from npm$`, 'm'), 'G8 and the npm install\'s');
   // the same folder, its lock naming another repository than its record's provenance
   const lock = path.join(t.kitTree, F1, 'package-lock.json');
   fs.writeFileSync(lock, ghPair(L1, 1, 'someone/devteam')['package-lock.json']);
@@ -146,11 +135,14 @@ test('G8 package status names the pin\'s and each install\'s source; a folder wh
   fs.writeFileSync(lock, ghPair(L1, 1, `${REPO}-x`)['package-lock.json']);
   const s3 = JSON.parse(t.dt(['package', 'status', '--json']).stdout);
   assert.deepEqual(s3.kit.installs.find((i) => i.folder === F1)?.verified, false, 'G8 a sibling repository\'s pair is unverified');
-  // an npm-form pin names npm, in the report and the text
-  const n = await instance('g8-npm');
+  // a pin that is no release asset has no source, in the report and the text
+  const n = await instance('g8-npm', { pin: null });
+  const npmPin = ghPair(L1, 1);
+  npmPin['package-lock.json'] = npmPin['package-lock.json'].replace(/https:\/\/github\.com\/[^"]+/, `https://registry.npmjs.org/${NAME}/-/devteam-${L1}.tgz`);
+  pinPair(n, npmPin);
   const ns = JSON.parse(n.dt(['package', 'status', '--json']).stdout);
-  assert.deepEqual(ns.pin_source, { source: 'npm' }, 'G8 an npm-form pin\'s source');
-  assert.match(n.dt(['package', 'status']).stdout, /^pin: .*, from npm$/m, 'G8 the text names npm for an npm-form pin');
+  assert.equal(ns.pin_source, null, 'G8 an npm-form pin has no source');
+  assert.match(n.dt(['package', 'status']).stdout, /^pin: .*, from an unknown source$/m, 'G8 and the text says so');
 });
 
 test('G14 in a project, --into --source github installs from main\'s upstream_repo; a bad upstream_repo is refused before anything is fetched; --source takes --into', async () => {
@@ -165,7 +157,7 @@ test('G14 in a project, --into --source github installs from main\'s upstream_re
   assert.equal(no.status, 1, `G14 --source with no --into: exit 1 (${no.stderr})`);
   assert.match(no.stderr, /--source goes with --version v --into <dir>/, 'G14 --source with no --into: named');
   for (const up of ['a/b/c', '../x', 'https://evil.example/x']) {
-    const b = await instance(`g14-${up.replace(/\W/g, '')}`, { source: 'npm', settings: { upstream_repo: up } });
+    const b = await instance(`g14-${up.replace(/\W/g, '')}`, { pin: null, settings: { upstream_repo: up } });
     const n = asked(b.reg).packs.length;
     const dir = path.join(b.root, '..', 'alpha');
     const x = b.dt(['package', 'install', '--version', L1, '--into', dir, '--source', 'github']);

@@ -190,10 +190,9 @@ export const SETTINGS_DEFAULTS = {
   // The default is "ask" so a project adopted before this setting keeps asking. The owner's.
   upstream_sync: 'adopt',
   upstream_check_hours: 24,
-  // The npm package kit releases are published as and an instance installs (kit-install@1), where they
-  // are installed from (kit-install@2: GitHub's release files, or npm; unset, it is github until npm has
-  // the release with GitHub's integrity, then npm by itself: packageSourceAt). Both the owner's,
-  // read as main has them.
+  // The package kit releases are published as and an instance installs (kit-install@1), and where from:
+  // GitHub's release files, always (kit-2284). package_source picks nothing and stays only so a settings.md
+  // that sets it still loads, npm included. Both the owner's, read as main has them.
   package_name: '@sanctuarycomputer/devteam',
   package_source: 'github',
   retro_every_days: 7,

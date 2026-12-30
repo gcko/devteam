@@ -1,65 +1,49 @@
-// kit-install@1's fake registry and fake npm (the contract is the comment above packagePinPair in
-// docs/devteam/scripts/devteam.mjs). startFakeRegistry() serves test/fixtures/kit-install/registry/ on a
-// loopback port as npm's registry does, and writes an `npm` that a test puts first on PATH. The fake npm
-// answers --version, view, ci and audit signatures from that registry, and refuses a call that breaks
-// the contract's calling rules, so a consumer's test sees the rule kept, not only the answer. Two kinds of
-// refusal, told apart by their text:
-//   `fake npm: … (kit-install@1)`  a contract rule (exactly one --registry= naming this registry, the
-//                                  DEVTEAM_NPM_REGISTRY env() sets; --ignore-scripts; --prefix=<the folder
-//                                  it runs in> and --workspaces=false, once each; each command's exact
-//                                  arguments and nothing else; no npm_config_ variable, in any letter case
-//                                  (npm reads the prefix so), but two different empty regular config
-//                                  files; no .npmrc where it runs; view in a folder holding only its
-//                                  package.json); real npm takes these. Like real
-//                                  npm given --prefix and --workspaces=false, it reads nothing above that
-//                                  folder: a workspace root or an .npmrc there changes nothing
-//   `npm error code …`             what real npm does (10.x): a pair out of sync (package.json's version not
-//                                  the lock entry's, an entry missing, an entry with dependencies), a tarball
-//                                  whose sha512 isn't the lock's integrity, one file for both configs, a 404,
-//                                  an attestation advertised but missing, a subject that isn't the package
-// Like real npm 10, ci also installs a local tarball: a dependency whose spec is its lock entry's resolved,
-// file:<name>.tgz in the folder it runs in, read from there (no request) and held to the integrity.
-// Like real npm, ci passes a root entry that differs, any lockfileVersion and an entry with no integrity,
-// fetches attestations only when the manifest advertises them (pacote lib/registry.js), and passes audit
-// signatures with registry signatures only when none are advertised. Unlike it, ci writes no
-// node_modules/.package-lock.json.
+// The kit's fake GitHub and fake npm (kit-install@1 and @2; the contract is the comment above packagePinPair in
+// docs/devteam/scripts/devteam.mjs). startFakeRegistry() serves the packs in test/fixtures/kit-install/registry/
+// as a GitHub release's assets on a loopback port, each with its signed bundle, and writes an `npm` that a test
+// puts first on PATH. Nothing of npm's registry is served: a request for it is a 404, and requests() shows it
+// (kit-2284). The fake npm answers --version and ci, and refuses a call that breaks the contract's calling
+// rules, so a consumer's test sees the rule kept, not only the answer. Two kinds of refusal, told apart by
+// their text:
+//   `fake npm: … (kit-install@1)`  a contract rule (--offline once and no registry named in any form;
+//                                  --ignore-scripts; --prefix=<the folder it runs in> and
+//                                  --workspaces=false, once each; ci with exactly those and nothing else;
+//                                  no npm_config_ variable, in any letter case (npm reads the prefix so),
+//                                  but two different empty regular config files; no .npmrc where it runs);
+//                                  real npm takes these. Like real npm given --prefix and
+//                                  --workspaces=false, it reads nothing above that folder
+//   `npm error code …`             what real npm does (10.x): a pair out of sync (an entry missing, one with
+//                                  dependencies, a file: that isn't the lock's), a tarball whose sha512 isn't
+//                                  the lock's integrity, one it would have to fetch, one file for both configs
+// Unlike real npm, ci writes no node_modules/.package-lock.json.
 //
-//   const reg = await startFakeRegistry({ fail: 'integrity' });
+//   const reg = await startFakeRegistry({ fail: 'server-error' });
 //   spawnSync(process.execPath, [devteam, 'package', 'pin', 'v0.101.0'], { env: reg.env(process.env) });
 //   // env() sets HOME to a folder of the fake's own, so nothing reaches the real ~/.devteam/hub/, and
 //   // DEVTEAM_SIGSTORE_TEST_CA to the fake's own trust root (kit-974: the provenance is really signed)
 //   reg.requests();       // every HTTP request: { method, url }
 //   await reg.forge('forged');     // a forgery from now on (FORGERIES; null: none)
+//   await reg.githubFail('digest');   // a GitHub failure from now on (GITHUB_FAILURES; null: none)
 //   reg.calls();          // every npm call: { argv, cwd, npm_env, status }
-//   await reg.githubPack('0.101.0', bytes);   // the fake GitHub's pack of that version, signed for (null: the fixture's)
-//   await reg.fail('digest');   // another failure from now on (null: none)
+//   await reg.githubPack('0.101.0', bytes);   // that version's pack, signed for (null: the fixture's)
+//   await reg.fail('unreachable');   // another failure from now on (null: none)
 //   await reg.close();
 //
 // Failures (FAILURES), one at a time:
-//   unreachable     every connection to the registry's port is reset as it opens (ECONNRESET; a
-//                   socket merely closed leaves node 18's fetch waiting forever)
-//   integrity       the registry serves other bytes for every tarball, and a manifest that says so
-//   no-attestation  manifests advertise no attestations and the bundle is a 404 (a package published
-//                   without provenance: real npm's audit passes, so the kit must refuse it itself)
-//   repo, workflow, ref, commit
-//                   the provenance statement names another repository, workflow file, ref or commit
-//   digest          the statement's subject digest is another package's
-//   old-npm         npm says 9.4.2, and audit signatures checks no attestation
+//   unreachable     every connection to the port is reset as it opens (ECONNRESET; a socket merely closed
+//                   leaves node 18's fetch waiting forever)
+//   server-error    every request is a 503 (an outage: unreachable to the kit, never a refusal)
+//   old-npm         npm says 9.4.2
 //   hostile-env     env() adds npm_config_*, NPM_CONFIG_* and mixed-case Npm_Config_* variables that point
 //                   npm elsewhere, among them npm_config_@sanctuarycomputer:registry and
 //                   Npm_Config_@sanctuarycomputer:registry (names no shell keeps, so the fake's npm is a
 //                   node script, never a shell wrapper); a kit that drops only the two spellings
 //                   npm_config_* and NPM_CONFIG_* leaves the mixed one, and the fake npm refuses it
-//   server-error    every request is a 503 (an outage: unreachable to the kit, never a refusal)
-//   attestation-gone
-//                   manifests advertise attestations but the bundle is a 404 (real npm's audit fails E404)
-//   redirect        the bundle is a 302 to the same bundle at another path the fake serves (/-/moved/…):
-//                   a kit that follows it gets a 200 and passes every guard, so its test goes red
 //
-// The registry is the fixture's four packages (registry/devteam-<version>.tgz; each manifest is the
-// tarball's package.json with dist and _id) and their provenance (registry/provenance.json, commits
-// overridable with { commits: { <version>: <sha> } } for a test that makes its own upstream). Run as a
-// script, `node fake-registry.mjs npm <state> …` is the npm and `serve <state>` the registry's process.
+// The packs are the fixture's four (registry/devteam-<version>.tgz) and their provenance
+// (registry/provenance.json, commits overridable with { commits: { <version>: <sha> } } for a test that makes
+// its own upstream). Run as a script, `node fake-registry.mjs npm <state> …` is the npm and `serve <state>`
+// the server's process.
 import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -73,17 +57,13 @@ import { cliRead } from './cli-source.mjs';
 const SELF = fileURLToPath(import.meta.url);
 export const FIXTURES = path.resolve(path.dirname(SELF), '..', 'fixtures', 'kit-install');
 export const NAME = '@sanctuarycomputer/devteam';
-export const PUBLIC = 'https://registry.npmjs.org/';
-export const FAILURES = ['unreachable', 'integrity', 'no-attestation', 'repo', 'workflow', 'ref', 'commit', 'digest', 'old-npm', 'hostile-env', 'server-error', 'attestation-gone', 'redirect'];
+export const FAILURES = ['unreachable', 'old-npm', 'hostile-env', 'server-error'];
 export const NPM_VERSION = '10.9.0';
 export const OLD_NPM_VERSION = '9.4.2';
 const SLSA = 'https://slsa.dev/provenance/v1';
 const PUBLISH = 'https://github.com/npm/attestation/tree/main/specs/publish/v0.1';
-const base = (name) => name.slice(name.indexOf('/') + 1);
-const tarballPath = (name, version) => `${name}/-/${base(name)}-${version}.tgz`;
-const j = (o) => `${JSON.stringify(o, null, 2)}\n`;
 
-// ---- the registry's content -------------------------------------------------------------------
+// ---- the releases' content -------------------------------------------------------------------
 function packages(commits = {}) {
   const dir = path.join(FIXTURES, 'registry');
   const provenance = JSON.parse(cliRead(fs.readFileSync, fs, path.join(dir, 'provenance.json'), 'utf8'));
@@ -112,44 +92,7 @@ function tarFile(tar, name) {
   }
   throw new Error(`fake registry: no ${name} in a tarball`);
 }
-function manifest(p, fail) {
-  const tgz = fail === 'integrity' ? p.other : p.tgz;
-  return {
-    ...p.pkg,
-    dist: {
-      tarball: `${PUBLIC}${tarballPath(NAME, p.version)}`,
-      integrity: `sha512-${sha512(tgz).toString('base64')}`,
-      shasum: crypto.createHash('sha1').update(tgz).digest('hex'),
-      ...(fail === 'no-attestation' ? {} : { attestations: { url: `${PUBLIC}-/npm/v1/attestations/${NAME.replace('/', '%2f')}@${p.version}`, provenance: { predicateType: SLSA } } }),
-    },
-    _id: `${NAME}@${p.version}`,
-  };
-}
-// The in-toto statement a release.yml run signs, as npm's attestations endpoint returns it (the shape
-// of a real bundle: two attestations, each a sigstore bundle whose DSSE payload is the statement).
-export function statement(p, fail) {
-  const pv = p.provenance;
-  const repo = fail === 'repo' ? 'someone-else/devteam' : pv.repo;
-  const workflow = fail === 'workflow' ? '.github/workflows/other.yml' : pv.workflow;
-  const ref = fail === 'ref' ? 'refs/heads/main' : pv.ref;
-  const commit = fail === 'commit' ? crypto.createHash('sha1').update(`another commit ${p.version}`).digest('hex') : pv.commit;
-  const digest = sha512(fail === 'digest' ? Buffer.from(`another package ${p.version}`) : p.tgz).toString('hex');
-  return {
-    _type: 'https://in-toto.io/Statement/v1',
-    subject: [{ name: `pkg:npm/${NAME.replace('@', '%40')}@${p.version}`, digest: { sha512: digest } }],
-    predicateType: SLSA,
-    predicate: {
-      buildDefinition: {
-        buildType: 'https://slsa-framework.github.io/github-actions-buildtypes/workflow/v1',
-        externalParameters: { workflow: { ref, repository: `https://github.com/${repo}`, path: workflow } },
-        internalParameters: { github: { event_name: 'push', repository_id: '1', repository_owner_id: '1' } },
-        resolvedDependencies: [{ uri: `git+https://github.com/${repo}@${ref}`, digest: { gitCommit: commit } }],
-      },
-      runDetails: { builder: { id: 'https://github.com/actions/runner/github-hosted' }, metadata: { invocationId: `https://github.com/${repo}/actions/runs/1/attempts/1` } },
-    },
-  };
-}
-// npm's own publish attestation: signed with the registry's key, which the kit never reads
+// a bundle with no SLSA provenance and no signature that verifies (forgery no-slsa)
 const envelope = (st) => ({
   mediaType: 'application/vnd.dev.sigstore.bundle+json;version=0.2',
   verificationMaterial: { tlogEntries: [], note: 'a fake: no signature here verifies' },
@@ -161,7 +104,7 @@ const envelope = (st) => ({
 // intermediate under a root, signs the DSSE envelope, and a log signs an entry for it (Rekor's signed
 // entry timestamp). Here the root, the intermediate and the log are the fake's own, made fresh for each
 // registry: their trust root is written to <dir>/test-ca.json and env() names it in
-// DEVTEAM_SIGSTORE_TEST_CA, which the kit takes only beside a loopback DEVTEAM_NPM_REGISTRY. Node makes no
+// DEVTEAM_SIGSTORE_TEST_CA, which the kit takes only beside a loopback DEVTEAM_GITHUB_DOWNLOAD. Node makes no
 // certificates, so they are built here in DER.
 const der = {
   tlv(tag, ...parts) {
@@ -272,11 +215,6 @@ function signedEnvelope(st, ca, other, forge, impostor, gh = null) {
     dsseEnvelope: { payload: signedBody.toString('base64'), payloadType: type, signatures: [{ sig, keyid: '' }] },
   };
 }
-function attestations(p, fail, state) {
-  const st = statement(p, fail);
-  const pub = { _type: 'https://in-toto.io/Statement/v0.1', subject: st.subject, predicateType: PUBLISH, predicate: { name: NAME, version: p.version, registry: 'https://registry.npmjs.org' } };
-  return { attestations: [{ predicateType: PUBLISH, bundle: envelope(pub) }, { predicateType: SLSA, bundle: signedEnvelope(st, state.ca, state.otherCa, state.forge, state.impostorCa) }].filter((a) => !(state.forge === 'no-slsa' && a.predicateType === SLSA)) };
-}
 
 // ---- the fake GitHub (kit-install@2) ------------------------------------------------------------
 // A release v<version> of the provenance's repository has two assets, as release.yml attaches them:
@@ -326,7 +264,7 @@ export const GITHUB_FAILURES = ['no-asset', 'no-bundle', 'digest', 'repo', 'work
 // index, GLOBAL_BASE + SHARD_INDEX
 export const LOG_NAME = 'rekor.devteam.test';
 // the repository whose releases the fake serves: the kit's upstream, as the fixture's provenance names it
-// (0.99.0's statement names another, as on the registry: its provenance is the fixture's bad one)
+// (0.99.0's statement names another: its provenance is the fixture's bad one)
 export const GITHUB_REPO = 'sanctuarycomputer/devteam';
 const TREE_ID = '1';
 const TREE_SIZE = 11, SHARD_INDEX = 9, GLOBAL_BASE = 1000000;
@@ -475,25 +413,7 @@ function serve(stateFile) {
     let p;
     try { p = decodeURIComponent(new URL(req.url, 'http://x').pathname); } catch { return notFound(); }
     if (github(req, res, p, state, pkgs)) return;
-    // where the redirect failure points: the same answer, served live
-    const moved = p.startsWith('/-/moved/');
-    if (moved) p = p.slice('/-/moved'.length);
-    const at = /^\/-\/npm\/v1\/attestations\/(.+)@(\d+\.\d+\.\d+)$/.exec(p);
-    if (at) {
-      const pk = at[1] === NAME && pkgs.get(at[2]);
-      if (!pk || state.fail === 'no-attestation' || state.fail === 'attestation-gone') return notFound();
-      if (state.fail === 'redirect' && !moved) { res.writeHead(302, { location: `http://${req.headers.host}/-/moved${req.url}` }); return res.end(); }
-      return send(200, 'application/json', JSON.stringify(attestations(pk, state.fail, state)));
-    }
-    if (p === `/${NAME}`) {
-      const versions = Object.fromEntries([...pkgs.values()].map((pk) => [pk.version, manifest(pk, state.fail)]));
-      return send(200, 'application/json', JSON.stringify({ name: NAME, 'dist-tags': { latest: [...pkgs.keys()].at(-1) }, versions }));
-    }
-    const one = p.startsWith(`/${NAME}/`) && /^\d+\.\d+\.\d+$/.test(p.slice(NAME.length + 2)) && pkgs.get(p.slice(NAME.length + 2));
-    if (one) return send(200, 'application/json', JSON.stringify(manifest(one, state.fail)));
-    const tb = new RegExp(`^/${NAME}/-/${base(NAME)}-(\\d+\\.\\d+\\.\\d+)\\.tgz$`).exec(p);
-    const pk = tb && pkgs.get(tb[1]);
-    if (pk) return send(200, 'application/octet-stream', state.fail === 'integrity' ? pk.other : pk.tgz);
+    // nothing else is served: npm's registry isn't a source (kit-2284), and requests() shows who asked
     return notFound();
   });
   server.keepAliveTimeout = 500;
@@ -568,10 +488,10 @@ export async function startFakeRegistry({ fail = null, commits = {}, forge = nul
   fs.writeFileSync(path.join(bin, 'npm'), `#!${process.execPath}\nprocess.exitCode = 1;\nimport(${JSON.stringify(pathToFileURL(SELF).href)}).then((m) => m.fakeNpm(${JSON.stringify(stateFile)}, process.argv.slice(2)));\n`, { mode: 0o755 });
   return {
     url: state.url, port: first.port, bin, dir, home,
-    // base's variables with this npm first on PATH and the registry named for the kit (a loopback URL,
-    // the only kind DEVTEAM_NPM_REGISTRY may name); hostile-env adds npm config that points elsewhere
+    // base's variables with this npm first on PATH and the fake GitHub named for the kit (a loopback URL,
+    // the only kind DEVTEAM_GITHUB_DOWNLOAD may name); hostile-env adds npm config that points elsewhere
     env(baseEnv = process.env) {
-      const e = { ...baseEnv, PATH: `${bin}${path.delimiter}${baseEnv.PATH ?? ''}`, DEVTEAM_NPM_REGISTRY: state.url, DEVTEAM_GITHUB_DOWNLOAD: state.url, DEVTEAM_SIGSTORE_TEST_CA: caFile, HOME: home };
+      const e = { ...baseEnv, PATH: `${bin}${path.delimiter}${baseEnv.PATH ?? ''}`, DEVTEAM_GITHUB_DOWNLOAD: state.url, DEVTEAM_SIGSTORE_TEST_CA: caFile, HOME: home };
       if (state.fail === 'hostile-env') {
         const evil = path.join(dir, 'evil-npmrc');
         fs.writeFileSync(evil, 'registry=http://127.0.0.1:9/\nignore-scripts=false\n');
@@ -591,7 +511,7 @@ export async function startFakeRegistry({ fail = null, commits = {}, forge = nul
     // the fake GitHub serves bytes (a Buffer) as the fixture version's pack from now on, with a bundle
     // signed for them (null: the fixture's own again); resolves once the registry has it
     async githubPack(version, bytes) {
-      if (!['0.99.0', '0.100.0', '0.101.0', '1.0.0'].includes(version)) throw new Error(`fake registry: githubPack takes a fixture version, not ${version}`);
+      if (!fs.existsSync(path.join(FIXTURES, 'registry', `devteam-${version}.tgz`))) throw new Error(`fake registry: githubPack takes a fixture version, not ${version}`);
       state.githubPacks = { ...(state.githubPacks ?? {}), [version]: bytes === null ? undefined : Buffer.from(bytes).toString('base64') };
       save();
       await tell();
@@ -644,9 +564,11 @@ export async function fakeNpm(stateFile, args) {
   const rule = (s) => { process.stderr.write(`fake npm: ${s} (kit-install@1)\n`); return 1; };
   const run = async () => {
     if (args[0] === '--version' || args[0] === '-v') { say(state.fail === 'old-npm' ? OLD_NPM_VERSION : NPM_VERSION); return 0; }
-    // the calling rules: one registry by flag, no scripts, no config but two empty files
-    const reg = args.filter((a) => a.startsWith('--registry=')).map((a) => a.slice(11));
-    if (reg.length !== 1 || reg[0] !== state.url) return rule(`every call passes exactly one --registry=, the registry DEVTEAM_NPM_REGISTRY names (got ${reg.length ? reg.join(' ') : 'none'})`);
+    // the calling rules: offline, no registry named, no scripts, no config but two empty files
+    if (args.filter((a) => a === '--offline').length !== 1) return rule('every call passes --offline, once');
+    // (the flag's own name: a folder may be called registry)
+    const reg = args.filter((a) => /^--[^=]*registry/i.test(a));
+    if (reg.length) return rule(`no call names a registry (got ${reg.join(' ')})`);
     if (!args.includes('--ignore-scripts')) return rule('every call passes --ignore-scripts');
     // npm's prefix is the folder it runs in, so it never walks up to a package.json, its workspaces, its
     // lock or an .npmrc above it (real npm 10.7 and 10.9: with these it reads none of them)
@@ -657,18 +579,9 @@ export async function fakeNpm(stateFile, args) {
       return rule(`every call passes --prefix=<the folder it runs in> and --workspaces=false, once each (got ${[...prefixes, ...ws].join(' ') || 'neither'})`);
     }
     // each command's exact arguments: the flags once, its own, and nothing that undoes them
-    const known = { view: ['--json'], ci: ['--dry-run', '--offline'], audit: [] };
-    const plain = args.filter((a) => !a.startsWith('-'));
-    if (known[plain[0]]) {
-      const extra = args.filter((a) => a.startsWith('-') && !a.startsWith('--registry=') && a !== '--ignore-scripts' && a !== prefixes[0] && a !== '--workspaces=false' && !known[plain[0]].includes(a));
-      const once = args.filter((a) => a === '--ignore-scripts').length === 1 && known[plain[0]].every((f) => args.filter((a) => a === f).length <= 1);
-      const shape = plain[0] === 'view' ? plain.length >= 2 && plain.length <= 3 && (plain.length === 2 || /^[A-Za-z_][\w.]*$/.test(plain[2]))
-        : plain[0] === 'ci' ? plain.length === 1 : plain.length === 2 && plain[1] === 'signatures';
-      if (extra.length || !once || !shape) return rule(`every call is exactly view <name>@<version> [<field>] [--json], ci [--dry-run] or audit signatures, with --registry=<the registry>, --ignore-scripts, --prefix=<the folder it runs in> and --workspaces=false and nothing else (got ${args.join(' ')})`);
-    }
+    const own = ['--offline', '--ignore-scripts', prefixes[0], '--workspaces=false'];
+    if (args[0] !== 'ci' || args.length !== 5 || args.slice(1).some((a) => !own.includes(a)) || new Set(args).size !== 5) return rule(`every call is --version or exactly ci, with --offline, --ignore-scripts, --prefix=<the folder it runs in> and --workspaces=false once each (got ${args.join(' ')})`);
     if (fs.existsSync('.npmrc')) return rule('npm runs in a folder with no .npmrc');
-    const viewOk = () => { try { return fs.readdirSync('.').join('/') === 'package.json' && fs.lstatSync('package.json').isFile() && cliRead(fs.readFileSync, fs, 'package.json', 'utf8').trim() === '{}'; } catch { return false; } };
-    if (plain[0] === 'view' && !viewOk()) return rule('view runs in its own folder holding only a package.json the step writes ({}, a regular file)');
     const stray = Object.keys(npmEnv).filter((k) => !['npm_config_userconfig', 'npm_config_globalconfig'].includes(k));
     if (stray.length) return rule(`npm config from the environment reached npm: ${stray.sort().join(', ')}`);
     const u = npmEnv.npm_config_userconfig, g = npmEnv.npm_config_globalconfig;
@@ -676,45 +589,6 @@ export async function fakeNpm(stateFile, args) {
     if (path.resolve(u) === path.resolve(g)) return err('ECONFIG', `double-loading config "${g}" as "global", previously loaded as "user"`);
     for (const f of [u, g]) { let st; try { st = fs.statSync(f); } catch { st = null; } if (!st?.isFile() || st.size !== 0) return rule(`${f} is an empty file (a regular one)`); }
     const words = args.filter((a) => !a.startsWith('-'));
-    // an answer that isn't 200: a 5xx or a 429 is npm's E<status> (an outage), anything else its E404
-    const notOk = (r, what) => (r.status >= 500 || r.status === 429
-      ? err(`E${r.status}`, `${r.status} ${r.status === 429 ? 'Too Many Requests' : 'Service Unavailable'} - GET ${what}`)
-      : err('E404', `404 Not Found - GET ${what}`));
-    // node 20's fetch can leave a reset connection's promise unsettled with nothing keeping the process
-    // alive; the loop then drains and the npm would exit 0. A drained loop is that reset: ECONNRESET.
-    const get = (rel) => {
-      const drained = new Promise((resolve) => process.once('beforeExit', () => resolve({ down: 'ECONNRESET' })));
-      const asked = (async () => {
-        try { const r = await fetch(new URL(rel, state.url), { signal: AbortSignal.timeout(10000) }); return { status: r.status, body: Buffer.from(await r.arrayBuffer()) }; } catch (e) { return { down: e?.cause?.code ?? 'ECONNRESET' }; }
-      })();
-      return Promise.race([asked, drained]);
-    };
-    if (words[0] === 'view') {
-      // view <name> [<field>]: the package's own document, every version (package pin asks it after a
-      // version's E404, to tell a version not published from a package never published)
-      const bare = /^(@[^/@]+\/[^@]+|[^@]+)$/.exec(words[1] ?? '');
-      if (bare) {
-        const r = await get(bare[1].replace('/', '%2f'));
-        if (r.down) return err(r.down, `request to ${state.url} failed, reason: ${r.down}`);
-        if (r.status >= 500 || r.status === 429) return notOk(r, `${state.url}${bare[1]}`);
-        if (r.status !== 200) return err('E404', `404 Not Found - GET ${state.url}${bare[1]} - Not found`);
-        let v = JSON.parse(r.body);
-        if (words[2] === 'versions') v = Object.keys(v.versions ?? {});
-        else for (const field of words.slice(2)) for (const k of field.split('.')) v = v?.[k];
-        say(args.includes('--json') || typeof v !== 'string' ? JSON.stringify(v, null, 2) : v);
-        return 0;
-      }
-      const m = /^(@[^/@]+\/[^@]+|[^@]+)@(\d+\.\d+\.\d+)$/.exec(words[1] ?? '');
-      if (!m) return err('EUSAGE', 'view takes <name>@<version> or <name> here');
-      const r = await get(`${m[1].replace('/', '%2f')}/${m[2]}`);
-      if (r.down) return err(r.down, `request to ${state.url} failed, reason: ${r.down}`);
-      if (r.status >= 500 || r.status === 429) return notOk(r, `${state.url}${m[1]}`);
-      if (r.status !== 200) return err('E404', `404 Not Found - GET ${state.url}${m[1]} - '${m[1]}@${m[2]}' is not in this registry.`);
-      let v = JSON.parse(r.body);
-      for (const field of words.slice(2)) for (const k of field.split('.')) v = v?.[k];
-      say(args.includes('--json') || typeof v !== 'string' ? JSON.stringify(v, null, 2) : v);
-      return 0;
-    }
     const readPair = () => {
       const pj = JSON.parse(cliRead(fs.readFileSync, fs, 'package.json', 'utf8'));
       const lock = JSON.parse(cliRead(fs.readFileSync, fs, 'package-lock.json', 'utf8'));
@@ -736,18 +610,13 @@ export async function fakeNpm(stateFile, args) {
         let r;
         if (local(deps[k.slice(13)], e)) {
           // read from the folder, never asked of the registry; its bytes held to the lock's integrity
-          try { r = { status: 200, body: cliRead(fs.readFileSync, fs, String(e.resolved).slice(5)) }; } catch { return err('ENOENT', `ENOENT: no such file or directory, open '${path.resolve(String(e.resolved).slice(5))}'`); }
+          try { r = { body: cliRead(fs.readFileSync, fs, String(e.resolved).slice(5)) }; } catch { return err('ENOENT', `ENOENT: no such file or directory, open '${path.resolve(String(e.resolved).slice(5))}'`); }
         } else {
-          if (!String(e.resolved).startsWith(PUBLIC)) return rule(`${k}'s resolved is on the public registry, or file:<a .tgz beside the lock> named by its dependency`);
           // offline, as real npm with a cold cache: a tarball it would have to fetch is not there
-          if (args.includes('--offline')) return err('ENOTCACHED', `request to ${e.resolved} failed: cache mode is 'only-if-cached' but no cached response is available.`);
-          r = await get(String(e.resolved).slice(PUBLIC.length));
+          return err('ENOTCACHED', `request to ${e.resolved} failed: cache mode is 'only-if-cached' but no cached response is available.`);
         }
-        if (r.down) return err(r.down, `request to ${state.url} failed, reason: ${r.down}`);
-        if (r.status !== 200) return notOk(r, e.resolved);
         const got = `sha512-${sha512(r.body).toString('base64')}`;
         if (e.integrity && got !== e.integrity) return err('EINTEGRITY', `sha512 integrity checksum failed when using sha512: wanted ${e.integrity} but got ${got}.`);
-        if (args.includes('--dry-run')) continue;
         const to = path.join('node_modules', k.slice(13));
         const tmp = fs.mkdtempSync(path.join(state.scratch, 'x-'));
         fs.writeFileSync(path.join(tmp, 'p.tgz'), r.body);
@@ -759,34 +628,6 @@ export async function fakeNpm(stateFile, args) {
         fs.rmSync(tmp, { recursive: true, force: true });
       }
       say(`\nadded ${entries.length} package${entries.length === 1 ? '' : 's'} in 1s`);
-      return 0;
-    }
-    if (words[0] === 'audit' && words[1] === 'signatures') {
-      let lock;
-      try { ({ lock } = readPair()); } catch { return err('ENOLOCK', 'found no dependencies to audit that were installed from a supported registry'); }
-      const entries = Object.entries(lock.packages ?? {}).filter(([k]) => k !== '' && fs.existsSync(path.join(k, 'package.json')));
-      if (!entries.length) return err('ENOAUDIT', 'found no dependencies to audit that were installed from a supported registry');
-      let attested = 0;
-      for (const [k, e] of entries) {
-        if (state.fail === 'old-npm') continue;
-        const m = await get(`${k.slice(13).replace('/', '%2f')}/${e.version}`);
-        if (m.down) return err(m.down, `request to ${state.url} failed, reason: ${m.down}`);
-        if (m.status !== 200) return notOk(m, `${state.url}${k.slice(13)}`);
-        const advertised = JSON.parse(m.body).dist?.attestations;
-        if (!advertised) continue;
-        // as pacote: the advertised path, on the registry npm was given
-        const at = new URL(advertised.url).pathname.slice(1);
-        const r = await get(at);
-        if (r.down) return err(r.down, `request to ${state.url} failed, reason: ${r.down}`);
-        if (r.status !== 200) return notOk(r, `${state.url}${at}`);
-        // the signature is the fake's to trust; the subject must be the package npm installed
-        const want = Buffer.from(String(e.integrity).replace(/^sha512-/, ''), 'base64').toString('hex');
-        const bundle = JSON.parse(r.body);
-        const bad = bundle.attestations.some((a) => JSON.parse(Buffer.from(a.bundle.dsseEnvelope.payload, 'base64')).subject?.[0]?.digest?.sha512 !== want);
-        if (bad) { say(`audited ${entries.length} package in 0s\n\n1 package has an invalid attestation:\n\n${k.slice(13)}@${e.version}`); return 1; }
-        attested++;
-      }
-      say(`audited ${entries.length} package${entries.length === 1 ? '' : 's'} in 0s\n\n${entries.length} package${entries.length === 1 ? ' has a' : 's have'} verified registry signature${entries.length === 1 ? '' : 's'}${attested ? `\n\n${attested} package${attested === 1 ? ' has a' : 's have'} verified attestation${attested === 1 ? '' : 's'}` : ''}`);
       return 0;
     }
     return rule(`${words.join(' ') || args.join(' ')} isn't answered by the fake`);
