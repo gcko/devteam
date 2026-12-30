@@ -879,6 +879,45 @@ test('a file attached in the Overview\'s thread box goes to /upload, also while 
   assert.equal(await p.at(), `/${A}/overview`, "alpha's address still waits");
 });
 
+test('Back onto an entry the hub wrote for a project only selects it: its frame stays at the view it moved to since', CHROME, async (t) => {
+  const { F, p } = await waiting(t, 'marked');
+  await p.press('alpha');
+  await p.at_(`/${A}/overview`, 'alpha chosen');
+  await p.evIn(F.alpha, "location.replace('#goals'), true");
+  await p.at_(`/${A}/goals`, "alpha's entry, at its goals");
+  await p.press('beta');
+  await p.at_(`/${B}/overview`, 'beta chosen');
+  // alpha's frame moves on behind beta's tab: the hub hears it, and alpha's entry still says goals
+  const heard = () => p.evIn(F.alpha, 'window.__seen');
+  let before = await heard();
+  await p.evIn(F.alpha, "window.__moves = [], addEventListener('hashchange', () => __moves.push(location.hash)), location.replace('#board'), true");
+  await until(async () => (await heard()) > before, "the hub's answer to alpha's move");
+  before = await heard();
+  await p.ev('history.back(), true');
+  await until(() => p.on('alpha'), "Back: alpha's tab");
+  assert.equal(await p.at(), `/${A}/board`, 'the address is of the view its frame is at, not the older one of the entry');
+  // the base each choice of its tab sends comes after whatever the step did to the frame
+  await until(async () => (await heard()) > before, "alpha's frame, told it is on screen");
+  assert.deepEqual(await p.evIn(F.alpha, 'window.__moves'), ['#board'], 'its own move and no other: the frame was not opened again');
+});
+
+test('a notification clicked for a project no longer listed goes by its hash, never to a project named as its id', CHROME, async (t) => {
+  const F = await rig(t, 'click-named-as-id');
+  // alpha's folder is gone: another has its name, and a third is named as its id
+  F.list = [row('alpha', P + 5, { root: '/srv/new' }), row(A, P + 6, { root: '/srv/other' })];
+  const p = await F.device('/#overview');
+  // that one's host has the session too: opened, it would show, not be refused
+  const [k, v] = F.gw.jar().split(/=(.*)/s);
+  await p.send('Network.setCookie', { name: k, value: v, url: `${F.gw.inst(A)}/` });
+  await p.until('the page listening', "document.getElementById('notify')?.textContent !== ''");
+  await p.ev(`navigator.serviceWorker.dispatchEvent(new MessageEvent('message', { data: { url: '/${A}', hash: '#alpha' } })), true`);
+  const shown = "document.querySelector('#tabs [aria-selected=true]')?.textContent ?? ''";
+  await p.until('a project on screen', `!['', 'Overview'].some((x) => x === ${shown})`);
+  assert.ok((await p.ev(shown)).startsWith('alpha'), `the project the hash names, not ${await p.ev(shown)}`);
+  const { id } = (await F.rows())['/srv/new'];
+  await until(async () => (await p.at()).startsWith(`/${id}`), "its own id's address");
+});
+
 // the hub's own rule for a row's id (apps/hub/src/lib/hub-shell-box.ts, as its build compiles it for Node)
 const HUB_BOX = path.join(testDir, '..', 'apps', 'hub', 'lib-dist', 'lib', 'hub-shell-box.js');
 test('a row\'s id counts only on a box: 2 box: under box: 1, and with no box, the project keeps the address it has today', { skip: fs.existsSync(HUB_BOX) || process.env.CI ? false : 'build apps/hub first (npm run build)' }, async () => {
