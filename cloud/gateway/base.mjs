@@ -524,6 +524,14 @@ export function giveIds(projects, rows) {
   }
   return { projects: next, changed };
 }
+// The id a name means: the one listed project's that has it now, else the one kept project's that has
+// or had it; null when it is nobody's, or could be two projects'.
+export function projectNamed(projects, rows, name) {
+  const now = rows.filter((x) => x.name === name);
+  if (now.length > 1) return null;
+  const ids = Object.keys(projects).filter((id) => (now.length ? projects[id].root === now[0].root : projects[id].names.includes(name)));
+  return ids.length === 1 ? ids[0] : null;
+}
 export const HOST_LABEL = /^(?!\d+$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 export const RESERVED_LABELS = ['term', 'public', 'www'];
 export const RESERVED_SEGMENTS = ['api', 'artifact', 'c', 'healthz', 'index.html', 'next', 'presence', 'public-manifest', 'review', 'upload', 'view'];

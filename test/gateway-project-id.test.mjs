@@ -646,3 +646,27 @@ test('with a state file that can\'t be written, the rows carry no id, and the li
   const x = (await F.rows())['/srv/alpha'];
   assert.deepEqual([x.id, x.was], [Object.keys(F.state().projects)[0], []], 'and once it can be, the id is a stored one');
 });
+
+test('a name\'s redirect at its edges: a new project at once, the hub\'s own files, a name shaped like an id, two former owners, the hub down', async (t) => {
+  const dir = hubDir(t);
+  fs.mkdirSync(path.join(dir, '_next'));
+  fs.writeFileSync(path.join(dir, '404.html'), 'the hub\'s 404 page');
+  const C = 'p-cccccccc';
+  const list = [row('fresh', P), row('404', P + 1), row('_next', P + 2), row('Icon-192.png', P + 3), row(C, P + 4), row(A, P + 5), row('a/b', P + 6), row('', P + 7), row('__proto__', P + 8)];
+  const F = await box(t, 'edges', { list, projects: { ...seeded, 'p-dddddddd': { root: '/srv/one', names: ['both', 'one'] }, 'p-eeeeeeee': { root: '/srv/other', names: ['both'] } }, extra: { hubApp: dir } });
+  const goes = async (from, method = 'GET') => { const r = await F.gw.req(method, from); return [r.status, r.headers.location]; };
+  const first = await goes('/fresh/goals');
+  const id = (root) => Object.entries(F.state().projects).find(([, x]) => x.root === root)[0];
+  assert.deepEqual(first, [302, `/${id('/srv/fresh')}/goals`], 'a project whose list no page has asked for yet');
+  for (const own of ['/404', '/_next/goals', '/_NEXT', '/Icon-192.png/goals']) assert.doesNotMatch(String((await goes(own))[1]), /^\/p-/, own);
+  assert.deepEqual(await goes(`/${C}/goals`), [302, `/${id(`/srv/${C}`)}/goals`], 'shaped like an id, but none the box keeps: a name');
+  assert.match((await F.nav(`/${A}`)).body, /the hub page/, 'an id wins over a project of that name');
+  assert.deepEqual(await goes(`/${A}/goals`, 'HEAD'), [404, undefined], 'a HEAD of an id, as of /');
+  assert.deepEqual(await goes('/', 'HEAD'), [404, undefined], 'and an empty name is nobody\'s');
+  assert.deepEqual(await goes('/a%2Fb//x/../y?z=%zz&/'), [302, `/${id('/srv/a/b')}//x/../y?z=%zz&/`], 'the rest byte for byte');
+  assert.deepEqual(await goes('/__proto__'), [302, `/${id('/srv/__proto__')}`]);
+  for (const none of ['/both/goals', '/constructor', '/nobody', '/ALPHA']) assert.deepEqual(await goes(none), [404, undefined], none);
+  assert.equal((await F.gw.req('POST', '/alpha/goals')).status, 404, 'a POST is no visit');
+  F.raw = 'not a list';
+  assert.deepEqual(await goes('/alpha/goals'), [302, `/${A}/goals`], 'with no list, the names kept still lead there');
+});

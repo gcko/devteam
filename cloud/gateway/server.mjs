@@ -79,6 +79,7 @@ import { methodRows } from './base.mjs';
 import { newClaim } from './base.mjs';
 import { newId } from './base.mjs';
 import { nextRedirect } from './assets.mjs';
+import { ownSegment } from './assets.mjs';
 import { ownerRow } from './base.mjs';
 import { ownerSettingSignature } from './base.mjs';
 import { ownerTurnSignature } from './base.mjs';
@@ -89,6 +90,7 @@ import { pipeQuiet } from './base.mjs';
 import { previewLensCsp } from './assets.mjs';
 import { previewLinks } from './base.mjs';
 import { privateBytes } from './assets.mjs';
+import { projectNamed } from './base.mjs';
 import { publicCsp } from './assets.mjs';
 import { publicPathOk } from './assets.mjs';
 import { publicStore } from './assets.mjs';
@@ -1306,6 +1308,7 @@ export function createGateway(opts = {}) {
   let hubFrames = [];
   let listRead = false;
   let listed = new Map();
+  let folders = []; // the list's projects, one a folder (listedByRoot), as project-ids@1 names them
   const takePreviews = (body) => {
     let list = null;
     try { list = JSON.parse(body).instances; } catch {}
@@ -1324,6 +1327,9 @@ export function createGateway(opts = {}) {
     for (const n of names.keys()) previews.delete(n);
     listRead = Array.isArray(list);
     if (listRead) hubFrames = [...portHost.values()];
+    folders = listedByRoot(ok, BLOCK);
+    // a project's id is made on the first read that lists it, whoever asked for it
+    if (listRead) idRows(list);
   };
   // At most ms of waiting on the shared read; the read itself goes on and still updates the maps.
   const refreshWithin = (ms) => new Promise((done) => { const t = setTimeout(done, ms); refreshPreviews().catch(() => {}).finally(() => { clearTimeout(t); done(); }); });
@@ -1350,6 +1356,18 @@ export function createGateway(opts = {}) {
     const m = /^\/([^/]+)\//.exec(raw);
     if (!m || RESERVED_SEGMENTS.includes(m[1]) || !LINK_ID.test(m[1])) return false;
     return Object.entries(store.load().public ?? {}).some(([n, x]) => n !== label && Object.hasOwn(x?.artifacts ?? {}, m[1]));
+  };
+  // project-ids@1's two routes, by the first segment as sent. An id the box keeps is a hub page's
+  // address; a name moves to its project's id, the rest of the address as it came, or null.
+  const atId = (raw) => Object.hasOwn(store.load().projects ?? {}, raw.split('/')[1]);
+  const idAddress = async (raw, whole) => {
+    const segment = raw.split('/')[1];
+    let name;
+    try { name = decodeURIComponent(segment); } catch { return null; }
+    if (!name || atId(raw) || ownSegment(hubPage, name)) return null;
+    await refreshWithin(1000);
+    const id = projectNamed(store.load().projects ?? {}, folders, name);
+    return id && `/${id}${whole.slice(1 + segment.length)}`;
   };
   // Every read that feeds the maps is numbered when it begins, so a slow older answer never undoes
   // a newer one: an answer is applied only if no read begun after it has been applied already.
@@ -2107,7 +2125,7 @@ export function createGateway(opts = {}) {
     // sends as a cross-site iframe request, has its own check instead, and reads no session.
     const rawPath = req.url.split('?')[0];
     if (label && !capLinkExact(rawPath) && PREVIEW_FRAMED.includes(req.headers['sec-fetch-dest']) && !['same-origin', 'same-site'].includes(req.headers['sec-fetch-site'])) return send(res, 403, 'text/plain; charset=utf-8', 'not in another site\'s frame');
-    const p = url.pathname;
+    let p = url.pathname;
     // A page this name published: anyone's, from the gateway's own store, before every check about
     // the owner. The one exception reads the cookie to choose a page, never to refuse one: the
     // owner's own visit is sent to the wrapper on the box (/w/), and whatever that can't settle gets
@@ -2311,6 +2329,8 @@ export function createGateway(opts = {}) {
       // by the browser, and behind the session, as every path here.
       const moved = ['GET', 'HEAD'].includes(req.method) ? nextRedirect(req.url) : null;
       if (moved !== null) { res.writeHead(308, { location: moved, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'x-frame-options': 'DENY', 'referrer-policy': 'no-referrer', ...hsts }); return res.end(); }
+      // project-ids@1: /<id> and /<id>/<view> are the hub page's too, as / is
+      if (req.method === 'GET' && atId(rawPath)) p = '/';
       // The box's own name: the gateway's copy of the hub page, what it needs to know, and the list.
       if (req.method === 'GET' && (p === '/' || p === '/index.html')) {
         // a project listed a moment ago is framed at once: one shared read first, a second at most
@@ -2489,6 +2509,9 @@ export function createGateway(opts = {}) {
         catch (e) { return json(res, 200, { ok: true, recorded: false, note: `${e.message}; the Library's Forget clears it` }); }
       }
       if (req.method === 'GET' && (p === '/public' || p === '/public/')) return page(res, PAGES.publicList(store.load().public ?? {}, (n, s) => (hostable(n) ? publicAddress(n, s) : null)));
+      // project-ids@1: a project's name, current or former, moves to its id's address
+      const to = ['GET', 'HEAD'].includes(req.method) ? await idAddress(rawPath, req.url) : null;
+      if (to !== null) { res.writeHead(302, { location: to, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'x-frame-options': 'DENY', 'referrer-policy': 'no-referrer', ...hsts }); return res.end(); }
       // page-seam@1: a file of the hub's own (none at main), before the 404
       if (req.method === 'GET' && serveGatewayAsset(req, res, hubPage, { csp: hubCsp(), hsts })) return;
       return send(res, 404, 'text/plain', 'not found');

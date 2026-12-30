@@ -745,11 +745,11 @@ export function serveGatewayHub(req, res, hub, policy) {
 // /operator/…, /push/…). An html file carries staticCsp(policy.csp, <its route's hashes>); every answer
 // carries x-frame-options DENY, no referrer and policy.hsts. staticServe's own 404 is never sent: false,
 // and the gateway's 404 goes out as at main, so a path the build has no file for answers as before.
+export const OWN_FIRST = ['.devteam', 'api', 'auth', 'box-health.json', 'box.json', 'build', 'c', 'dev', 'instances.json', 'manifest.webmanifest', 'memory.json', 'next', 'operator', 'public', 'push', 'sw.js', 'token', 'upload', 'w'];
 export function serveGatewayAsset(req, res, hub, policy) {
-  const RESERVED = ['.devteam', 'api', 'auth', 'box-health.json', 'box.json', 'build', 'c', 'dev', 'instances.json', 'manifest.webmanifest', 'memory.json', 'next', 'operator', 'public', 'push', 'sw.js', 'token', 'upload', 'w'];
   let first;
   try { first = decodeURIComponent(String(req.url).split('?')[0].split('/')[1] ?? '').toLowerCase(); } catch { return false; }
-  if (RESERVED.includes(first)) return false;
+  if (OWN_FIRST.includes(first)) return false;
   let got = null;
   const held = { writeHead(code, headers) { got = { code, headers }; return held; }, end(body) { if (got) got.body = body; } };
   staticServe(hub.dir, '', req, held, (route) => staticCsp(policy.csp, staticHashes(hub.dir, route)), { 'x-frame-options': 'DENY', 'referrer-policy': 'no-referrer', ...policy.hsts });
@@ -757,6 +757,16 @@ export function serveGatewayAsset(req, res, hub, policy) {
   res.writeHead(got.code, got.headers);
   res.end(got.body);
   return true;
+}
+// project-ids@1: whether a first segment (decoded once, any case) is the gateway's own, so never a
+// project's name: the list above, the other paths it answers itself, what installing the hub fetches,
+// and whatever the built hub's folder holds, a page of it with or without its .html.
+export function ownSegment(hub, segment) {
+  const first = segment.toLowerCase();
+  if (OWN_FIRST.includes(first) || ['mcp', '.well-known', 'healthz', 'index.html'].includes(first) || INSTALL[`/${first}`]) return true;
+  let held = [];
+  try { held = fs.readdirSync(hub.dir); } catch {}
+  return held.some((f) => [f, f.replace(/\.html$/, '')].some((x) => x.toLowerCase() === first));
 }
 /* client-metadata start */
 // hub-grant@1 §6 (test/contracts/hub-grant.md), the client-metadata fetch (kit-72), the gateway's
