@@ -19,12 +19,20 @@ export function hubHead(hash: string): HubHead {
   return { key, head: rest ? `#${rest}` : null, ot };
 }
 
+// A project's address on a box whose gateway gives ids, /<id>[/<dashboard head without #>] (its pathname and
+// search): the key is the id, the head has its # back. Null for any other path, a laptop's among them.
+export function pathHead(path: string): HubHead | null {
+  const m = /^\/(p-[a-z2-7]{8})(?:\/(.*)|\?.*)?$/.exec(String(path));
+  return m && { key: m[1], head: m[2] ? `#${m[2]}` : null, ot: null };
+}
+export const pathOf = (id: string, head: string): string => (head.length > 1 ? `/${id}/${head.slice(1)}` : `/${id}`);
+
 // a history entry the hub wrote
 export const hubMarked = (s: unknown): boolean => Boolean(s) && typeof s === 'object' && (s as { hub?: unknown }).hub === 1 && typeof (s as { key?: unknown }).key === 'string';
 
-// the entry hubAddr writes: marked with its key (the hash's first part, as written)
+// the entry hubAddr writes: marked with its key (the id at a project's path, else the hash's first part, as written)
 export function addrState(url: string): { hub: 1; key: string } {
-  return { hub: 1, key: String(url).replace(/^#/, '').split('/')[0].split('?')[0] };
+  return { hub: 1, key: pathHead(url)?.key ?? String(url).replace(/^\/?#/, '').split('/')[0].split('?')[0] };
 }
 
 // the Overview's address: the operator thread open on it, if one with a name is

@@ -3,10 +3,11 @@
 import { hubShellState as hs } from './state';
 import { openAt } from '../hub-overview';
 import { tlOpen } from '../hub-threads';
-import { TERM, byRoot, dom, getTerm, hexAt, keyOf, select, selectOverview } from './panes';
+import { TERM, byRoot, dom, getTerm, hexAt, keyOf, select, selectOverview, selectSettings, selectTerminal } from './panes';
 import { hubOverviewState } from '../hub-overview/state';
 import { hubThreadsState } from '../hub-threads/state';
-import { addrState, hubHead, hubMarked, keptHead, tlHashOf } from '../../lib/hub-shell-head';
+import { projectId } from '../../lib/hub-shell-box';
+import { type HubHead, addrState, hubHead, hubMarked, keptHead, pathHead, pathOf, tlHashOf } from '../../lib/hub-shell-head';
 import { routeFrom } from '../../lib/hub-shell-frames';
 import { bindTabBar, tabBar, tabStep, type ShellRoot } from '@shared/shell/shell';
 
@@ -14,30 +15,67 @@ import { bindTabBar, tabBar, tabStep, type ShellRoot } from '@shared/shell/shell
 type Loose = any;
 
 /* hubFrameRoute start */
-// The hub's half of dashboard-shell@2 §10 (test/contracts/shell.md). The hub's heads are
-// #<key>[/<dashboard head>], #overview[?ot=<operator thread id>], #settings and #terminal (hubHead, the lib's).
-// The project a key names: its own key, or else the one listed project of that name (its twin, which
-// made both keys hex-suffixed, has gone). The hub's own views are never a project's name here.
+// The hub's half of dashboard-shell@12 §10 (test/contracts/shell.md). The hub's heads are
+// #<key>[/<dashboard head>], #overview[?ot=<operator thread id>], #settings and #terminal (hubHead, the lib's);
+// on a box whose gateway gives ids, a project's is a path, /<id>[/<dashboard head>] (pathHead, the lib's).
+const idOf = (it: Loose) => projectId(it.x, hs.box?.v);
+// the page is at a project's path, which only a gateway serves: never so on a laptop
+const atProject = () => pathHead(location.pathname) !== null;
+// where the page is: its whole address at a project's path, else its hash
+export const here = () => (atProject() ? location.pathname + location.search + location.hash : location.hash);
+// The project a key names: its id or its own key, or else the one listed project of that name (its twin, which
+// made both keys hex-suffixed, has gone), or, when none has it, the one that had it. The hub's own views are
+// never a project's name here.
 export function hubFind(key: string) {
   const all = [...hs.items.values()].sort((a, b) => byRoot(a.x.root, b.x.root));
-  const own = all.find((o) => keyOf(o) === key);
+  const own = all.find((o) => idOf(o) === key) ?? all.find((o) => keyOf(o) === key);
   if (own || !key || hubOverviewState.HUB_VIEWS.includes(key)) return own ?? null;
   const named = all.filter((o) => !o.goneAt && o.x.name === key);
-  return named.length === 1 ? named[0] : null;
+  const had = named.length ? named : all.filter((o) => !o.goneAt && idOf(o) && Array.isArray(o.x.was) && o.x.was.includes(key));
+  return had.length === 1 ? had[0] : null;
 }
-// the selected project's address: its key and its kept head, in place (the frame's own hash change made the entry)
+// a hash that is one of the hub's own views, or names a project, is taken before the path it was typed over
+const hashWins = (key: string) => Boolean(key) && (hubOverviewState.HUB_VIEWS.includes(key) || hubFind(key) !== null);
+// where the address says to go
+export function hubPlace(): HubHead {
+  const h = hubHead(location.hash);
+  return hashWins(h.key) ? h : pathHead(location.pathname + location.search) ?? h;
+}
+// Nothing is settled before the hub knows its box and its list, since only the ids' rows can say what a path, or a
+// former name, is. The box is known once box.json gave one, or, away from a project's path, once it was asked (a
+// laptop has none).
+export const boxKnown = () => Boolean(hs.box) || (nav.boxSettled && !atProject());
+// the address names something, and nothing on this page can say what yet
+export function hubWaits() {
+  const { key } = hubHead(location.hash);
+  return !hashWins(key) && (Boolean(key) || atProject());
+}
+// at a project's path, with rows listed and none carrying an id: the box can't give them just now
+export function idsLost() {
+  const listed = [...hs.items.values()].filter((o) => !o.goneAt);
+  return atProject() && listed.length > 0 && !listed.some(idOf);
+}
+// while the page isn't settled: the project the address names, if it has an id and isn't the one on screen
+export function hubLate() {
+  const it = !nav.placed && boxKnown() ? hubFind(hubPlace().key) : null;
+  return it && idOf(it) && it.x.root !== hs.selected ? it : null;
+}
+// the selected project's address: its id, or its key, and its kept head, in place (the frame's own hash change made the entry)
 export function hubWrite(it: Loose, mayPush = false) {
-  const key = encodeURIComponent(keyOf(it));
+  const id = idOf(it);
   const head = keptHead(it.head);
+  if (id) return hubAddr(pathOf(id, head), mayPush);
+  const key = encodeURIComponent(keyOf(it));
   hubAddr(head ? `#${key}/${head.slice(1)}` : `#${key}`, mayPush);
 }
-// The address Copy link copies for that project, sent to its frame's origin alone: on a box: 2 box its
-// own host, else the hub's own address for it.
+// The address Copy link copies for that project, sent to its frame's origin alone: the hub's own address for
+// it, or, on a box: 2 box whose row for it has no id, its own host.
 export function hubBase(it: Loose) {
   const f = it.frame;
   const url = hs.urlOf(it.x);
   if (!(f instanceof HTMLIFrameElement) || !url) return;
-  const base = hs.box?.v === 2 ? `${url}#` : `${location.origin}${location.pathname}#${encodeURIComponent(keyOf(it))}/`;
+  const id = idOf(it);
+  const base = id ? `${location.origin}/${id}/` : hs.box?.v === 2 ? `${url}#` : `${location.origin}${location.pathname}#${encodeURIComponent(keyOf(it))}/`;
   try { f.contentWindow?.postMessage({ devteam: 'hub-base', base }, new URL(url).origin); } catch {}
   hubVisible(it);
 }
@@ -70,26 +108,31 @@ export function hubTab(id: string, label: string, disabled = false) {
 // Forward onto a marked entry only selects its tab. Everything else the hub writes (the first entry,
 // a hub-route, a hash typed by hand, the step itself) replaces the entry and keeps it marked. A choice
 // is what runs inside a click on the hub's page, or the tab bar's keys (hubChoose).
+// Each address below is here()'s: the hash, or at a project's path the whole of it.
 // hubTyped: a hash typed, pasted or linked: its popstate comes before its hashchange, and a frame's hub-route may land between.
-// hubHashWas: the hash the page last saw (a popstate onto the same hash has no hashchange to clear hubTyped); set at boot step 5.
-// hubPopAt: the hash a popstate this page took left: the hashchange that follows it has nothing to do.
-export const nav = { hubChoosing: false, hubTyped: null as string | null, hubHashWas: '', hubPopAt: null as string | null };
+// hubHashWas: the address the page last saw (a popstate onto the same hash has no hashchange to clear hubTyped); set at boot step 5.
+// hubPopAt: the address a popstate this page took left: the hashchange that follows it has nothing to do.
+// boxSettled: box.json was asked, and answered or failed (boot.ts, askBox).
+// placed: a draw read the list with the box known, and a tab is selected: from then on a step decides at once.
+export const nav = { hubChoosing: false, hubTyped: null as string | null, hubHashWas: '', hubPopAt: null as string | null, boxSettled: false, placed: false };
 export function hubChoose(root: string) {
   if (root === hs.selected) return;
   nav.hubChoosing = true;
   try { select(root); } finally { nav.hubChoosing = false; }
 }
-// the address, marked with its key (the hash's first part, as written): a new entry only for a choice that changes it.
+// the address, marked with its key (addrState): a new entry only for a choice that changes it. The hub's own views and
+// a project without an id are at /, so from a project's path their hash is written with it.
 // Written with History's own methods: Next's App Router patches history.pushState and replaceState to copy its
 // router state into every entry (next/dist/client/components/app-router.js), and an entry is the hub's mark alone,
 // as hub.html writes it. The popstate listener below keeps Next's off these entries (Next reloads on one it didn't write):
 // it is added first, at bubble as hub.html's is, since bootHub runs in an effect of a child of Next's router.
-export function hubAddr(url: string, mayPush = false) {
+export function hubAddr(to: string, mayPush = false) {
   nav.hubTyped = null;
+  const url = to.startsWith('#') && atProject() ? `/${to}` : to;
   const state = addrState(url);
-  if (mayPush && nav.hubChoosing && url !== location.hash) { nav.hubChoosing = false; History.prototype.pushState.call(history, state, '', url); }
+  if (mayPush && nav.hubChoosing && url !== here()) { nav.hubChoosing = false; History.prototype.pushState.call(history, state, '', url); }
   else History.prototype.replaceState.call(history, state, '', url);
-  nav.hubHashWas = location.hash;
+  nav.hubHashWas = here();
 }
 /* hubHistory end */
 
@@ -126,30 +169,46 @@ export function installRoute() {
     if (!it) return;
     it.head = (ev.data as { head: string | null }).head;
     // not over a hash typed, pasted or linked whose hashchange hasn't run yet: that hashchange decides
-    if (hs.selected === it.x.root && nav.hubTyped !== location.hash) hubWrite(it);
+    if (hs.selected === it.x.root && nav.hubTyped !== here()) hubWrite(it);
     hubBase(it);
   });
-  // An address the hub didn't write (a link, a push, one typed): a project at a head opens it there;
-  // an operator thread opens its card. Registered before the plain tab switch (boot.ts), which then has
-  // nothing left to do for these.
-  window.addEventListener('hashchange', () => {
-    // never a choice, and nothing to do for a Back or Forward step the popstate below took
-    nav.hubChoosing = false;
-    nav.hubTyped = null;
-    nav.hubHashWas = location.hash;
-    if (nav.hubPopAt !== null) { const was = nav.hubPopAt; nav.hubPopAt = null; if (was === location.hash) return; }
-    const { key, head, ot } = hubHead(location.hash);
+  // An address the hub didn't write (a link, a push, one typed, a step onto an entry with no mark): a project at a
+  // head opens it there; an operator thread opens its card. A view already on screen still takes the address over
+  // from a project's path.
+  const openPlace = () => {
+    const { key, head, ot } = hubPlace();
+    const away = (root: string) => hs.selected !== root || atProject();
     if (key === 'overview') {
-      if (hs.selected !== hs.OVERVIEW) selectOverview();
+      if (away(hs.OVERVIEW)) selectOverview();
       // then the address settles on the thread actually open (an ot naming no listed thread opens nothing)
       if (ot) tlOpen(ot).finally(() => { if (hs.selected === hs.OVERVIEW) hubAddr(tlHash()); });
       return;
     }
+    if (key === 'settings') return void (away(hs.SETTINGS) && selectSettings());
+    if (key === 'terminal') return void (getTerm() && away(TERM) && selectTerminal());
     const it = hubFind(key);
-    if (!it) return;
+    if (!it) {
+      // A step onto a project's path whose id isn't listed: the Overview, as loading it gives. Before the first list,
+      // or while the box or the ids are missing, the address waits: a draw opens it once the id is there (hubLate).
+      if (!atProject() || !nav.placed) return;
+      if (boxKnown() && !idsLost()) selectOverview();
+      else nav.placed = false;
+      return;
+    }
     if (head) return void openAt(it.x.root, head);
     if (it.x.root !== hs.selected) select(it.x.root);
     else hubWrite(it);
+  };
+  // Registered before the plain tab switch (boot.ts), which then has nothing left to do for these.
+  window.addEventListener('hashchange', () => {
+    // never a choice, and nothing to do for a Back or Forward step the popstate below took
+    nav.hubChoosing = false;
+    nav.hubTyped = null;
+    nav.hubHashWas = here();
+    if (nav.hubPopAt !== null) { const was = nav.hubPopAt; nav.hubPopAt = null; if (was === here()) return; }
+    // typed over a project's path and naming nothing: dropped, or, before the first list, left for the draw to read
+    if (atProject() && !hashWins(hubHead(location.hash).key)) return void (nav.placed && hubAddr(location.pathname + location.search));
+    openPlace();
   });
   // hubTabs
   tabsEl.classList.add('tabbar');
@@ -170,26 +229,37 @@ export function installRoute() {
     all.find((x) => x.dataset.tab === to)?.focus();
   }, true);
   // hubHistory
-  nav.hubHashWas = location.hash;
+  nav.hubHashWas = here();
   window.addEventListener('click', () => { nav.hubChoosing = true; setTimeout(() => { nav.hubChoosing = false; }); }, true);
   window.addEventListener('popstate', (e) => {
     nav.hubChoosing = false;
+    // a step before this one whose hashchange never came leaves nothing for the next
+    nav.hubPopAt = null;
     const was = nav.hubHashWas;
-    nav.hubHashWas = location.hash;
-    if (!hubMarked(e.state)) { if (location.hash !== was) nav.hubTyped = location.hash; return; }
+    nav.hubHashWas = here();
+    // Chrome sends no hashchange for a step that changes the path (never so on a laptop): its work is done here
+    const moved = was.split('#')[0] !== here().split('#')[0];
+    if (!hubMarked(e.state)) {
+      if (!moved) { if (here() !== was) nav.hubTyped = here(); return; }
+      if (!hubPlace().key) return;
+      e.stopImmediatePropagation();
+      openPlace();
+      nav.hubPopAt = here();
+      return;
+    }
     // the hub's own entry: the hub's alone to take (Next's listener would reload the page on it)
     e.stopImmediatePropagation();
     let k: string;
     try { k = decodeURIComponent(e.state.key); } catch { return; }
     const it = k === 'overview' || k === 'settings' || k === 'terminal' ? null : hubFind(k);
     const root = k === 'overview' ? hs.OVERVIEW : k === 'settings' ? hs.SETTINGS : k === 'terminal' ? (getTerm() ? TERM : null) : it ? it.x.root : null;
-    // a tab no longer here: as unmarked (the hashchange opens it as @2 §10 says)
-    if (root === null) return;
-    const { head } = hubHead(location.hash);
+    // a tab no longer here: as unmarked (the hashchange opens it as @2 §10 says, or this step, when none comes)
+    if (root === null) { if (moved || atProject()) { openPlace(); nav.hubPopAt = here(); } return; }
+    const { head } = hubPlace();
     // after a reload a project has no frame or kept head yet: it opens at the entry's head, as @2 says
     if (it && head && (!it.frame || !keptHead(it.head))) openAt(root, head);
     else if (root !== hs.selected) select(root);
-    nav.hubPopAt = location.hash;
+    nav.hubPopAt = here();
   });
   // hubVisible's load statement (kit-639), which hub.html runs where that region sits, after hubHistory's:
   // the hub's own tab hidden or shown: the shown frame hears where it stands now
