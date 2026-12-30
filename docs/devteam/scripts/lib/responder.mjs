@@ -4,6 +4,7 @@ import path from 'node:path';
 import { ARTIFACTS_REL } from './state.mjs';
 import { ENTER_CONFIRMS } from './panes.mjs';
 import { ENTRY } from './state.mjs';
+import { HARNESSES } from './harness.mjs';
 import { LINK_ID } from './links.mjs';
 import { OWNER_SETTINGS } from './settings.mjs';
 import { PANE_BUSY } from './panes.mjs';
@@ -140,6 +141,29 @@ import { withLock } from './log.mjs';
 import { writeJsonAtomic } from './probes.mjs';
 import { writerClass } from './log.mjs';
 /* imports end */
+// The session-start hook with which an agent reports its own process (agentRecord in sessions.mjs).
+// $PPID is read by the shell the agent starts the hook in, so it is the agent whatever started that.
+// Silent, and never a failure: what a hook prints goes into the conversation.
+export const agentHook = {
+  command: (name) => `p=$PPID; n=${shq(process.execPath)}; [ -x "$n" ] || n=node; NODE_OPTIONS= "$n" ${shq(path.join(mainRoot, 'docs', 'devteam', 'scripts', 'devteam.mjs'))} agent-here ${shq(name)} --pid "$p" </dev/null >/dev/null 2>&1 || :`,
+  // Claude Code's, for a policy file. It runs again on a resume, a clear and a compaction.
+  claude: (name) => [{ hooks: [{ type: 'command', command: agentHook.command(name), timeout: 30 }] }],
+  // Codex runs no hook nobody trusted, so its start names this one by the hash Codex itself gives it
+  // (harness@1's agentHook option): { command, key, hash }, or null when Codex doesn't say, and then
+  // the start has no hook and the session no record. Its server answers on a pipe and ends with it,
+  // so a node of its own holds the pipe open until the answer. It takes the answer once, whatever
+  // follows it, and ends Codex with any launcher it was started by, also when the kit is stopped meanwhile.
+  codex(name, bin, folder) {
+    const command = agentHook.command(name);
+    const ask = [{ id: 1, method: 'initialize', params: { clientInfo: { name: 'devteam', title: 'devteam', version: '1' }, capabilities: { experimentalApi: true } } }, { method: 'initialized' }, { id: 2, method: 'hooks/list', params: { cwds: [folder] } }].map((o) => `${JSON.stringify(o)}\n`).join('');
+    const holder = 'const [bin,ask,...args]=process.argv.slice(1);const c=require("node:child_process").spawn(bin,args,{stdio:["pipe","pipe","ignore"],detached:true});const end=()=>{try{process.kill(-c.pid,"SIGKILL")}catch{}};for(const s of["SIGTERM","SIGINT","SIGHUP"])process.on(s,()=>{end();process.exit(1)});let b="";c.on("error",()=>process.exit(1));c.stdin.on("error",()=>{});c.stdout.setEncoding("utf8");c.stdout.on("data",(d)=>{b+=d;for(const l of b.split("\\n").slice(0,-1)){let o=null;try{o=JSON.parse(l)}catch{}if(o&&o.id===2){c.stdout.destroy();process.stdout.write(l);end();return}}});setTimeout(end,8000).unref();c.stdin.write(ask)';
+    const r = spawnSync(process.execPath, ['-e', holder, bin, ask, 'app-server', ...HARNESSES.codex.hookArgs({ command })], { cwd: folder, encoding: 'utf8', timeout: 10000, stdio: ['ignore', 'pipe', 'ignore'] });
+    try {
+      const mine = JSON.parse(r.stdout).result.data[0].hooks.filter((h) => h.source === 'sessionFlags' && h.command === command);
+      return mine.length === 1 && mine[0].key && mine[0].currentHash ? { command, key: mine[0].key, hash: mine[0].currentHash } : null;
+    } catch { return null; }
+  },
+};
 /* responder-session start */
 // The thread responder (kit-103; fast-threads.md §The session): a second, narrow session that
 // answers the owner's thread turns at once while the supervisor works, and hands the rest over.
@@ -392,7 +416,7 @@ export const bashOkHook = () => {
 export function claudePolicy(name, s, mb, { stopHook = false, fastMode = false } = {}) {
   const policy = path.join(runDir, 'agent', `${name}-claude.json`);
   fs.mkdirSync(path.dirname(policy), { recursive: true });
-  const hooks = { PreToolUse: bashOkHook(), ...(stopHook ? { Stop: [{ hooks: [{ type: 'command', command: `node '${path.join(mainRoot, 'docs', 'devteam', 'scripts', 'devteam.mjs')}' stop-ok` }] }] } : {}) };
+  const hooks = { PreToolUse: bashOkHook(), ...(stopHook ? { Stop: [{ hooks: [{ type: 'command', command: `node '${path.join(mainRoot, 'docs', 'devteam', 'scripts', 'devteam.mjs')}' stop-ok` }] }] } : {}), SessionStart: agentHook.claude(name) };
   fs.writeFileSync(policy, `${JSON.stringify({ permissions: { deny: deniedFor(s.worker_denied_commands, mb).map((c) => `Bash(${c})`) }, hooks, ...(fastMode ? { fastMode: true } : {}) }, null, 2)}\n`);
   return policy;
 }
@@ -402,7 +426,7 @@ export const supervisorPolicyFile = () => path.join(runDir, 'agent', 'supervisor
 export function supervisorPolicy() {
   const policy = supervisorPolicyFile();
   fs.mkdirSync(path.dirname(policy), { recursive: true });
-  fs.writeFileSync(policy, `${JSON.stringify({ env: { DEVTEAM_SUPERVISOR_POLICY: policy }, hooks: { PreToolUse: bashOkHook(), Stop: [{ hooks: [{ type: 'command', command: `node '${path.join(mainRoot, 'docs', 'devteam', 'scripts', 'devteam.mjs')}' stop-ok --supervisor` }] }] } }, null, 2)}\n`);
+  fs.writeFileSync(policy, `${JSON.stringify({ env: { DEVTEAM_SUPERVISOR_POLICY: policy }, hooks: { PreToolUse: bashOkHook(), Stop: [{ hooks: [{ type: 'command', command: `node '${path.join(mainRoot, 'docs', 'devteam', 'scripts', 'devteam.mjs')}' stop-ok --supervisor` }] }], SessionStart: agentHook.claude('supervisor') } }, null, 2)}\n`);
   return policy;
 }
 // Why a Claude Code command can't take a policy of the kit's, or null: it has a --settings of its own
