@@ -290,8 +290,8 @@ test('Claude Code\'s short scratch folders in a session\'s temp folder are judge
     const over = [ended(1, F.tmp, true), ...[2, 5, 6, 7, 8].map((n) => ended(n, own, true))], held = [ended(3, F.tmp, false), ended(4, own, false)];
     const r = F.prune(), places = ['the shared one', 'the session\'s own'];
     over.forEach((p, i) => assert.deepEqual(F.lines(r, p), SAFE, `merged, in ${places[Math.min(i, 1)]}`));
-    assert.deepEqual(of(r, 'scratch-stale').map((f) => [f.where, f.items?.length]).sort(), [[over[0], undefined], [path.dirname(over[1]), 5]].sort(), 'five in one are a line that names their folder');
     held.forEach((p, i) => assert.ok(!F.lines(r, p).some(([, safe]) => safe), `can be resumed, in ${places[i]}`));
+    assert.deepEqual(of(r, 'scratch-stale').map((f) => [f.where, f.items?.length]).sort(), [[over[0], undefined], [path.dirname(over[1]), 5]].sort(), 'five in one are a line that names their folder');
     F.prune(['--apply', '--only', 'scratch-stale']);
     for (const p of over) assert.ok(!fs.existsSync(p), p);
     for (const p of held) assert.ok(fs.existsSync(p), p);
