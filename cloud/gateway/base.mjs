@@ -277,7 +277,7 @@ export function stateStore(dir) {
 // --- people@1 (the header block): the owner's row and the stamp of the owner's passkeys --------
 export const B32 = 'abcdefghijklmnopqrstuvwxyz234567';
 // 256 is a multiple of 32, so x & 31 is unbiased
-export const newId = (prefix) => prefix + Array.from(crypto.randomBytes(12), (x) => B32[x & 31]).join('');
+export const newId = (prefix, n = 12) => prefix + Array.from(crypto.randomBytes(n), (x) => B32[x & 31]).join('');
 export const peopleStamp = (passkeys) => b64u(sha256(`devteam-people-stamp-v1\n${passkeys.map((p) => p.id).sort().join('\n')}`));
 export const ownerRow = (s) => (s.people ?? []).find((p) => p.role === 'owner') ?? null;
 // Kept when there is one (a claim after a reclaim keeps the owner's row); added after every old key.
@@ -492,6 +492,37 @@ export function listedByRoot(instances, ports) {
   const perRoot = new Map();
   for (const x of perPort.values()) if (!perRoot.has(x.root) || Number(x.port) < Number(perRoot.get(x.root).port)) perRoot.set(x.root, x);
   return [...perRoot.values()];
+}
+// --- project-ids@1 (the header block): the ids of the box's projects ----------------------------
+export const PROJECT_ID = /^p-[a-z2-7]{8}$/;
+export const PROJECTS_MAX = 500;
+export const NAMES_MAX = 20;
+export const NAME_LEN = 200;
+// The kept projects with these rows (listedByRoot's) taken in: a new folder gets an id, a new name
+// goes last. What was given in is left as it was, so a save that fails has changed nothing.
+export function giveIds(projects, rows) {
+  const next = { ...projects };
+  const idOf = new Map(Object.entries(next).map(([id, p]) => [p.root, id]));
+  let changed = false;
+  for (const x of rows) {
+    let id = idOf.get(x.root);
+    if (!id) {
+      do id = newId('p-', 8); while (Object.hasOwn(next, id));
+      next[id] = { root: x.root, names: [] };
+      changed = true;
+    }
+    const { names } = next[id];
+    if (typeof x.name !== 'string' || !x.name || x.name.length > NAME_LEN || names[names.length - 1] === x.name) continue;
+    next[id] = { ...next[id], names: [...names.filter((n) => n !== x.name), x.name].slice(-NAMES_MAX) };
+    changed = true;
+  }
+  const live = new Set(rows.map((x) => x.root));
+  let over = Object.keys(next).length - PROJECTS_MAX;
+  for (const [id, p] of Object.entries(next)) {
+    if (over <= 0) break;
+    if (!live.has(p.root)) { delete next[id]; over -= 1; changed = true; }
+  }
+  return { projects: next, changed };
 }
 export const HOST_LABEL = /^(?!\d+$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 export const RESERVED_LABELS = ['term', 'public', 'www'];

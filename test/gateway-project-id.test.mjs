@@ -1,0 +1,648 @@
+// A project's address on a box is https://<box>/<id>/<view> (project-ids@1 in cloud/gateway.mjs): the id is the
+// gateway's own, kept in its state file against the project's folder, so a rename keeps it. A real gateway on
+// box.localhost, a stand-in hub that lists the projects, and test/fixtures/dashboard-frame-fake.html as each
+// project's dashboard; the last tests drive the built hub in headless Chrome.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
+import vm from 'node:vm';
+import { testDir } from './lib/kit.mjs';
+import { canDrive, openChrome } from './lib/chrome.mjs';
+import { HUB, P, authenticator, gateway, kit, listenSoon } from './lib/kit-1211-gateway.mjs';
+import { cliRead } from './lib/cli-source.mjs';
+
+const G = await import('../cloud/gateway.mjs');
+const ID = /^p-[a-z2-7]{8}$/;
+const A = 'p-aaaaaaaa';
+const B = 'p-bbbbbbbb';
+const CHROME = { skip: canDrive ? false : 'needs Chrome and a Node with WebSocket', timeout: 120000 };
+const FAKE = cliRead(fs.readFileSync, fs, path.join(testDir, 'fixtures', 'dashboard-frame-fake.html'), 'utf8');
+const row = (name, port, over = {}) => ({ devteam: 1, name, root: `/srv/${name}`, port, kit: 'v0.70.0', viewer: 1, inbox: 0, threads: { you: 0, waiting: 0, ready: 0 }, fleet: { mode: 'run', workers: 1 }, pulse: { state: 'moving', blocking: null, working: 1, last_activity: new Date().toISOString(), activity: Array(84).fill(0), activity_of: 'commits', attention: [], open_tickets: 2, done_tickets: 1, blocked_tickets: 0, goals_open: 1, goal: null }, ...over });
+
+async function until(f, what, ms = 10000) {
+  const end = Date.now() + ms;
+  for (;;) { const v = await f(); if (v) return v; if (Date.now() > end) assert.fail(`timed out waiting for ${what}`); await new Promise((r) => setTimeout(r, 100)); }
+}
+
+// A claimed gateway, with the ids given already in its state file, and a stand-in hub listing F.list.
+async function box(t, name, { list, projects = null, extra = {} }) {
+  const F = { list, raw: null, hold: null, threads: [] };
+  const hub = http.createServer(async (q, s) => {
+    const at = q.url.split('?')[0];
+    if (at === '/instances.json') await F.hold;
+    const body = at === '/instances.json' ? { hub: 1, kit: 'v0.70.0', instances: F.list } : at === '/operator/threads' ? { threads: F.threads, operator: { state: 'running', can_start: false, box: true } } : null;
+    s.writeHead(body ? 200 : 404, { 'content-type': 'application/json' });
+    s.end(at === '/instances.json' && F.raw ? F.raw : JSON.stringify(body ?? {}));
+  });
+  await listenSoon(hub, HUB);
+  t.after(() => new Promise((r) => { hub.closeAllConnections?.(); hub.close(() => r()); }));
+  F.gw = await gateway(name, extra);
+  t.after(() => new Promise((r) => { F.gw.g.server.closeAllConnections?.(); F.gw.close().then(r); }));
+  assert.equal((await F.gw.claim(authenticator())).status, 200);
+  F.state = () => JSON.parse(cliRead(fs.readFileSync, fs, path.join(F.gw.dir, 'state.json'), 'utf8'));
+  if (projects) fs.writeFileSync(path.join(F.gw.dir, 'state.json'), JSON.stringify({ ...F.state(), projects }));
+  F.rows = async () => Object.fromEntries((await F.gw.req('GET', '/instances.json')).json.instances.map((x) => [x.root, x]));
+  F.nav = (route) => F.gw.req('GET', route, { headers: { 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'document' } });
+  return F;
+}
+// a stand-in for the built hub, for the tests that read only which page answered
+function hubDir(t) {
+  const dir = fs.mkdtempSync(path.join(process.env.TMPDIR ?? '/tmp', 'devteam-hub-page-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(dir, 'index.html'), '<!doctype html><title>devteam</title>the hub page');
+  fs.writeFileSync(path.join(dir, 'csp-hashes.json'), JSON.stringify({ v: 1, pages: { '/': [] } }));
+  return dir;
+}
+const seeded = { [A]: { root: '/srv/alpha', names: ['old-alpha', 'alpha'] }, [B]: { root: '/srv/beta', names: ['beta'] } };
+
+test('each project has an id of the box\'s own, which a rename and a restart keep', async (t) => {
+  const F = await box(t, 'ids', { list: [row('alpha', P, { id: 'p-forged22', was: ['beta'] }), row('beta', P + 1)] });
+  const one = await F.rows();
+  assert.match(String(one['/srv/beta'].id), ID, 'every row carries an id');
+  assert.match(String(one['/srv/alpha'].id), ID);
+  assert.notEqual(one['/srv/alpha'].id, 'p-forged22', 'the gateway\'s id, never the one the row came with');
+  assert.deepEqual(one['/srv/alpha'].was, [], 'no former name yet, and not the ones it came with');
+  assert.notEqual(one['/srv/alpha'].id, one['/srv/beta'].id, 'two projects never share an id');
+  F.list = [row('renamed', P, { root: '/srv/alpha' }), row('beta', P + 1)];
+  const two = await F.rows();
+  assert.equal(two['/srv/alpha'].id, one['/srv/alpha'].id, 'a rename keeps the id');
+  assert.deepEqual(two['/srv/alpha'].was, ['alpha'], 'and the former name is remembered');
+  // a restart: another gateway on the same disk
+  const again = G.createGateway({ publicUrl: F.gw.publicUrl, dir: F.gw.dir, log: () => {} });
+  await new Promise((r) => again.server.listen(0, '127.0.0.1', r));
+  t.after(() => new Promise((r) => { again.server.closeAllConnections?.(); again.server.close(r); }));
+  const said = await new Promise((ok, no) => {
+    http.get({ host: '127.0.0.1', port: again.server.address().port, path: '/instances.json', headers: { host: new URL(F.gw.publicUrl).host, cookie: F.gw.jar() } }, (r) => {
+      let b = '';
+      r.on('data', (x) => { b += x; }).on('end', () => ok({ status: r.statusCode, body: b }));
+    }).on('error', no);
+  });
+  assert.equal(said.status, 200, 'the second gateway answers');
+  const three = Object.fromEntries(JSON.parse(said.body).instances.map((x) => [x.root, x.id]));
+  assert.deepEqual(three, { '/srv/alpha': one['/srv/alpha'].id, '/srv/beta': one['/srv/beta'].id }, 'after a restart, the same ids');
+  assert.deepEqual(Object.keys(F.state().projects).sort(), [one['/srv/alpha'].id, one['/srv/beta'].id].sort(), 'a restart makes no new id');
+});
+
+test('ids are bounded: at most 500 kept, the first given goes first and never a listed one; a root on two ports has one id', async (t) => {
+  const old = Object.fromEntries(Array.from({ length: 500 }, (_, i) => [`p-${[...String(i).padStart(8, '0')].map((c) => 'abcdefghij'[c]).join('')}`, { root: `/old/${i}`, names: [`old-${i}`] }]));
+  const first = Object.keys(old)[0];
+  const F = await box(t, 'bound', { list: [row('old-0', P, { root: '/old/0' }), row('fresh', P + 1), row('low', P + 2, { root: '/srv/two' }), row('high', P + 3, { root: '/srv/two' }), row('off', 1, { id: 'p-forged22' })], projects: old });
+  const list = (await F.gw.req('GET', '/instances.json')).json.instances;
+  const at = Object.fromEntries(list.map((x) => [x.port, x]));
+  assert.match(String(at[P + 1].id), ID, 'a new project has an id with the store full');
+  assert.equal(at[P].id, first, 'a listed project keeps its id, however old');
+  assert.equal(at[P + 2].id, at[P + 3].id, 'one folder on two ports has one id');
+  assert.equal(Object.hasOwn(at[1], 'id'), false, 'a row off the port block has none, and not the one it came with');
+  const kept = F.state().projects;
+  assert.equal(Object.keys(kept).length, 500, 'at most 500 kept');
+  assert.deepEqual([kept[Object.keys(old)[1]], kept[Object.keys(old)[2]]], [undefined, undefined], 'the first given, not listed, went first');
+  assert.deepEqual(Object.values(kept).find((x) => x.root === '/srv/two').names, ['low'], 'named as the lowest port names it');
+});
+
+test('/<id> and /<id>/<view> are the hub page; an id the box never gave is not found', async (t) => {
+  const F = await box(t, 'id-page', { list: [row('alpha', P)], projects: seeded, extra: { hubApp: hubDir(t) } });
+  for (const at of [`/${A}`, `/${A}/`, `/${A}/goals`, `/${A}/progress/changelog?th=open&p=goal%2Fg-1`]) {
+    const r = await F.nav(at);
+    assert.equal(r.status, 200, `${at} answers`);
+    assert.match(r.body, /the hub page/, `${at} is the hub page`);
+  }
+  assert.equal((await F.nav(`/${B}/goals`)).status, 200, 'a project not running now keeps its address');
+  assert.equal((await F.nav('/p-cccccccc/goals')).status, 404, 'an id the box never gave');
+  // signed out: sign-in, and back to the whole address
+  const out = await F.gw.req('GET', `/${A}/goals?p=goal%2Fg-1`, { cookie: '', headers: { 'sec-fetch-mode': 'navigate' } });
+  assert.equal(out.headers.location, `${F.gw.publicUrl}/auth/login?next=${encodeURIComponent(`${F.gw.publicUrl}/${A}/goals?p=goal%2Fg-1`)}`);
+});
+
+// the gateway's own first segments that a project may be named after (a sample of each list they come from)
+const OWN = ['mcp', 'healthz', 'sw.js', 'w', 'auth', 'index.html'];
+test('/<name>/<view>, by a current or a former name, redirects to the id\'s address with the rest kept', async (t) => {
+  const F = await box(t, 'names', { list: [row('alpha', P), row('twin', P + 1, { root: '/srv/t1' }), row('twin', P + 2, { root: '/srv/t2' }), row('dev', P + 3), row('My App', P + 4), row('reborn', P + 5), ...OWN.map((n, i) => row(n, P + 6 + i))], projects: { ...seeded, 'p-ffffffff': { root: '/srv/gone', names: ['reborn', 'gone'] }, 'p-gggggggg': { root: '/srv/reborn', names: ['reborn'] }, 'p-dddddddd': { root: '/srv/dev', names: ['dev'] }, 'p-eeeeeeee': { root: '/srv/My App', names: ['My App'] } }, extra: { hubApp: hubDir(t) } });
+  for (const [from, to] of [
+    ['/alpha/goals/met?th=open&p=goal%2Fg-1', `/${A}/goals/met?th=open&p=goal%2Fg-1`],
+    ['/alpha', `/${A}`],
+    ['/old-alpha/board?q=a%2Fb', `/${A}/board?q=a%2Fb`],
+    ['/My%20App/goals', '/p-eeeeeeee/goals'],
+    ['/reborn/goals', '/p-gggggggg/goals'],
+  ]) {
+    const r = await F.nav(from);
+    assert.deepEqual([r.status, r.headers.location], [302, to], from);
+  }
+  const head = await F.gw.req('HEAD', '/alpha/goals');
+  assert.deepEqual([head.status, head.headers.location], [302, `/${A}/goals`], 'a HEAD too');
+  for (const n of [...OWN, 'dev']) for (const at of [`/${n}`, `/${n}/goals`]) {
+    assert.doesNotMatch(String((await F.nav(at)).headers.location), /^\/p-/, `${at} is the gateway's own`);
+  }
+  assert.equal((await F.nav('/twin/goals')).status, 404, 'a name two projects share goes nowhere');
+  assert.equal((await F.nav('/%E0%A4%A/goals')).status, 404, 'a segment that does not decode');
+  assert.equal((await F.gw.req('GET', '/alpha/goals', { cookie: '' })).status, 401, 'signed out, a name says nothing');
+});
+
+// the service worker's two handlers as they were before ids: it runs until the browser takes the new one
+const OLD_WORKER = `self.addEventListener('push', (e) => {
+  let d = {};
+  try { d = e.data.json(); } catch {}
+  e.waitUntil(self.registration.showNotification(d.title || 'devteam: new in the Inbox', { body: d.body, tag: d.tag, data: { url: d.url || '/' } }));
+});
+self.addEventListener('notificationclick', (e) => {
+  e.notification.close();
+  const url = new URL(e.notification.data.url, self.location.origin);
+  e.waitUntil((async () => {
+    const hub = (await self.clients.matchAll({ type: 'window', includeUncontrolled: true })).find((c) => ['/', '/index.html'].includes(new URL(c.url).pathname));
+    if (!hub) return self.clients.openWindow(url.href);
+    try { await hub.focus(); } catch {}
+    hub.postMessage({ hash: url.hash });
+  })());
+});`;
+test('a click on a notification opens the project\'s address in the hub tab already open', async (t) => {
+  const F = await box(t, 'click', { list: [] });
+  const code = (await F.gw.req('GET', '/sw.js')).body;
+  const payload = G.inboxNews({}, [{ ...row('beta', P), inbox: 1, id: B }], [P]).messages[0];
+  const hears = { hash: '#beta', url: `/${B}` };
+  for (const [open, worker, posted, opened] of [[`/${A}/goals`, code, hears, null], ['/', code, hears, null], [null, code, null, `/${B}`], ['/', OLD_WORKER, { hash: '#beta' }, null]]) {
+    const did = { opened: [], posted: [], focused: 0 };
+    const on = {};
+    const origin = 'https://box.example';
+    const client = (at) => ({ url: `${origin}${at}`, focus: async () => { did.focused++; }, postMessage: (m) => did.posted.push({ at, m }) });
+    const self = { location: { origin }, addEventListener: (n, f) => { on[n] = f; }, skipWaiting() {}, registration: { showNotification: async (title, o) => { did.shown = o; } }, clients: { claim: async () => {}, matchAll: async () => [client('/dev/'), ...(open ? [client(open)] : [])], openWindow: async (x) => { did.opened.push(x); } } };
+    vm.runInNewContext(worker, { self, URL });
+    let done = null;
+    on.push({ data: { json: () => payload }, waitUntil: (x) => { done = x; } });
+    await done;
+    on.notificationclick({ notification: { close() {}, data: did.shown.data }, waitUntil: (x) => { done = x; } });
+    await done;
+    assert.deepEqual(did.opened, opened ? [`${origin}${opened}`] : [], open ? `no second window beside the hub at ${open}` : 'with no hub open, one window at the address');
+    assert.deepEqual(did.posted.map((x) => ({ at: x.at, ...x.m })), posted ? [{ at: open, ...posted }] : [], `the hub tab, and no other page, hears where to go${worker === code ? '' : ', from the old worker as before'}`);
+  }
+});
+
+// ----- the built hub, in Chrome -----
+async function rig(t, name) {
+  const F = await box(t, name, { list: [row('alpha', P + 5), row('beta', P + 6)], projects: seeded, extra: { hubApp: path.join(kit, 'apps', 'hub') } });
+  // framed by the hub on loopback, as a dashboard says it; the gateway names the box there instead
+  for (const port of [P + 5, P + 6]) {
+    const s = http.createServer((q, r) => { r.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': `frame-ancestors http://127.0.0.1:${HUB}` }); r.end(FAKE); });
+    await listenSoon(s, port);
+    t.after(() => new Promise((r) => { s.closeAllConnections?.(); s.close(() => r()); }));
+  }
+  // a browser of its own each time: another device, signed in
+  F.device = async (at) => {
+    const chrome = await openChrome();
+    let shut = false;
+    const close = async () => { if (!shut) { shut = true; await chrome.close(); } };
+    t.after(close);
+    const p = await chrome.newPage();
+    await p.send('Page.enable');
+    await p.send('Runtime.enable');
+    await p.send('Network.enable');
+    const [k, v] = F.gw.jar().split(/=(.*)/s);
+    for (const at_ of [F.gw.publicUrl, F.gw.term, F.gw.inst('alpha'), F.gw.inst('beta'), F.gw.inst('renamed')]) await p.send('Network.setCookie', { name: k, value: v, url: `${at_}/` });
+    p.until = (what, expr) => until(() => p.ev(expr).catch(() => false), what, 30000);
+    p.at = () => p.ev('location.pathname + location.search + location.hash');
+    p.shuts = close;
+    await p.send('Page.navigate', { url: `${F.gw.publicUrl}${at}` });
+    await p.until('the hub, loaded', `document.title === 'devteam' && typeof select === 'function' && document.querySelectorAll('#tabs [role=tab]').length >= 3`);
+    return p;
+  };
+  F.alpha = F.gw.inst('alpha');
+  F.beta = F.gw.inst('beta');
+  // the frame's own hash; until it can be read, why not
+  F.view = (p, origin) => p.evIn(origin, 'location.hash').catch((e) => { p.why = e.message; return null; });
+  return F;
+}
+const tab = (name) => `[...document.querySelectorAll('#tabs [role=tab]')].find((x) => x.textContent.startsWith(${JSON.stringify(name)}))`;
+const VIEW = 'goals?th=open&p=goal%2Fg-1';
+
+test('an old /#<name>/<view> opens that view, and the address becomes /<id>/<view>', CHROME, async (t) => {
+  const F = await rig(t, 'old-hash');
+  const p = await F.device(`/#alpha/${VIEW}`);
+  await until(async () => (await F.view(p, F.alpha)) === `#${VIEW}`, 'alpha at the view the old link names');
+  await until(async () => (await p.at()) === `/${A}/${VIEW}`, `the address /${A}/${VIEW}`);
+  // by a former name too, typed over the page
+  await p.ev(`location.hash = '#old-alpha/board', true`);
+  await until(async () => (await p.at()) === `/${A}/board`, 'a former name, rewritten');
+  await p.ev(`location.hash = '#nobody/goals', true`);
+  await until(async () => (await p.at()) === `/${A}/board`, 'a hash that names nothing is dropped');
+  await p.send('Page.navigate', { url: `${F.gw.publicUrl}/${B}#alpha/goals` });
+  await until(async () => (await p.at()) === `/${A}/goals`, "a path and a project's hash, loaded: the hash wins");
+});
+
+test('a project chosen in the hub is at /<id>/<view>; that address opens the same view on another device; Back keeps the hub', CHROME, async (t) => {
+  const F = await rig(t, 'chosen');
+  const p = await F.device('/');
+  await p.ev(`${tab('alpha')}.click(), window.__same = true`);
+  await until(async () => (await F.view(p, F.alpha)) !== null, "alpha's frame");
+  await p.evIn(F.alpha, `location.hash = '#${VIEW}', true`);
+  await until(async () => (await p.at()) === `/${A}/${VIEW}`, `the address /${A}/${VIEW}`);
+  await p.ev(`${tab('beta')}.click(), true`);
+  await until(async () => (await p.at()).startsWith(`/${B}/`), "beta's address");
+  await p.ev('history.back(), true');
+  await until(async () => (await p.at()) === `/${A}/${VIEW}`, "Back, at alpha's address");
+  assert.equal(await p.ev(`${tab('alpha')}.getAttribute('aria-selected')`), 'true', "Back, on alpha's tab");
+  await p.ev(`${tab('Overview')}.click(), true`);
+  await until(async () => (await p.at()) === '/#overview', 'the Overview keeps its address');
+  assert.equal(await p.ev('window.__same'), true, 'one page throughout: no reload');
+  // after a reload the frames and their kept views are gone: Back opens the entry's own, read from its path
+  await p.send('Page.reload', {});
+  await p.until('the hub, reloaded', `window.__same === undefined && typeof select === 'function' && ${tab('alpha')}`);
+  await p.ev('history.back(), true');
+  await until(async () => (await F.view(p, F.alpha)) === `#${VIEW}`, 'Back after a reload, at the view');
+  assert.equal(await p.at(), `/${A}/${VIEW}`, 'at its address');
+  await p.shuts();
+  const q = await F.device(`/${A}/${VIEW}`);
+  await until(async () => (await F.view(q, F.alpha)) === `#${VIEW}`, 'the same view on another device');
+  assert.equal(await q.at(), `/${A}/${VIEW}`, 'at the same address');
+});
+
+test('Copy link in a framed dashboard copies /<id>/<view>', CHROME, async (t) => {
+  const F = await rig(t, 'copied');
+  const p = await F.device('/#alpha/goals');
+  const base = await until(() => p.evIn(F.alpha, 'window.__base()').catch(() => null), 'the base the hub sends its frame');
+  assert.equal(base, `${F.gw.publicUrl}/${A}/`, 'the base Copy link adds the view to');
+});
+
+test('the Overview\'s links to a project give its /<id>/<view>; a bare /<id> opens the project', CHROME, async (t) => {
+  const F = await rig(t, 'overview');
+  F.list[0].fleet = { mode: 'run', workers: 1, goals: { run: 1, drain: 0, park: 1 } };
+  const p = await F.device('/#overview');
+  const card = `document.querySelector('.ov-card[data-root="/srv/alpha"]')`;
+  for (const [what, sel, view] of [['the Inbox count', '[data-k="/srv/alpha:inbox"]', 'overview?th=inbox'], ['the fleet pill', '.held-pill', 'goals'], ['the name', '.ov-name', 'goals']]) {
+    await p.ev(`${tab('Overview')}.click(), true`);
+    await p.until(`${what} on the card`, `!!${card}?.querySelector(${JSON.stringify(sel)})`);
+    await p.ev(`${card}.querySelector(${JSON.stringify(sel)}).click(), true`);
+    await until(async () => (await p.at()) === `/${A}/${view}`, `${what}: the address /${A}/${view}`);
+    await until(async () => (await F.view(p, F.alpha)) === `#${view}`, `${what}: alpha at ${view}`);
+  }
+  await p.shuts();
+  const q = await F.device(`/${B}`);
+  await until(async () => (await F.view(q, F.beta)) !== null, "a bare /<id>: beta's frame");
+  assert.equal(await q.ev(`${tab('beta')}.getAttribute('aria-selected')`), 'true', "on beta's tab");
+});
+
+test('a notification\'s message opens its project in the open hub, with no reload, and keeps the view of one already open', CHROME, async (t) => {
+  const F = await rig(t, 'message');
+  const p = await F.device('/#overview');
+  // what the service worker posts: the address, and the hash a hub page from before ids knows
+  const click = (id, name) => p.ev(`navigator.serviceWorker.dispatchEvent(new MessageEvent('message', { data: { url: '/${id}', hash: '#${name}' } })), window.__same = true`);
+  await p.until('the page listening', `document.getElementById('notify')?.textContent !== ''`);
+  await click(A, 'alpha');
+  await until(async () => (await p.at()).startsWith(`/${A}`), "alpha's address, from the Overview");
+  await until(async () => (await F.view(p, F.alpha)) !== null, "alpha's frame");
+  await p.evIn(F.alpha, `location.hash = '#${VIEW}', true`);
+  await until(async () => (await p.at()) === `/${A}/${VIEW}`, 'alpha at a view');
+  await click(A, 'alpha');
+  await new Promise((r) => setTimeout(r, 800));
+  assert.equal(await p.at(), `/${A}/${VIEW}`, 'already open: its view is kept');
+  await click(B, 'beta');
+  await until(async () => (await p.at()).startsWith(`/${B}`), "beta's address, from alpha's");
+  assert.equal(await p.ev('window.__same'), true, 'no reload');
+  await p.ev('history.back(), true');
+  await until(async () => (await p.at()) === `/${A}/${VIEW}`, 'Back after a click: the view that was on screen');
+});
+
+test('a view that would leave its project\'s address is not written: the address is the bare /<id>', CHROME, async (t) => {
+  const F = await rig(t, 'hostile');
+  const p = await F.device('/#alpha/goals');
+  await until(() => p.evIn(F.alpha, 'window.__base()').catch(() => null), "alpha's frame, with its base");
+  const say = (head) => p.evIn(F.alpha, `parent.postMessage({ devteam: 'hub-route', head: ${JSON.stringify(head)} }, '*'), true`);
+  for (const head of ['#../auth/passkeys', `#..\\${B}/goals`, '#%2e%2e/w/x', '#file/a#b', '#goals\tq', '#board?q=100%']) {
+    await say('#board');
+    await until(async () => (await p.at()) === `/${A}/board`, 'a plain view first');
+    await say(head);
+    await until(async () => (await p.at()) === `/${A}`, `the bare address for ${JSON.stringify(head)}`);
+  }
+  // one the parser only encodes further is the same view, and is written
+  await say("#board?q=it's");
+  await until(async () => (await p.at()) === `/${A}/board?q=it%27s`, 'a quote in a filter');
+});
+
+test('Back to a project renamed since, before the list has come, and to one no longer listed', CHROME, async (t) => {
+  const F = await rig(t, 'back');
+  const p = await F.device('/');
+  const on = (name) => p.ev(`${tab(name)}?.getAttribute('aria-selected') === 'true'`);
+  await p.ev(`${tab('alpha')}.click(), true`);
+  await until(async () => (await p.at()).startsWith(`/${A}`), 'alpha chosen');
+  await p.ev(`${tab('beta')}.click(), true`);
+  await until(async () => (await p.at()).startsWith(`/${B}`), 'beta chosen');
+  // the old name goes to a new project at once: a mark that kept the name would open that one
+  F.list = [row('renamed', P + 5, { root: '/srv/alpha' }), row('beta', P + 6), row('alpha', P + 7, { root: '/srv/new' })];
+  // a page's policy names the hosts it knew when it loaded: a renamed project's needs a reload
+  await p.ev('window.__same = true');
+  await p.send('Page.reload', {});
+  await p.until('the new name', `window.__same === undefined && ${tab('beta')}?.getAttribute('aria-selected') === 'true' && !!${tab('renamed')}`);
+  await p.ev('history.back(), true');
+  await until(() => on('renamed'), 'Back, on the renamed project');
+  assert.ok((await p.at()).startsWith(`/${A}`), 'at its id');
+  await p.ev('history.forward(), true');
+  await until(() => on('beta'), 'Forward, on beta');
+  let go;
+  F.hold = new Promise((r) => { go = r; });
+  await p.ev('window.__same = true');
+  await p.send('Page.reload', {});
+  await p.until('the page again, with no list', "window.__same === undefined && typeof select === 'function'");
+  await p.ev('history.back(), true');
+  await until(async () => (await p.at()).startsWith(`/${A}`), "Back, at alpha's address");
+  await new Promise((r) => setTimeout(r, 800));
+  assert.ok((await p.at()).startsWith(`/${A}`), 'the address waits for the list');
+  F.hold = null;
+  go();
+  await until(() => on('renamed'), 'the list came: the project opens');
+  await p.ev('history.forward(), true');
+  await until(() => on('beta'), 'Forward again');
+  F.list = [row('beta', P + 6)];
+  await p.ev('window.__same = true');
+  await p.send('Page.reload', {});
+  await p.until('the page, without alpha', `window.__same === undefined && ${tab('beta')}?.getAttribute('aria-selected') === 'true'`);
+  await p.ev('history.back(), true');
+  await until(async () => (await p.at()) === '/#overview', 'a project no longer listed: the Overview');
+  // and with nothing listed at all, from a tab that isn't a project's
+  F.list = [row('renamed', P + 5, { root: '/srv/alpha' })];
+  await p.send('Page.navigate', { url: `${F.gw.publicUrl}/${A}/goals` });
+  await p.until('the project, listed again', `${tab('renamed')}?.getAttribute('aria-selected') === 'true'`);
+  await p.ev(`${tab('Terminal')}.click(), true`);
+  await until(async () => (await p.at()) === '/#terminal', 'the Terminal');
+  F.list = [];
+  await p.ev('window.__same = true');
+  await p.send('Page.reload', {});
+  await p.until('the page, with nothing listed', `window.__same === undefined && ${tab('Terminal')}?.getAttribute('aria-selected') === 'true' && document.getElementById('notify')?.textContent !== ''`);
+  await p.ev('draw().then(() => true)');
+  await p.ev('history.back(), true');
+  await until(async () => (await p.at()) === '/#overview' && await on('Overview'), 'nothing listed: the Overview');
+});
+
+test('until the hub knows its box and its list, a click, a typed address and its own address wait', CHROME, async (t) => {
+  const F = await rig(t, 'early');
+  const p = await F.device(`/${A}/goals`);
+  const again = async () => {
+    await p.ev('window.__same = true');
+    await p.send('Page.navigate', { url: `${F.gw.publicUrl}/${A}/goals` });
+    await p.until('the page again', "window.__same === undefined && typeof select === 'function'");
+  };
+  for (const [what, act] of [
+    ['a click', `navigator.serviceWorker.dispatchEvent(new MessageEvent('message', { data: { url: '/${B}', hash: '#beta' } })), true`],
+    ['a typed address', "location.hash = '#beta/board', true"],
+  ]) {
+    let go;
+    F.hold = new Promise((r) => { go = r; });
+    await again();
+    await p.until('the page listening', "document.getElementById('notify')?.textContent !== ''");
+    await p.ev(act);
+    await new Promise((r) => setTimeout(r, 800));
+    F.hold = null;
+    go();
+    await until(async () => (await p.at()).startsWith(`/${B}`), `${what} before the list: beta's address`);
+    assert.equal(await p.ev(`${tab('beta')}.getAttribute('aria-selected')`), 'true', `${what}: beta's tab`);
+  }
+  // the Overview pressed before the list: the page is settled all the same once the list is there
+  let come;
+  F.hold = new Promise((r) => { come = r; });
+  await again();
+  await p.ev(`${tab('Overview')}.click(), true`);
+  F.hold = null;
+  come();
+  await p.until('the list', `!!${tab('alpha')}`);
+  await p.ev(`${tab('alpha')}.click(), true`);
+  await until(async () => (await F.view(p, F.alpha)) !== null && (await p.at()).startsWith(`/${A}`), 'alpha, after an early Overview');
+  await p.ev("location.hash = '#nobody/goals', true");
+  await until(async () => !(await p.at()).includes('#'), 'after an early Overview, a hash that names nothing is still dropped');
+  // the box's details come late, and the tab is shown first
+  await p.send('Page.addScriptToEvaluateOnNewDocument', { source: "const f = window.fetch; window.fetch = async (u, o) => { if (String(u?.url ?? u).includes('box.json')) await new Promise((r) => setTimeout(r, 2000)); return f(u, o); };" });
+  await again();
+  await p.ev("document.dispatchEvent(new Event('visibilitychange')), true");
+  await until(async () => (await F.view(p, F.alpha)) === '#goals', 'alpha, once the box is known');
+  assert.equal(await p.at(), `/${A}/goals`, 'its address kept');
+  // the same for an old link by a former name, which only the ids' rows can place
+  await p.ev('window.__same = true');
+  await p.send('Page.navigate', { url: `${F.gw.publicUrl}/#old-alpha/board` });
+  await p.until('the page again', "window.__same === undefined && typeof select === 'function'");
+  await p.ev("document.dispatchEvent(new Event('visibilitychange')), true");
+  await until(async () => (await p.at()) === `/${A}/board`, 'a former name, once the box is known');
+});
+
+test('the Overview pressed before the list, then Back; and a box that does not answer at first: the address is kept, and opens', CHROME, async (t) => {
+  const F = await rig(t, 'early-back');
+  const p = await F.device('/#overview');
+  // through about:blank, so the page's first entry carries no mark of the hub's
+  const fresh = async (at = `/${A}/goals`) => {
+    await p.send('Page.navigate', { url: 'about:blank' });
+    await p.until('a blank page', "location.href === 'about:blank'");
+    await p.send('Page.navigate', { url: `${F.gw.publicUrl}${at}` });
+    await p.until('the page', "location.href !== 'about:blank' && typeof select === 'function'");
+  };
+  const opens = async (what) => {
+    await until(async () => (await F.view(p, F.alpha)) === '#goals', `${what}: alpha at goals`);
+    assert.equal(await p.at(), `/${A}/goals`, `${what}: its address`);
+    assert.equal(await p.ev(`${tab('alpha')}.getAttribute('aria-selected')`), 'true', `${what}: its tab`);
+  };
+  for (const [what, before] of [['Back after the list', false], ['Back before the list', true]]) {
+    let go;
+    F.hold = new Promise((r) => { go = r; });
+    await fresh();
+    await p.ev(`${tab('Overview')}.click(), true`);
+    await until(async () => (await p.at()) === '/#overview', `${what}: the Overview first`);
+    if (before) {
+      await p.ev('history.back(), true');
+      await until(async () => (await p.at()) === `/${A}/goals`, `${what}: the step taken with no list yet`);
+    }
+    F.hold = null;
+    go();
+    await p.until('the list', `!!${tab('alpha')}`);
+    if (!before) await p.ev('history.back(), true');
+    await opens(what);
+  }
+  // an old link, and a notification clicked over it before the list: Back opens the old link's project
+  let go;
+  F.hold = new Promise((r) => { go = r; });
+  await fresh('/#alpha/goals');
+  await p.until('the page listening', "document.getElementById('notify')?.textContent !== ''");
+  await p.ev(`navigator.serviceWorker.dispatchEvent(new MessageEvent('message', { data: { url: '/${B}', hash: '#beta' } })), true`);
+  F.hold = null;
+  go();
+  await until(async () => (await p.at()).startsWith(`/${B}`), 'the click, once the list is there');
+  await p.ev('history.back(), true');
+  await opens('Back onto an old link');
+  await p.send('Page.addScriptToEvaluateOnNewDocument', { source: "{ const f = window.fetch; let n = 0; window.fetch = (u, o) => (String(u?.url ?? u).includes('box.json') && n++ === 0 ? Promise.reject(new Error('down')) : f(u, o)); }" });
+  await fresh();
+  await p.until('the list, with no box', `!!${tab('alpha')}`);
+  assert.equal(await p.at(), `/${A}/goals`, 'a box that did not answer: the address is kept');
+  await p.ev('draw().then(() => true)');
+  await opens('the box answers the next time');
+  // the same failure on the Overview's address, then Back
+  await p.ev(`${tab('Overview')}.click(), window.__same = true`);
+  await until(async () => (await p.at()) === '/#overview', 'on the Overview');
+  await p.send('Page.reload', {});
+  await p.until('the list again, with no box', `window.__same === undefined && !!${tab('alpha')}`);
+  await p.ev('history.back(), true');
+  await until(async () => (await p.at()) === `/${A}/goals`, 'Back, with no box');
+  await new Promise((r) => setTimeout(r, 500));
+  assert.equal(await p.at(), `/${A}/goals`, 'Back with no box: the address is kept');
+  await p.ev('draw().then(() => true)');
+  await opens('Back, once the box answers');
+});
+
+const OT = 'ot-20261123-120000000-abc123';
+const THREAD = { id: OT, title: 'Why is alpha slow?', created_at: '2026-11-23T12:00:00.000Z', status: 'open', subject: null, turns: [{ id: 'u-1', by: 'owner', at: '2026-11-23T12:00:00.000Z', text: 'Why is alpha slow?' }] };
+test('a step that changes the path opens what its address names, and leaves nothing behind for the next one', CHROME, async (t) => {
+  const F = await rig(t, 'steps');
+  F.threads = [THREAD];
+  const p = await F.device('/#overview');
+  const card = "!document.getElementById('tl-card').hidden";
+  const at = (want, what) => until(async () => (await p.at()) === want, what);
+  const views = (origin, want, what) => until(async () => (await F.view(p, origin)) === want, what);
+  // a first entry with no mark of the hub's, and a notification for beta clicked over it before the list
+  const early = async (from) => {
+    let go;
+    F.hold = new Promise((r) => { go = r; });
+    await p.send('Page.navigate', { url: 'about:blank' });
+    await p.until('a blank page', "location.href === 'about:blank'");
+    await p.send('Page.navigate', { url: `${F.gw.publicUrl}${from}` });
+    await p.until('the page listening', "location.href !== 'about:blank' && typeof select === 'function' && document.getElementById('notify')?.textContent !== ''");
+    await p.ev(`navigator.serviceWorker.dispatchEvent(new MessageEvent('message', { data: { url: '/${B}', hash: '#beta' } })), true`);
+    F.hold = null;
+    go();
+    await until(async () => (await F.view(p, F.beta)) !== null && (await p.at()).startsWith(`/${B}`), `${from}: beta, once the list is there`);
+  };
+
+  // a project already framed at another view: the entry's own view
+  await early('/#alpha/goals');
+  await p.ev(`${tab('alpha')}.click(), true`);
+  await until(async () => (await F.view(p, F.alpha)) !== null, "alpha's frame");
+  await p.evIn(F.alpha, "location.replace('#board'), true");
+  await at(`/${A}/board`, 'alpha at its board');
+  await p.ev('history.go(-2), true');
+  await views(F.alpha, '#goals', 'two back: alpha at goals, not left at its board');
+  await at(`/${A}/goals`, 'two back: its address');
+
+  // an operator thread's address: the thread
+  await early(`/#overview?ot=${OT}`);
+  await p.ev('history.back(), true');
+  await p.until('Back: the thread open', card);
+  assert.equal(await p.at(), `/#overview?ot=${OT}`, 'Back: its address');
+
+  // the hub's own views, which a project's name can't stand for
+  await early('/#terminal');
+  await p.ev('history.back(), true');
+  await p.until('Back: the Terminal', `${tab('Terminal')}.getAttribute('aria-selected') === 'true'`);
+  await early('/#settings');
+  await p.ev('history.back(), true');
+  await p.until('Back: Settings', "!document.getElementById('settings-view').hidden");
+  assert.equal(await p.at(), '/#settings', 'Back: its address too');
+
+  await early(`/#overview?ot=${OT}`);
+  await p.ev('history.back(), true');
+  await p.until('Back again: the thread open', card);
+  // the step leaves nothing for the next hash: the thread closed, then its address opened again
+  await p.ev(`${tab('alpha')}.click(), true`);
+  await until(async () => (await p.at()).startsWith(`/${A}`), 'alpha chosen');
+  await p.ev('history.back(), true');
+  await at(`/#overview?ot=${OT}`, 'Back on the thread');
+  await p.ev("document.querySelector('#tl-card [data-tl-close]').click(), true");
+  await at('/#overview', 'the thread closed');
+  await p.ev(`location.hash = '#overview?ot=${OT}', true`);
+  await p.until('the thread, its address opened again', card);
+
+  // nor for the project on screen: its next move is followed
+  await early('/');
+  await p.ev('history.back(), true');
+  await at('/', 'Back to the bare hub');
+  await p.evIn(F.beta, "location.hash = '#board', true");
+  await at(`/${B}/board`, "beta's next view");
+
+  // the rows without their ids for a while: a step onto a project's entry keeps its address
+  await p.ev(`${tab('alpha')}.click(), true`);
+  const kept = `/${A}/overview`;
+  await at(kept, "alpha again, at its frame's view");
+  await p.ev(`${tab('beta')}.click(), true`);
+  await at(`/${B}/board`, 'beta again');
+  await p.ev("window.__f = window.fetch, window.__noids = true, window.fetch = async (u, o) => { const r = await __f(u, o); if (!window.__noids || !String(u?.url ?? u).includes('instances.json')) return r; const j = await r.json(); for (const i of j.instances) { delete i.id; delete i.was; } return new Response(JSON.stringify(j), { status: 200, headers: { 'content-type': 'application/json' } }); }, true");
+  await p.ev('draw().then(() => true)');
+  await p.ev('history.back(), true');
+  await at(kept, 'Back with no ids');
+  await new Promise((r) => setTimeout(r, 500));
+  assert.equal(await p.at(), kept, 'Back with no ids: the address is kept');
+  // two draws on, not one: the project still opens when its id is back
+  for (let i = 0; i < 2; i++) await p.ev('draw().then(() => true)');
+  assert.equal(await p.at(), kept, 'still kept, draws later');
+  await p.ev('window.__noids = false, true');
+  await p.ev('draw().then(() => true)');
+  await p.until('the ids are back: alpha', `${tab('alpha')}.getAttribute('aria-selected') === 'true'`);
+  assert.equal(await p.at(), kept, 'and at its address');
+});
+
+// ----- the gateway's ids and routes, at their edges -----
+test('two ports of one folder carry the same former names: all but the lowest port\'s, which is the project\'s', async (t) => {
+  const F = await box(t, 'two-ports', { list: [row('high', P + 1, { root: '/srv/two' }), row('low', P, { root: '/srv/two' })], projects: { [A]: { root: '/srv/two', names: ['older', 'high', 'low'] } } });
+  const list = (await F.gw.req('GET', '/instances.json')).json.instances;
+  assert.deepEqual(list.map((x) => [x.name, x.id, x.was]), [['high', A, ['older', 'high']], ['low', A, ['older', 'high']]]);
+});
+
+test('names are bounded: 20 kept, none twice, and none over 200 characters or not text', async (t) => {
+  const names = Array.from({ length: 20 }, (_, i) => `n${i}`);
+  const F = await box(t, 'name-bounds', { list: [row('n3', P, { root: '/srv/many' })], projects: { [A]: { root: '/srv/many', names } } });
+  await F.rows();
+  assert.deepEqual(F.state().projects[A].names, [...names.filter((n) => n !== 'n3'), 'n3'], 'a rename back moves the name to the end');
+  const long = 'x'.repeat(200);
+  F.list = [row(long, P, { root: '/srv/many' })];
+  assert.equal((await F.rows())['/srv/many'].was.length, 19);
+  assert.deepEqual(F.state().projects[A].names, [...names.filter((n) => n !== 'n3' && n !== 'n0'), 'n3', long], 'the oldest dropped');
+  const kept = F.state().projects;
+  for (const name of [`${long}x`, '', 7, null, undefined, { toString: 1 }]) {
+    F.list = [row('', P, { root: '/srv/many', name })];
+    const x = (await F.rows())['/srv/many'];
+    assert.deepEqual([x.id, x.was], [A, kept[A].names], `${String(JSON.stringify(name)).slice(0, 20)}: the id stays, and every name kept is a former one`);
+    assert.deepEqual(F.state().projects, kept, 'and nothing is stored');
+  }
+});
+
+test('a poll that changes nothing writes nothing, and one that gives an id keeps the rest of the state', async (t) => {
+  const F = await box(t, 'quiet', { list: [row('alpha', P)] });
+  const disk = path.join(F.gw.dir, 'state.json');
+  const { projects: none, ...before } = F.state();
+  assert.equal(none, undefined);
+  await F.gw.g.pollPush();
+  const { projects, pushSeen, pushAlerts, ...after } = F.state();
+  assert.deepEqual([Object.values(projects), after], [[{ root: '/srv/alpha', names: ['alpha'] }], before], 'a poll gives the id, with no page open');
+  assert.deepEqual([pushSeen, pushAlerts], [{ '/srv/alpha': 0 }, {}], 'and keeps its own counts beside it');
+  const was = fs.statSync(disk);
+  await F.gw.g.pollPush();
+  await F.rows();
+  assert.deepEqual([fs.statSync(disk).ino, fs.statSync(disk).mtimeMs], [was.ino, was.mtimeMs]);
+});
+
+test('a list of odd rows is passed on, its ids and former names dropped, and reaches no prototype', async (t) => {
+  const odd = [null, 7, 'x', [], {}, { port: P + 1 }, { root: 5, port: P + 2, id: A, was: ['alpha'] }, { root: '/srv/odd', port: { valueOf: 1, toString: 1 }, id: A }, { root: '/srv/huge', port: P + 3, name: 'x'.repeat(5000) }, { root: `/${'r'.repeat(1024)}`, port: P + 4, id: A }];
+  const F = await box(t, 'odd', { list: [...odd, row('__proto__', P + 5, { root: 'constructor' }), row('alpha', P + 6), row('x', P + 7, { root: '__proto__', id: A })] });
+  const list = (await F.gw.req('GET', '/instances.json')).json.instances;
+  assert.deepEqual(list.slice(0, 8), [null, 7, 'x', [], {}, { port: P + 1 }, { root: 5, port: P + 2 }, { root: '/srv/odd', port: { valueOf: 1, toString: 1 } }]);
+  assert.match(list[8].id, ID, 'a huge name takes no id away');
+  assert.equal(Object.hasOwn(list[9], 'id'), false, 'a root too long to keep has none');
+  assert.match(list[10].id, ID);
+  assert.match(list[11].id, ID);
+  assert.equal(Object.hasOwn(list[12], 'id'), false, 'nor has a root that is a prototype\'s name');
+  assert.deepEqual(Object.values(F.state().projects).map((x) => [x.root, x.names]), [['/srv/huge', []], ['constructor', ['__proto__']], ['/srv/alpha', ['alpha']]]);
+  assert.equal((await F.gw.req('GET', '/instances.json')).json.instances.length, 13, 'and again');
+});
+
+test('an answer too deep to be written again is no list, and the gateway stays up', async (t) => {
+  const F = await box(t, 'deep', { list: [] });
+  F.raw = `{"hub":1,"instances":[{"id":"${A}","x":${'['.repeat(200000)}${']'.repeat(200000)}}]}`;
+  assert.equal((await F.gw.req('GET', '/instances.json')).body, '{"hub":1,"instances":[],"down":true}');
+  F.raw = '{"hub":1,"instances":"none"}';
+  assert.equal((await F.gw.req('GET', '/instances.json')).body, F.raw, 'one that holds no list goes on as it came');
+});
+
+test('with a state file that can\'t be written, the rows carry no id, and the list still goes out', async (t) => {
+  const F = await box(t, 'unwritable', { list: [row('alpha', P, { id: B, was: ['beta'] })] });
+  // the file a save writes first
+  const tmp = path.join(F.gw.dir, `state.json.${process.pid}.tmp`);
+  fs.mkdirSync(tmp);
+  for (let i = 0; i < 2; i++) {
+    const x = (await F.rows())['/srv/alpha'];
+    assert.deepEqual([x.name, Object.hasOwn(x, 'id'), Object.hasOwn(x, 'was')], ['alpha', false, false]);
+  }
+  assert.equal(F.gw.logs.filter((m) => /ids can't be kept/.test(m)).length, 1, 'said once');
+  fs.rmdirSync(tmp);
+  const x = (await F.rows())['/srv/alpha'];
+  assert.deepEqual([x.id, x.was], [Object.keys(F.state().projects)[0], []], 'and once it can be, the id is a stored one');
+});

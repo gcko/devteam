@@ -61,6 +61,7 @@ import { gatewayDir } from './base.mjs';
 import { gatewayHubPage } from './assets.mjs';
 import { gitBlobId } from './assets.mjs';
 import { gitTreeId } from './assets.mjs';
+import { giveIds } from './base.mjs';
 import { here } from './base.mjs';
 import { hex256 } from './assets.mjs';
 import { hostable } from './base.mjs';
@@ -70,6 +71,7 @@ import { hubGrantSave } from './assets.mjs';
 import { hubSignature } from './base.mjs';
 import { inboxNews } from './assets.mjs';
 import { listedByPort } from './base.mjs';
+import { listedByRoot } from './base.mjs';
 import { manifestProblem } from './assets.mjs';
 import { mapPool } from './assets.mjs';
 import { memoryParams } from './assets.mjs';
@@ -1135,9 +1137,46 @@ export function createGateway(opts = {}) {
     // the whole answer, not only each pause in it: one sent a byte at a time would hold the poller
     deadline = setTimeout(() => { up.destroy(); none(); }, opts.hubDeadlineMs ?? 15000);
   });
+  // project-ids@1: the list with each row's `id` and `was` the gateway's own, the ids of new projects
+  // and new names saved first. A row it gives none (off the port block, or the state file can't be
+  // read or written) loses what it came with. Any string may be in the list, so roots are a Map's keys.
+  let idsWhy = null;
+  const idRows = (list) => {
+    const given = new Map();
+    try {
+      const now = store.load();
+      if (now.passkeys.length > 0) {
+        const rows = listedByRoot(list, BLOCK);
+        const { projects: kept, changed } = giveIds(now.projects ?? {}, rows);
+        if (changed) store.save({ ...now, projects: kept });
+        const nameOf = new Map(rows.map((x) => [x.root, x.name]));
+        for (const [id, p] of Object.entries(kept)) if (nameOf.has(p.root)) given.set(p.root, { id, was: p.names.filter((n) => n !== nameOf.get(p.root)) });
+      }
+      idsWhy = null;
+    } catch (e) {
+      given.clear();
+      if (e.message !== idsWhy) log(`the projects' ids can't be kept, so the hub's list goes without them: ${e.message}`);
+      idsWhy = e.message;
+    }
+    const onBlock = (x) => { try { return BLOCK.includes(Number(x.port)); } catch { return false; } };
+    return list.map((x) => {
+      if (!x || typeof x !== 'object') return x;
+      const ours = given.has(x.root) && onBlock(x) ? given.get(x.root) : null;
+      if (!ours && !Object.hasOwn(x, 'id') && !Object.hasOwn(x, 'was')) return x;
+      const { id, was, ...rest } = x;
+      return { ...rest, ...ours };
+    });
+  };
   // No hub answering (nothing on the port, or an answer no list could be) is the empty list with
-  // down: true, which only this fallback ever sets: the page says the hub isn't answering.
-  const instances = async (req, res) => send(res, 200, 'application/json', (await hubList()) ?? JSON.stringify({ hub: 1, instances: [], down: true }));
+  // down: true, which only this fallback ever sets: the page says the hub isn't answering. A list
+  // nested too deep to be written again is such an answer.
+  const instances = async (req, res) => {
+    let body = await hubList();
+    let said = null;
+    try { said = JSON.parse(body); } catch {}
+    if (Array.isArray(said?.instances)) { try { body = JSON.stringify({ ...said, instances: idRows(said.instances) }); } catch { body = null; } }
+    return send(res, 200, 'application/json', body ?? JSON.stringify({ hub: 1, instances: [], down: true }));
+  };
   // The machine's memory readings (machine-memory@1, the hub's /memory.json), for the Overview's
   // memory line, after the session check. Only since and after go to the hub, each once and checked
   // here first, in the path the gateway builds itself: never thin, which the hub takes only from
@@ -1379,6 +1418,8 @@ export function createGateway(opts = {}) {
       let list = null;
       try { list = JSON.parse(body).instances; } catch {}
       if (!Array.isArray(list)) return;
+      // before the load below, whose save would drop the ids given here
+      list = idRows(list);
       const before = store.load();
       const now = Date.now();
       for (const [r, t] of lastSent) if (now - t >= PUSH_REST_MS) lastSent.delete(r);
