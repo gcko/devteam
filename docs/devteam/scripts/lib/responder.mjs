@@ -140,6 +140,14 @@ import { withLock } from './log.mjs';
 import { writeJsonAtomic } from './probes.mjs';
 import { writerClass } from './log.mjs';
 /* imports end */
+// The session-start hook with which an agent reports its own process (agentRecord in sessions.mjs).
+// $PPID is read by the shell the agent starts the hook in, so it is the agent whatever started that.
+// Silent, and never a failure: what a hook prints goes into the conversation.
+export const agentHook = {
+  command: (name) => `p=$PPID; n=${shq(process.execPath)}; [ -x "$n" ] || n=node; NODE_OPTIONS= "$n" ${shq(path.join(mainRoot, 'docs', 'devteam', 'scripts', 'devteam.mjs'))} agent-here ${shq(name)} --pid "$p" </dev/null >/dev/null 2>&1 || :`,
+  // Claude Code's, for a policy file. It runs again on a resume, a clear and a compaction.
+  claude: (name) => [{ hooks: [{ type: 'command', command: agentHook.command(name), timeout: 30 }] }],
+};
 /* responder-session start */
 // The thread responder (kit-103; fast-threads.md §The session): a second, narrow session that
 // answers the owner's thread turns at once while the supervisor works, and hands the rest over.
@@ -392,7 +400,7 @@ export const bashOkHook = () => {
 export function claudePolicy(name, s, mb, { stopHook = false, fastMode = false } = {}) {
   const policy = path.join(runDir, 'agent', `${name}-claude.json`);
   fs.mkdirSync(path.dirname(policy), { recursive: true });
-  const hooks = { PreToolUse: bashOkHook(), ...(stopHook ? { Stop: [{ hooks: [{ type: 'command', command: `node '${path.join(mainRoot, 'docs', 'devteam', 'scripts', 'devteam.mjs')}' stop-ok` }] }] } : {}) };
+  const hooks = { PreToolUse: bashOkHook(), ...(stopHook ? { Stop: [{ hooks: [{ type: 'command', command: `node '${path.join(mainRoot, 'docs', 'devteam', 'scripts', 'devteam.mjs')}' stop-ok` }] }] } : {}), SessionStart: agentHook.claude(name) };
   fs.writeFileSync(policy, `${JSON.stringify({ permissions: { deny: deniedFor(s.worker_denied_commands, mb).map((c) => `Bash(${c})`) }, hooks, ...(fastMode ? { fastMode: true } : {}) }, null, 2)}\n`);
   return policy;
 }
@@ -402,7 +410,7 @@ export const supervisorPolicyFile = () => path.join(runDir, 'agent', 'supervisor
 export function supervisorPolicy() {
   const policy = supervisorPolicyFile();
   fs.mkdirSync(path.dirname(policy), { recursive: true });
-  fs.writeFileSync(policy, `${JSON.stringify({ env: { DEVTEAM_SUPERVISOR_POLICY: policy }, hooks: { PreToolUse: bashOkHook(), Stop: [{ hooks: [{ type: 'command', command: `node '${path.join(mainRoot, 'docs', 'devteam', 'scripts', 'devteam.mjs')}' stop-ok --supervisor` }] }] } }, null, 2)}\n`);
+  fs.writeFileSync(policy, `${JSON.stringify({ env: { DEVTEAM_SUPERVISOR_POLICY: policy }, hooks: { PreToolUse: bashOkHook(), Stop: [{ hooks: [{ type: 'command', command: `node '${path.join(mainRoot, 'docs', 'devteam', 'scripts', 'devteam.mjs')}' stop-ok --supervisor` }] }], SessionStart: agentHook.claude('supervisor') } }, null, 2)}\n`);
   return policy;
 }
 // Why a Claude Code command can't take a policy of the kit's, or null: it has a --settings of its own

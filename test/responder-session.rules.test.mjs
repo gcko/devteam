@@ -101,7 +101,10 @@ test('R8: the responder gets the workers\' deny rules and no Stop hook; responde
     const kitMjs = path.join(F.old, 'docs', 'devteam', 'scripts', 'devteam.mjs');
     const { command } = w.hooks.PreToolUse[0].hooks[0];
     assert.ok(command.includes(` '${kitMjs}' bash-ok 42; `) && command.endsWith('; exit 2'), command);
-    const want = `${JSON.stringify({ permissions: { deny: DEFAULT_POLICY_DENY.map((c) => `Bash(${c})`) }, hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command, timeout: 30, onFailure: 'block' }] }], Stop: [{ hooks: [{ type: 'command', command: `node '${kitMjs}' stop-ok` }] }] } }, null, 2)}\n`;
+    // and the hook that reports its agent's process (test/agent-pid-from-launch.test.mjs)
+    const { SessionStart } = w.hooks;
+    assert.ok(SessionStart?.[0].hooks[0].command.includes(` '${kitMjs}' agent-here 'ch-01-a' `), 'the hook that reports its process');
+    const want = `${JSON.stringify({ permissions: { deny: DEFAULT_POLICY_DENY.map((c) => `Bash(${c})`) }, hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command, timeout: 30, onFailure: 'block' }] }], Stop: [{ hooks: [{ type: 'command', command: `node '${kitMjs}' stop-ok` }] }], SessionStart } }, null, 2)}\n`;
     assert.equal(cliRead(fs.readFileSync, fs, path.join(F.old, 'docs/devteam/run/agent/ch-01-a-claude.json'), 'utf8'), want, "the worker's policy file");
     assert.deepEqual(p.permissions.deny, w.permissions.deny, "a worker's list");
     assert.ok(w.hooks?.Stop, 'the worker has its Stop hook; the responder has none');

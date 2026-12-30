@@ -171,3 +171,116 @@ test('agent-here records nothing under a wrong session name, and one file howeve
     assert.deepEqual(files(F), [`x-1.${pid}.${startOf(pid)}`]);
   } finally { F.done(); }
 });
+
+test('a worker on Claude Code: the agent\'s own process, not the launcher\'s; given again after a restart', { skip: canRun ? false : 'no tmux or no /proc' }, async () => {
+  const F = fixture('apworker', { resume: CLAUDE_RESUME });
+  try {
+    F.worker('demo-01-a');
+    const a = await agentOf(resume(F, 'demo-01-a'), 'the worker');
+    assert.ok(a.hook, 'its start has the hook');
+    isAgent(F, 'demo-01-a', a);
+    const fleet = F.run(['fleet', 'status', '--json', '--no-fetch'], OFF);
+    assert.deepEqual(JSON.parse(fleet.stdout).blockers.filter((b) => b.includes('files in run/')), [], 'its record is a file the kit knows');
+    const job = await signal(a, 'SIGUSR1', 'job');
+    const B = bounds(F);
+    assert.deepEqual(B.known('demo-01-a'), [a.pid], 'the agent, and neither its launcher nor what it starts');
+    for (const [p, agent] of [[a.pid, true], [a.ppid, false], [job.pid, false]]) assert.deepEqual(B.whose(p), ['demo-01-a', agent]);
+    // it ends, and is resumed in the same window
+    process.kill(a.pid, 'SIGTERM');
+    await gone(a.pid);
+    assert.deepEqual(agentRecord.live(runOf(F)), [], 'an agent that has ended is given no more');
+    const b = await agentOf(resume(F, 'demo-01-a'), 'the resumed worker');
+    assert.notEqual(b.pid, a.pid);
+    isAgent(F, 'demo-01-a', b);
+    assert.deepEqual(files(F), [`demo-01-a.${b.pid}.${b.start}`], 'and its file is tidied');
+  } finally { F.done(); }
+});
+
+test('an agent that starts itself again under itself is given both times', { skip: canRun ? false : 'no tmux or no /proc' }, async () => {
+  const F = fixture('apagain', { resume: CLAUDE_RESUME });
+  try {
+    F.worker('demo-02-a');
+    const a = await agentOf(resume(F, 'demo-02-a'), 'the worker');
+    const b = await signal(a, 'SIGUSR2', 'hook');
+    assert.ok(b.child);
+    const got = agentRecord.live(runOf(F));
+    assert.deepEqual(got.map((r) => r.pid).sort(), [a.pid, b.pid].sort());
+    assert.deepEqual(bounds(F).known('demo-02-a'), sorted(a.pid, b.pid));
+  } finally { F.done(); }
+});
+
+test('the same with its report lost or still to come: it is given all the same, and what it starts is not', { skip: canRun ? false : 'no tmux or no /proc' }, async () => {
+  const F = fixture('aplost', { resume: CLAUDE_RESUME });
+  try {
+    F.worker('demo-06-a');
+    const a = await agentOf(resume(F, 'demo-06-a'), 'the worker');
+    const one = bounds(F);
+    assert.deepEqual(one.agents.map((r) => r.pid), [a.pid]);
+    write(path.join(BIN, 'lose'), '');
+    const b = await signal(a, 'SIGUSR2', 'hook');
+    const job = await signal(b, 'SIGUSR1', 'job');
+    assert.deepEqual(files(F), [`demo-06-a.${a.pid}.${a.start}`], 'only the first is recorded');
+    // the look before it knew the first alone
+    const two = bounds(F, one);
+    assert.deepEqual(two.agents, [{ name: 'demo-06-a', pid: a.pid, start: a.start }, { name: 'demo-06-a', pid: b.pid, start: b.start }]);
+    assert.deepEqual(two.known('demo-06-a'), sorted(a.pid, b.pid));
+    assert.deepEqual(two.whose(job.pid), ['demo-06-a', false]);
+  } finally { fs.rmSync(path.join(BIN, 'lose'), { force: true }); F.done(); }
+});
+
+test('an agent that a job starts is never given; one started by the session\'s exact command is', { skip: canRun ? false : 'no tmux or no /proc' }, async () => {
+  const F = fixture('apnested', { resume: CLAUDE_RESUME });
+  try {
+    F.worker('demo-07-a');
+    const a = await agentOf(resume(F, 'demo-07-a'), 'the worker');
+    const one = bounds(F);
+    const c = await signal(a, 'SIGALRM', 'hook');
+    assert.equal(c.hook, false, 'it has no hook of the kit\'s');
+    const two = bounds(F, one);
+    assert.deepEqual(two.agents, [{ name: 'demo-07-a', pid: a.pid, start: a.start }]);
+    assert.deepEqual(two.known('demo-07-a'), [a.pid]);
+    for (const p of [c.ppid, c.pid]) assert.deepEqual(two.whose(p), ['demo-07-a', false], 'the script and its agent');
+    // it can't be told from an agent that started itself again: given; what it starts is not
+    write(path.join(BIN, 'exact'), '');
+    const d = await signal(a, 'SIGALRM', 'hook');
+    assert.equal(d.hook, true);
+    const job = await signal(d, 'SIGUSR1', 'job');
+    const three = bounds(F, two);
+    assert.deepEqual(three.agents.map((r) => r.pid).sort(), [a.pid, d.pid].sort());
+    assert.deepEqual(three.known('demo-07-a'), sorted(a.pid, d.pid));
+    for (const p of [c.ppid, c.pid, job.pid]) assert.deepEqual(three.whose(p), ['demo-07-a', false]);
+  } finally { fs.rmSync(path.join(BIN, 'exact'), { force: true }); F.done(); }
+});
+
+test('a supervisor started in a plain terminal: its own process', { skip: canRun ? false : 'no tmux or no /proc' }, async () => {
+  const F = fixture('apsup', { resume: CLAUDE_RESUME });
+  try {
+    F.ensureSession();
+    // a terminal that isn't tmux's, as far as the kit can tell
+    const dt = path.join(F.root, 'docs/devteam/scripts/devteam.mjs');
+    const env = F.env({ ...OFF, DEVTEAM_ROLE: '', DEVTEAM_MACHINE_EPOCH: 'boot2', SHELL: '/bin/sh', PATH: `${BIN}:${process.env.PATH}` });
+    const go = path.join(F.base, 'terminal.cjs');
+    write(go, `const env = ${JSON.stringify(env)}; for (const k of ['TMUX', 'TMUX_PANE']) delete env[k]; require('child_process').spawnSync(process.execPath, [${JSON.stringify(dt)}, 'recover', '--force', '--here', '--fresh'], { cwd: ${JSON.stringify(F.root)}, env, stdio: 'inherit' });`);
+    const sf = path.join(F.root, 'docs/devteam/project/settings.md');
+    fs.writeFileSync(sf, fs.readFileSync(sf, 'utf8').replace('"project":', '"agent_command": "claude",\n  "project":'));
+    execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-qam', 'agent'], { cwd: F.root });
+    const a = await agentOf(() => { execFileSync('tmux', ['new-window', '-d', '-t', `=${F.session}:`, '-n', 'terminal', `${process.execPath} ${go}`]); }, 'the supervisor');
+    isAgent(F, 'supervisor', a);
+  } finally { F.done(); }
+});
+
+test('the hook says nothing and never fails, where nothing can be recorded and where the kit is gone', { skip: linux ? false : 'no /proc' }, () => {
+  const F = fixture('apsilent');
+  try {
+    const policy = F.run(['supervisor-policy'], OFF).stdout.trim().split('\n').at(-1);
+    const { command } = JSON.parse(fs.readFileSync(policy, 'utf8')).hooks.SessionStart[0].hooks[0];
+    const dt = path.join(F.root, 'docs/devteam/scripts/devteam.mjs');
+    assert.ok(command.includes(dt), 'it runs the main checkout\'s kit');
+    const kit = (f, t) => { write(path.join(F.base, f), t); return command.replace(dt, path.join(F.base, f)); };
+    for (const [c, what] of [[command, 'no terminal'], [command.replace(dt, path.join(F.base, 'none.mjs')), 'no kit'], [kit('older.mjs', "console.log('unknown command'); console.error('unknown command'); process.exit(1);"), 'a kit without the command'], [kit('broken.mjs', 'const = ;'), 'a kit that is broken']]) {
+      const r = spawnSync('setsid', ['-w', '/bin/sh', '-c', c], { cwd: F.root, env: F.env(), encoding: 'utf8' });
+      assert.deepEqual([r.status, r.stdout, r.stderr], [0, '', ''], what);
+    }
+    assert.deepEqual(files(F), []);
+  } finally { F.done(); }
+});
