@@ -464,12 +464,14 @@ test("C6 PL-S8: the hub, its Your sign-in and the Passkeys page work on the box'
 test("C7 PL-S8: a push's notificationclick selects that project in the open hub", CHROME, async () => {
   const r = await rig();
   await onHub(r);
+  const id = await r.page.ev(`fetch('/instances.json').then((x) => x.json()).then((j) => j.instances.find((x) => x.name === 'beta').id)`);
+  assert.match(id, /^p-[a-z2-7]{8}$/, "beta's id");
   await r.page.ev(`navigator.serviceWorker.register('sw.js').then(() => navigator.serviceWorker.ready).then((x) => { x.active.postMessage({ wake: 1 }); return 1; })`);
   const sw = await poll(() => r.dt.attach((x) => x.type === 'service_worker' && x.url === `${r.box}/sw.js`), "the hub's service worker");
   // Chrome can't click a notification headless: the worker's own handler, given one
   const said = await sw.ev(`(() => { const e = new Event('notificationclick'); e.notification = { close() {}, data: { url: '/#beta' } }; e.waitUntil = (x) => { self.__click = x; }; self.dispatchEvent(e); return Promise.resolve(self.__click).then(() => 'clicked'); })()`);
   assert.equal(said, 'clicked');
-  await waitFor(r.page, `/^\\/p-[a-z2-7]{8}(\\/|$)/.test(location.pathname) && ${shownFrame} === ${JSON.stringify(`${r.at('beta')}/`)}`, 'the hub on beta');
+  await waitFor(r.page, `(location.pathname === '/${id}' || location.pathname.startsWith('/${id}/')) && ${shownFrame} === ${JSON.stringify(`${r.at('beta')}/`)}`, 'the hub on beta');
 });
 
 test('C8 PL-S9: a published page opens with no session', CHROME, async (t) => {
