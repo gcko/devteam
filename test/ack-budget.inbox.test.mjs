@@ -65,7 +65,7 @@ const CLOCKS = {
 };
 
 // the ones whose duration is a measurement: a change in it ends the ruling
-const MEASURED = { 'slow-gate': ['median 2.0 min over 10 runs', 'median 4.5 min over 10 runs'], 'slow-test': ['a.test: median 30s', 'a.test: median 95s'], 'reply-slow': ['a hand-off to the supervisor waits 2.1 min at the median, over 2 min', 'a hand-off to the supervisor waits 47.5 min at the median, over 2 min'], 'probe-costly': ['mean run 4.2s over its 4s budget', 'mean run 58.0s over its 4s budget'] };
+const MEASURED = { 'save-held-long': ["answer held the log's guard for over 2 s, 1 time in the last day; the longest 2.1 s", "answer held the log's guard for over 2 s, 1 time in the last day; the longest 19.0 s"], 'save-replay-slow': ['answer read the whole log for over 45 s, 1 time in the last day; the longest 45.1 s', 'answer read the whole log for over 45 s, 1 time in the last day; the longest 88.0 s'], 'slow-gate': ['median 2.0 min over 10 runs', 'median 4.5 min over 10 runs'], 'slow-test': ['a.test: median 30s', 'a.test: median 95s'], 'reply-slow': ['a hand-off to the supervisor waits 2.1 min at the median, over 2 min', 'a hand-off to the supervisor waits 47.5 min at the median, over 2 min'], 'probe-costly': ['mean run 4.2s over its 4s budget', 'mean run 58.0s over its 4s budget'] };
 
 // The reviewers' probe, for every finding the kit writes: each template's clock moved alone reads the
 // same (but where its duration is a measurement), and its measurement moved alone reads otherwise.
@@ -78,7 +78,7 @@ const OPAQUE = {
   'package-source-npm-ready': 'the package check\'s words', 'package-source-differs': 'the package check\'s words', 'package-pin-skipped': 'the package check\'s words',
 };
 
-const MEASURED_KINDS = ['slow-gate', 'slow-test', 'reply-slow', 'probe-costly'];
+const MEASURED_KINDS = ['slow-gate', 'slow-test', 'reply-slow', 'probe-costly', 'save-held-long', 'save-replay-slow'];
 
 // a finding whose subject carries what it measures, so its detail reads the same whatever moves in it:
 // escaped-defects' subject is the all-time total, and its detail's window count and retro date move with
