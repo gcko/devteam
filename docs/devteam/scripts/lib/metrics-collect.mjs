@@ -67,6 +67,8 @@ import { covered } from './observe.mjs';
 import { dashboardDown } from './accounts.mjs';
 import { dashboardRespawn } from './accounts.mjs';
 import { dateOnly } from './base.mjs';
+import { depWait } from './dep-wait.mjs';
+import { depWaitAskIds } from './dep-wait.mjs';
 import { deployCommit } from './probes.mjs';
 import { deploysSince } from './probes.mjs';
 import { detailClosed } from './decide.mjs';
@@ -454,7 +456,9 @@ export function collectMetrics(since, reviewsSince = 0) {
   const openMsgs = expecting.filter((m) => !replies.has(m.id) && !settledByLanding(m));
   // in a merge line (mergeLines): its move speaks for it, so no finding on its wait, silence or request
   const inLine = mergeLines();
-  const lineAsks = openMsgs.filter((m) => m.kind === 'merge-request' && inLine.has(m.created_by)).map((m) => m.id);
+  // nor on the early merge-request of one whose only wait is its dependencies (depWait)
+  const early = depWaitAskIds(openMsgs, (x) => workerState(x)?.phase ?? null);
+  const lineAsks = openMsgs.filter((m) => (m.kind === 'merge-request' && inLine.has(m.created_by)) || early.has(m.id)).map((m) => m.id);
   const msgWaits = expecting.filter((m) => replies.has(m.id)).map((m) => replies.get(m.id) - Date.parse(m.created_at));
   // not an older kit's stuck-work question: it blocks nothing, and an open one (until the kit closes it,
   // closeStuckQuestions) is no owner falling behind (owner-question-waiting, inbox-stalled, the counts)
@@ -827,9 +831,10 @@ export function collectMetrics(since, reviewsSince = 0) {
     if (p.phase === 'blocked' && h >= 1 && ownerQs.length) add('medium', 'blocked-on-owner', id, `blocked for ${h.toFixed(1)}h on the owner's answer to ${ownerQs.map((q) => q.id).join(', ')}`, 'nothing for the supervisor until it is answered; remind the owner what it blocks if it sits');
     // blocked with nothing in the owner's Inbox about it: if it waits on the owner, the question was
     // never asked (one put only in the supervisor's chat never reaches the Inbox or the dashboard)
-    // blocked only on dependencies that haven't merged, with nothing asked of the supervisor: it
-    // waits as planned (status says WAITING ON <ids> TO MERGE), and isn't a stuck session
-    else if (p.phase === 'blocked' && (ts.get(id)?.depends_on ?? []).some((d) => !landedSha(d)) && !openMsgs.some((m) => m.created_by === id || m.ticket === id)) {}
+    // blocked only on dependencies that haven't merged, with nothing asked of the supervisor but an early
+    // merge-request (depWait): it waits as planned (status says WAITING ON <ids> TO
+    // MERGE), and isn't a stuck session
+    else if (p.phase === 'blocked' && depWait(id, p.phase).length) {}
     // held (an owner question naming it, or ticket hold) or no longer live (superseded, merged, its
     // goal parked or let go): the supervisor already acted, as this finding asks
     // in its repo's merge line (a merge-request standing, mergeLines): queued, its move speaks for it
@@ -840,7 +845,8 @@ export function collectMetrics(since, reviewsSince = 0) {
     if (p.phase === 'awaiting-word' && h >= 1 && ownerQs.length) add('medium', 'blocked-on-owner', id, `waiting for the word for ${h.toFixed(1)}h on the owner's answer to ${ownerQs.map((q) => q.id).join(', ')}`, 'nothing for the supervisor until it is answered; remind the owner what it blocks if it sits');
     // held (ticket hold, or an open owner question naming it) or no longer live: the supervisor chose
     // the wait, as with blocked above, and its next move is the hold's (release it, or ask)
-    else if (p.phase === 'awaiting-word' && h >= 1 && !inLine.has(id) && !H.has(id) && !(t && isHeld(t)) && live(id)) add('medium', 'waiting-on-supervisor', id, `waiting for the stage or merge word for ${h.toFixed(1)}h`, 'answer its review-request: give the word, run merge, or say what is missing');
+    // its word the merge, waiting only on its unmerged dependencies (depWait): a chain wait, not the supervisor's
+    else if (p.phase === 'awaiting-word' && h >= 1 && !inLine.has(id) && !H.has(id) && !(t && isHeld(t)) && live(id) && !depWait(id, p.phase).length) add('medium', 'waiting-on-supervisor', id, `waiting for the stage or merge word for ${h.toFixed(1)}h`, 'answer its review-request: give the word, run merge, or say what is missing');
   }
   // a planner can't log phase blocked: it says so in a blocked message, shown while unanswered. It is
   // held through waiting_on_owner (a question on its goal, or linking its branch), never --blocks; one
@@ -867,7 +873,7 @@ export function collectMetrics(since, reviewsSince = 0) {
     const waitingOnSupervisor = openMsgs.some((m) => m.created_by === id);
     const exited = activeWorker(id) ? agentExited(id) : null;
     if (exited) add('high', 'agent-exited', id, exited.replace(/; resume it first$/, ''), `resume it: worker ${id} --resume (supervisor.md, recovery)`);
-    else if (activeWorker(id) && wait?.kind !== 'account' && !inLine.has(id) && !['awaiting-word', 'blocked'].includes(w.phase) && !waitingOnOwner && !waitingOnSupervisor && w.minutes_silent > settings.stale_after_minutes && !isHeld(ts.get(id)) && !stoppedLaunch(id) && !(sessionSuspended(id) && heldPending(suspendedHeldKey(id))) && !backgroundWork(id, w.minutes_silent, settings) && !endedSinceLaunch(id)) add('high', 'stale-worker', id, ...(windowGone(id) ? [`silent for ${w.minutes_silent} min (phase ${w.phase}) and ${sessionSuspended(id) ? 'it is suspended with no line held to wake it' : 'its tmux window is gone'}`, `resume it: worker ${id} --resume (supervisor.md, recovery)`] : [...(idleOnApiError(id) ? [`silent for ${w.minutes_silent} min (phase ${w.phase}), stopped on an API or network error`, `nudge it: send ${id} "the network dropped; carry on from where you were"`] : idleWithShell(id) ? [`silent for ${w.minutes_silent} min (phase ${w.phase}), idle at its prompt with a background shell still running${pastBackgroundCap(w.minutes_silent, settings) ? ` past background_work_max_hours (${backgroundWorkHours(settings)} h): a hung command, or a result it lost` : ' and nothing under it using CPU'}`, `nudge it: send ${id} "check your background shell's result and carry on" (an agent can lose the result across a compaction)`] : [`silent for ${w.minutes_silent} min (phase ${w.phase})`, 'check its pane; resume it (supervisor.md, recovery)'])]));
+    else if (activeWorker(id) && wait?.kind !== 'account' && !inLine.has(id) && !['awaiting-word', 'blocked'].includes(w.phase) && !waitingOnOwner && !waitingOnSupervisor && w.minutes_silent > settings.stale_after_minutes && !isHeld(ts.get(id)) && !stoppedLaunch(id) && !(sessionSuspended(id) && heldPending(suspendedHeldKey(id))) && !backgroundWork(id, w.minutes_silent, settings) && !endedSinceLaunch(id) && !depWait(id, w.phase).length) add('high', 'stale-worker', id, ...(windowGone(id) ? [`silent for ${w.minutes_silent} min (phase ${w.phase}) and ${sessionSuspended(id) ? 'it is suspended with no line held to wake it' : 'its tmux window is gone'}`, `resume it: worker ${id} --resume (supervisor.md, recovery)`] : [...(idleOnApiError(id) ? [`silent for ${w.minutes_silent} min (phase ${w.phase}), stopped on an API or network error`, `nudge it: send ${id} "the network dropped; carry on from where you were"`] : idleWithShell(id) ? [`silent for ${w.minutes_silent} min (phase ${w.phase}), idle at its prompt with a background shell still running${pastBackgroundCap(w.minutes_silent, settings) ? ` past background_work_max_hours (${backgroundWorkHours(settings)} h): a hung command, or a result it lost` : ' and nothing under it using CPU'}`, `nudge it: send ${id} "check your background shell's result and carry on" (an agent can lose the result across a compaction)`] : [`silent for ${w.minutes_silent} min (phase ${w.phase})`, 'check its pane; resume it (supervisor.md, recovery)'])]));
   }
   for (const p of planners()) {
     const who = `plan-${p.feature}`;

@@ -40,6 +40,7 @@ import { coverageGap } from './reviews.mjs';
 import { criticalPath } from './graph.mjs';
 import { decisionFor } from './questions.mjs';
 import { depCycles } from './next-moves.mjs';
+import { depWait } from './dep-wait.mjs';
 import { deriveStatus } from './panes.mjs';
 import { detailNext } from './decide.mjs';
 import { detailOutcome } from './decide.mjs';
@@ -1283,18 +1284,17 @@ export function cmdStatus() {
     return json({ generated_at: nowIso(), tickets, ...(sessions.length ? { thread_sessions: sessions } : {}), reviews: reviewStats(), ...(holds.length ? { merge_holds: holds } : {}) });
   }
   const stale = loadSettings().stale_after_minutes;
-  const asking = idsAwaitingReply();
   for (const r of rows) {
-    const waiting = ['awaiting-word', 'blocked'].includes(r.phase) && !r.merge_sha;
+    const deps = r.merge_sha ? [] : depWait(r.id, r.phase);
+    const waiting = (['awaiting-word', 'blocked'].includes(r.phase) || deps.length > 0) && !r.merge_sha;
     // held on purpose or stopped before it ran: never stale (a held one shows its hold, which wins)
     const held = r.held && r.phase !== 'done' && !r.merge_sha ? r.held : null;
     // waiting on background work of its own (a long test run in a background shell) is working, up to
     // background_work_max_hours of silence (backgroundWork)
     const isStale = r.minutes_silent > stale && !waiting && !['done', 'parked'].includes(r.phase) && !r.merge_sha && !held && !r.not_started && !backgroundWork(r.id, r.minutes_silent);
-    // a blocked ticket whose dependencies haven't merged, and that asked the supervisor nothing still
-    // unanswered, waits on them, not on the supervisor: say which. awaiting-word is always the
-    // supervisor's word to give (a plan-ahead ticket's approval too); so is an unanswered message.
-    const deps = r.phase === 'blocked' && !asking.has(r.id) ? (r.depends_on ?? []).filter((d) => !landedSha(d)) : [];
+    // a ticket whose only wait is its unmerged dependencies (depWait: an early merge-request asks nothing)
+    // waits on them, not on the supervisor: say which. Any other wait in awaiting-word (a plan-ahead
+    // approval too) or unanswered message, a note naming a dependency too, is the supervisor's.
     const waitsOn = deps.length ? ` WAITING ON ${deps.join(', ')} TO MERGE` : ' WAITING ON SUPERVISOR';
     // in its repo's merge line (mergeLines); alone in it, it waits on the supervisor like any other
     const q = mergeLines().get(r.id);

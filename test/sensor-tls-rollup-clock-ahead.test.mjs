@@ -30,7 +30,7 @@ const put = (F, name, file, text) => { fs.mkdirSync(F.dir(name), { recursive: tr
 // none crosses midnight on its own
 const at = (ms) => ms - Date.now();
 const NOON = Date.parse(`${dayOf(Date.now())}T12:00:00.000Z`);
-const rollups = (F, name) => F.kinds(name, 'reading').map((o) => ({ day: o.source_key.split(':').at(-1), detail: o.detail }));
+const rollups = (F, name) => F.kinds(name, 'reading').map((o) => ({ id: o.id, day: o.source_key.split(':').at(-1), detail: o.detail }));
 // a probe that prints what its own file says now
 const said = (name) => path.join(mine, `${name}.jsonl`);
 const say = (name, ...events) => fs.writeFileSync(said(name), events.map((e) => `${JSON.stringify(e)}\n`).join(''));
@@ -92,12 +92,16 @@ describe('sensor-tls-rollup-clock-ahead', { concurrency: 4 }, () => {
     await both(NOON + 2 * DAY);
     assert.deepEqual(rollups(F, 'h').map((x) => x.day), [today], 'R2 control: the poll ahead rolled up today, not over yet');
     assert.deepEqual(rollups(F, 's').map((x) => x.day), [today, tomorrow], "R2 control: and a stream's tomorrow too");
+    // The lines written since, told by id, not by place: the log has a file a month, read in name order, and on a
+    // month's last day but one the clock two days ahead writes the early lines in next month's
+    const early = new Set(['h', 's'].flatMap((n) => rollups(F, n).map((x) => x.id)));
+    const since = (n) => rollups(F, n).filter((x) => !early.has(x.id));
     await both(NOON);
     assert.equal(rollups(F, 'h').length + rollups(F, 's').length, 3, 'R2a: the clock right the same day, none is rolled up: today is not over');
     await both(midnight + 5 * 60000);
-    assert.match(rollups(F, 'h')[1]?.detail ?? 'no second rollup', new RegExp(`^${today} \\(UTC\\): up 100% of 2 checks`), 'R2b: today is rolled up again once it is over, with all its checks');
+    assert.match(since('h')[0]?.detail ?? 'no second rollup', new RegExp(`^${today} \\(UTC\\): up 100% of 2 checks`), 'R2b: today is rolled up again once it is over, with all its checks');
     await polled(F, 's', at(midnight + DAY + 5 * 60000));
-    assert.deepEqual(rollups(F, 's').slice(2).map((x) => x.day), [today, tomorrow], "R2c: and a stream's today and tomorrow, each once it is over, in order");
+    assert.deepEqual(since('s').map((x) => x.day), [today, tomorrow], "R2c: and a stream's today and tomorrow, each once it is over, in order");
   });
 
   test('R3 a clock an hour ahead that passes its own midnight: the day it rolled up early is rolled up again once it is over', async () => {

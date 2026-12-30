@@ -30,6 +30,7 @@
 // - +48/49 lib/dashboard-overview-goals-fixture.mjs
 // - +50..75 lib/kit-1211-gateway.mjs: the gateway tests' hub (+50) and instance block (+51..75)
 // - +76..99 gateway.test.mjs's dev server on ::1 alone (devServerV6), beside that block
+// - +52/53 lib/kit-2299-progress-changelog.mjs
 // - +60 and up lib/canvas-saving-fixture.mjs: a hub for each project a file makes
 // - +62..79 fixtures/artifact-viewer/harness.mjs: the preview relays
 // - +66/67 lib/dashboard-library-fixture.mjs
