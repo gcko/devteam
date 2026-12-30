@@ -297,9 +297,12 @@ test('the hook says nothing and never fails, where nothing can be recorded and w
 // a start as kit-2106 types it: the table's arguments, in a pane, through the launcher
 const inPane = (F, name, args) => () => { F.ensureSession(); const go = path.join(F.base, `${name}.sh`); write(go, [path.join(BIN, 'codex'), ...args].map((w) => `'${w.replaceAll("'", "'\\''")}'`).join(' ')); execFileSync('tmux', ['new-window', '-d', '-t', `=${F.session}:`, '-n', name, '-c', F.root, `DEVTEAM_HOME='${fs.realpathSync(F.root)}' DEVTEAM_ROLE=worker DEVTEAM_TICKET=${name} sh ${go}`]); };
 // asked in a kit that has started, as a launch asks it
-const codexHook = (F, bin) => {
+const hookAsk = (F, bin) => {
   const at = (f) => JSON.stringify(path.join(F.root, 'docs/devteam/scripts', f));
-  const r = spawnSync(process.execPath, ['--input-type=module', '-e', `process.argv[1] = ${at('cli.mjs')}; await (await import(${at('lib/state.mjs')})).init(); const { agentHook } = { ...await import(${at('lib/responder.mjs')}) }; console.log('\\nHOOK ' + JSON.stringify(!agentHook ? 'no agentHook' : agentHook.codex('demo-03-a', ${JSON.stringify(bin)}, ${JSON.stringify(F.root)})));`], { cwd: F.root, env: F.env(), encoding: 'utf8' });
+  return ['--input-type=module', '-e', `process.argv[1] = ${at('cli.mjs')}; await (await import(${at('lib/state.mjs')})).init(); const { agentHook } = { ...await import(${at('lib/responder.mjs')}) }; console.log('\\nHOOK ' + JSON.stringify(!agentHook ? 'no agentHook' : agentHook.codex('demo-03-a', ${JSON.stringify(bin)}, ${JSON.stringify(F.root)})));`];
+};
+const codexHook = (F, bin) => {
+  const r = spawnSync(process.execPath, hookAsk(F, bin), { cwd: F.root, env: F.env(), encoding: 'utf8' });
   const got = JSON.parse(/^HOOK (.*)$/m.exec(r.stdout)?.[1] ?? assert.fail(r.stderr));
   assert.notEqual(got, 'no agentHook', 'lib/responder.mjs has no agentHook');
   return got;
@@ -344,15 +347,28 @@ test('Codex that answers in two parts and goes on talking: its hook is read once
     assert.equal(got.key, 'k:é');
   } finally { F.done(); }
 });
+// those of the silent one and its launcher that run
+const hung = (bin) => fs.readdirSync('/proc').filter((p) => { try { const w = fs.readFileSync(`/proc/${p}/cmdline`, 'utf8').split('\0'); return /^\d+$/.test(p) && (w[1] === bin || (w[1] === AGENT && w[2] === 'codex-hung')); } catch { return false; } });
+const noneHung = async (bin, why) => { for (let n = 0; n < 50 && hung(bin).length; n++) await new Promise((r) => setTimeout(r, 100)); assert.deepEqual(hung(bin), [], why); };
 test('Codex that stays and says nothing: no hook, in time, and it is ended with its launcher', { skip: linux ? false : 'no /proc' }, async () => {
   const F = fixture('aphung');
   try {
     const bin = codexLike(F, 'codex-hung'), t0 = Date.now();
     assert.equal(codexHook(F, bin), null);
     assert.ok(Date.now() - t0 < 25000, 'it was not waited for');
-    const left = () => fs.readdirSync('/proc').filter((p) => { try { const w = fs.readFileSync(`/proc/${p}/cmdline`, 'utf8').split('\0'); return /^\d+$/.test(p) && (w[1] === bin || (w[1] === AGENT && w[2] === 'codex-hung')); } catch { return false; } });
-    for (let n = 0; n < 20 && left().length; n++) await new Promise((r) => setTimeout(r, 100));
-    assert.deepEqual(left(), [], 'neither outlives the call');
+    await noneHung(bin, 'neither outlives the call');
+  } finally { F.done(); }
+});
+
+test('Codex asked by a kit that is stopped meanwhile is ended with it, its launcher too', { skip: linux ? false : 'no /proc' }, async () => {
+  const F = fixture('apstop');
+  try {
+    const bin = codexLike(F, 'codex-hung');
+    // as a Ctrl-C, a closed terminal and a stop reach it: the kit's whole group at once
+    const kits = ['SIGINT', 'SIGHUP', 'SIGTERM'].map((signal) => [signal, spawn(process.execPath, hookAsk(F, bin), { cwd: F.root, env: F.env(), stdio: 'ignore', detached: true })]);
+    await until(() => hung(bin).length === 2 * kits.length, 'each to ask its Codex');
+    for (const [signal, kit] of kits) process.kill(-kit.pid, signal);
+    await noneHung(bin, 'none outlives the kit that asked');
   } finally { F.done(); }
 });
 
