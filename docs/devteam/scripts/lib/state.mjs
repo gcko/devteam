@@ -340,13 +340,16 @@ if (process.argv[2] === 'bash-ok') {
     const skipSubst = (i, close) => {
       let depth = 1;
       const pending = [];
+      let comment = false; // in one, $'…' has no escapes: its ' may stand alone
       for (let j = i; j < s.length; j++) {
         const c = s[j];
+        if (c === '\n') comment = false;
+        else if (c === '#' && /[\s;&|(]/.test(s[j - 1])) comment = true;
         if (c === '\\') { j++; continue; }
         if (c === '\n' && pending.length) { let k = j + 1; while (pending.length) { const h = pending.shift(); k = skipBody(k, h.delim, h.tabs); } j = k - 1; continue; }
         if (close === ')' && c === '<' && s[j + 1] === '<' && s[j + 2] !== '<') { const h = heredocAt(j); if (h.delim) pending.push(h); j = h.end - 1; continue; }
         if (close === ')' && c === '$' && s[j + 1] === '$') { j++; continue; }
-        if (close === ')' && c === '$' && s[j + 1] === "'") { let k = j + 2; while (k < s.length && s[k] !== "'") k += s[k] === '\\' ? 2 : 1; j = k; continue; }
+        if (close === ')' && !comment && c === '$' && s[j + 1] === "'") { let k = j + 2; while (k < s.length && s[k] !== "'") k += s[k] === '\\' ? 2 : 1; j = k; continue; }
         if (close === ')' && c === "'") { const k = s.indexOf("'", j + 1); if (k < 0) return s.length; j = k; continue; }
         if (close === ')' && c === '"') { let k = j + 1; while (k < s.length && s[k] !== '"') k += s[k] === '\\' ? 2 : 1; j = k; continue; }
         if (close === ')' && c === '(') depth++;

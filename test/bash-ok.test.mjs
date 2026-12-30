@@ -48,6 +48,8 @@ test('refused: an rm of a variable, glob, brace or $(…), wherever it sits and 
     "OUT=$(echo $'it\\'s'); rm -rf $X",
     "echo $$'a\\'; rm -rf $X",
     "OUT=$(echo $$'a\\'); rm -rf $X",
+    "echo $'a\\\\'; rm -rf $X",
+    "x=$(echo hi # $'x\\' y\n); rm -rf $X",
     "rm -rf $'/tmp/a b'",
     // wrappers
     'timeout 30 rm -rf "$X"',
@@ -347,7 +349,7 @@ test("the supervisor's session: a merge by hand is found however it is written, 
 });
 
 test("the supervisor's session: a merge by hand is found when quoting splits its words", () => {
-  for (const c of ["g''h pr merge 1522", "gh pr mer''ge 1522", '"g"h pr merge 1522', "'gh' 'pr' 'merge' 1522", 'g\\h pr merge 1522', 'gh p\\r mer\\ge 1522', 'gh "pr" m"erg"e 1522', 'g\\\nh pr merge 1522', 'gh pr mer\\\nge 1522', 'gh pr "mer\\\nge" 1522', "$'gh' pr merge 1522", "g$'h' pr merge 1522", 'gh pr $"merge" 1522', "echo $'it\\'s'; gh pr merge 1522", "OUT=$(echo $'it\\'s'); gh pr merge 1522", "echo $$'a\\'; gh pr merge 1522", "OUT=$(echo $$'a\\'); gh pr merge 1522", "bash -c $'set -e\\ngh pr merge 1522'", "/usr/bin/g''h pr merge 1522", "bash -c \"g''h pr mer''ge 1522\"", "OUT=$(g''h pr merge 1522)"]) assert.match(mergeHook(c) ?? '', /merge --session/, c);
+  for (const c of ["g''h pr merge 1522", "gh pr mer''ge 1522", '"g"h pr merge 1522', "'gh' 'pr' 'merge' 1522", 'g\\h pr merge 1522', 'gh p\\r mer\\ge 1522', 'gh "pr" m"erg"e 1522', 'g\\\nh pr merge 1522', 'gh pr mer\\\nge 1522', 'gh pr "mer\\\nge" 1522', "$'gh' pr merge 1522", "g$'h' pr merge 1522", 'gh pr $"merge" 1522', "echo $'it\\'s'; gh pr merge 1522", "OUT=$(echo $'it\\'s'); gh pr merge 1522", "echo $$'a\\'; gh pr merge 1522", "OUT=$(echo $$'a\\'); gh pr merge 1522", "x=$(echo hi # $'x\\' y\n); gh pr merge 1522", "bash -c $'set -e\\ngh pr merge 1522'", "/usr/bin/g''h pr merge 1522", "bash -c \"g''h pr mer''ge 1522\"", "OUT=$(g''h pr merge 1522)"]) assert.match(mergeHook(c) ?? '', /merge --session/, c);
 });
 
 test("the supervisor's session: a merge the merge command has no form for goes through", () => {
