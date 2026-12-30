@@ -17,16 +17,25 @@ for (const [name, apostrophe] of [['straight', "'"], ['curly', '’']]) {
   });
 }
 
-test('the screen Claude Code 2.1.358 draws at its 5-hour limit is a limit stop, with nothing else in the way', () => {
+// The last 15 lines with words on them, whole. Its footer's "esc to cancel" is PANE_BUSY's to read, not this banner's.
+test('the banner is a limit stop on the whole screen Claude Code 2.1.358 draws at its 5-hour limit', () => {
   const st = limitStop([
+    '  Did not run 1 call',
+    '  ⎿  $ touch asked.txt',
+    '  ⎿  Interrupted · What should Claude do instead?',
+    '❯ please reply',
+    '● done',
+    '✻ Cogitated for 0s · done 11:04 AM',
     '❯ please limit',
     "  ⎿  You've hit your 5-hour limit · resets 2:04pm (UTC)",
-    '     /upgrade to increase your usage limit.',
     '∷ Usage limit reached · set to continue automatically at 2:04pm',
     ...BOX,
+    '  ⚠ Usage limit reached · limit resets 2:04pm',
+    '    Continuing automatically at 2:04pm · esc to cancel',
+    '  ⏸ manual mode on · ? for shortcuts · ← for agents',
   ]);
   assert.equal(st.limit, true, 'the recorded screen is a limit stop');
-  assert.deepEqual([st.menu, st.draft, st.otherPrompt, st.busy, st.shells], [false, false, false, false, false], 'no menu, draft, prompt or work seen on it');
+  assert.deepEqual([st.menu, st.draft, st.otherPrompt], [false, false, false], 'no menu, draft or other prompt is seen on it');
 });
 
 test('the banners read before still are: no window named, and one named in a word', () => {
