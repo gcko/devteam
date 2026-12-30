@@ -8,12 +8,12 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { hasTmux } from './lib/kit.mjs';
 import { linux, until } from './fixtures/sleep-races/harness.mjs';
-import { box, stuckSession } from './fixtures/sleep-races/stuck.mjs';
+import { bare, box, stuckSession } from './fixtures/sleep-races/stuck.mjs';
 
 const only = { skip: !hasTmux || !linux ? 'needs tmux and /proc' : false, timeout: 280000 };
 
 test('kit-2285: a turn left unsent in a thread session\'s input box is submitted once more, and raised when that fails', only, async (t) => {
-  const { T, name, sent, sentFile, age, drawn, enters, tick, unsent, keys, sayWith, tmux, windowOf, ok, noTmux } = stuckSession(t, 'stuck-press');
+  const { T, name, sent, sentFile, age, drawn, enters, tick, unsent, keys, sayWith, tmux, windowOf, ok, noTmux, status } = stuckSession(t, 'stuck-press');
   drawn(box(), true);
   sayWith('words with two pictures', 'one.png', 'two.png');
   assert.ok(until(() => keys().includes('two.png'), 60000), 'typed, its pictures pasted');
@@ -103,5 +103,42 @@ test('kit-2285: a turn left unsent in a thread session\'s input box is submitted
     tick();
     assert.ok(until(() => enters() > e, 10000), 'P8: the lost Enter is pressed again');
     assert.equal(enters(), e + 1, 'one Enter');
+  });
+
+  await t.test('P10: a line seen taken is no lost line when its words are in the box again', () => {
+    drawn(box(), true);
+    ok(['thread', 'say', T, 'words it takes']);
+    assert.ok(until(() => keys().includes('words it takes'), 60000), 'typed');
+    const line = sent().text;
+    // typed 5 s ago, its keys not drawn yet: an empty box is not taken for a line sent
+    drawn(box(), true);
+    age(5);
+    tick();
+    drawn(box(line), true);
+    assert.match(status(), /unsent since/, 'P10: still the kit\'s line');
+    drawn(box(), true);
+    age(400);
+    tick();
+    age(400);
+    drawn(box(line), true);
+    const e = enters();
+    tick();
+    assert.equal(until(() => enters() > e, 4000), false, 'P10: no Enter on words someone put back');
+    assert.deepEqual(unsent(), [], 'P10: and nothing raised');
+    assert.match(status(), /NOT RECEIVING: someone's words/);
+  });
+
+  await t.test('P14: a box of 13 lines, one footer line under it: the kit\'s line, not a dialog', () => {
+    // a supervisor's message: an owner's turn is typed only to its first 300 bytes
+    const start = '[devteam info m-20261229-000000002-supervisor from supervisor] ';
+    fs.writeFileSync(sentFile, JSON.stringify({ text: start + 'x'.repeat(12 * 96 + 40 - start.length), at: new Date().toISOString() }));
+    const tall = box(sent().text);
+    assert.equal(tall.length - 5, 13, `lines in the box: ${tall.length - 5}`);
+    drawn(bare(tall), true); // no "> " of the stand-in's under it, which would read as the input box
+    assert.match(status(), /unsent since/, 'P14: status');
+    age();
+    const e = enters();
+    tick();
+    assert.ok(until(() => enters() > e, 10000), 'P14: the lost Enter is pressed again');
   });
 });
