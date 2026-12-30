@@ -718,14 +718,22 @@ test('every segment of the gateway\'s own is never a project\'s, alone or with a
   fs.mkdirSync(path.join(dir, '_next'));
   fs.writeFileSync(path.join(dir, '404.html'), 'the hub\'s 404 page');
   const F = await box(t, 'own-all', { list: [], extra: { hubApp: dir } });
-  // the port block holds 25 projects, so in two lists; an ordinary name in each shows its list was read
-  for (const part of [OWN_ALL.slice(0, 20), OWN_ALL.slice(20)]) {
-    F.list = ['plain', ...part].map((n, i) => row(n, P + i));
-    assert.match(String((await F.nav('/plain/goals')).headers.location), /^\/p-[a-z2-7]{8}\/goals$/, 'an ordinary name moves');
-    const moved = [];
-    for (const n of part) for (const at of [`/${n}`, `/${n}/goals`]) if (/^\/p-/.test(String((await F.nav(at)).headers.location))) moved.push(at);
-    assert.deepEqual(moved, []);
-  }
+  const moved = [];
+  // the port block holds 25 projects, so a part at a time; an ordinary name in each shows its list was read
+  const tried = async (all) => {
+    for (let i = 0; i < all.length; i += 20) {
+      const part = all.slice(i, i + 20);
+      F.list = ['plain', ...part].map((n, k) => row(n, P + k));
+      assert.match(String((await F.nav('/plain/goals')).headers.location), /^\/p-[a-z2-7]{8}\/goals$/, 'an ordinary name moves');
+      for (const n of part) for (const at of [`/${n}`, `/${n}/goals`]) if (/^\/p-/.test(String((await F.nav(at)).headers.location))) moved.push(at);
+    }
+  };
+  // in capitals too: a route that answers /auth itself doesn't see /AUTH
+  await tried([...new Set(OWN_ALL.flatMap((n) => [n, n.toUpperCase()]))]);
+  // with no build, its folder no longer holds this one
+  fs.rmSync(path.join(dir, 'index.html'));
+  await tried(['index.html']);
+  assert.deepEqual(moved, []);
 });
 
 test('a View person reads both routes, and changes nothing through them', async (t) => {
