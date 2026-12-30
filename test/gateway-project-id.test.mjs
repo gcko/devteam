@@ -847,3 +847,31 @@ test('an id in an address is never taken for a project\'s name; that name still 
   await until(() => p.on(A), 'its name in the hash, with no ids: that project');
   await p.at_(`/#${A}`, 'at its name');
 });
+
+test('a file attached in the Overview\'s thread box goes to /upload, also while the page is at /<id>/<view>', CHROME, async (t) => {
+  const { F, p } = await waiting(t, 'attached');
+  F.threads = [THREAD];
+  // the thread's card open on the Overview, then a step onto alpha's address, which waits under it
+  await p.press('alpha');
+  await p.at_(`/${A}/overview`, 'alpha chosen');
+  await p.press('Overview');
+  await p.at_('/#overview', 'the Overview');
+  await p.ev(`location.replace('#overview?ot=${OT}'), true`);
+  await p.until("the thread's box", "!document.getElementById('tl-card').hidden && !!document.querySelector('#tl-card [data-cb-file]')");
+  await p.ids(false);
+  await p.ev('history.back(), true');
+  await p.at_(`/${A}/overview`, "Back: alpha's address");
+  assert.ok(await p.ev("!document.getElementById('tl').hidden && !document.getElementById('tl-card').hidden"), 'the box still on screen');
+  // where each POST really went, and what it got
+  await p.ev("window.__sent = [], window.__g = window.fetch, window.fetch = async (u, o) => { const r = await __g(u, o); if (o?.method === 'POST') { const x = new URL(r.url); __sent.push(`${x.pathname}${x.search} ${r.status}`); } return r; }, true");
+  const dir = fs.mkdtempSync(path.join(process.env.TMPDIR ?? '/tmp', 'devteam-attach-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(dir, 'a.txt'), 'alpha');
+  const { root } = await p.send('DOM.getDocument', { depth: 0 });
+  const { nodeId } = await p.send('DOM.querySelector', { nodeId: root.nodeId, selector: '#tl-card input[data-cb-file]' });
+  await p.send('DOM.setFileInputFiles', { nodeId, files: [path.join(dir, 'a.txt')] });
+  await p.until('the upload answered', '__sent.length > 0');
+  assert.equal(await p.ev('__sent[0]'), '/upload?name=a.txt 200', 'sent to /upload, and taken');
+  await p.until('the file, a pill that is attached', "!!document.querySelector('#tl-card .att-pill[data-pill-state=\"ok\"]')");
+  assert.equal(await p.at(), `/${A}/overview`, "alpha's address still waits");
+});
