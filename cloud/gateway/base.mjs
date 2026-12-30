@@ -69,6 +69,51 @@ import { pipeline } from 'node:stream';
 // The cases are in test/fixtures/project-hosts.json, which the gateway's, the hub's and the
 // dashboard's tests read.
 // end project-hosts@2
+// project-ids@1: a project's id on a box, and the hub's address for it
+// A project's address in the hub is https://<box>/<id>/<view>, where <view> is its dashboard's own
+// address without the #. The page there is the hub's; how it reads and writes the address is
+// dashboard-shell@12 §10 (test/contracts/shell.md). The project's host is project-hosts@2's, above.
+// The id: `p-` and 8 characters of a-z2-7, random:
+//   id: /^p-[a-z2-7]{8}$/
+// On a claimed box the gateway makes one the first time the hub lists a project's folder, and keeps
+// it in its state.json, against the folder: a rename keeps the id, and an id is never reassigned.
+// projects: { <id>: { root, names } }, in the order the ids were given; names oldest first, the
+//   current one last: a new name for the same folder goes to the end.
+// An id is saved before any row carries it. Loading and saving are one turn of the event loop, so no
+// other write comes between.
+// Its bounds: ids go only to listedByRoot's rows (one a folder, the lowest port's, on the box's port
+// block). 500 are kept; past that the first given goes first, never one listed now, and a project
+// that lost its id gets a new one when it next runs. 20 names each, the oldest dropped; a name over
+// 200 characters isn't stored.
+// /instances.json: each row on the port block carries `id`, and `was`, the project's names but the
+// current one. Both are the gateway's: a value a row arrived with is dropped, and a row off the block
+// is sent without them. Two rows for one folder carry its one id, and its name is the lowest port's.
+// When the state file can't be read or written, rows go out without either. /box.json is unchanged:
+// the rows' `id` is how the hub knows a gateway that gives ids.
+// Two routes on the box's own name, decided on the first segment of the raw path, in this order:
+// today's checks up to and with the session and the View rule, /next, the gateway's own segments, the
+// id, the name, then the built hub's files and 404 as today.
+// The gateway's own segments (decoded once, any case) are never a project's, alone or with a view
+// after them: `.devteam`, `api`, `auth`, `box-health.json`, `box.json`, `build`, `c`, `dev`,
+// `instances.json`, `manifest.webmanifest`, `memory.json`, `next`, `operator`, `public`, `push`,
+// `sw.js`, `token`, `upload`, `w`; `mcp`, `.well-known`, `healthz`, `index.html`; the other names in
+// INSTALL (the icons); and any first segment the built hub holds (`_next`, `404`). A project with
+// such a name has its id's address.
+// The id: /<id> and /<id>/<view> answer a signed-in GET with the hub page, as / does, its policy and
+// its one shared read of the list included, for every id kept, its project running or not. An id the
+// box never gave is 404. Signed out, sign-in returns to the whole address. A name shaped like an id
+// loses to the id.
+// The name: /<name> and /<name>/<view> answer a signed-in GET or HEAD with 302 to /<id>, the rest of
+// the raw path and the query kept byte for byte, so the target always starts /p- and stays on the box.
+// The segment is decoded once, then matched whole, so a name that is no host label (`My App`) works;
+// one that won't decode is 404. A name means the one listed project that has it now; if none has, the
+// one stored project that has or had it. One that two listed projects share, or two stored ones when
+// none is listed, isn't redirected: 404.
+// A push about one project keeps `url`, /#<key>, and carries `at`, /<id>. The service worker uses
+// `at`, or `url` when there is none. With a hub tab open, at / or at any project's address, it
+// focuses that tab and posts it { hash, url }: `url`'s hash, and `at` (left out when there is none).
+// With none it opens a window there.
+// end project-ids@1
 // people@1: who is on a box, in the gateway's state.json beside today's fields
 // Today's fields keep their meaning, the owner's: `passkeys` (the owner's passkeys), `sessions` (the
 // owner's sessions; each new one also names the passkey it was opened with as `method`), `pushSubs`
