@@ -22,7 +22,7 @@ test("H1 with main's package_source github, a changed GitHub-form pin is checked
   let at = mark(I);
   const r = I.dt([...S.args, '--dry-run']);
   assert.equal(r.status, 0, `H1 a GitHub-form sync is checked and would merge (${r.out})`);
-  assert.match(r.stdout, /pin: @sanctuarycomputer\/devteam@0\.101\.0 \(layout 1\) is the registry's, with its provenance; it installs after the merge/, 'H1 verified');
+  assert.match(r.stdout, /pin: @sanctuarycomputer\/devteam@0\.101\.0 \(layout 1\) is its GitHub release's, with its provenance; it installs after the merge/, 'H1 verified');
   const a = asked(I, at);
   assert.equal(a.pack('0.101.0'), 1, 'H1 the pack is fetched from the release once');
   assert.equal(a.bundle('0.101.0'), 1, 'H1 the bundle is fetched from the release once');

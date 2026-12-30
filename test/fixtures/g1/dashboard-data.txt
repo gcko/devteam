@@ -3384,7 +3384,7 @@ exit 0
       "key": "package_source",
       "group": "Upstream and releases",
       "name": "Kit package source",
-      "description": "where kit releases are installed from; unset: GitHub's release files until npm has the same release, then npm by itself",
+      "description": "where kit releases are installed from: always GitHub's release files; any other value here, npm too, is read as github",
       "shown": "value",
       "value": "github",
       "set": false,

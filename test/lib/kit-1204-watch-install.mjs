@@ -74,7 +74,7 @@ export function setup() {
     const a = SRC.indexOf('\nfunction packagePinPair(');
     return vm.runInContext(`${SRC.slice(a, SRC.indexOf('\n}\n', a) + 2)}\npackagePinPair`, vm.createContext({}));
   })();
-  const pairOf = (version, integrity = integrityOf(version), layout = LAYOUT[version]) => packagePinPair({ name: NAME, version, integrity, resolved: `https://registry.npmjs.org/${NAME}/-/${NAME.slice(NAME.indexOf('/') + 1)}-${version}.tgz`, layout });
+  const pairOf = (version, integrity = integrityOf(version), layout = LAYOUT[version]) => packagePinPair({ name: NAME, version, integrity, resolved: `https://github.com/sanctuarycomputer/devteam/releases/download/v${version}/sanctuarycomputer-devteam-${version}.tgz`, layout });
 
   // upstream: v0.101.0 and v1.0.0 tagged on its main; the registry's statements name their commits
   function upstream() {

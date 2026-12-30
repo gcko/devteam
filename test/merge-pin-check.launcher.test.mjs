@@ -49,9 +49,8 @@ test('M1 a layout-1 sync carrying its pin: checked, adopted without an answer, t
   const r = I.dt(P.args);
   assert.equal(r.status, 0, `M1 merges: ${r.out}`);
   assert.match(r.stdout, /approved by settings\.upstream_sync "adopt"/, 'M1 adopted under "adopt", no answer');
-  assert.match(r.stdout, /pin: @sanctuarycomputer\/devteam@0\.101\.0 \(layout 1\) is the registry's, with its provenance; it installs after the merge/, 'M1 the pin is checked');
-  const calls = I.reg.calls().map((c) => c.argv.join(' '));
-  assert.ok(calls.some((c) => c.startsWith(`view ${NAME}@0.101.0 --json`)), 'M1 npm view asked for the pinned version');
+  assert.match(r.stdout, /pin: @sanctuarycomputer\/devteam@0\.101\.0 \(layout 1\) is its GitHub release's, with its provenance; it installs after the merge/, 'M1 the pin is checked');
+  assert.ok(I.reg.requests().some((q) => q.url === '/sanctuarycomputer/devteam/releases/download/v0.101.0/sanctuarycomputer-devteam-0.101.0.tgz'), 'M1 the pinned release\'s pack was fetched');
   const act = I.acts().at(-1);
   assert.ok(act?.what.includes(`; pin ${NAME}@0.101.0 ${integrityOf('0.101.0')}`), `M1 the act records the version and integrity (${act?.what})`);
   assert.match(r.stdout, /pin: package install: installed @sanctuarycomputer\/devteam@0\.101\.0 \(layout 1\) in docs\/devteam\/\.kit\//, 'M1 installed after the merge');

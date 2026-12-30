@@ -25,7 +25,7 @@ An entry rests on a recording of the real program, kept in `test/fixtures/harnes
 | `accounts` | ccswap's name for its provider | room not known |
 | `signedIn()`, `skills()` | §5 | |
 
-`harnessProblem(entry)` gives null for a whole entry, else the first field, in the order above, that is missing or of the wrong type: `start is missing`, `env must be …`. A field left out is missing; only `null` says not known. A field it doesn't know is no problem, so a later kit may add one and stay at version 1.
+`harnessProblem(entry)` gives null for a whole entry, else the first field, in the order above, that is missing or of the wrong type: `start is missing`, `env must be …`. A field left out is missing; only `null` says not known. A field it doesn't know is no problem, so a later kit may add one and stay at version 1. One such field is Codex's `hookArgs({ command })`: the arguments that give a session-start hook and no trust in it, with which its app-server is asked for the hook's key and hash.
 
 ## 3. Start and resume
 
@@ -38,6 +38,7 @@ Both return a **list of arguments**, without the program. The caller quotes each
 | `policy` | the path of the session's policy file | `claude-code`: `--settings <path>` |
 | `path` | the whole PATH the agent's commands must see, for a harness that doesn't hand on the pane's. Codex doesn't: it starts commands through a login shell, which builds the PATH anew | `codex` |
 | `trust` | a folder to trust for this session, without asking or saving it. The caller decides that it may | `codex` |
+| `agentHook` | `{ command, key, hash }`: a command to run when the session starts or resumes, and the key and hash the harness itself gives it, by which it trusts that command alone. Without all three it is left out: the harness would ask about the hook. `agentHook.codex` in `responder.mjs` makes one, or null | `codex` |
 
 `claude-code` gives exactly the arguments of the default `agent_command` and `resume_command`. `resume(null, …)` is the default itself, the folder's last conversation (`--continue`); with an id, `--resume <id>` stands in that place. **Every other harness resumes by id alone**: with no id, start fresh.
 

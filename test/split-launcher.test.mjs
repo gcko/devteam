@@ -111,7 +111,7 @@ function pin(checkout, v, layout = 2) {
 function pinFiles(checkout, v, layout = 2) {
   const dependencies = { [NAME]: v };
   fs.writeFileSync(path.join(DT(checkout), 'package.json'), `${JSON.stringify({ name: 'devteam-instance', private: true, dependencies, devteam: { layout } }, null, 2)}\n`);
-  fs.writeFileSync(path.join(DT(checkout), 'package-lock.json'), `${JSON.stringify({ name: 'devteam-instance', lockfileVersion: 3, requires: true, packages: { '': { name: 'devteam-instance', dependencies }, [`node_modules/${NAME}`]: { version: v, resolved: `https://registry.npmjs.org/${NAME}/-/devteam-${v}.tgz`, integrity: integrityOf(v) } } }, null, 2)}\n`);
+  fs.writeFileSync(path.join(DT(checkout), 'package-lock.json'), `${JSON.stringify({ name: 'devteam-instance', lockfileVersion: 3, requires: true, packages: { '': { name: 'devteam-instance', dependencies }, [`node_modules/${NAME}`]: { version: v, resolved: `https://github.com/sanctuarycomputer/devteam/releases/download/v${v}/sanctuarycomputer-devteam-${v}.tgz`, integrity: integrityOf(v) } } }, null, 2)}\n`);
 }
 // an install of v in checkout's .kit/ (verified unless told), its package's help saying devteam-INSTALL-<v>
 function install(checkout, v, { verified = true } = {}) {
@@ -1442,7 +1442,7 @@ const packagePinPair = (pin) => (pinPairOf ??= (() => { const d = findDecl(fs.re
 // an install packageStatus counts verified: its folder holds the pair main's pin would be
 function realInstall(v) {
   const cliFile = install(PROJ, v);
-  const pair = packagePinPair({ name: NAME, version: v, integrity: integrityOf(v), resolved: `https://registry.npmjs.org/${NAME}/-/devteam-${v}.tgz`, layout: 2 });
+  const pair = packagePinPair({ name: NAME, version: v, integrity: integrityOf(v), resolved: `https://github.com/sanctuarycomputer/devteam/releases/download/v${v}/sanctuarycomputer-devteam-${v}.tgz`, layout: 2 });
   for (const [f, t] of Object.entries(pair)) fs.writeFileSync(path.join(kitOf(PROJ), folderOf(v), f), t);
   return cliFile;
 }

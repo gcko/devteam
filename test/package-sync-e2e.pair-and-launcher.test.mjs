@@ -63,7 +63,7 @@ test('E4 v1.0.4 whose copy deleted the pair is refused with the fix, then merges
   pr('v1.0.4');
   const r = H.dt(H.mergeArgs('v1.0.4'));
   assert.notEqual(r.status, 0, `E4 refused: ${r.out}`);
-  assert.match(r.out, /deletes the pin pair \(docs\/devteam\/package\.json, docs\/devteam\/package-lock\.json missing at its head\): restore main's pair \(git checkout origin\/main -- docs\/devteam\/package\.json docs\/devteam\/package-lock\.json, which needs no registry\) or run devteam\.mjs package pin v1\.0\.4/, 'E4 refused with the fix');
+  assert.match(r.out, /deletes the pin pair \(docs\/devteam\/package\.json, docs\/devteam\/package-lock\.json missing at its head\): restore main's pair \(git checkout origin\/main -- docs\/devteam\/package\.json docs\/devteam\/package-lock\.json, which fetches nothing\) or run devteam\.mjs package pin v1\.0\.4/, 'E4 refused with the fix');
   assert.equal(H.tip(), before, 'E4 nothing landed');
   // the fix the refusal names: package pin in the sync's worktree
   H.ok(['package', 'pin', 'v1.0.4'], { cwd: S.w });
@@ -116,7 +116,7 @@ test('E5 v1.0.5, a tag carrying the launcher, is refused without its pin, and me
   const m = H.dt(H.mergeArgs('v1.0.5'));
   assert.equal(m.status, 0, `E5 merges with its pin: ${m.out}`);
   H.catchUp();
-  assert.match(m.stdout, /pin: @sanctuarycomputer\/devteam@1\.0\.5 \(layout 2\) is the registry's, with its provenance; it installs before the merge/, 'E5 checked strict');
+  assert.match(m.stdout, /pin: @sanctuarycomputer\/devteam@1\.0\.5 \(layout 2\) is its GitHub release's, with its provenance; it installs before the merge/, 'E5 checked strict');
   // the before-merge install's own line (--into its folder, no "pin: " before it), not the
   // "pin: package install: …" line the install after a landing prints
   const installedAt = m.stdout.search(/^package install: installed @sanctuarycomputer\/devteam@1\.0\.5 into \S*\/\.kit\/1\.0\.5-[0-9a-f]{12} \(layout 2\), verified$/m);

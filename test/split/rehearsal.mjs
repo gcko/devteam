@@ -235,7 +235,7 @@ function envProbe() {
   return JSON.parse(r.stdout);
 }
 // the script's own DEVTEAM_*: the ports, and the fake's registry, GitHub and CA once it runs
-const OWN_DEVTEAM = new Set(['DEVTEAM_HUB_PORT', 'DEVTEAM_PORT_BASE', 'DEVTEAM_NPM_REGISTRY', 'DEVTEAM_GITHUB_DOWNLOAD', 'DEVTEAM_SIGSTORE_TEST_CA']);
+const OWN_DEVTEAM = new Set(['DEVTEAM_HUB_PORT', 'DEVTEAM_PORT_BASE', 'DEVTEAM_GITHUB_DOWNLOAD', 'DEVTEAM_SIGSTORE_TEST_CA']);
 {
   let e = null, why = '';
   try { e = envProbe(); } catch (x) { why = x.message; }
@@ -563,7 +563,7 @@ function layout2Merged(need, I, tag, m, s) {
   const v = tag.slice(1);
   if (s) need(new RegExp(`package pin ${esc(tag)}: pinned @sanctuarycomputer/devteam@${esc(v)} \\(layout 2, sha512-[^\\n]* from https://github\\.com/`).test(s.said), `chore start did not pin ${v} from its GitHub release (${oneLine(s.said, 300)})`);
   must(m.status === 0, `the sync did not merge (exit ${m.status}): ${oneLine(m.out, 1200)}`);
-  need(new RegExp(`pin: @sanctuarycomputer/devteam@${esc(v)} \\(layout 2\\) is the registry's, with its provenance; it installs before the merge`).test(m.stdout), `merge did not check the pin strict (${oneLine(m.stdout, 400)})`);
+  need(new RegExp(`pin: @sanctuarycomputer/devteam@${esc(v)} \\(layout 2\\) is its GitHub release's, with its provenance; it installs before the merge`).test(m.stdout), `merge did not check the pin strict (${oneLine(m.stdout, 400)})`);
   need(installedBefore(m, v), `merge did not install ${v} before merging (${oneLine(m.stdout, 600)})`);
   need(verifiedBeforeLanding(I, v), `${v} was not verified before main took the merge`);
   // npm is never the source (owner q-20261208-153429540): the install before the merge asked GitHub only
@@ -638,7 +638,7 @@ async function caseK1(need) {
     const m = merge(A, tag);
     must(m.status === 0, `${tag} did not merge (exit ${m.status}): ${oneLine(m.out, 1000)}`);
     say(`K1 ${tag}: merged (${oneLine(/^merged .*$/m.exec(m.stdout)?.[0] ?? '', 200)})`);
-    need(new RegExp(`pin: @sanctuarycomputer/devteam@${esc(v)} \\(layout 1\\) is the registry's, with its provenance; it installs after the merge`).test(m.stdout), `${tag}: merge did not verify the pin, installing after (${oneLine(m.out, 400)})`);
+    need(new RegExp(`pin: @sanctuarycomputer/devteam@${esc(v)} \\(layout 1\\) is its GitHub release's, with its provenance; it installs after the merge`).test(m.stdout), `${tag}: merge did not verify the pin, installing after (${oneLine(m.out, 400)})`);
     need(A.atMain('package-lock.json') === strip(pairOf(v)['package-lock.json']), `${tag}: main does not pin ${v} in GitHub's form`);
     need(m.gh.length > 0, `${tag}: merge downloaded no release asset`);
     need(!m.npm.length, `${tag}: merge asked npm's registry: ${m.npm.join(', ')}`);

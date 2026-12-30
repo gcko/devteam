@@ -131,12 +131,18 @@ const harnessClaudeCode = {
 // default sessions share one background server, which outlives the pane and runs their commands.
 // Its updater has no variable, so it is switched off on the command line.
 const harnessCodexDir = () => harnessHome('CODEX_HOME', '.codex');
+// a session-start hook of the kit's (agentHook in responder.mjs), and with its hash Codex's trust in
+// that one command alone; without one Codex would ask about it, so a start is given a hook only with both
+const harnessCodexHook = (h) => (!h ? [] : ['-c', `hooks.SessionStart=[{hooks=[{type="command",command=${JSON.stringify(h.command)},timeout=30}]}]`,
+  ...(h.hash ? ['-c', `hooks.state={${JSON.stringify(h.key)}={trusted_hash=${JSON.stringify(h.hash)}}}`] : [])]);
 const harnessCodexArgs = (o) => ['--no-daemon', '--dangerously-bypass-approvals-and-sandbox', '-c', 'check_for_update_on_startup=false', '-c', 'features.in_app_updates=false',
   // Codex starts commands through a login shell, which builds the PATH anew: the pane's never reaches them
+  ...(o?.agentHook?.command && o.agentHook.key && o.agentHook.hash ? harnessCodexHook(o.agentHook) : []),
   ...(o?.path ? ['-c', `shell_environment_policy.set.PATH=${JSON.stringify(o.path)}`] : []),
   ...(o?.trust ? ['-c', `projects={${JSON.stringify(o.trust)}={trust_level="trusted"}}`] : [])]; // a folder it hasn't seen is asked about even so; the dotted form of the key fails on a path with a dot
 const harnessCodex = {
   bin: 'codex',
+  hookArgs: harnessCodexHook,
   version: { args: ['--version'], read: (text) => /^codex-cli (\d\S*)$/m.exec(String(text))?.[1] ?? null },
   start: (pointer, o) => [...harnessCodexArgs(o), harnessCheckedPointer(pointer)],
   resume: (id, pointer, o) => ['resume', ...harnessCodexArgs(o), harnessCheckedId(id), harnessCheckedPointer(pointer)],

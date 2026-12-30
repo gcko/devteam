@@ -2,6 +2,7 @@
 import { cmdAccountsTick } from './hub/health-room.mjs';
 import { cmdAck } from './orient.mjs';
 import { cmdAct } from './questions.mjs';
+import { cmdAgentHere } from './sessions.mjs';
 import { cmdAnswer } from './answers.mjs';
 import { cmdArtifact } from './artifact-notes.mjs';
 import { cmdArtifacts } from './canvas-command.mjs';
@@ -146,9 +147,9 @@ export const HELP_CHECKS = `Checks and merging (quality.md)
   merge hold <repo> --reason r [--until <ISO time with Z or an offset>|<n>h] | merge release <repo> [--reason r]   (--dry-run on either says what it would do and writes nothing)   supervisor: hold a repo's ticket merges on purpose (a freeze of main for a scheduled run), at most 48 h (the default); holds renewed back to back count as one run (a new hold within 3 h of the last one's release or end, with no ticket merged there between, carries it on; a corrected hold still counts), and metrics raises merge-hold-long once a run passes 48 h; its merge line reads HELD with the reason, not STALLED, and merge <ticket-id> there is refused until release or the end, after which a stuck line reads STALLED again. <repo>: home or a repo link
   update <ticket-id>              its worker, or the supervisor while that worker is at awaiting-word or merging or has ended: merge main into the ticket's branch in its own worktree and push (records in home: that branch too); a conflict changes nothing and is one message to the worker naming the files and parts
   review-worktree <ticket-id> <sha> [--name suffix] | review-worktree --remove <path>   a final reviewer's detached worktree at exactly that sha, seeded like a worker's
-  package pin <tag> | install [--version v] [--into dir] | status [--json]   the kit as an npm package, pinned on main
+  package pin <tag> | install [--version v] [--into dir] | status [--json]   the kit's package, from GitHub's releases, pinned on main
                                   pin <tag>: write the pin pair for that release (docs/devteam/package.json and package-lock.json) into this checkout, one of home's; it is main's pin once it lands
-                                  install: install main's pin into docs/devteam/.kit (and the hub, for a layout-2 kit), checked against the pin; --version v --into dir (--source github|npm): that version into an empty folder, no project needed
+                                  install: install main's pin into docs/devteam/.kit (and the hub, for a layout-2 kit), checked against the pin; --version v --into dir: that version into an empty folder, no project needed
                                   status: main's pin and each install, verified or not (--json: the same as JSON)`;
 export const HELP_SESSIONS = `Sessions (worker.md)
   phase <to> [--task t] [--note n] [--usd x --in n --out n]   phase change or liveness ping; phase supervisor --usd x
@@ -157,6 +158,7 @@ export const HELP_SESSIONS = `Sessions (worker.md)
   test-proof [--ticket id] [--gate name] [-- <test cmd…>]   run the settings' test gate at the checkout's root as merge does (full; another gate or a named command: partial) and keep a proof a reviewer can cite (reviews/proofs/: gate, command, sha, Node, times, exit, TAP counts, output hash; log-bound)   |   test-proof verify [<id>] [--sha s] [--records s] [--json]: each committed proof current, stale, dirty or broken; passed, failed or inconclusive; full or partial; prints the cite line
   send <to> "<text>" [--kind k] [--re m-…] [--sha s] [--owner] [--no-selfcheck "<why>" (a worker's review-request of a draft no selfcheck passed)] | send supervisor "<text>" --kind handoff --thread <t-id> (the responder's) | messages [--open] [--to x] [--json]
   stop-ok                         for a stop hook: refuses while the last commit is newer than the last phase line
+  agent-here <session> --pid <pid>   for a session-start hook: records the process the session's agent runs in
   prune-scratch [--dry-run]       supervisor: remove Claude Code's session scratch (<tmp>/claude-<uid>/…) of worktrees under .worktrees/ that are gone and nothing is in; --dry-run lists them`;
 export const HELP_OBSERVE = `Observe and orient
   observe --subject s --kind k --detail d [--source owner-chat|owner-answer|owner-thread|retro|…] [--severity 0-4] [--valence -2..2] [--key k] [--refs ids] [--fix f] [--value n --unit u] [--domain production|business|users|security|engineering|process|telemetry] [--clarity 0-1] [--stake 1-3] [--urgency 1-3]   the last four: what area it is about (else the kit's table says, when read) and how clear, how much rides on it and how soon, as you judge them
@@ -243,7 +245,7 @@ export const COMMANDS_CHECKS = {
   'check-ticket': cmdCheckTicket, 'check-pr': cmdCheckPr, merge: cmdMerge, update: cmdUpdate, 'review-worktree': cmdReviewWorktree, package: cmdPackage,
 };
 export const COMMANDS_SESSIONS = {
-  phase: cmdPhase, gate: cmdGate, selfcheck: cmdSelfcheck, 'test-proof': cmdTestProof, send: cmdSend, messages: cmdMessages, 'stop-ok': cmdStopOk, 'prune-scratch': cmdPruneScratch,
+  phase: cmdPhase, gate: cmdGate, selfcheck: cmdSelfcheck, 'test-proof': cmdTestProof, send: cmdSend, messages: cmdMessages, 'stop-ok': cmdStopOk, 'agent-here': cmdAgentHere, 'prune-scratch': cmdPruneScratch,
 };
 export const COMMANDS_DECIDE = {
   ask: cmdAsk, detail: cmdDetail, news: cmdNews, answer: cmdAnswer, unread: cmdUnread, thread: cmdThread, session: cmdSession, pane: cmdPane, 'owner-setting': cmdOwnerSetting, review: cmdReview, secret: cmdSecret, withdraw: cmdWithdraw, rate: cmdRate, next: cmdNext, questions: cmdQuestions, decide: cmdDecide, decisions: cmdDecisions, act: cmdAct, correct: cmdCorrect, repair: cmdRepair, trust: cmdTrust,

@@ -25,6 +25,11 @@
       "lock": "launch",
       "reason": "Every start of a session takes its launch lock. A thread resolved meanwhile puts the session to sleep at the next tick."
     },
+    "restartThreadSession": {
+      "kind": "plain",
+      "why": "It records something this command has just done or seen, and that stays true.",
+      "own_lock": "The restart's own lock, so a second one sees what the first left, and the pane's typing lock, which keeps keys and the closing of one pane apart. Passed on early, the window is closed already and its lines are held once."
+    },
     "threadSessionsTick": {
       "kind": "decides",
       "reads": "whether each session's thread is closed, and when it was last used",
