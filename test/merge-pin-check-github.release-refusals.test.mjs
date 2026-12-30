@@ -42,27 +42,3 @@ test("H1 with main's package_source github, a changed GitHub-form pin is checked
   assert.match(x.out, /can't check the pin @sanctuarycomputer\/devteam@0\.101\.0: .*DEVTEAM_GITHUB_DOWNLOAD/, 'H1 a bad DEVTEAM_GITHUB_DOWNLOAD: named');
   assert.doesNotMatch(x.out, /pin: can't verify/, 'H1 a bad DEVTEAM_GITHUB_DOWNLOAD: not a skip');
 });
-
-test("H4 a changed pin whose form isn't main's package_source is refused naming the setting, whatever the PR sets", async () => {
-  // main github, an npm-form pin
-  const I = await instance('h4-github', { source: 'github' });
-  const A = sync(I, 'v0.101.0');
-  const a = I.dt([...A.args, '--dry-run']);
-  assert.notEqual(a.status, 0, `H4 npm form, main github: refused (${a.out})`);
-  assert.match(a.out, /pins @sanctuarycomputer\/devteam@0\.101\.0 from npm, but main's package_source is "github": a changed pin comes from main's package_source/, 'H4 npm form, main github: named');
-  // main npm, a GitHub-form pin; and with the PR setting github itself
-  const J = await instance('h4-npm', { source: 'npm' });
-  const q = J.answered();
-  for (const [slug, edit] of [['gh-pin', null], ['gh-pin-set', (w) => editSettings(w, (s) => ({ ...s, package_source: 'github' }))]]) {
-    const B = J.pr(slug, { pin: ghPairOf('0.101.0'), set: 'v0.101.0', edit });
-    const b = J.dt([...B.args, '--approved', q, '--dry-run']);
-    assert.notEqual(b.status, 0, `H4 ${slug}, main npm: refused (${b.out})`);
-    assert.match(b.out, /pins @sanctuarycomputer\/devteam@0\.101\.0 from GitHub, but main's package_source is "npm": a changed pin comes from main's package_source/, `H4 ${slug}, main npm: named`);
-  }
-  // main's package_source neither: a changed pin can't be checked
-  const K = await instance('h4-gitlab', { source: 'gitlab' });
-  const C = sync(K, 'v0.101.0');
-  const c = K.dt([...C.args, '--dry-run']);
-  assert.notEqual(c.status, 0, `H4 main gitlab: refused (${c.out})`);
-  assert.match(c.out, /main's package_source is "gitlab", not github or npm, so the changed pin @sanctuarycomputer\/devteam@0\.101\.0 can't be checked/, 'H4 main gitlab: named');
-});

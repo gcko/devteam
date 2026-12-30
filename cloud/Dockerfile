@@ -1339,9 +1339,8 @@ EOF
 # and upstream are the kit's own. Then root's and readable by all, gw included; a folder that can't be made so
 # is removed. After the stamp, so each stamp installs its own release (a redeploy of the same stamp may reuse
 # this layer: clear the build cache). The install runs npm, whose cache goes in the same layer.
-# --source github (kit-install@2): until npm is set up, the package and its signed provenance come from the
-# release's GitHub files, checked by the kit as it checks npm's (the owner's one-way door names the box);
-# there is no fallback to npm. kit-1059 takes the flag out once npm has a release.
+# The package and its signed provenance come from the release's GitHub files (kit-install@2), the only source
+# (kit-2284); --source github says so and changes nothing.
 RUN node /opt/devteam/kit/scripts/devteam.mjs package install --version "$DEVTEAM_RELEASE" --into /opt/devteam/package --source github \
  || echo "package: not installed; the box runs the image's kit"; \
  if [ -d /opt/devteam/package ]; then { chown -R root:root /opt/devteam/package && chmod -R u=rwX,go=rX /opt/devteam/package; } || rm -rf /opt/devteam/package; fi; \

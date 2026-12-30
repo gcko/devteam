@@ -68,7 +68,7 @@ jobs:
                 echo "refusing $TAG: a patch is stamped with its minor, so cloud/Dockerfile must say v$px.$py.0 and verify (its lines above say what is wrong); a patch gets no release-prep PR: cut v$px.$((py + 1)).0"
                 exit 0
               fi
-              # its package is published before this job runs, and npm never takes a version twice, so
+              # its package is on the release before this job runs, and a released tag is never moved, so
               # publishing this release again can't deploy it: the fix is the next minor
               if [[ $TAG =~ ^v([0-9]{1,9})\.([0-9]{1,9})\.[0-9]{1,9}$ ]]; then
                 mx=$((10#${BASH_REMATCH[1]})) my=$((10#${BASH_REMATCH[2]}))

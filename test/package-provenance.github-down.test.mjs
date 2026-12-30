@@ -3,9 +3,8 @@
 // as in the ticket's spec (P1 to P16). The function has no command of its own (kit-956's install and
 // kit-957's merge call it), so each fixture instance's kit copy gains a probe subcommand,
 // `package __provenance '<json>'`, that prints its result: the real function, in a real instance, run
-// by the real CLI. The registry is test/lib/fake-registry.mjs (its bundles signed by its own test CA),
-// or, for dev-951's recorded bundle (test/fixtures/npm-attestation/), a loopback server of this file's.
-// G1 to G5 (kit-1052) check the GitHub form (kit-install@2): resolved is the pin's release URL, the bundle
+// by the real CLI. The release is test/lib/fake-registry.mjs's (its bundles signed by its own test CA).
+// G1 to G5 (kit-1052) check what kit-install@2 says: resolved is the pin's release URL, the bundle
 // the <pack>.sigstore.json asset from the fake GitHub, and the inclusion guard, also on cli/cli's recorded
 // real bundle (test/fixtures/github-attestation/) under the production Rekor key.
 // This part: the GitHub form refused or unreachable, and the recorded real bundle (G3 to G5).
@@ -13,7 +12,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { NAME, packName, releaseUrl } from './lib/fake-registry.mjs';
+import { startFakeRegistry, NAME, packName, releaseUrl } from './lib/fake-registry.mjs';
 import { setup as libSetup } from './lib/kit-1204-package-provenance.mjs';
 import { cliRead } from './lib/cli-source.mjs';
 
@@ -54,30 +53,19 @@ test('G3 no asset or bundle is unpublished, and an unreachable GitHub unreachabl
     const back = I.prov(ghArgs(), env);
     assert.equal(back.ok, true, 'G3 and GitHub back, it passes');
     assert.equal(back.unpublished, false, 'G3 and the pass is not unpublished');
-    const npm = I.prov({ name: NAME, version: '0.101.0', integrity: integrityOf('0.101.0') }, env);
-    assert.equal(npm.unpublished, false, 'G3 an npm-form result is not unpublished');
   } finally { await reg.close(); }
 });
 
-test('G4 the test CA in the GitHub form: only beside a loopback DEVTEAM_GITHUB_DOWNLOAD, else every GitHub-form call is refused', async () => {
+test('G4 the test CA: only beside a loopback DEVTEAM_GITHUB_DOWNLOAD, else every call is refused', async () => {
   const { reg, env, I } = await setup('g4');
   try {
-    // DEVTEAM_NPM_REGISTRY stays the loopback fake: the npm form's test registry is not the GitHub form's
     for (const unset of ['', undefined]) {
       const e = { ...env, DEVTEAM_GITHUB_DOWNLOAD: unset };
       if (unset === undefined) delete e.DEVTEAM_GITHUB_DOWNLOAD;
       const n = reg.requests().length;
       refusedBy(I.prov(ghArgs(), e), `G4 DEVTEAM_SIGSTORE_TEST_CA without a test GitHub (${JSON.stringify(unset)})`, 'test-ca', /without a test GitHub/);
       assert.deepEqual(askedSince(reg, n), [], 'G4 nothing is fetched');
-      assert.equal(I.prov({ name: NAME, version: '0.101.0', integrity: integrityOf('0.101.0') }, e).ok, true, `G4 the npm form beside its loopback registry still takes it (${JSON.stringify(unset)})`);
     }
-    // neither test source: the public registry and github.com
-    const none = { ...env };
-    delete none.DEVTEAM_GITHUB_DOWNLOAD;
-    delete none.DEVTEAM_NPM_REGISTRY;
-    const n0 = reg.requests().length;
-    refusedBy(I.prov(ghArgs(), none), 'G4 DEVTEAM_SIGSTORE_TEST_CA with neither test source', 'test-ca', /without a test GitHub/);
-    assert.deepEqual(askedSince(reg, n0), [], 'G4 with neither, nothing is fetched');
     for (const bad of ['http://localhost:1/', 'https://github.com/', 'http://127.0.0.1:0/']) {
       const t = I.prov(ghArgs(), { ...env, DEVTEAM_GITHUB_DOWNLOAD: bad });
       assert.equal(t.thrown, 'EDEVTEAMGITHUB', `G4 DEVTEAM_GITHUB_DOWNLOAD=${bad} throws as githubAsset's rule says`);
@@ -101,11 +89,11 @@ test('G5 the recorded real bundle: the inclusion guard passes with the productio
   const version = '0.101.0';
   const resolved = releaseUrl('cli/cli', version, packName(NAME, version));
   const args = { name: NAME, version, integrity: integrityOf(version), resolved, packFile: tgzPath(version) };
-  const run = async (bundle) => {
+  const run = async (bundle, extra = {}) => {
     const s = await bundleServer(bundle, new URL(`${resolved}.sigstore.json`).pathname);
     try {
       // the production trust root: no test CA, and GitHub's downloads carried to the loopback server
-      const r = I.prov(args, { ...I.clean, DEVTEAM_GITHUB_DOWNLOAD: s.url });
+      const r = I.prov(args, { ...I.clean, DEVTEAM_GITHUB_DOWNLOAD: s.url, ...extra });
       return { r, asked: s.asked().filter((u) => u !== '/') };
     } finally { await s.close(); }
   };
@@ -118,4 +106,9 @@ test('G5 the recorded real bundle: the inclusion guard passes with the productio
   h[0] ^= 1;
   altered.verificationMaterial.tlogEntries[0].inclusionProof.hashes[0] = h.toString('base64');
   refusedBy((await run(JSON.stringify(altered))).r, 'G5 the real bundle with one proof hash altered', 'inclusion', /does not lead from the log's entry to its root hash/);
+  // a test CA replaces Sigstore's root, never adds to it: the same real bundle is refused beside one
+  const reg = await startFakeRegistry();
+  try {
+    refusedBy((await run(line[0], { DEVTEAM_SIGSTORE_TEST_CA: reg.caFile })).r, 'G5 the real bundle beside a test CA', 'certificate');
+  } finally { await reg.close(); }
 });

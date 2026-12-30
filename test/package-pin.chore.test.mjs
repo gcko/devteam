@@ -21,7 +21,7 @@ test('C7 chore start devteam-sync-<tag> pins in the new worktree and prints the 
   const reg = await startFakeRegistry();
   try {
     const env = { ...reg.env(I.clean), DEVTEAM_ROLE: 'supervisor' };
-    const want = await expected(reg, '0.101.0');
+    const want = expected('0.101.0');
     let r = I.dt(['chore', 'start', 'devteam-sync-v0.101.0'], env);
     assert.equal(r.status, 0, `C7 the chore starts: ${r.stderr}`);
     const wt = path.join(I.root, '.worktrees', 'chore-devteam-sync-v0.101.0');
@@ -46,27 +46,19 @@ test('C7 chore start devteam-sync-<tag> pins in the new worktree and prints the 
 
 test('C8 a pin that fails never stops the chore from starting', async () => {
   const I = instance('c8', { syncOn: true });
-  onMain(I, { package_source: 'npm' });
   const reg = await startFakeRegistry({ fail: 'unreachable' });
   try {
     const env = { ...reg.env(I.clean), DEVTEAM_ROLE: 'supervisor' };
     // fails: the pin command exits 1, and the line says the chore goes on
     for (const [slug, e, says, fails] of [
       ['devteam-sync-v0.100.0', env, /package pin v0\.100\.0: skipped \(unreachable\)/, false],
-      ['devteam-sync-v0.99.0', { ...env, DEVTEAM_NPM_REGISTRY: 'http://localhost:1/' }, /DEVTEAM_NPM_REGISTRY/, true],
-      ['devteam-sync-v1.0.0', { ...env }, null, false],
+      ['devteam-sync-v0.99.0', { ...env, DEVTEAM_GITHUB_DOWNLOAD: 'http://localhost:1/' }, /DEVTEAM_GITHUB_DOWNLOAD/, true],
       ['devteam-sync-nightly', env, /is not a release tag vX\.Y\.Z/, true],
     ]) {
-      if (says === null) {
-        // npm missing: a PATH holding git alone
-        const bin = scratch('git-only');
-        fs.symlinkSync(GIT, path.join(bin, 'git'));
-        e.PATH = bin;
-      }
       const r = I.dt(['chore', 'start', slug], e);
       assert.equal(r.status, 0, `C8 ${slug}: the chore starts (${r.stderr})`);
       assert.ok(fs.existsSync(path.join(I.root, '.worktrees', `chore-${slug}`, 'docs', 'devteam', 'scripts', 'devteam.mjs')), `C8 ${slug}: its worktree is there`);
-      assert.match(r.stderr, says ?? /skipped \(no-npm\)/, `C8 ${slug}: the pin's line says why`);
+      assert.match(r.stderr, says, `C8 ${slug}: the pin's line says why`);
       assert.equal(/; the chore goes on\n/.test(r.stderr), fails, `C8 ${slug}: the line says the chore goes on only when the pin failed`);
       assert.deepEqual(I.pair(path.join(I.root, '.worktrees', `chore-${slug}`, 'docs', 'devteam')), { 'package.json': null, 'package-lock.json': null }, `C8 ${slug}: no pair written`);
     }

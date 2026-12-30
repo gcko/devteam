@@ -13,8 +13,11 @@ const WORLD = oneWorld(async (t) => { const w1 = await storyWorld(t); Object.ass
 
 test('artifact annotations, end to end: 7 (e), 7 (f)', { skip: canDrive ? false : 'needs Chrome and a Node with WebSocket', timeout: 900000 }, async (t) => {
   const { visit, ran, step, openDraft, TOCHECK, stepBy, landsOn, showMeOnRow, openDraftWithPanel, stack } = await WORLD(t);
-  const backFromN4 = async (what) => {
+  // listed: the draft opened only once the page's own listing has it as it is now. Opened from an older listing it reloads
+  // by itself, whenever the answers come, and that puts a fresh frame on the stage (60 s: a data build on a loaded machine)
+  const backFromN4 = async (what, { listed = false } = {}) => {
     const V = await visit('#library', WIN);
+    if (listed) assert.ok(await V.settle(`fetch('/api/artifact-fp?slug=pricing&at=plan-pricing').then((r) => r.json()).then((j) => DATA.library.artifacts.some((a) => a.slug === 'pricing' && a.at === 'plan-pricing' && a.fp === j.fp))`, 60000), `${what}: the page's listing has the draft as it is now`);
     await openDraft(V);
     for (const key of TOCHECK) await stepBy(V, 'av-next', key, `${what} stepping to ${key}`);
     await V.soon(`TS.path === 'b.html'`, `${what}: N4's card is open on b.html`);
@@ -40,6 +43,31 @@ test('artifact annotations, end to end: 7 (e), 7 (f)', { skip: canDrive ? false 
       await landsOn(V, 'N2', 'a.html', '#tab2', what, { forced: true });
       assert.equal(nudges - before, 1, `${what}: landsOn nudged the undrawn page once`);
       assert.equal(await V.p.ev('innerWidth + "x" + innerHeight'), `${WIN.width}x${WIN.height}`, `${what}: the window is back to its size after the nudge`);
+    } finally { writeFileSync(aHtml, drawn); }
+  }, { timeout: 180000 });
+
+  // kit-2311: a nudge that doesn't draw the page fails landsOn, and the failure says what was on the stage. First a page
+  // no resize draws, in the frame landed on; then the draft changes after the landing, so a fresh frame is on the stage,
+  // to a page whose animation frames never come
+  await step('step 7 (e), a.html left undrawn through the nudge: the failure says the frame, its size and its animation frames', async () => {
+    const drawn = readFileSync(aHtml, 'utf8'), what = 'C6e (i) (e), undrawn for good';
+    const stuck = drawn.replace('</head>', '<style>html { display: none; }</style></head>');
+    const still = stuck.replace('</head>', '<script>window.requestAnimationFrame = () => 0;</script></head>');
+    assert.ok(stuck !== drawn && still !== stuck, "an undrawn edit left a.html as it was: it has no '</head>' to replace");
+    const failure = (V) => landsOn(V, 'N2', 'a.html', '#tab2', what, { forced: true }).then(() => 'it landed', (e) => e.message);
+    writeFileSync(aHtml, stuck);
+    try {
+      const V = await backFromN4(what, { listed: true });
+      const size = await V.p.ev('tsFrame().clientWidth + "x" + tsFrame().clientHeight');
+      assert.match(await failure(V), new RegExp(`; after the nudge: the frame was kept since the landing, loads in it \\d+, inner size ${size}, root 0x0, requestAnimationFrame fired in \\d+ ms, page \\d+ ms old, visible\\)$`), `${what}: the frame kept`);
+      // the draft changes at landsOn's first wait, just after it has noted its frame, and the changed page has spoken before that wait's time runs
+      const W = { ...V, settle: async (...wait) => {
+        W.settle = V.settle;
+        writeFileSync(aHtml, still);
+        await V.soon('tsFrame() !== window.__landed && window.__own.some((m) => !!m.rects && window.__ownFrom.get(m) === tsFrame())', `${what}: the changed page on the stage`);
+        return V.settle(...wait);
+      } };
+      assert.match(await failure(W), new RegExp(`; after the nudge: the frame was replaced since the landing, loads in it 1, inner size ${size}, root 0x0, requestAnimationFrame did not fire in 2000 ms, page \\d+ ms old, visible\\)$`), `${what}: the frame replaced`);
     } finally { writeFileSync(aHtml, drawn); }
   }, { timeout: 180000 });
 
