@@ -80,9 +80,10 @@
 // block). 500 are kept; past that the first given goes first, never one listed now, and a project
 // that lost its id gets a new one when it next runs. 20 names each, the oldest dropped; a name over
 // 200 characters isn't stored.
-// /instances.json: each row on the port block carries `id`, and `was`, the project's names but the
-// current one. Both are the gateway's: a value a row arrived with is dropped, and a row off the block
-// is sent without them. Two rows for one folder carry its one id, and its name is the lowest port's.
+// /instances.json: the one row the gateway takes for each port on the block carries `id`, and `was`,
+// the project's names but the current one. Both are the gateway's: a value a row arrived with is
+// dropped, and every other row is sent without them. Two rows for one folder carry its one id, and
+// its name is the lowest port's.
 // When the state file can't be read or written, rows go out without either. /box.json is unchanged:
 // the rows' `id` is how the hub knows a gateway that gives ids.
 // Two routes on the box's own name, decided on the first segment of the raw path, in this order:
