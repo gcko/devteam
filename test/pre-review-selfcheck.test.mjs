@@ -59,6 +59,41 @@ test('A2: a plan draft fails the check its mutant breaks, and passes whole', () 
   } finally { F.done(); }
 });
 
+test('A2b: a fast task on a ticket rated high fails, unless it cites a ruling; a ticket rated neither is unaffected', () => {
+  const { F, add, commit, sc, failed } = setup('selfcheck-fast-high');
+  try {
+    // risk: high, Task 1 fast: fails, naming the task and worker.md §3
+    add('sc-31-risk', { risk: 'high', uncertainty: 'low' });
+    commit('sc-31-risk', { 'plan.md': PLAN });
+    const r = sc('sc-31-risk', ['plan']).out;
+    assert.deepEqual(failed(r), ['fast-on-high'], 'a fast task on a risk: high ticket fails');
+    assert.match(r.checks.find((c) => c.check === 'fast-on-high').why, /Task 1 is Model: fast on a ticket with risk: high: worker\.md §3/);
+    // uncertainty: high: fails the same way
+    add('sc-32-unc', { risk: 'normal', uncertainty: 'high' });
+    commit('sc-32-unc', { 'plan.md': PLAN });
+    const u = sc('sc-32-unc', ['plan']).out;
+    assert.deepEqual(failed(u), ['fast-on-high'], 'a fast task on an uncertainty: high ticket fails');
+    assert.match(u.checks.find((c) => c.check === 'fast-on-high').why, /Task 1 .*uncertainty: high.*worker\.md §3/);
+    // a ruling cited in the task and copied under ## Rulings (worker.md §7) allows fast
+    const ID = 'm-20261201-101500123';
+    const ruled = PLAN.replace('Model: fast\n', `Model: fast (ruling ${ID})\n`) + `\n## Rulings\n\n- ${ID} (supervisor): Task 1 may be fast, it only moves a file\n`;
+    commit('sc-31-risk', { 'plan.md': ruled });
+    assert.deepEqual(failed(sc('sc-31-risk', ['plan']).out), [], 'a fast task citing a ruling passes');
+    // the id must be a ruling the plan carries: one cited in the task alone doesn't count
+    commit('sc-31-risk', { 'plan.md': PLAN.replace('Model: fast\n', `Model: fast (ruling ${ID})\n`) });
+    assert.deepEqual(failed(sc('sc-31-risk', ['plan']).out), ['fast-on-high'], 'a ruling id not under ## Rulings does not count');
+    // every task strong on a high ticket passes
+    commit('sc-32-unc', { 'plan.md': PLAN.replace('Model: fast', 'Model: strong') });
+    assert.deepEqual(failed(sc('sc-32-unc', ['plan']).out), [], 'all strong on a high ticket passes');
+    // a ticket rated risk: normal, uncertainty: low: the fast task is not this check's, and the check isn't listed
+    add('sc-33-low', { risk: 'normal', uncertainty: 'low' });
+    commit('sc-33-low', { 'plan.md': PLAN });
+    const l = sc('sc-33-low', ['plan']).out;
+    assert.deepEqual(failed(l), [], 'a fast task on a ticket rated neither high passes');
+    assert.equal(l.checks.some((c) => c.check === 'fast-on-high'), false, 'and the check is not run');
+  } finally { F.done(); }
+});
+
 test('A3: the rules come from this fleet\'s top blocking rules, else the kit-wide ones', () => {
   const { F, add, commit, sc } = setup('selfcheck-rules');
   try {
@@ -186,7 +221,8 @@ test('A5: approve-spec and approve-plan approve only the draft a passing self-ch
     commit('sc-16-plan', { 'plan.md': PLAN });
     assert.equal(sc('sc-16-plan', PLAN_TICK).status, 0);
     F.sup(['ticket', 'add', 'sc-17-door', '--json', JSON.stringify({ title: 'sc-17-door', feature: 'selfc', component: 'web', kind: 'build', size: 'S', risk: 'high', serves: ['SC-S1'], depends_on: [], touches: ['src/**'], done_when: ['its test passes in CI'], one_way_doors: ['move the data'] })]);
-    commit('sc-17-door', { 'plan.md': PLAN });
+    // risk: high, so every task is strong (worker.md §3; selfcheck's fast-on-high)
+    commit('sc-17-door', { 'plan.md': PLAN.replace('Model: fast', 'Model: strong') });
     assert.equal(sc('sc-17-door', PLAN_TICK).status, 0);
     assert.match(approve('sc-17-door', 'plan').err, /lists one-way doors/, 'alone, the door refuses it');
     const door = F.run(F.old, ['act', '--class', 'approve-plan', '--refs', 'sc-16-plan', 'sc-17-door', '--', 'plans ok'], SUP);

@@ -857,8 +857,11 @@ export function mdTables(lines) {
   }
   return tables;
 }
+// A ruling's message id as a draft cites it (worker.md §7: copied under ## Rulings with its id)
+export const RULING_ID = /\bm-\d{8}-\d{9}(?:-[a-z0-9]+)*\b/g;
 // The mechanical checks on a draft: [{ check, ok, why }]. Pure, so a test can hold each to its mutant.
-export function selfCheckDraft(stage, text) {
+// ticket ({ risk, uncertainty }), when given, adds fast-on-high to a plan's checks if either is high.
+export function selfCheckDraft(stage, text, ticket = null) {
   const lines = String(text ?? '').split('\n');
   const res = [];
   const add = (check, why) => res.push({ check, ok: !why, ...(why ? { why } : {}) });
@@ -911,6 +914,14 @@ export function selfCheckDraft(stage, text) {
   const noFiles = [...tasks].filter(([, b]) => !/\bFiles\b[*_]*\s*:/i.test(b)).map(([n]) => n);
   const noModel = [...tasks].filter(([, b]) => !/\bModel\b[*_]*\s*:\s*[*_`]*\s*(fast|strong)\b/i.test(b)).map(([n]) => n);
   add('tasks-buildable', noFiles.length ? `Task ${noFiles.join(', ')} name(s) no files (a Files: line)` : noModel.length ? `Task ${noModel.join(', ')} carry no Model: fast or strong line` : null);
+  // worker.md §3: on risk: high or uncertainty: high every task is strong, unless a supervisor's ruling,
+  // copied under the plan's ## Rulings with its message id, allows fast and the task cites that id
+  const high = ['risk', 'uncertainty'].filter((k) => ticket?.[k] === 'high');
+  if (high.length) {
+    const ruled = new Set((mdSection(lines, /^##\s+Rulings\b/i) ?? []).join('\n').match(RULING_ID) ?? []);
+    const fast = [...tasks].filter(([, b]) => /\bModel\b[*_]*\s*:\s*[*_`]*\s*fast\b/i.test(b) && !(b.match(RULING_ID) ?? []).some((m) => ruled.has(m))).map(([n]) => n);
+    add('fast-on-high', fast.length ? `Task ${fast.join(', ')} ${fast.length > 1 ? 'are' : 'is'} Model: fast on a ticket with ${high.map((k) => `${k}: high`).join(' and ')}: worker.md §3 makes every task strong there; make it strong, or cite the supervisor's ruling allowing fast (its m-… id, also under ## Rulings) in the task` : null);
+  }
   return res;
 }
 // The rules to tick at a stage: this fleet's most cited in the last 7 days, else of all time, else the kit's.
@@ -1160,7 +1171,7 @@ export function cmdSelfcheck() {
   const text = ref ? R.git(['show', `${ref}:${draftPath(R, id, stage)}`]) : null;
   const draft = draftBlob(R, id, stage, ref);
   if (text === null) die(`no ${stage}.md for ${id} on ticket/${id}: commit the draft first; the self-check reads what the reviewer will`);
-  const checks = selfCheckDraft(stage, text);
+  const checks = selfCheckDraft(stage, text, tickets().get(id));
   if (stage === 'spec') checks.push(...selfCheckEvidence(text, evidenceIo(R, ref, id)));
   const { from, rules } = selfCheckRules(stage);
   // ticks: "<n>: evidence" (n from the list printed) or "<rule>: evidence"
