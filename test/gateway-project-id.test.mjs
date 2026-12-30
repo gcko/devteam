@@ -918,6 +918,76 @@ test('a notification clicked for a project no longer listed goes by its hash, ne
   await until(async () => (await p.at()).startsWith(`/${id}`), "its own id's address");
 });
 
+// the tab on screen by its words, '' with none
+const SHOWN = "document.querySelector('#tabs [aria-selected=true]')?.textContent ?? ''";
+// The hub's own views have no path, so their hash must win over a project's path, or Settings (a plain #settings link)
+// could not be opened from one.
+test('the hub\'s own views in the hash win over a project\'s path: typed, loaded, and by the Overview\'s Settings link', CHROME, async (t) => {
+  const { F, p } = await waiting(t, 'own-views');
+  const VIEWS = [['#settings', "!document.getElementById('settings-view').hidden"], ['#terminal', `${SHOWN}.startsWith('Terminal')`], ['#overview', `${SHOWN} === 'Overview'`]];
+  // the link, pressed on the Overview while alpha's address waits under it
+  await p.waits('Overview');
+  await p.ev("document.querySelector('[data-k=\"overview:settings\"]').click(), true");
+  await until(async () => (await p.at()) !== `/${A}/overview#settings`, 'the hub to take the press of Settings');
+  assert.equal(await p.at(), '/#settings', 'the Settings link, while an address waits');
+  await p.until('Settings on screen', VIEWS[0][1]);
+  await p.ids(true);
+  for (const [hash, on] of VIEWS) {
+    await p.press('alpha');
+    await p.evIn(F.alpha, "location.replace('#goals'), true");
+    await p.at_(`/${A}/goals`, 'alpha at its goals');
+    await p.ev(`location.hash = '${hash}', true`);
+    await until(async () => (await p.at()) !== `/${A}/goals${hash}`, `the hub to take a typed ${hash}`);
+    assert.equal(await p.at(), `/${hash}`, `${hash} typed over the path`);
+    assert.ok(await p.ev(on), `${hash} typed: its view`);
+  }
+  for (const [hash, on] of VIEWS) {
+    await p.ev('window.__same = true');
+    await p.send('Page.navigate', { url: `${F.gw.publicUrl}/${A}/goals${hash}` });
+    await p.until(`the hub to place a loaded ${hash}`, `window.__same === undefined && !!${tab('alpha')} && location.pathname + location.hash !== '/${A}/goals${hash}'`);
+    assert.equal(await p.at(), `/${hash}`, `${hash} loaded with the path`);
+    assert.ok(await p.ev(on), `${hash} loaded: its view`);
+  }
+});
+
+// A laptop has no box to wait for: a bookmark of a project that isn't running must still end somewhere.
+test('on a laptop, with no box and no ids, a hash that names nothing opens the Overview', CHROME, async (t) => {
+  const dir = path.join(kit, 'apps', 'hub');
+  const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8' };
+  const hub = http.createServer((q, s) => {
+    const at = q.url.split('?')[0];
+    const file = at === '/' ? 'index.html' : at.slice(1);
+    const said = at === '/instances.json' ? { hub: 1, kit: 'v0.70.0', instances: [row('beta', P + 6)] } : null;
+    const held = !said && types[path.extname(file)] && !file.includes('..') && fs.existsSync(path.join(dir, file));
+    s.writeHead(said || held ? 200 : 404, { 'content-type': held ? types[path.extname(file)] : 'application/json' });
+    s.end(held ? cliRead(fs.readFileSync, fs, path.join(dir, file)) : JSON.stringify(said ?? {}));
+  });
+  await listenSoon(hub, P + 9);
+  t.after(() => new Promise((r) => { hub.closeAllConnections?.(); hub.close(() => r()); }));
+  const chrome = await openChrome();
+  t.after(() => chrome.close());
+  const p = await chrome.newPage();
+  await p.send('Page.enable');
+  await p.send('Page.navigate', { url: `http://127.0.0.1:${P + 9}/#nosuch/board` });
+  // the list is asked for only once box.json has answered, here with a 404
+  await until(() => p.ev(`typeof draw === 'function' && !!${tab('beta')}`).catch(() => false), 'the list');
+  await p.ev('draw().then(() => true)');
+  assert.equal(await p.ev(SHOWN), 'Overview', 'a tab is selected, the Overview');
+  assert.equal(await p.ev('location.pathname + location.hash'), '/#overview', 'and its address taken');
+});
+
+// Whose the old link was can't be told, and opening the wrong project is worse than opening none.
+test('an old link by a former name that two projects had opens neither: the Overview', CHROME, async (t) => {
+  const F = await rig(t, 'both-had-it');
+  fs.writeFileSync(path.join(F.gw.dir, 'state.json'), JSON.stringify({ ...F.state(), projects: { [A]: { root: '/srv/alpha', names: ['both', 'alpha'] }, [B]: { root: '/srv/beta', names: ['both', 'beta'] } } }));
+  const rows = await F.rows();
+  assert.deepEqual([rows['/srv/alpha'].was, rows['/srv/beta'].was], [['both'], ['both']], 'the hub hears the name from both');
+  const p = await F.device('/#both/goals');
+  await p.until('a tab on screen', `${SHOWN} !== ''`);
+  assert.equal(await p.ev(SHOWN), 'Overview', 'neither project');
+  assert.equal(await p.at(), '/#overview', 'at the Overview\'s address');
+});
+
 // the hub's own rule for a row's id (apps/hub/src/lib/hub-shell-box.ts, as its build compiles it for Node)
 const HUB_BOX = path.join(testDir, '..', 'apps', 'hub', 'lib-dist', 'lib', 'hub-shell-box.js');
 test('a row\'s id counts only on a box: 2 box: under box: 1, and with no box, the project keeps the address it has today', { skip: fs.existsSync(HUB_BOX) || process.env.CI ? false : 'build apps/hub first (npm run build)' }, async () => {
