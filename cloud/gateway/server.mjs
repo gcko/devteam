@@ -1436,7 +1436,7 @@ export function createGateway(opts = {}) {
       let list = null;
       try { list = JSON.parse(body).instances; } catch {}
       if (!Array.isArray(list)) return;
-      // before the load below, whose save would drop the ids given here
+      // before `before` is loaded: its save, below, would drop the ids given after it
       list = idRows(list);
       const before = store.load();
       const now = Date.now();
