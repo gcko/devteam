@@ -60,6 +60,7 @@ import { choreFacts } from './goals.mjs';
 import { choreOutgrown } from './chore-idle.mjs';
 import { closures } from './graph.mjs';
 import { command } from './state.mjs';
+import { commandWords } from './engine/guard.mjs';
 import { commonDir } from './state.mjs';
 import { countsAsWorker } from './graph.mjs';
 import { coverageGapInfo } from './reviews.mjs';
@@ -188,6 +189,7 @@ import { productionEvidence } from './sensors.mjs';
 import { projectInRepo } from './state.mjs';
 import { projectRel } from './state.mjs';
 import { pushDeniedBy } from './fleet.mjs';
+import { quantile } from './sensors.mjs';
 import { questionWaitsOn } from './secrets.mjs';
 import { questions } from './log-sync.mjs';
 import { quietWords } from './accounts.mjs';
@@ -259,6 +261,7 @@ import { ticketGoals } from './holds.mjs';
 import { ticketMainBranch } from './fleet.mjs';
 import { ticketMode } from './holds.mjs';
 import { tickets } from './graph.mjs';
+import { timingFile } from './engine/guard.mjs';
 import { tmuxSession } from './base.mjs';
 import { tmuxTarget } from './base.mjs';
 import { turnsByThread } from './responder.mjs';
@@ -363,6 +366,64 @@ export function metricsTrace() {
     t = now; git = { ...gitSpent }; seen = findings.length;
   };
 }
+// save-timings start
+// The timing lines each save leaves (log-engine@1 §9), read back. A cache: a file that can't be read has no lines,
+// and one that can't be parsed, or of another version, is skipped. The file in use is read before the one it is
+// renamed to when full, so a rename in between gives lines twice, never none; the set drops the second.
+const SAVE_HELD_MS = 2000, SAVE_FULL_READ_MS = 45000;
+const SAVE_STEPS = { start: ['action', 'start_ms'], wait: ['guard', 'wait_ms'], read: ['decision', 'read_ms'], check: ['decision', 'check_ms'], write: ['guard', 'write_ms'], reply: ['action', 'reply_ms'] };
+const SAVE_REASONS = new Set(['not-plain', 'no-index-yet', 'no-sqlite', 'old-sqlite', 'smoke-failed', 'locked', 'corrupt', 'mismatch', 'checkout-ahead', 'error']);
+const isMs = (v) => Number.isFinite(v) && v >= 0;
+function saveLines() {
+  const rows = new Set();
+  for (const f of [timingFile(), path.join(path.dirname(timingFile()), 'saves.old.jsonl')]) try { for (const l of fs.readFileSync(f, 'utf8').split('\n')) if (l) rows.add(l); } catch {}
+  const lines = [], known = new Map();
+  for (const text of rows) {
+    let l = null;
+    try { l = JSON.parse(text); } catch {}
+    if (!isObj(l) || l.v !== 1 || typeof l.save !== 'string' || typeof l.at !== 'string' || !(Date.parse(l.at) > 0)) continue;
+    // a command is said only as the kit's own table has it, and a reason only from the contract's list: a line is a
+    // file's text, and its shape can't tell either from someone's words
+    const typed = typeof l.command === 'string' ? l.command : '';
+    if (!known.has(typed)) known.set(typed, commandWords(typed.split(' ')));
+    lines.push({ ...l, at: Date.parse(l.at), command: known.get(typed), reason: SAVE_REASONS.has(l.reason) ? l.reason : 'unknown' });
+  }
+  return lines.sort((a, b) => a.at - b.at);
+}
+// How long saves took, by step, and the path their decisions read by. Lines of one save are added up. One counts
+// once it wrote a line, from since on, and then with all its lines: a refusal leaves times and no save, and so does a decision on the index that was made again
+// on the whole log, which a terminal's command does under a second save id. A save whose decisions took both paths
+// read the whole log, so it counts as full, with its last full one's reason.
+function saveTimings(lines, since) {
+  const saves = new Map();
+  for (const l of lines) (saves.get(l.save) ?? saves.set(l.save, []).get(l.save)).push(l);
+  const took = Object.fromEntries(Object.keys(SAVE_STEPS).map((k) => [k, []])), paths = { index: 0, full: 0 }, by = new Map();
+  let count = 0;
+  for (const ls of saves.values()) {
+    if (!ls.some((l) => l.part === 'guard' && isMs(l.lines) && l.lines > 0 && l.at >= since)) continue;
+    count++;
+    for (const [step, [part, field]] of Object.entries(SAVE_STEPS)) {
+      const ms = ls.filter((l) => l.part === part && isMs(l[field])).map((l) => l[field]);
+      if (ms.length) took[step].push(ms.reduce((a, b) => a + b, 0));
+    }
+    const read = ls.filter((l) => l.part === 'decision' && ['index', 'full'].includes(l.path));
+    const d = read.filter((l) => l.path === 'full').pop() ?? read.pop();
+    if (!d) continue;
+    paths[d.path]++;
+    const row = { command: d.command, path: d.path, reason: d.path === 'full' ? d.reason : null }, key = JSON.stringify(row);
+    by.set(key, { ...row, saves: (by.get(key)?.saves ?? 0) + 1 });
+  }
+  if (!count) return null;
+  return { count, steps: Object.fromEntries(Object.entries(took).map(([k, xs]) => [k, { p50_ms: quantile(xs, 0.5), p95_ms: quantile(xs, 0.95), saves: xs.length }])), paths, by_command: [...by.values()].sort((a, b) => b.saves - a.saves) };
+}
+// The last day's holds over 2 s and full replays over 45 s: one finding a command, so it ends a day after the last one.
+function slowSaves(lines, now, add) {
+  const slow = (part, ms, over, more = () => true) => Object.entries(groupBy(lines.filter((l) => l.at <= now && now - l.at < DAY && l.part === part && isMs(l[ms]) && l[ms] > over && more(l)), (l) => l.command));
+  const longest = (ls, ms) => (Math.max(...ls.map((l) => l[ms])) / 1000).toFixed(1);
+  for (const [who, ls] of slow('guard', 'held_ms', SAVE_HELD_MS)) add('medium', 'save-held-long', who, `${who} held the log's guard for over 2 s, ${plural(ls.length, 'time')} in the last day; the longest ${longest(ls, 'held_ms')} s`, 'every other save waits behind it: look at what it does under the guard, and at the disk and the load at that time (saves in metrics --json has each step)');
+  for (const [who, ls] of slow('decision', 'read_ms', SAVE_FULL_READ_MS, (l) => l.path === 'full')) add('medium', 'save-replay-slow', who, `${who} read the whole log for over 45 s, ${plural(ls.length, 'time')} in the last day; the longest ${longest(ls, 'read_ms')} s`, "saves.by_command in metrics --json says why it didn't use the index; the time adds up every read of one decision, which reads again each time the log moves under it");
+}
+// save-timings end
 export function collectMetrics(since, reviewsSince = 0) {
   const lap = metricsTrace();
   const settings = loadSettings();
@@ -500,6 +561,9 @@ export function collectMetrics(since, reviewsSince = 0) {
   try { memTail = memoryTail(memoryFile(), 10); } catch { memTail = []; }
   const mem = memoryOfProject(memTail, settings.project ?? path.basename(mainRoot), now);
   m.memory = mem.memory;
+  // only once a save left its times, so a project with none reads as it did before
+  const timed = saveLines(), saves = saveTimings(timed, since);
+  if (saves) m.saves = saves;
   // what efficiencyData recomputes per calendar week, by the same code (not in the JSON)
   Object.defineProperty(m, METRICS_INTERNALS, { value: { cycles, ticketUsd, perPoint, items, POINTS } });
   // Efficiency (supervisor.md §3, Orient): tokens and clock time together, over ticket work (the
@@ -806,6 +870,7 @@ export function collectMetrics(since, reviewsSince = 0) {
       add('medium', 'load-failures', 'gates', `gates fail ${Math.round(100 * h.fail_rate)}% of ${h.runs} run(s) at high load (${lf.threshold}) against ${Math.round(100 * l.fail_rate)}% of ${l.runs} at low load; ${h.timeout_failed} high-load failure(s) had a test that timed out`, 'checks already run gently (review_build_nice, review_build_jobs): lower review_build_jobs, raise the timeouts of the tests that time out, or bring the measure to the owner'); }
   for (const t of gates.flaky_tests.filter((x) => flakyRecent(x.last_flip)).slice(0, 10)) add('high', 'flaky-test', t.name, `failed then passed at the same commit ${t.times} time(s)`, 'make it deterministic (time, order, shared state, network) or quarantine it with a ticket');
   for (const g of gates.gates.filter((x) => x.median_seconds >= settings.slow_gate_minutes * 60)) add('medium', 'slow-gate', g.gate, `median ${(g.median_seconds / 60).toFixed(1)} min over ${g.runs} run(s)`, 'shard it, cache dependencies, or split fast checks from slow ones');
+  slowSaves(timed, now, add);
   for (const t of gates.slowest_tests.slice(0, 5).filter((x) => x.median_seconds >= 10)) add('low', 'slow-test', t.name, `median ${t.median_seconds}s`, 'mock the slow dependency or move it to an integration suite');
   // A share of almost nothing is noise: hotspots wait for a few hours of ticket time or a few dollars.
   const HOTSPOT_MIN_MS = 4 * 3600000, HOTSPOT_MIN_USD = 5;

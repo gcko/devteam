@@ -398,6 +398,41 @@ exit 0
     },
     "escaped_defects": 0,
     "memory": null,
+    "saves": {
+      "count": 14,
+      "steps": {
+        "start": {
+          "saves": 0
+        },
+        "wait": {
+          "saves": 14
+        },
+        "read": {
+          "saves": 2
+        },
+        "check": {
+          "saves": 2
+        },
+        "write": {
+          "saves": 14
+        },
+        "reply": {
+          "saves": 0
+        }
+      },
+      "paths": {
+        "index": 0,
+        "full": 2
+      },
+      "by_command": [
+        {
+          "command": "act",
+          "path": "full",
+          "reason": "no-index-yet",
+          "saves": 2
+        }
+      ]
+    },
     "mis_rated": [],
     "efficiency": {
       "wait_usd_pct": null,
