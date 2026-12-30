@@ -495,9 +495,11 @@ export function barBox(screen) {
 // Rows with a prompt mark or a rule: another agent's own box, so what looks like OpenCode's above it is a quote.
 export const otherBox = (rows) => rows.some((l) => ANY_RULE.test(l) || PANE_INPUT.test(l.trim()));
 // A list of OpenCode's over its screen, or a row that reads like one's title: it ends in the key that closes it.
+// With OpenCode's input not to be seen, one with another agent's prompt mark under it is a quote; a rule alone is
+// the conversation's.
 export function barMenu(screen) {
   const t = screen.findLastIndex((l) => /\S\s{2,}esc(\s{3,}.*)?$/.test(l));
-  return t >= 0 && !otherBox(screen.slice(t + 1));
+  return t >= 0 && (!!barBox(screen) || !screen.slice(t + 1).some((l) => PANE_INPUT.test(l.trim())));
 }
 // What is typed in a pane's input box ('' when empty), or null with none: OpenCode's, or the lowest box between two rules, to
 // the first rule under it drawn as its top one is (one typed in the draft is words), else, for an agent that draws none, what paneDraftIn
