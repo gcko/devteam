@@ -166,6 +166,7 @@ import { startsInFlight } from './hub/health-room.mjs';
 import { stoppedLaunch } from './graph.mjs';
 import { supervisorOnly } from './log.mjs';
 import { supervisorWayOut } from './log.mjs';
+import { threadSessionRows } from './responder.mjs';
 import { threadSessionSlots } from './responder.mjs';
 import { ticketBranchRef } from './repos.mjs';
 import { ticketMainBranch } from './fleet.mjs';
@@ -1272,6 +1273,7 @@ export function cmdStatus() {
     const owed = / WAITING ON SUPERVISOR /.test(mergeLineStatus(q, r.minutes_silent > loadSettings().stale_after_minutes));
     return { ...r, merge_line: { repo: q.repo, n: q.n, of: q.of, stopped: q.stopped, owed, fixed: q.fixed, confirming: !!q.confirming, ...(q.hold && !q.hold.ended ? { hold: { id: q.hold.id, reason: q.hold.reason, until: q.hold.until } } : {}) } };
   };
+  const sessions = threadSessionRows(); // the thread sessions with a window up (kit-2285)
   // status --json wrote nothing before it read the line, and reads it without stamping: the line reads
   // questions(), whose first-sight stamp resolves the writer, refused in a checkout that names none
   if (flags.json) {
@@ -1279,7 +1281,7 @@ export function cmdStatus() {
     setNO_STAMP(true);
     let tickets;
     try { tickets = rows.map(lineOf); } finally { setNO_STAMP(was); }
-    return json({ generated_at: nowIso(), tickets, reviews: reviewStats(), ...(holds.length ? { merge_holds: holds } : {}) });
+    return json({ generated_at: nowIso(), tickets, ...(sessions.length ? { thread_sessions: sessions } : {}), reviews: reviewStats(), ...(holds.length ? { merge_holds: holds } : {}) });
   }
   const stale = loadSettings().stale_after_minutes;
   for (const r of rows) {
@@ -1310,6 +1312,7 @@ export function cmdStatus() {
     const elsewhere = r.done_elsewhere ? `  [done elsewhere: ${r.done_elsewhere.commit.slice(0, 12)}${r.done_elsewhere.pr ? ` (#${r.done_elsewhere.pr})` : ''}: ${r.done_elsewhere.why}]` : '';
     out(`${r.stage.padEnd(18)} ${r.id}${r.done_elsewhere ? '' : shown}${asleep}${elsewhere}${r.dropped ? `  [dropped: ${r.dropped.why}]` : ''}${r.records_landed ? `  [${RECORDS_ONLY_FIX(r.id)}]` : ''}${r.components ? `  (${r.components.join(', ')})` : ''}`);
   }
+  for (const x of sessions) out(`${'thread session'.padEnd(18)} ${x.session}  [${x.not_receiving ? `NOT RECEIVING: ${x.not_receiving}` : x.state}${x.held ? `; ${plural(x.held, 'line')} held for it` : ''}]`);
   // each repo whose merges the supervisor holds on purpose (merge hold), or whose hold ended unreleased
   for (const h of holds) out(`${'merge hold'.padEnd(18)} ${h.repo}  [${mergeHoldWords(h)}]`);
   // each running goal, with its next move under it (next-move@1; moves lists every move)
