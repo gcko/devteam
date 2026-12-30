@@ -1290,9 +1290,9 @@ export function cmdStatus() {
     // waiting on background work of its own (a long test run in a background shell) is working, up to
     // background_work_max_hours of silence (backgroundWork)
     const isStale = r.minutes_silent > stale && !waiting && !['done', 'parked'].includes(r.phase) && !r.merge_sha && !held && !r.not_started && !backgroundWork(r.id, r.minutes_silent);
-    // a ticket whose only wait is its unmerged dependencies (depWait: an early merge-request or a blocked
-    // note naming them asks nothing) waits on them, not on the supervisor: say which. Any other wait in
-    // awaiting-word (a plan-ahead approval too) or unanswered message is the supervisor's.
+    // a ticket whose only wait is its unmerged dependencies (depWait: an early merge-request asks nothing)
+    // waits on them, not on the supervisor: say which. Any other wait in awaiting-word (a plan-ahead
+    // approval too) or unanswered message, a note naming a dependency too, is the supervisor's.
     const waitsOn = deps.length ? ` WAITING ON ${deps.join(', ')} TO MERGE` : ' WAITING ON SUPERVISOR';
     // in its repo's merge line (mergeLines); alone in it, it waits on the supervisor like any other
     const q = mergeLines().get(r.id);

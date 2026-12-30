@@ -306,17 +306,38 @@ test('approved and asking to merge before its dependency merged: out of line, WA
   // the control: the same with its dependency landed heads a line of two, stopped 5 h after the landing
   main([{ lands: 'ch-40-dep', ago: 6 * H }]);
   assert.match(statusOf('ch-01-a'), /WAITING TO MERGE: 1 of 2, last landing 5 h ago, STALLED\]/);
-  // merging or blocked with the request standing, and a blocked note naming the dependency: the same chain wait
-  for (const [ph, note] of [['merging', null], ['blocked', 'told to merge, but ch-40-dep is not merged']]) {
-    world([W0, SEVEN[1]], 5 * H);
+  // blocked with only its early request standing: the same chain wait
+  world([W0, SEVEN[1]], 5 * H);
+  ticket('ch-40-dep');
+  const r = ask('ch-01-a', 30 * MIN);
+  phase('ch-01-a', 'blocked', 15 * MIN);
+  ms = movesNow();
+  assert.ok(!['merge-line', 'merge-it', 'answer-message'].includes(move('ch-01-a', ms).move), JSON.stringify(move('ch-01-a', ms)));
+  assert.doesNotMatch(statusOf('ch-02-b'), /STALLED/);
+  assert.deepEqual(metrics().findings.filter((x) => x.subject.includes('ch-01-a') || x.subject === r).map((x) => `${x.kind} ${x.subject}`), [], 'no blocked or unanswered-message on it');
+  // a blocked note naming the dependency is free text (a real question, often): the supervisor's to answer
+  message('ch-01-a', { kind: 'blocked', text: 'ch-40-dep is not merged: should I stub it?' }, 10 * MIN);
+  phase('ch-01-a', 'blocked', 5 * MIN);
+  assert.equal(move('ch-01-a').move, 'answer-message');
+});
+
+test('a working phase keeps its moves with a dependency unmerged: merging is merge-it, request or not; final-review silent past stale keeps its moves and findings', () => {
+  const W0 = { ...SEVEN[0], ticket: { depends_on: ['ch-40-dep'] } };
+  for (const req of [false, true]) {
+    world([W0, SEVEN[1]]);
     ticket('ch-40-dep');
-    const r = ask('ch-01-a', 30 * MIN);
-    if (note) message('ch-01-a', { kind: 'blocked', text: note }, 20 * MIN);
-    phase('ch-01-a', ph, 15 * MIN);
-    ms = movesNow();
-    assert.ok(!['merge-line', 'merge-it', 'answer-message'].includes(move('ch-01-a', ms).move), `${ph}: ${JSON.stringify(move('ch-01-a', ms))}`);
-    assert.doesNotMatch(statusOf('ch-02-b'), /STALLED/);
-    const k = metrics().findings.filter((x) => x.subject.includes('ch-01-a') || x.subject === r).map((x) => `${x.kind} ${x.subject}`);
-    assert.deepEqual(k, [], `${ph}: no blocked, move-owed or unanswered-message on it`);
+    if (req) ask('ch-01-a', 30 * MIN);
+    phase('ch-01-a', 'merging', 20 * MIN);
+    assert.equal(move('ch-01-a').move, 'merge-it', `merging, request ${req}`);
   }
+  world([{ ...W0, phase: 'final-review' }, SEVEN[1]]);
+  ticket('ch-40-dep');
+  const req = ask('ch-01-a', 2 * H);
+  const ms = movesNow();
+  // silent past stale (no tmux here, so no window to read): mid-work, so its own moves stand; its open
+  // request is answered first (T6, as for any working phase; with its window gone the words say resume it first)
+  assert.equal(move('ch-01-a', ms).move, 'answer-message', JSON.stringify(move('ch-01-a', ms)));
+  // nothing hidden: its request is owed as unanswered (which stands in for stale-worker while a request is open)
+  assert.ok(said().includes(`unanswered-message ${req}`), 'its request is still owed');
+  assert.doesNotMatch(statusOf('ch-01-a'), /TO MERGE/);
 });

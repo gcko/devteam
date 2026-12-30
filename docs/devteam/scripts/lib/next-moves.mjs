@@ -1579,7 +1579,7 @@ export function ticketMoves() {
       }
       const w = workerState(id);
       // its only wait its unmerged dependencies (depWait): its rows are a blocked one's, so its move is its
-      // chain's (T9), and its early merge-request or blocked note naming them is no ask (T5, T6)
+      // chain's (T9), and its early merge-request is no ask (T5, T6); merging keeps T4
       const depsOnly = depWait(t, w?.phase ?? null).length > 0;
       const phase = depsOnly ? 'blocked' : w?.phase ?? null;
       const run = w?.phase_started_at ?? null;
