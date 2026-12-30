@@ -138,12 +138,13 @@ test('agent-here records nothing for a process it can\'t show to be the agent', 
   const other = spawn('sleep', ['60']);
   try {
     // setsid: this test may have a terminal of its own
-    const here = (args, extra) => spawnSync('setsid', ['-w', process.execPath, '-e', `const r = require('child_process').spawnSync(process.execPath, ${JSON.stringify([path.join(F.root, 'docs/devteam/scripts/devteam.mjs'), 'agent-here', ...args])}.map((a) => a.replace('SELF', process.pid)), { encoding: 'utf8' }); process.stderr.write(r.stderr); process.exitCode = r.status;`], { cwd: F.root, env: F.env(extra), encoding: 'utf8' });
+    const here = (args, extra) => spawnSync('setsid', ['-w', process.execPath, '-e', `const r = require('child_process').spawnSync('/bin/sh', ['-c', '"$@"; exit $?', 'sh', process.execPath, ...${JSON.stringify([path.join(F.root, 'docs/devteam/scripts/devteam.mjs'), 'agent-here', ...args])}.map((a) => a.replace('SELF', process.pid).replace('ABOVE', process.ppid))], { encoding: 'utf8' }); process.stderr.write(r.stderr); process.exitCode = r.status;`], { cwd: F.root, env: F.env(extra), encoding: 'utf8' });
     for (const [args, extra, why] of [
       [['x-1', '--pid', ''], {}, /not a process id/],
       [['x-1', '--pid', '1'], {}, /not a process id/],
       [['x-1', '--pid', '4194999'], {}, /its start time could not be read/],
       [['x-1', '--pid', String(other.pid)], {}, /it did not start this command/],
+      [['x-1', '--pid', 'ABOVE'], {}, /it did not start this command/],
       [['x-1', '--pid', 'SELF'], { CLAUDE_PID: String(other.pid) }, /Claude Code names another process/],
       [['x-1', '--pid', 'SELF'], { CLAUDE_PID: '' }, /it has no terminal/],
     ]) {
@@ -170,13 +171,16 @@ test('agent-here records nothing under a wrong session name, and one file howeve
   try {
     F.ensureSession();
     const said = path.join(F.base, 'said'), go = path.join(F.base, 'name.sh');
-    const here = (n) => `'${process.execPath}' '${path.join(F.root, 'docs/devteam/scripts/devteam.mjs')}' agent-here '${n}' --pid $$ >/dev/null 2>&1; echo "exit $?" >> '${said}'`;
-    write(go, [...['', 'x y', 'x.y', '../x', 'x-1', 'x-1'].map(here), `echo "end $$" >> '${said}'`, 'sleep 60'].join('\n'));
+    const here = (n) => `'${process.execPath}' '${path.join(F.root, 'docs/devteam/scripts/devteam.mjs')}' agent-here '${n}' --pid "$p" >/dev/null 2>&1; echo "exit $?" >> '${said}'`;
+    // each from a shell of its own, as a hook is; the last from a shell further down, of which it is no parent
+    const hook = path.join(F.base, 'hook.sh');
+    write(hook, ['p=$PPID', ...['', 'x y', 'x.y', '../x', 'x-1', 'x-1'].map(here), `export p; sh -c '${here('x-2').replaceAll("'", "'\\''")}'`].join('\n'));
+    write(go, [`sh ${hook}`, `echo "end $$" >> '${said}'`, 'sleep 60'].join('\n'));
     execFileSync('tmux', ['new-window', '-d', '-t', `=${F.session}:`, '-n', 'name', '-c', F.root, `exec env -u CLAUDE_PID DEVTEAM_HOME='${fs.realpathSync(F.root)}' sh ${go}`]);
     const text = () => (fs.existsSync(said) ? fs.readFileSync(said, 'utf8') : '');
     await until(() => /^end \d+$/m.test(text()), 'every name tried');
     const pid = Number(/^end (\d+)$/m.exec(text())[1]);
-    assert.deepEqual(text().match(/^exit \d+$/gm), ['exit 1', 'exit 1', 'exit 1', 'exit 1', 'exit 0', 'exit 0']);
+    assert.deepEqual(text().match(/^exit \d+$/gm), ['exit 1', 'exit 1', 'exit 1', 'exit 1', 'exit 0', 'exit 0', 'exit 1']);
     assert.deepEqual(files(F), [`x-1.${pid}.${startOf(pid)}`]);
   } finally { F.done(); }
 });
@@ -294,8 +298,9 @@ test('the hook says nothing and never fails, where nothing can be recorded and w
   } finally { F.done(); }
 });
 
-// a start as kit-2106 types it: the table's arguments, in a pane, through the launcher
-const inPane = (F, name, args) => () => { F.ensureSession(); const go = path.join(F.base, `${name}.sh`); write(go, [path.join(BIN, 'codex'), ...args].map((w) => `'${w.replaceAll("'", "'\\''")}'`).join(' ')); execFileSync('tmux', ['new-window', '-d', '-t', `=${F.session}:`, '-n', name, '-c', F.root, `DEVTEAM_HOME='${fs.realpathSync(F.root)}' DEVTEAM_ROLE=worker DEVTEAM_TICKET=${name} sh ${go}`]); };
+// a start as kit-2106 types it: the table's arguments, in a pane, through the launcher. A test run from inside
+// Claude Code has its CLAUDE_PID, and so the pane; the kit's own launches take it off
+const inPane = (F, name, args) => () => { F.ensureSession(); const go = path.join(F.base, `${name}.sh`); write(go, [path.join(BIN, 'codex'), ...args].map((w) => `'${w.replaceAll("'", "'\\''")}'`).join(' ')); execFileSync('tmux', ['new-window', '-d', '-t', `=${F.session}:`, '-n', name, '-c', F.root, `env -u CLAUDE_PID DEVTEAM_HOME='${fs.realpathSync(F.root)}' DEVTEAM_ROLE=worker DEVTEAM_TICKET=${name} sh ${go}`]); };
 // asked in a kit that has started, as a launch asks it
 const hookAsk = (F, bin) => {
   const at = (f) => JSON.stringify(path.join(F.root, 'docs/devteam/scripts', f));
@@ -381,8 +386,11 @@ test('a restart whose report is lost is known by its command line: Codex\'s hook
     const run = fs.mkdtempSync(path.join(BIN, 'run-'));
     write(path.join(run, 'agent/pids/demo-03-a.10.100'), '');
     // who is given beside the recorded one, when it starts a process with these words
-    const given = (words) => agentRecord.live(run, [{ pid: 10, ppid: 1, start: 100, words: ['/x/first'] }, { pid: 11, ppid: 10, start: 101, words: ['/bin/sh'] }, { pid: 12, ppid: 11, start: 102, words }]).map((r) => r.pid);
+    const given = (words, ppid = 11) => agentRecord.live(run, [{ pid: 9, ppid: 1, start: 99, words: ['/bin/sh'] }, { pid: 10, ppid: 9, start: 100, words: ['/x/first'] }, { pid: 11, ppid: 10, start: 101, words: ['/bin/sh'] }, { pid: 12, ppid, start: 102, words }]).map((r) => r.pid);
     for (const words of [codex, ['claude', '--settings', file('demo-03-a'), 'go'], ['claude', `--settings=${file('demo-03-a')}`, 'go']]) assert.deepEqual(given(words), [10, 12], words[1]);
     for (const words of [['/x/codex', 'exec', 'go'], codex.map((w) => w.replace("agent-here 'demo-03-a'", "agent-here 'demo-03-b'")), ['claude', '--settings', file('demo-03-b')], ['cat', file('demo-03-a')], ['claude', '-p', 'go'], ['/bin/sh', '-c', agentHook.command], null]) assert.deepEqual(given(words), [10], String(words?.[1]));
+    // the same words not under the recorded one: started beside it, or another project's session of that name
+    const theirs = file('demo-03-a').replace('/p/', '/q/');
+    for (const words of [codex, ['claude', '--settings', file('demo-03-a'), 'go'], ['claude', `--settings=${file('demo-03-a')}`, 'go'], ['claude', '--settings', theirs]]) for (const ppid of [1, 9]) assert.deepEqual(given(words, ppid), [10], `${words[1]} under ${ppid}`);
   } finally { F.done(); }
 });

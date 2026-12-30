@@ -1359,7 +1359,7 @@ export const UNFILED_ASKS_WHY = 'the owner answers in the Inbox and can lose an 
 // through agent-here. The hook's shell is started by the agent, so its $PPID is the agent, never a
 // launcher that started it. Every report is kept while its process lives, so an agent that starts
 // itself again under itself has both, and no two reports write one file. Nothing is written for a
-// process that can't be shown to be the agent: unreadable, not above this command, without a terminal
+// process that can't be shown to be the agent: unreadable, not what started the hook's shell, without a terminal
 // (a harness's shared server, which runs many sessions' commands), or another than Claude Code itself
 // names (CLAUDE_PID).
 export const agentRecord = {
@@ -1389,9 +1389,8 @@ export const agentRecord = {
   problem(pid) {
     if (!Number.isInteger(pid) || pid <= 1) return 'not a process id';
     if (!pidStartTicks(pid)) return 'its start time could not be read';
-    let up = process.ppid;
-    for (let i = 0; i < 8 && up > 1 && up !== pid; i++) up = parentPid(up);
-    if (up !== pid) return 'it did not start this command';
+    // the hook's shell is this command's parent, and the agent is that shell's
+    if (parentPid(process.ppid) !== pid) return 'it did not start this command';
     if (process.env.CLAUDE_PID && process.env.CLAUDE_PID !== String(pid)) return 'Claude Code names another process';
     const stat = readText(`/proc/${pid}/stat`) ?? '';
     if (!(Number(stat.slice(stat.lastIndexOf(')') + 2).split(' ')[4]) > 0)) return 'it has no terminal';
