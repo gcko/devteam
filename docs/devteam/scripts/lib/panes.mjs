@@ -355,7 +355,7 @@ export function paneWaitingIn(window) {
 // claim, and they stop once the text is gone.
 export const LOST_ENTER_SECONDS = 30;
 export const LOST_ENTER_TRIES = 3;
-export const PANE_BUSY = /esc to interrupt|(?<!Enter to confirm · )esc to cancel|ctrl\+c to (interrupt|cancel)|press esc to stop/i;
+export const PANE_BUSY = /esc to interrupt|(?<!Enter to confirm (?:·|or) |Tab to amend · |Continuing automatically at [^·]{1,40} · )esc to cancel|ctrl\+c to (interrupt|cancel)|press esc to stop/i;
 export const sentFile = (key) => path.join(runDir, 'sent', `${encodeURIComponent(key)}.json`);
 // Agent-agnostic: no prompt glyphs. Whitespace (wrapping, padding) and box-drawing borders drop out.
 export const squash = (t) => t.replace(/[\s─-╿]+/g, '');
@@ -776,7 +776,9 @@ export function paneDraftIn(rawLines) {
     if (!PANE_INPUT.test(lines[i].trim())) continue;
     const box = inputBoxAt(lines, i);
     // an agent that draws no rules round its prompt: the bare mark, or a line that is no menu's
-    return box ?? (MENU_OPTION.exec(lines[i])?.[2] ? null : lines[i].trim().slice(1).trim());
+    const typed = box ?? (MENU_OPTION.exec(lines[i])?.[2] ? null : lines[i].trim().slice(1).trim());
+    // Codex's hint in its empty box, dim there, but the colours aren't read here
+    return typed === 'Ask Codex to do anything' && lines[i].trim().startsWith('›') ? '' : typed;
   }
   return null;
 }

@@ -670,16 +670,19 @@ export function paneState(pane, cmd = (sh('tmux', ['list-panes', '-a', '-F', '#{
   if (ui.some((l) => /^❯ *\d+\. /.test(l))) return 'dialog';
   const rules = raw.map((l, i) => (/^ *─+ *$/.test(plainText(l)) ? i : -1)).filter((i) => i !== -1);
   const [a, b] = rules.slice(-2);
-  const input = rules.length >= 2 ? raw.slice(a + 1, b).find((l) => l.includes('❯')) ?? null : null;
+  // Claude Code's mark is ❯; Codex's is ›, at the start of its line
+  const at = rules.length >= 2 ? raw.findIndex((l, i) => i > a && i < b && (l.includes('❯') || /^\s*›/.test(plainText(l)))) : -1;
+  const input = at === -1 ? null : raw[at];
   // With an input box up, the words of a dialog above it are only something the agent said.
-  if (!input && ui.some((l) => PANE_DIALOG.test(l))) return 'dialog';
+  // Codex marks what the owner said with the › of its menus, so that counts only with no box up.
+  if (!input && ui.some((l) => PANE_DIALOG.test(l) || /^› *\d+\. /.test(l))) return 'dialog';
   const busy = ui.some((l) => PANE_BUSY.test(l));
   if (!busy && ui.some((l) => LIMIT_BANNER.test(l) || PANE_LIMIT_LINE.test(l))) return 'limit';
   if (input === null) return 'unknown';
-  // up to any dim text: what was really typed, if anything
-  const text = input.slice(input.lastIndexOf('❯') + 1);
-  const dim = text.indexOf('\x1b[2m');
-  if (plainText(dim === -1 ? text : text.slice(0, dim)).trim()) return 'typing';
+  // every row of the box after its mark, less any dim text: what was really typed, if anything
+  const first = input.slice((/^\s*›/.test(plainText(input)) ? input.indexOf('›') : input.lastIndexOf('❯')) + 1);
+  const typed = [first, ...raw.slice(at + 1, b)].join('\n').replace(/\x1b\[2m[^]*?(?=\x1b\[(?:0|22)?m|$)/g, '');
+  if (plainText(typed).trim()) return 'typing';
   return busy ? 'busy' : 'ready';
 }
 // The owner's floor (kit-618, terminal@1 §11): the keys route records `<ms> done|open` on the
