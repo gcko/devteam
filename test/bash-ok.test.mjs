@@ -49,6 +49,9 @@ test('refused: an rm of a variable, glob, brace or $(…), wherever it sits and 
     "echo $$'a\\'; rm -rf $X",
     "OUT=$(echo $$'a\\'); rm -rf $X",
     "echo $'a\\\\'; rm -rf $X",
+    // and seen only by the reading that knows $'…'
+    "echo $'it\\'s' $'a\\\\'; rm -rf $X",
+    "echo $'it\\'s'; rm -rf $'/tmp/a b'",
     "x=$(echo hi # $'x\\' y\n); rm -rf $X",
     // seen only as the line was read before $'…' was: each would hide the rm from the reading that knows it
     "x=$(echo `$'\\'`); rm -rf $X",
