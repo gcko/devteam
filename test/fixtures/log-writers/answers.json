@@ -4,16 +4,11 @@
     "cmdAnswer": {
       "kind": "decides",
       "reads": "whether the question is open, its version, what it settles, its threads and, for a default or an answer from a turn, what the owner wrote since",
-      "tickets": [
-        "kit-1561"
-      ]
+      "lock": "artifact-archive"
     },
     "detailReanswer": {
       "kind": "decides",
-      "reads": "whether the detail question is answered, its version, and which turn or words were taken before",
-      "tickets": [
-        "kit-1561"
-      ]
+      "reads": "whether the detail question is answered, its version, and which turn or words were taken before"
     },
     "resolveQuestionThreads": {
       "kind": "decides",
@@ -25,10 +20,7 @@
     },
     "cmdRate": {
       "kind": "decides",
-      "reads": "whether the question is open, and its rating and what it settles now",
-      "tickets": [
-        "kit-1561"
-      ]
+      "reads": "whether the question is open, and its rating and what it settles now"
     }
   }
 }
