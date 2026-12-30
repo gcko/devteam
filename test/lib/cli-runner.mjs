@@ -19,7 +19,10 @@ if (!slot || !parent) process.exit(0);
 // never removes one. run.mjs trims it as a run starts; a file run on its own (`node --test <file>`)
 // goes past run.mjs, so a runner checks too, at most once in CHECK_MS: past TRIM_AT it is trimmed,
 // oldest first, to half of that. The folder stays under 200 MB: TRIM_AT and what CHECK_MS can add.
-const cache = path.join(shared, 'devteam-kit-compile-cache');
+// Sessions share one: it is in <temp> when the temp folder is a session's own, <temp>/dt/<8 hex> (the
+// same line as in ports.mjs and run.mjs).
+const sharedRoot = (dir) => dir.replace(/(\/dt\/[0-9a-f]{8})+\/*$/, '') || '/';
+const cache = path.join(sharedRoot(shared), 'devteam-kit-compile-cache');
 const TRIM_AT = 150e6;
 const CHECK_MS = 10_000;
 const stamp = path.join(cache, 'checked');
