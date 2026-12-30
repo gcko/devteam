@@ -35,8 +35,10 @@ for (const l of fs.readFileSync(p.mode, 'utf8').split('\\n').filter(Boolean)) co
   const file = (f) => path.join(dir, f);
   const read = (f, d = {}) => (fs.existsSync(file(f)) ? json(cliRead(fs.readFileSync, fs, file(f), 'utf8')) : d);
   const put = (f, v) => { fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(file(f), JSON.stringify(v)); };
-  // the sensor heard every `step`th hour of the last 40 days (a poll ran, events or not)
-  const heard = (step = 1) => put('listened.json', Object.fromEntries([...Array(40 * 24)].map((_, i) => i).filter((i) => i % step === 0).map((i) => [iso(Date.now() - i * 3600000).slice(0, 13), true])));
+  // the sensor heard every `step`th hour of the 40 days back from `to` (a poll ran, events or not).
+  // With a step, `to` is the return's own time, never a second clock reading: which hours of its
+  // quiet were heard must not turn on whether the run crosses an hour
+  const heard = (step = 1, to = Date.now()) => put('listened.json', Object.fromEntries([...Array(40 * 24)].map((_, i) => i).filter((i) => i % step === 0).map((i) => [iso(to - i * 3600000).slice(0, 13), true])));
   heard();
   // one poll of these events
   const poll = (...events) => { fs.writeFileSync(mode, events.map((e) => JSON.stringify(e)).join('\n')); return F.ok(F.old, ['sensor', 'poll', '--name', 'fake'], SUP); };
@@ -116,9 +118,18 @@ test('a fingerprint back after a quiet week is observed again, under the same ke
     assert.equal(s.obs('E7').length, 2, "last_seen before at: back by the provider's last_seen");
     // heard half the hours of the quiet: enough
     s.poll(ev('E3', day(0)));
-    s.heard(2);
+    s.heard(2, day(11));
     s.poll(ev('E3', day(11)));
     assert.equal(s.obs('E3').length, 2, 'heard every other hour of the quiet: re-raised');
+    // one hour fewer: under half, not enough
+    s.poll(ev('E4', day(0)));
+    s.heard(2, day(11));
+    const fewer = s.read('listened.json');
+    assert.ok(fewer[iso(day(8)).slice(0, 13)], 'day 8 is an hour it heard');
+    delete fewer[iso(day(8)).slice(0, 13)];
+    s.put('listened.json', fewer);
+    s.poll(ev('E4', day(11)));
+    assert.equal(s.obs('E4').length, 1, 'heard one hour under half of the quiet: not re-raised');
     s.heard();
     // an exception carries the provider's last_seen and no at: that is its time
     const x = (n) => ({ kind: 'exception', fingerprint: 'X1', class: 'BoomError', level: 'error', count: 1, last_seen: iso(day(n)) });
@@ -225,15 +236,16 @@ test('a fingerprint under a standing ignore is not re-raised; triage.quiet_days 
   const H = fleetFixture('fp-episodes-quiet29');
   try {
     const s = sensorFixture(H, { quiet_days: 29 }, 180);
-    s.poll(ev('R2', Date.now() - 29.5 * DAY));
-    s.heard(3);
-    s.poll(ev('R2', Date.now() - 60000));
+    const back = Date.now() - 60000;
+    s.poll(ev('R2', back - 29.5 * DAY));
+    s.heard(3, back);
+    s.poll(ev('R2', back));
     assert.equal(s.obs('R2').length, 2, 'polled every 3 hours, heard every third: re-raised');
-    s.poll(ev('R1', Date.now() - 29.5 * DAY));
+    s.poll(ev('R1', back - 29.5 * DAY));
     assert.equal(s.obs('R1').length, 1);
     // the 14 days the sensor keeps, every third hour heard: all it could hear of them
-    s.put('listened.json', Object.fromEntries([...Array(14 * 24)].map((_, i) => i).filter((i) => i % 3 === 0).map((i) => [iso(Date.now() - i * 3600000).slice(0, 13), true])));
-    s.poll(ev('R1', Date.now() - 60000));
+    s.put('listened.json', Object.fromEntries([...Array(14 * 24)].map((_, i) => i).filter((i) => i % 3 === 0).map((i) => [iso(back - i * 3600000).slice(0, 13), true])));
+    s.poll(ev('R1', back));
     assert.equal(s.obs('R1').length, 2, 'quiet_days 29: re-raised, judged by the 14 days of hours kept');
   } finally { H.done(); }
 });
