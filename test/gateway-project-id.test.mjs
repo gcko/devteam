@@ -307,7 +307,7 @@ test('a view that would leave its project\'s address is not written: the address
   const p = await F.device('/#alpha/goals');
   await until(() => p.evIn(F.alpha, 'window.__base()').catch(() => null), "alpha's frame, with its base");
   const say = (head) => p.evIn(F.alpha, `parent.postMessage({ devteam: 'hub-route', head: ${JSON.stringify(head)} }, '*'), true`);
-  for (const head of ['#../auth/passkeys', `#..\\${B}/goals`, '#%2e%2e/w/x', '#file/a#b', '#goals\tq', '#board?q=100%']) {
+  for (const head of ['#../auth/passkeys', `#..\\${B}/goals`, '#%2e%2e/w/x', '#goals/../board', '#a\\b', '#file/a#b', '#goals\tq', '#board?q=100%']) {
     await say('#board');
     await until(async () => (await p.at()) === `/${A}/board`, 'a plain view first');
     await say(head);

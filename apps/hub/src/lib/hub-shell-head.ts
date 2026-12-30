@@ -26,8 +26,8 @@ export function pathHead(path: string): HubHead | null {
   return m && { key: m[1], head: m[2] ? `#${m[2]}` : null, ot: null };
 }
 // A project's address at a head. The head is its frame's word, and a path isn't kept as written the way a hash is:
-// '..' or a backslash would leave /<id>/, a second # or a tab would open another view. So the address is parsed as
-// the browser will, and is the bare /<id> unless it is still under /<id>/ and decodes to the same view.
+// '..' can leave /<id>/, and a backslash (read as a slash), a second # or a tab opens another view. So the address is
+// parsed as the browser will, and is the bare /<id> unless it is still under /<id>/ and decodes to the same view.
 export function pathOf(id: string, head: string): string {
   const bare = `/${id}`;
   if (!head) return bare;
