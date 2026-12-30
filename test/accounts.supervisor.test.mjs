@@ -270,6 +270,12 @@ test("the supervisor's own pane: a lost Enter is pressed, at most three times, n
       ['its palette open over the input', palette, text, '', true],
       ['its palette open beside the input', ['   Search commands                    esc', '   Switch model', ...oc([x, y])], text, '', true],
       ['its palette on a narrow pane', ['     Search commands  esc', '', '     Suggested', ...oc([x, y])], text, '', true],
+      ['its list over the edge of the input', ['     Select model        esc', '', '     Big Pickle', '     Another one', '  2.6.7'], text, '', true],
+      ['a key list in its conversation', ['   keys:  close   esc', '', ...oc([x, y])], text, '', true],
+      ['a key list in its conversation, the line sent', ['   keys:  close   esc', '', ...oc([''])], text, '', false],
+      ['a key list quoted in Claude Code', ['  keys:  close   esc', '─'.repeat(60), `❯ ${text}`, '─'.repeat(60), '  ⏵⏵ bypass permissions on'], text, '\r', true],
+      ['quoted over a mark with no rules', [...oc(['']), '⏺ That is its screen.', '', `❯ ${text}`, '', '1 shell running'], text, '\r', true],
+      ['quoted over a rule', [...oc([x, y]), '─'.repeat(60), '  ready'], text, '', true],
       ['quoted in Claude Code, the line alone in the real box', quoted([''], text), text, '\r', true],
       ['the line quoted, words in the real box', quoted([x, y], 'my own words'), text, '', false],
     ]) {
@@ -280,6 +286,7 @@ test("the supervisor's own pane: a lost Enter is pressed, at most three times, n
       if (presses) await until(() => s.keys() === presses, `one Enter: ${why}`);
       assert.equal(s.keys(), presses, `Enters: ${why}`);
       assert.equal(fs.existsSync(sent), kept, `the record: ${why}`);
+      if (kept && !presses) assert.ok(F.run(['metrics', '--json'], { DEVTEAM_ROLE: '' }).stdout.includes('delivery-unsent'), `raised: ${why}`);
     }
     // a pane that shows nothing says nothing of the line: kept for a later look
     s = pane(['']);

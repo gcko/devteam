@@ -483,7 +483,7 @@ export const paneWaiting = (id) => (activeWorker(id) ? paneWaitingIn(id) : null)
 // full: it has the 6 rows it scrolls from at the least, so its start may be out of sight.
 export function barBox(screen) {
   const e = screen.findLastIndex((l) => /^\s*╹▀{8,}/.test(l));
-  if (e < 0 || screen.slice(e + 1).some((l) => ANY_RULE.test(l) || PANE_INPUT.test(l.trim()))) return null;
+  if (e < 0 || otherBox(screen.slice(e + 1))) return null;
   const from = screen[e].indexOf('╹');
   const to = from + /^╹▀+/.exec(screen[e].slice(from))[0].length;
   const rows = [];
@@ -492,8 +492,13 @@ export function barBox(screen) {
   if (typed.length && !typed.at(-1)) typed.pop();
   return rows.some(Boolean) ? { text: typed.filter(Boolean).join(' '), full: typed.length >= 6 } : null;
 }
-// A list or dialog of OpenCode's over its screen: its title row ends in the key that closes it. An Enter there picks.
-export const barMenu = (screen) => screen.some((l) => /\S\s{2,}esc(\s{3,}.*)?$/.test(l)) && screen.some((l) => /^\s*╹▀{8,}/.test(l));
+// Rows with a prompt mark or a rule: another agent's own box, so what looks like OpenCode's above it is a quote.
+export const otherBox = (rows) => rows.some((l) => ANY_RULE.test(l) || PANE_INPUT.test(l.trim()));
+// A list of OpenCode's over its screen, or a row that reads like one's title: it ends in the key that closes it.
+export function barMenu(screen) {
+  const t = screen.findLastIndex((l) => /\S\s{2,}esc(\s{3,}.*)?$/.test(l));
+  return t >= 0 && !otherBox(screen.slice(t + 1));
+}
 // What is typed in a pane's input box ('' when empty), or null with none: OpenCode's, or the lowest box between two rules, to
 // the first rule under it drawn as its top one is (one typed in the draft is words), else, for an agent that draws none, what paneDraftIn
 // reads and the rows right under it, to a blank one or the harness's chrome (a long line wrapped).
@@ -526,9 +531,11 @@ export const rowEnds = (l) => BOX_ONLY.test(l) || PANE_TOKENS.test(l) || !paneNo
 // or a reply from a footer: pressed only when nothing at all follows it, raised when up to
 // 8 rows do, and past that the conversation has moved on.
 export function lineIn(target, rec) {
-  if (barMenu(paneScreen(target))) return 'asking';
   const box = sessionBox(target, rec);
   if (!box) return 'gone';
+  const shown = paneScreen(target);
+  // an Enter in a list picks from it, and it can hide the input: none is pressed, and the line is raised
+  if (barMenu(shown)) return barBox(shown)?.text === '' ? 'gone' : 'words';
   if (box.kind === 'kit') return 'kit';
   if (box.kind === 'words' && box.ours) return 'words';
   const screen = paneScreen(target);
