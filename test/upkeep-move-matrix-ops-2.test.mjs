@@ -1,9 +1,10 @@
 // The --move guard (review 17 F1): from a pause issued again after a goal ran (the goals go on the new
 // op, Upkeep's marker stays on the first), goals run mid-op, goals holding themselves, park and drain, the
 // supervisor and the owner, a --move that exits 0 is always a real move holding Upkeep; one that can't be
-// refuses and writes nothing. Cases 85-108 of upkeep-move-matrix.test.mjs's matrix, the pause issued again
-// in the other mode; the same mode's (61-84) are upkeep-move-matrix-ops.test.mjs. Split for CI's file and
-// shard limits (kit-1968, kit-2055).
+// refuses and writes nothing. Cases 85-108 of the one matrix, the pause issued again in the other mode;
+// the same mode's, 61-84, are in upkeep-move-matrix-ops.test.mjs. Of the first 60, 1-24 are in
+// upkeep-move-matrix.test.mjs, 25-36 in upkeep-move-matrix.over-drain.test.mjs and 37-60 in
+// upkeep-move-matrix.over-move.test.mjs. Split for CI's file and shard limits (kit-1968, kit-2055, kit-2299).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
