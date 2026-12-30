@@ -5,11 +5,13 @@
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { FEAT, fixture, item } from './lib/planner-asks-fixture.mjs';
 import { write } from './lib/kit.mjs';
 import { cliRead } from './lib/cli-source.mjs';
+import { ownerTurnSignature } from '../cloud/gateway.mjs';
 
 // RACE (JSON): at, the holds it stops before linking the first of (guard, or an outer lock's name), until
 // <dir>/<name>.go is there (skip: after that many of them), or 'look', its second read of the log; fail, a text whose first line is refused by a full disk. Every hold it links, and each measure check (and, with ps, each ps and each read of the log) it starts, is noted in <dir>/<name>.order.
@@ -54,11 +56,12 @@ const sets = (id, field) => lines().filter((l) => l.id === id && l.op === 'set' 
 const soon = async (f, what) => { for (const by = Date.now() + 45000; !await f();) { assert.ok(Date.now() < by, `timed out waiting for ${what}`); await new Promise((r) => setTimeout(r, 20)); } };
 const first = (s) => s.split('\n')[0].trim();
 
-function command(args, role = {}, { at = 'guard', ...race } = {}) {
+function command(args, role = {}, { at = 'guard', stdin = null, ...race } = {}) {
   const name = `d${++nth}`, order = path.join(RACES, `${name}.order`);
   const env = { ...F.env(role), NODE_OPTIONS: `--import=${path.join(RACES, 'hook.mjs')}`, RACE: JSON.stringify({ dir: RACES, name, at, ...race }), DEVTEAM_TEST_FOLD_TRACE: path.join(RACES, `${name}.folds`) };
   if (!('DEVTEAM_SUPERVISOR' in role)) delete env.DEVTEAM_SUPERVISOR;
-  const p = spawn(process.execPath, [DT(), ...args], { cwd: F.old, env, stdio: ['ignore', 'pipe', 'pipe'] });
+  const p = spawn(process.execPath, [DT(), ...args], { cwd: F.old, env, stdio: [stdin === null ? 'ignore' : 'pipe', 'pipe', 'pipe'] });
+  if (stdin !== null) p.stdin.end(stdin);
   let out = '', err = '', over = false;
   p.stdout.on('data', (d) => { out += d; });
   p.stderr.on('data', (d) => { err += d; });
@@ -335,6 +338,43 @@ test("a thread whose first words the disk refuses: the command fails, and says t
   const t = thread('Half reopened');
   F.owner(['thread', 'resolve', t]);
   refused(await full(['thread', 'reopen', t, 'More words'], {}, 'More words'), new RegExp(`${t} is reopened, but your words were not written \\(ENOSPC\\)`));
+});
+test("a supervisor's half-saved thread, and a half-saved move, name a command that finishes them", async () => {
+  const g = newGoal('Asked in passing'), words = 'Which one do you prefer, round or square?';
+  const r = await full(['thread', 'new', '--subject', item(`goal:${g}`), '--title', 'In passing', '--no-ask', 'rhetorical', '--', words], SUP, `"text":"${words}`);
+  refused(r, new RegExp(`its first words were not written \\(ENOSPC\\): say them there \\(thread reply t-[\\w-]+ "<words>" --refs goal:${g} --no-ask "<why>"\\)`));
+  const t = /t-[\w-]+/.exec(r.err)[0];
+  F.sup(['thread', 'reply', t, words, '--refs', `goal:${g}`, '--no-ask', 'rhetorical']);
+  const m = thread('Becomes a goal'), made = newGoal('Made of it');
+  refused(await full(['thread', 'reply', m, 'Made it a goal.', '--made', `goal:${made}`], SUP, '"subject_was"'), new RegExp(`${m} was not moved to goal:${made} \\(ENOSPC\\): move it with another short reply \\(thread reply ${m} "<words>" --made goal:${made}\\)`));
+  F.sup(['thread', 'reply', m, 'It is moved.', '--made', `goal:${made}`]);
+  assert.equal(sets(m, 'subject').at(-1).subject.ref, `goal:${made}`);
+});
+test("a supervisor's thread on a subject already talked about names that thread first, whatever its words ask", async () => {
+  const g = newGoal('Talked about'), t = first(F.owner(['thread', 'new', 'About it', '--subject', item(`goal:${g}`)]));
+  refused(await command(['thread', 'new', '--subject', item(`goal:${g}`), '--title', 'Again', '--', 'Which one do you prefer, round or square?'], SUP, { at: 'nothing' }).end, new RegExp(`${t} is already open on this subject`));
+});
+test('one signed press used twice at once opens one thread', async () => {
+  const { privateKey, publicKey } = crypto.generateKeyPairSync('ed25519'), port = 45161, home = path.join(F.base, 'press'), pub = path.join(home, 'key.pub');
+  write(pub, publicKey.export({ type: 'spki', format: 'pem' })); write(path.join(F.old, 'docs/devteam/run/dashboard-port'), `${port}\n`);
+  const body = Buffer.from(JSON.stringify({ title: 'Pressed', text: 'Pressed words' }));
+  const h = ownerTurnSignature(privateKey.export({ type: 'pkcs8', format: 'pem' }), port, body, Date.now(), undefined, ['route:thread-new']);
+  const stdin = JSON.stringify({ proof: { port, ts: h['x-devteam-gateway-ts'], nonce: h['x-devteam-gateway-nonce'], sig: h['x-devteam-gateway-sig'], body: body.toString('base64'), route: 'thread-new' } });
+  const press = [['thread', 'new', '--title=Pressed', '--', 'Pressed words'], { HOME: home, DEVTEAM_BOX: 'off', DEVTEAM_PUBLIC_URL: 'https://box.example.com', DEVTEAM_GATEWAY_THREAD_KEY: pub, DEVTEAM_TURN_PROOF: 'stdin' }];
+  const [, no] = await together(press, press, { stdin });
+  refused(no, /that press was taken already; nothing was written/);
+  assert.equal(lines().filter((l) => l.type === 'thread' && l.title === 'Pressed').length, 1);
+});
+test("the owner's no that lands while a lift of an earlier one is asked stops it", async () => {
+  const settings = path.join(F.old, 'docs/devteam/project/settings.md');
+  write(settings, cliRead(fs.readFileSync, fs, settings, 'utf8').replace('"resume_command":', `"remediations": { "restart-web": { "kind": "restart", "script": "project/remediations/restart.mjs", "sha": "${'a'.repeat(40)}" } }, "resume_command":`));
+  F.g(['commit', '-qam', 'a remediation'], F.old); F.g(['push', '-q', 'origin', 'main'], F.old);
+  const rem = ['--class', 'production-remediation', '--blocks', 'remediation:restart-web', '--recommendation', 'restart it'], t = thread('Restart it');
+  const [q, later] = ['Restart web?', 'Restart web tonight?'].map((x) => first(F.sup(['ask', '--question', x, ...rem])));
+  F.owner(['answer', q, 'no']);
+  const words = 'Restart it now, the fix is in.', u = F.say(t, words);
+  refused(await between(['thread', 'ask', t, '--turn', u, '--question', 'Restart web again?', ...rem, '--owner-said', words], SUP, () => F.owner(['answer', later, 'no'])), new RegExp(`the turn is older than the owner's no \\(${later}`));
+  assert.equal(lines().filter((l) => l.type === 'question' && l.thread === t).length, 0);
 });
 
 test('nothing is saved when the first line is refused, and the command says so', async () => {

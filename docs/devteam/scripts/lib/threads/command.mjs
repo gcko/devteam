@@ -558,20 +558,20 @@ export function cmdThread() {
     const line = { type: 'turn', thread: 't-00000000-000000000-supervisor', text: words, refs: [subject.ref], no_ask: noAsk };
     if (!lineFits(line, 'supervisor')) die('That first turn is too long with its link; shorten it.');
     const r = openWith(subject, () => deciding(() => {
+      const had = openOn(subject, threadLog().objects);
+      if (had) die(replyThere(had));
+      const capped = supervisorThreadCap(threadViews(threadLog().objects));
+      if (capped) die(capped);
       // its first words ask nothing no Inbox question holds, as a reply's (supervisor.md §6): a thread
       // about a question shows that one
       if (noAsk === undefined) {
         const left = unfiledOwnerAsks(words, kind === 'question' && questions().find((q) => q.id === sid)?.status === 'open' ? [sid] : []);
         if (left.length) die(`these first words ask the owner ${left.length === 1 ? 'something' : `${left.length} things`} no Inbox question holds, and ${UNFILED_ASKS_WHY}:\n${left.slice(0, 8).map((l) => `  - ${l}`).join('\n')}\nAsk it first (ask), then start the thread about that question (--subject '{"kind":"item","ref":"question:<q-id>"}'); or, when the words ask nothing the owner must answer, --no-ask "<why>"`);
       }
-      const had = openOn(subject, threadLog().objects);
-      if (had) die(replyThere(had));
-      const capped = supervisorThreadCap(threadViews(threadLog().objects));
-      if (capped) die(capped);
       return { lines: () => { const t = mintId('thread', 'supervisor'); return [{ type: 'thread', id: t, title, subject }, { ...line, thread: t }]; } };
     }, { by: 'supervisor' }));
     const t = r.written[0];
-    if (r.missing.length) die(`${t.id} is started, but its first words were not written (${r.why}): say them there (thread reply ${t.id} "<words>" --refs ${subject.ref})`);
+    if (r.missing.length) die(`${t.id} is started, but its first words were not written (${r.why}): say them there (thread reply ${t.id} "<words>" --refs ${subject.ref}${noAsk === undefined ? '' : ' --no-ask "<why>"'})`);
     return out(t.id);
   };
   if (sub === 'new') {
@@ -859,7 +859,7 @@ export function cmdThread() {
     if (r.held) { out(r.held.id); return out(`already taken: this Send (${client}) is ${r.held.id}; nothing new was written`); }
     for (const l of r.told) process.stderr.write(l);
     const u = r.written[0], { route } = r;
-    if (r.missing.length) die(`${u.id} is written, but ${t.id} was not moved to ${made.ref} (${r.why}): propose resolving it with thread ready ${t.id} --outcome "<line>"`);
+    if (r.missing.length) die(`${u.id} is written, but ${t.id} was not moved to ${made.ref} (${r.why}): move it with another short reply (thread reply ${t.id} "<words>" --made ${made.ref})`);
     out(u.id);
     if (made) out(`proposed resolving ${t.id}: ${made.outcome}`);
     if (by === 'owner') out(deliver(t, u, words, files, route));
