@@ -21,8 +21,14 @@
     },
     "afterActsTick": {
       "kind": "holds",
-      "why": "It sends the workers what they are owed, a message each, while it holds its own lock.",
+      "why": "It sends the workers what they are owed, a message each, while it holds its own lock. What it tells the supervisor of a session still open is sent with no lock held.",
       "own_lock": "The lock keeps two ticks apart. Before each message the lines saved since the reading are looked at, so a lock passed on early finds the other tick's message there and sends none."
+    },
+    "closeFinishedSession": {
+      "kind": "decides",
+      "reads": "whether the session is still finished and idle, and whether it was ended already, before it closes its window",
+      "lock": "launch",
+      "reason": "Every start, end and suspension of a session takes its launch lock, and the lines saved since the reading are looked at under it, so none lands between the check and the line but one its own agent saves in that moment."
     },
     "suspendSession": {
       "kind": "decides",

@@ -57,6 +57,8 @@ import { mainRoot } from './state.mjs';
 import { memo } from './graph.mjs';
 import { memoryFull } from './hub/operator.mjs';
 import { mergeShaFor } from './repos.mjs';
+import { mergedAt } from './repos.mjs';
+import { mergedAtSha } from './fleet.mjs';
 import { movingFleet } from './holds.mjs';
 import { notSupervisorPane } from './panes.mjs';
 import { nowIso } from './base.mjs';
@@ -81,8 +83,11 @@ import { questionWaitsOn } from './secrets.mjs';
 import { questions } from './log-sync.mjs';
 import { readJson } from './base.mjs';
 import { readLog } from './log-sync.mjs';
+import { readPreviews } from './previews.mjs';
 import { readText } from './base.mjs';
 import { realOrSelf } from './state.mjs';
+import { recordsInHomeId } from './repos.mjs';
+import { recordsWorktreePath } from './sessions.mjs';
 import { repo } from './repos.mjs';
 import { repoOfTicket } from './repos.mjs';
 import { repoOfTicketLink } from './repos.mjs';
@@ -103,6 +108,7 @@ import { setupSlots } from './check-ticket.mjs';
 import { sh } from './base.mjs';
 import { shq } from './scores.mjs';
 import { spawnSync } from 'node:child_process';
+import { stopPreviewsOf } from './previews.mjs';
 import { supervisorCheckedAt } from './threads.mjs';
 import { supervisorTarget } from './sessions.mjs';
 import { suspendIdleProblem } from './hub/operator.mjs';
@@ -120,6 +126,7 @@ import { warn } from './base.mjs';
 import { withLock } from './log.mjs';
 import { withSupervisorPolicy } from './responder.mjs';
 import { workerState } from './graph.mjs';
+import { worktreeRepo } from './pr-checks.mjs';
 import { writeJson } from './base.mjs';
 /* imports end */
 export const ACCOUNTS_FRESH_MS = 10 * 60000;
@@ -387,11 +394,11 @@ export function paneStoppedAtLimit(target) {
   const st = limitStop(paneBottom(target));
   return st.limit && !st.busy && !st.otherPrompt && !st.shells && !st.draft && !clientActiveOn(target);
 }
-export function clientActiveOn(target) {
+export function clientActiveOn(target, { unread = false } = {}) {
   const [active, session] = (sh('tmux', ['display-message', '-p', '-t', target, '#{window_active}#{pane_active}\t#{session_name}']) ?? '').split('\t');
-  if (active !== '11') return false;
-  const now = Date.now() / 1000;
-  return (sh('tmux', ['list-clients', '-t', `=${session}`, '-F', '#{client_activity}']) ?? '').split('\n').map(Number).some((t) => t > 0 && now - t < SETTLED_MS / 1000);
+  if (active !== '11') return !active && unread;
+  const [now, clients] = [Date.now() / 1000, sh('tmux', ['list-clients', '-t', `=${session}`, '-F', '#{client_activity}'])];
+  return clients === null ? unread : clients.split('\n').map(Number).some((t) => t > 0 && now - t < SETTLED_MS / 1000);
 }
 // Did this pane start in that directory? Compared resolved: tmux keeps the path as it was given.
 export function paneStartedIn(target, dir) {
@@ -938,9 +945,9 @@ export function workerWordsOwed(now = Date.now(), unsaid = []) {
 // correction, or (for a merge) its worker's done leaves that one for the next tick, which reads it.
 export function afterActsTick() {
   if (hubRecordOff() || hostState().refused) return;
-  const log = readLog();
+  let log = readLog();
   const sent = new Set();
-  const gained = (id) => (fs.existsSync(liveLogDir()) ? fs.readdirSync(liveLogDir()) : []).filter((f) => /^(supervisor|owner)-\d{4}-\d{2}\.jsonl$/.test(f) || f === `${id}.jsonl`).flatMap((f) => {
+  const gainedIn = (ours) => (fs.existsSync(liveLogDir()) ? fs.readdirSync(liveLogDir()) : []).filter(ours).flatMap((f) => {
     const last = log.tails.get(f)?.last ?? '';
     const file = path.join(liveLogDir(), f);
     // from the end back, twice as far each time, until a line the fold had is reached: a file only grows, in the order of its times
@@ -957,6 +964,7 @@ export function afterActsTick() {
       }
     } finally { fs.closeSync(fd); }
   }).filter((l) => !sent.has(l.id));
+  const gained = (id) => gainedIn((f) => /^(supervisor|owner)-\d{4}-\d{2}\.jsonl$/.test(f) || f === `${id}.jsonl`);
   const changed = ({ ticket, act }) => gained(ticket).some((l) => {
     if (l.corrected !== undefined) return l.id === act.decision || (log.objects.get(l.id)?.refs ?? []).includes(ticket);
     if (l.type === 'message' && [l.to, l.ticket].includes(ticket)) return true;
@@ -972,50 +980,139 @@ export function afterActsTick() {
   // the messages begun and not known to have reached their worker, [{ ticket, act }]
   const begunFile = path.join(runDir, 'after-acts.json');
   const begunNow = () => { const b = read(begunFile); return Array.isArray(b) ? b.filter((x) => typeof x?.ticket === 'string' && typeof x.act === 'string') : []; };
-  if (!workerWordsOwed().length && !begunNow().length) return;
-  const was = holder(`${lock}.lock`);
-  if (was && pidLive(was.pid, was.start)) return;
-  if (was) {
-    const aside = `${lock}.gone-${process.pid}`;
-    try { fs.renameSync(`${lock}.lock`, aside); } catch { return; }
-    if (holder(aside)?.pid !== was.pid) { try { fs.renameSync(aside, `${lock}.lock`); } catch { fs.rmSync(aside, { recursive: true, force: true }); } return; }
-    fs.rmSync(aside, { recursive: true, force: true });
-  }
-  tryLock(lock, () => {
-    writeJson(path.join(`${lock}.lock`, 'holder'), { pid: process.pid, start: processStart(process.pid) });
-    // One a dead tick had begun can be in the log and neither typed nor held, and only a held line wakes a
-    // suspended session. Such a message is read as unsaid, so it goes again if it is still owed, and is
-    // not logged twice; never after a later message to that worker, which would then read this one last
-    const messages = logObjects('message').sort(byTime);
-    const cut = new Map();
-    let begun = begunNow();
-    for (const { ticket, act } of begun) {
-      const last = messages.filter((m) => m.to === ticket).pop();
-      if (last?.kit && String(last.text).includes(act)) cut.set(`${ticket} ${act}`, last);
+  const tell = () => {
+    if (!workerWordsOwed().length && !begunNow().length) return;
+    const was = holder(`${lock}.lock`);
+    if (was && pidLive(was.pid, was.start)) return;
+    if (was) {
+      const aside = `${lock}.gone-${process.pid}`;
+      try { fs.renameSync(`${lock}.lock`, aside); } catch { return; }
+      if (holder(aside)?.pid !== was.pid) { try { fs.renameSync(aside, `${lock}.lock`); } catch { fs.rmSync(aside, { recursive: true, force: true }); } return; }
+      fs.rmSync(aside, { recursive: true, force: true });
     }
-    // the cut ones first: they are older than anything this tick sends, and a worker reads the last one last
-    const isCut = (o) => cut.has(`${o.ticket} ${o.act.id}`);
-    const owed = workerWordsOwed(Date.now(), [...cut.values()].map((m) => m.id)).sort((a, b) => isCut(b) - isCut(a));
-    const keep = (list) => { begun = list; writeJson(begunFile, begun); };
-    const others = (o) => begun.filter((b) => b.act !== o.act.id || b.ticket !== o.ticket);
-    // one no longer owed is let go; one whose act this reading of the log is too old to have is not
-    keep(begun.filter((b) => !log.objects.has(b.act) || owed.some((o) => o.act.id === b.act && o.ticket === b.ticket)));
-    const answered = new Set();
-    for (const o of owed) {
-      // one that can't be sent is said and costs the others nothing; a refusal (die) is thrown here, not an exit
+    tryLock(lock, () => {
+      writeJson(path.join(`${lock}.lock`, 'holder'), { pid: process.pid, start: processStart(process.pid) });
+      // One a dead tick had begun can be in the log and neither typed nor held, and only a held line wakes a
+      // suspended session. Such a message is read as unsaid, so it goes again if it is still owed, and is
+      // not logged twice; never after a later message to that worker, which would then read this one last
+      const messages = logObjects('message').sort(byTime);
+      const cut = new Map();
+      let begun = begunNow();
+      for (const { ticket, act } of begun) {
+        const last = messages.filter((m) => m.to === ticket).pop();
+        if (last?.kit && String(last.text).includes(act)) cut.set(`${ticket} ${act}`, last);
+      }
+      // the cut ones first: they are older than anything this tick sends, and a worker reads the last one last
+      const isCut = (o) => cut.has(`${o.ticket} ${o.act.id}`);
+      const owed = workerWordsOwed(Date.now(), [...cut.values()].map((m) => m.id)).sort((a, b) => isCut(b) - isCut(a));
+      const keep = (list) => { begun = list; writeJson(begunFile, begun); };
+      const others = (o) => begun.filter((b) => b.act !== o.act.id || b.ticket !== o.ticket);
+      // one no longer owed is let go; one whose act this reading of the log is too old to have is not
+      keep(begun.filter((b) => !log.objects.has(b.act) || owed.some((o) => o.act.id === b.act && o.ticket === b.ticket)));
+      const answered = new Set();
+      for (const o of owed) {
+        // one that can't be sent is said and costs the others nothing; a refusal (die) is thrown here, not an exit
+        setDieThrows(true);
+        try {
+          if (changed(o)) continue;
+          keep([...others(o), { ticket: o.ticket, act: o.act.id }]);
+          const report = {};
+          const line = sendLine({ to: o.ticket, kind: o.kind, text: o.text, re: answered.has(o.re) ? null : o.re, from: 'supervisor', ticket: o.ticket, kit: true, logged: cut.get(`${o.ticket} ${o.act.id}`) ?? null }, report);
+          sent.add(line.id);
+          if (o.re) answered.add(o.re);
+          // a suspended worker's that was not held is still to reach it: the next tick tries again
+          if (report.typed || !sessionSuspended(o.ticket)) keep(others(o));
+        } catch (e) { warn(`after acts: ${o.ticket} was not told of ${o.act.id}: ${e?.message ?? e}`); } finally { setDieThrows(false); }
+      }
+    }, { staleMs: 120000 });
+  };
+  // then the finished workers' sessions (kit-2159): each looked at with no lock held, until three can
+  // close or half the time left is gone, then those are closed. None is begun once this process is 90 s old: it is
+  // killed at 120. It starts at any of them, so the ones that stay can't take every tick
+  const close = () => {
+    log = readLog();
+    const launches = lastLaunches();
+    const open = ourWindows(tmuxSession()).map(({ name }) => ({ name, done: tickets().has(name) ? lastPhaseOf(name) : null })).filter((w) => w.done?.to === 'done');
+    const [start, half, ready] = [Math.floor(Math.random() * open.length), (process.uptime() + 90) / 2, []];
+    const news = (name) => gainedIn((f) => f.endsWith('.jsonl') && fs.statSync(path.join(liveLogDir(), f)).mtimeMs >= performance.timeOrigin - 1000).some((l) => [l.by, l.id, l.to, l.ticket, ...(l.refs ?? [])].includes(name) || LAUNCH_ACT.exec(String(l.what))?.[2] === name);
+    // news: a line saved since that reading is its own, or names it. whyOpen: what goes wrong with one costs the others nothing
+    const [NO_TIME, whyOpen] = ['the tick had no time left to look at it', (fn) => {
       setDieThrows(true);
-      try {
-        if (changed(o)) continue;
-        keep([...others(o), { ticket: o.ticket, act: o.act.id }]);
-        const report = {};
-        const line = sendLine({ to: o.ticket, kind: o.kind, text: o.text, re: answered.has(o.re) ? null : o.re, from: 'supervisor', ticket: o.ticket, kit: true, logged: cut.get(`${o.ticket} ${o.act.id}`) ?? null }, report);
-        sent.add(line.id);
-        if (o.re) answered.add(o.re);
-        // a suspended worker's that was not held is still to reach it: the next tick tries again
-        if (report.typed || !sessionSuspended(o.ticket)) keep(others(o));
-      } catch (e) { warn(`after acts: ${o.ticket} was not told of ${o.act.id}: ${e?.message ?? e}`); } finally { setDieThrows(false); }
+      try { return fn(); } catch (e) { return `looking at it failed: ${e?.message ?? e}`; } finally { setDieThrows(false); }
+    }];
+    for (const w of [...open.slice(start), ...open.slice(0, start)]) {
+      if (ready.length >= 3 || process.uptime() >= half) break;
+      if (!(w.why = whyOpen(() => (w.look = finishedSession(w.name)).why ?? null))) ready.push(w);
     }
-  }, { staleMs: 120000 });
+    for (const w of ready) {
+      if (!(w.why = process.uptime() >= 90 ? NO_TIME : whyOpen(() => closeFinishedSession(w.name, w.look, news)))) out(`closed ${w.name}: its ticket landed and its worker is done`);
+    }
+    // one still open a day after its done (or its start, if later): the supervisor is told why, once for each done, one a tick
+    const told = [...log.objects.values()].filter((m) => m.type === 'message' && m.kit === true && m.to === 'supervisor').map((m) => String(m.text));
+    const late = open.find((w) => (w.why || open.every((x) => x.why === undefined)) && Date.now() - Math.max(Date.parse(w.done.created_at), launches.get(w.name)?.at ?? 0) >= 86400000 && !told.some((t) => t.includes(w.done.id)));
+    if (late && !news(late.name) && setDieThrows(true)) sendLine({ to: 'supervisor', kind: 'info', text: `${late.name} logged done at ${late.done.created_at} (${late.done.id}) and its session is still open: ${(late.why ?? NO_TIME).slice(0, 200)}. The kit looks again each minute; worker ${late.name} --remove closes it by hand.`.slice(0, 600), from: 'supervisor', ticket: late.name, kit: true });
+  };
+  try { tell(); } finally { try { close(); } catch (e) { warn(`finished sessions: ${e?.message ?? e}`); } finally { setDieThrows(false); } }
+}
+// Whether a worker whose last phase is done has a session to close (kit-2159): { target, trees, heads, ended }, or { why } it stays open. Its done came
+// after its merge and its last start; then, as a suspend asks (suspendable), 15 quiet minutes, a window of the kit's that isn't the session's last (its own
+// previews not counted), nobody at it, and an agent idle with no work of its own, or gone, a bare shell with no child. Nothing uncommitted, and each head on
+// origin, on main or the one its merge act names. A read that fails leaves it open. was: the first look's answer; the second, under the locks, reads only what can have changed, never the log.
+export function finishedSession(name, was = null) {
+  const quiet = (at) => Date.now() - at >= 15 * 60000;
+  const launched = was ?? lastLaunches().get(name);
+  if (!was) {
+    const merged = mergeShaFor(name) ? mergedAt(name) : null;
+    const done = Date.parse(lastPhaseOf(name)?.created_at ?? '');
+    const said = [workerState(name)?.last_seen, ...logObjects('message').filter((m) => m.to === name).map((m) => m.created_at)];
+    const why = launched?.role !== 'worker' ? 'the log has no start of it' : merged === null ? 'its ticket is not merged' : !(done > merged) ? 'its done came before its ticket merged'
+      : !(done > launched.at) ? 'it was started again after its done' : !said.every((at) => quiet(Date.parse(at ?? ''))) ? 'something was logged by it or sent to it in the last 15 minutes' : null;
+    if (why) return { why };
+  }
+  const home = path.join(mainRoot, '.worktrees', name);
+  const list = (cmd, target, id) => (sh('tmux', [cmd, '-t', target, '-F', id]) ?? '').split('\n').filter(Boolean);
+  const [target, ...more] = list('list-panes', was?.target ?? tmuxTarget(name), '#{pane_id}');
+  if (!target || more.length) return { why: target ? `its window has ${more.length + 1} panes` : 'its window could not be read' };
+  const previews = readPreviews().filter((r) => r.session === name).map((r) => r.run?.window);
+  const [pid, unread, held] = [Number(sh('tmux', ['display-message', '-p', '-t', target, '#{pane_pid}'])), 'tmux could not say who is at its window', heldDir(suspendedHeldKey(name))];
+  // heldPending takes a folder it can't list for an empty one: listed here first, that throws, which leaves the session open
+  const heldOf = () => { for (const d of [path.dirname(held), held]) if (fs.statSync(d, { throwIfNoEntry: false })) fs.readdirSync(d); return heldPending(suspendedHeldKey(name)); };
+  const [shell, ...args] = processInfo(pid)?.args ?? [''];
+  // an agent that has exited: the pane's own process is a shell started to run no command, with no child
+  const bare = () => SHELLS.has(path.basename(shell).replace(/^-/, '')) && args.every((a) => /^-(?:-|[^c]*$)/.test(a)) && spawnSync('pgrep', ['-P', String(pid)], { timeout: 10000 }).status === 1;
+  const why = !was && !fs.existsSync(home) ? 'its worktree is gone' : !was && !launchedByKit(target, name, 'worker') ? 'the kit did not launch its window'
+    : list('list-windows', `=${tmuxSession()}`, '#{window_id}').filter((w) => !previews.includes(w)).length < 2 ? "its window is the tmux session's last"
+    : !quiet(windowActivityMs(target)) ? 'its window showed something in the last 15 minutes' : !quiet(lastTypedMs(target)) ? 'the kit typed into it in the last 15 minutes'
+    : [clientActiveOn(target, { unread }), ownerLineOpen(target, { release: false, unread })].map((v, i) => (v === true ? ['someone is at its window', "the owner's line is open in it"][i] : v)).find(Boolean) ?? (heldOf() ? 'a line is held for it'
+    : bare() ? null : !paneIdleAtPrompt(target) ? 'its agent is not idle at an empty prompt' : agentOwnWork(target, { unread: 'its background agents could not be read' }));
+  if (why) return { why };
+  const [heads, trees] = [[], was?.trees ?? [home, ...(recordsInHomeId(name) ? [recordsWorktreePath(name)] : [])].filter((w) => fs.existsSync(w)).map((wt) => [wt, worktreeRepo(wt)])];
+  for (const [wt, R] of trees) {
+    const at = `.worktrees/${path.basename(wt)}`;
+    const status = R?.git(['--no-optional-locks', 'status', '--porcelain', '--untracked-files=all', '--ignore-submodules=none'], wt) ?? null;
+    const head = R?.git(['rev-parse', 'HEAD'], wt);
+    if (status || status === null || !head) return { why: status ? `${at} has uncommitted changes` : `git could not read ${at}` };
+    heads.push(head);
+    const branch = !was && R.git(['symbolic-ref', '--short', '-q', 'HEAD'], wt);
+    if (!was && !R.git(['for-each-ref', '--contains', head, '--count=1', '--format=%(refname)', 'refs/remotes/origin/', `refs/heads/${R.settings.main_branch}`], R.root) && !(branch && mergedAtSha(branch, head))) return { why: `${at} has commits on neither origin nor main` };
+  }
+  if (was && heads.join() !== was.heads.join()) return { why: 'its worktree has a new commit' };
+  return was ?? { target, trees, heads, ended: sessionEndedAt(name) >= launched.at };
+}
+// Close one finishedSession found: under its launch lock (a start of it holds that until it is logged) and its
+// pane's typing lock, neither waited for, it is looked at again, the lines the log has gained last (news). Its
+// previews stop, the act is logged, its window closes; one already ended gets no second act. Why it stays, or null.
+export function closeFinishedSession(name, was, news) {
+  // what came since the first look, asked again once the previews have stopped: that can wait for a record's lock
+  const [began, late] = [Date.now(), () => (news(name) ? 'something was just logged about it' : Date.now() - began > 5000 ? 'the last look at it took over 5 seconds' : null)];
+  const why = tryLock(path.join(runDir, `launch-${name}`), () => typeLock.run(was.target, () => {
+    // typeLock runs this with no lock when it can't tell the pane; an older kit takes a launch lock over at 10 s: neither closes
+    const kept = !typeLock.held.has(typeLock.file(was.target)) ? 'its typing lock could not be taken' : finishedSession(name, was).why ?? late() ?? stopPreviewsOf(name, { keepRecords: false }) ?? late();
+    if (kept) return kept;
+    if (!was.ended) appendLog({ type: 'act', class: 'worker-slots', what: `ended worker ${name}: landed and done, closed by the kit`, refs: [name], reversible: true }, 'supervisor');
+    return tmux(['kill-window', '-t', was.target]) ? null : 'tmux did not close its window';
+  }, { waitMs: 0 }));
+  return !why || why.busy ? 'a start of it, or a line typed into it, was under way' : why.value;
 }
 // The tick's suspends: at most SUSPEND_PER_TICK, of this project's own windows only, never one held
 // on purpose or finished (held: those are parked or ended by their own commands). The names suspended.
@@ -1439,8 +1536,8 @@ export function stdioServer(pid) {
 // its screen shows, or any process of its own but its stdio servers (a shell, a watch, a reviewer;
 // kit-1261), read as suspend reads them (paneIdleAtPrompt's PANE_SHELL, paneAgentChildren). Not
 // counted for sure is not idle.
-export function agentOwnWork(target) {
-  const screen = paneScreen(target);
+export function agentOwnWork(target, { unread = 0 } = {}) {
+  const screen = paneScreen(target); if (unread && !screen.some((l) => l.trim())) return unread;
   if (screen.some((l) => PANE_SHELL.test(l.trim()))) return 'its pane shows a background shell running';
   // kit-1273: Claude Code's background subagents run inside its own process, with no child while they
   // wait on the API. Its screen says so once its turn is over ("✻ Waiting for 1 background agent to
@@ -1454,7 +1551,7 @@ export function agentOwnWork(target) {
     try {
       if (process.platform !== 'linux') return 0;
       let pid = Number(sh('tmux', ['display-message', '-p', '-t', target, '#{pane_pid}']));
-      if (!Number.isInteger(pid) || pid <= 1) return 0;
+      if (!Number.isInteger(pid) || pid <= 1) return unread;
       let args = processInfo(pid)?.args ?? [];
       if (SHELLS.has(path.basename(args[0] ?? '').replace(/^-/, ''))) {
         const kids = (sh('pgrep', ['-P', String(pid)]) ?? '').split('\n').filter(Boolean);
@@ -1485,12 +1582,12 @@ export function agentOwnWork(target) {
           // a stop between tool calls or during one: "[Request interrupted by user]", "… for tool use]"
           try { const o = JSON.parse(last); const c = o.message?.content; stopped = o.type === 'user' && (typeof c === 'string' ? [c] : Array.isArray(c) ? c.map((x) => x?.text) : []).some((x) => typeof x === 'string' && x.startsWith('[Request interrupted by user')); } catch {}
           if (!stopped) n++;
-        } catch {}
+        } catch (e) { if (unread && e?.code !== 'ENOENT') return unread; }
       }
       return n;
-    } catch { return 0; }
+    } catch (e) { return e?.code === 'ENOENT' ? 0 : unread; }
   })();
-  if (subagents) return `its agent still runs ${subagents} background agent${subagents === 1 ? '' : 's'}`;
+  if (subagents) return subagents === unread ? unread : `its agent still runs ${subagents} background agent${subagents === 1 ? '' : 's'}`;
   const kids = paneAgentChildren(target, { pids: true });
   if (kids === null) return `could not count the processes its agent runs in ${target}`;
   const servers = kids.map(stdioServer);

@@ -86,7 +86,7 @@ async function attUpload(p: Loose, file: Loose) {
     drawPills(at.key);
   };
   try {
-    const res = await fetch(`upload?name=${encodeURIComponent(file.name)}`, { method: 'POST', body: file });
+    const res = await fetch(`/upload?name=${encodeURIComponent(file.name)}`, { method: 'POST', body: file });
     if (res.status === 401) { tlReport({ action: 'upload', status: 401, files: 1 }); return void location.reload(); }
     // a refusal is the hub's (it keeps its own line too), reported for the operator; never the file's name
     if (!res.ok) { const why = await attReason(res); tlReport({ action: 'upload', status: res.status, files: 1 }); return void done(why); }

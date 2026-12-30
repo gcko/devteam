@@ -61,6 +61,7 @@ import { gatewayDir } from './base.mjs';
 import { gatewayHubPage } from './assets.mjs';
 import { gitBlobId } from './assets.mjs';
 import { gitTreeId } from './assets.mjs';
+import { giveIds } from './base.mjs';
 import { here } from './base.mjs';
 import { hex256 } from './assets.mjs';
 import { hostable } from './base.mjs';
@@ -70,6 +71,7 @@ import { hubGrantSave } from './assets.mjs';
 import { hubSignature } from './base.mjs';
 import { inboxNews } from './assets.mjs';
 import { listedByPort } from './base.mjs';
+import { listedByRoot } from './base.mjs';
 import { manifestProblem } from './assets.mjs';
 import { mapPool } from './assets.mjs';
 import { memoryParams } from './assets.mjs';
@@ -77,6 +79,7 @@ import { methodRows } from './base.mjs';
 import { newClaim } from './base.mjs';
 import { newId } from './base.mjs';
 import { nextRedirect } from './assets.mjs';
+import { ownSegment } from './assets.mjs';
 import { ownerRow } from './base.mjs';
 import { ownerSettingSignature } from './base.mjs';
 import { ownerTurnSignature } from './base.mjs';
@@ -87,6 +90,7 @@ import { pipeQuiet } from './base.mjs';
 import { previewLensCsp } from './assets.mjs';
 import { previewLinks } from './base.mjs';
 import { privateBytes } from './assets.mjs';
+import { projectNamed } from './base.mjs';
 import { publicCsp } from './assets.mjs';
 import { publicPathOk } from './assets.mjs';
 import { publicStore } from './assets.mjs';
@@ -1135,9 +1139,48 @@ export function createGateway(opts = {}) {
     // the whole answer, not only each pause in it: one sent a byte at a time would hold the poller
     deadline = setTimeout(() => { up.destroy(); none(); }, opts.hubDeadlineMs ?? 15000);
   });
+  // project-ids@1: the list with each row's `id` and `was` the gateway's own, the ids of new projects
+  // and new names saved first. They go to the one row taken for each port (listedByPort), so a list
+  // that repeats a row can't make the answer outgrow it; every other row, and every row when the state
+  // file can't be read or written, loses what it came with. Any string may be in the list, so roots
+  // are a Map's keys.
+  let idsWhy = null;
+  const idRows = (list) => {
+    const given = new Map(); // row -> its { id, was }
+    try {
+      const now = store.load();
+      if (now.passkeys.length > 0) {
+        const rows = listedByRoot(list, BLOCK);
+        const { projects: kept, changed } = giveIds(now.projects ?? {}, rows);
+        if (changed) store.save({ ...now, projects: kept });
+        const nameOf = new Map(rows.map((x) => [x.root, x.name]));
+        const ours = new Map();
+        for (const [id, p] of Object.entries(kept)) if (nameOf.has(p.root)) ours.set(p.root, { id, was: p.names.filter((n) => n !== nameOf.get(p.root)) });
+        for (const x of listedByPort(list, BLOCK).values()) given.set(x, ours.get(x.root));
+      }
+      idsWhy = null;
+    } catch (e) {
+      given.clear();
+      if (e.message !== idsWhy) log(`the projects' ids can't be kept, so the hub's list goes without them: ${e.message}`);
+      idsWhy = e.message;
+    }
+    return list.map((x) => {
+      if (!x || typeof x !== 'object') return x;
+      if (!given.has(x) && !Object.hasOwn(x, 'id') && !Object.hasOwn(x, 'was')) return x;
+      const { id, was, ...rest } = x;
+      return { ...rest, ...given.get(x) };
+    });
+  };
   // No hub answering (nothing on the port, or an answer no list could be) is the empty list with
-  // down: true, which only this fallback ever sets: the page says the hub isn't answering.
-  const instances = async (req, res) => send(res, 200, 'application/json', (await hubList()) ?? JSON.stringify({ hub: 1, instances: [], down: true }));
+  // down: true, which only this fallback ever sets: the page says the hub isn't answering. A list
+  // nested too deep to be written again is such an answer.
+  const instances = async (req, res) => {
+    let body = await hubList();
+    let said = null;
+    try { said = JSON.parse(body); } catch {}
+    if (Array.isArray(said?.instances)) { try { body = JSON.stringify({ ...said, instances: idRows(said.instances) }); } catch { body = null; } }
+    return send(res, 200, 'application/json', body ?? JSON.stringify({ hub: 1, instances: [], down: true }));
+  };
   // The machine's memory readings (machine-memory@1, the hub's /memory.json), for the Overview's
   // memory line, after the session check. Only since and after go to the hub, each once and checked
   // here first, in the path the gateway builds itself: never thin, which the hub takes only from
@@ -1267,6 +1310,7 @@ export function createGateway(opts = {}) {
   let hubFrames = [];
   let listRead = false;
   let listed = new Map();
+  let folders = []; // the list's projects, one a folder (listedByRoot), as project-ids@1 names them
   const takePreviews = (body) => {
     let list = null;
     try { list = JSON.parse(body).instances; } catch {}
@@ -1285,6 +1329,9 @@ export function createGateway(opts = {}) {
     for (const n of names.keys()) previews.delete(n);
     listRead = Array.isArray(list);
     if (listRead) hubFrames = [...portHost.values()];
+    folders = listedByRoot(ok, BLOCK);
+    // a project's id is made on the first read that lists it, whoever asked for it
+    if (listRead) idRows(list);
   };
   // At most ms of waiting on the shared read; the read itself goes on and still updates the maps.
   const refreshWithin = (ms) => new Promise((done) => { const t = setTimeout(done, ms); refreshPreviews().catch(() => {}).finally(() => { clearTimeout(t); done(); }); });
@@ -1311,6 +1358,18 @@ export function createGateway(opts = {}) {
     const m = /^\/([^/]+)\//.exec(raw);
     if (!m || RESERVED_SEGMENTS.includes(m[1]) || !LINK_ID.test(m[1])) return false;
     return Object.entries(store.load().public ?? {}).some(([n, x]) => n !== label && Object.hasOwn(x?.artifacts ?? {}, m[1]));
+  };
+  // project-ids@1's two routes, by the first segment as sent. An id the box keeps is a hub page's
+  // address; a name moves to its project's id, the rest of the address as it came, or null.
+  const atId = (raw) => Object.hasOwn(store.load().projects ?? {}, raw.split('/')[1]);
+  const idAddress = async (raw, whole) => {
+    const segment = raw.split('/')[1];
+    let name;
+    try { name = decodeURIComponent(segment); } catch { return null; }
+    if (!name || atId(raw) || ownSegment(hubPage, name)) return null;
+    await refreshWithin(1000);
+    const id = projectNamed(store.load().projects ?? {}, folders, name);
+    return id && `/${id}${whole.slice(1 + segment.length)}`;
   };
   // Every read that feeds the maps is numbered when it begins, so a slow older answer never undoes
   // a newer one: an answer is applied only if no read begun after it has been applied already.
@@ -1379,6 +1438,8 @@ export function createGateway(opts = {}) {
       let list = null;
       try { list = JSON.parse(body).instances; } catch {}
       if (!Array.isArray(list)) return;
+      // before `before` is loaded: its save, below, would drop the ids given after it
+      list = idRows(list);
       const before = store.load();
       const now = Date.now();
       for (const [r, t] of lastSent) if (now - t >= PUSH_REST_MS) lastSent.delete(r);
@@ -2066,7 +2127,7 @@ export function createGateway(opts = {}) {
     // sends as a cross-site iframe request, has its own check instead, and reads no session.
     const rawPath = req.url.split('?')[0];
     if (label && !capLinkExact(rawPath) && PREVIEW_FRAMED.includes(req.headers['sec-fetch-dest']) && !['same-origin', 'same-site'].includes(req.headers['sec-fetch-site'])) return send(res, 403, 'text/plain; charset=utf-8', 'not in another site\'s frame');
-    const p = url.pathname;
+    let p = url.pathname;
     // A page this name published: anyone's, from the gateway's own store, before every check about
     // the owner. The one exception reads the cookie to choose a page, never to refuse one: the
     // owner's own visit is sent to the wrapper on the box (/w/), and whatever that can't settle gets
@@ -2270,6 +2331,8 @@ export function createGateway(opts = {}) {
       // by the browser, and behind the session, as every path here.
       const moved = ['GET', 'HEAD'].includes(req.method) ? nextRedirect(req.url) : null;
       if (moved !== null) { res.writeHead(308, { location: moved, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'x-frame-options': 'DENY', 'referrer-policy': 'no-referrer', ...hsts }); return res.end(); }
+      // project-ids@1: /<id> and /<id>/<view> are the hub page's too, as / is
+      if (req.method === 'GET' && atId(rawPath)) p = '/';
       // The box's own name: the gateway's copy of the hub page, what it needs to know, and the list.
       if (req.method === 'GET' && (p === '/' || p === '/index.html')) {
         // a project listed a moment ago is framed at once: one shared read first, a second at most
@@ -2448,6 +2511,9 @@ export function createGateway(opts = {}) {
         catch (e) { return json(res, 200, { ok: true, recorded: false, note: `${e.message}; the Library's Forget clears it` }); }
       }
       if (req.method === 'GET' && (p === '/public' || p === '/public/')) return page(res, PAGES.publicList(store.load().public ?? {}, (n, s) => (hostable(n) ? publicAddress(n, s) : null)));
+      // project-ids@1: a project's name, current or former, moves to its id's address
+      const to = ['GET', 'HEAD'].includes(req.method) ? await idAddress(rawPath, req.url) : null;
+      if (to !== null) { res.writeHead(302, { location: to, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'x-frame-options': 'DENY', 'referrer-policy': 'no-referrer', ...hsts }); return res.end(); }
       // page-seam@1: a file of the hub's own (none at main), before the 404
       if (req.method === 'GET' && serveGatewayAsset(req, res, hubPage, { csp: hubCsp(), hsts })) return;
       return send(res, 404, 'text/plain', 'not found');

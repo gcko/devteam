@@ -487,20 +487,19 @@ test('a goal met whose Library items could not be archived is said to be met, ne
 });
 
 test('the thread of a question another command answered: the owner\'s resolve meanwhile stands, and a line that fails is a warning', async () => {
-  // goal status met answers its goal-met question, and then resolves the thread on it
+  // goal status met answers its goal-met question and resolves the thread on it, in one hold (kit-1561)
   const { g, q } = goalMet(), t = about(q);
-  const c = command(['goal', 'status', g, 'met'], {}, { pause: 3 });
-  for (const n of [1, 2]) { await c.paused(n); c.go(n); }
-  await c.paused(3);
-  assert.deepEqual([answers(q), sets(t).length], [['Yes'], 0], 'at the guard for the thread\'s lines');
+  const c = command(['goal', 'status', g, 'met'], {}, { pause: 1 });
+  await c.paused(1);
+  assert.deepEqual([answers(q), sets(t).length], [[], 0], 'at the guard, with nothing saved');
   F.owner(['thread', 'resolve', t, '--outcome', 'Settled by me']);
-  c.go(3);
+  c.go(1);
   saved(await c.end);
   assert.deepEqual(sets(t).filter((l) => l.status === 'resolved').map((l) => l.outcome), ['Settled by me']);
   const b = goalMet(), t2 = about(b.q);
   const r = await command(['goal', 'status', b.g, 'met'], {}, { fail: `"id":"${t2}"` }).end;
   saved(r, new RegExp(`${b.g} is met`));
-  assert.match(r.err, new RegExp(`${b.q} is answered, but its thread wasn't resolved \\(.*ENOSPC.*\\): resolve it by hand`));
+  assert.match(r.err, new RegExp(`${t2}: its lines were not all written \\(ENOSPC\\); ${b.q} is answered`));
   assert.equal(sets(t2).length, 0);
 });
 
