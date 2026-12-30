@@ -428,7 +428,7 @@ export function resendLostEnter(key, target, lines) {
     return null;
   };
   if (holds === 'gone') { if (claim()) drop(); return; } // submitted: nothing left to press
-  if (holds !== 'kit') return; // words after the line are theirs to send, and a dialog takes an Enter: unsentDeliveries names the line
+  if (holds !== 'kit') return; // words after the line are theirs to send (unsentDeliveries names it), and a dialog takes an Enter: looked at again once it is gone
   // kit-2285: every press spent and the text still in the input box: the record stays, for unsentDeliveries
   if (Number(rec.tries) >= LOST_ENTER_TRIES) return;
   // every line captured, chrome and all: a footer's or a spinner's busy marker counts
@@ -478,7 +478,7 @@ export function resendSupervisorLostEnter() {
 }
 export const paneWaiting = (id) => (activeWorker(id) ? paneWaitingIn(id) : null);
 // What is typed in a pane's input box ('' when empty), or null with none: the lowest box between two rules, to
-// the last rule under it (one typed in the draft is words), else, for an agent that draws none, what paneDraftIn
+// the first rule under it drawn as its top one is (one typed in the draft is words), else, for an agent that draws none, what paneDraftIn
 // reads and the rows right under it, to a blank one or the harness's chrome (a long line wrapped).
 export function boxDraft(target) {
   const screen = paneScreen(target);
@@ -486,7 +486,10 @@ export function boxDraft(target) {
   const lines = unboxed(screen);
   for (let i = lines.length - 1; i >= 0; i--) {
     if (!PANE_INPUT.test(lines[i].trim()) || inputBoxAt(lines, i, lines.length) === null) continue;
-    const last = lines.findLastIndex((l) => ANY_RULE.test(l));
+    const edge = (l) => `${l.length - l.trimStart().length} ${l.trim().length}`;
+    const top = edge(lines.slice(0, i).findLast((l) => l.trim()));
+    const same = lines.findIndex((l, k) => k > i && ANY_RULE.test(l) && edge(l) === top);
+    const last = same > 0 ? same : lines.findLastIndex((l) => ANY_RULE.test(l));
     return lines.slice(i, last).map((l, k) => (k === 0 ? l.trim().slice(1) : ANY_RULE.test(l) ? '(rule)' : l).trim()).filter(Boolean).join(' ');
   }
   const first = paneDraftIn(lines);
@@ -498,29 +501,35 @@ export function boxDraft(target) {
 // a row that is no part of what is typed above it: blank, a border, or the harness's chrome (paneBody's)
 export const rowEnds = (l) => BOX_ONLY.test(l) || PANE_TOKENS.test(l) || !paneNorm(l);
 // Where the line of a sent record is, for the rescue on any agent's pane: 'kit' it is in the input with nothing
-// after it but the kit's own paste, 'words' in there with someone's words, or in a box that can't be read to its
-// top, 'gone' submitted, 'asking' a dialog is up. An agent that draws no box or mark the kit reads: the line on
-// the pane's last lines, alone when its row and the next hold nothing else and at most two rows of footer follow.
+// after it but the kit's own paste, 'words' in there with something after it, or in a box that can't be read to
+// its top, 'gone' submitted, 'asking' a dialog is up, 'unseen' nothing to
+// read. On a pane with no box or mark round it nothing tells a draft
+// or a reply from a footer: pressed only when nothing at all follows it, raised when a row or two do, and past
+// that the conversation has moved on.
 export function lineIn(target, rec) {
   const box = sessionBox(target, rec);
   if (!box) return 'gone';
-  if (box.kind !== 'unread') return box.kind === 'kit' ? 'kit' : box.ours ? 'words' : 'gone';
+  if (box.kind === 'kit') return 'kit';
+  if (box.kind === 'words' && box.ours) return 'words';
   const screen = paneScreen(target);
   if (paneAskingIn(screen)) return 'asking';
-  if (boxDraft(target) === '') return 'gone'; // the bare mark, a footer under it
   const lines = unboxed(screen);
+  if (!lines.some((l) => l.trim())) return 'unseen'; // tmux didn't answer, or the pane isn't drawn yet
   const tail = squash(rec.text).slice(-40);
+  const mark = lines.findLastIndex((l) => PANE_INPUT.test(l.trim()));
+  // a mark is the input's unless the line is under it with no rules round either: then it is a quote's
+  if (mark >= 0 && (inputBoxAt(lines, mark, lines.length) !== null || !squash(lines.slice(mark + 1).join('')).includes(tail))) return 'gone';
   let at = lines.length - 1; // the lowest row the line ends on
   while (at >= 0 && !squash(lines.slice(at).join('')).includes(tail)) at--;
   if (at < 0) return 'gone';
   const from = at;
   while (!squash(lines.slice(from, at + 1).join('')).includes(tail)) at++;
   const under = lines.slice(at + 1);
-  const shown = under.filter((l) => !rowEnds(l));
-  if (shown.length > 8) return 'gone'; // far up: the conversation
+  const rows = under.filter((l) => !rowEnds(l)).length;
+  if (rows > 8) return 'gone';
   const text = squash(lines.slice(from, at + 1).join(''));
-  const after = pastedAfter(text.slice(text.lastIndexOf(tail) + tail.length), rec.text);
-  return after || under.some((l) => ANY_RULE.test(l)) || (under.length && !rowEnds(under[0])) || shown.length > 2 ? 'words' : 'kit';
+  if (pastedAfter(text.slice(text.lastIndexOf(tail) + tail.length), rec.text) || (under.length && !rowEnds(under[0])) || under.some((l) => ANY_RULE.test(l))) return 'words';
+  return rows > 2 ? 'gone' : rows ? 'words' : 'kit';
 }
 // kit-2285: what keeps a thread session's input box from taking a line (sessionLineTaken), or null when
 // it reads empty: { kind: 'kit', text, at } a line the kit typed, unsent, and nothing after it but what the

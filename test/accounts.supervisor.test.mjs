@@ -193,7 +193,9 @@ test("the supervisor's own pane: a lost Enter is pressed, at most three times, n
     // and so is an answer's file that is no picture: its path stays in the box as text, in the folder it was stored in
     const store = path.join(F.base, 'uploads', '2026-11-01-0123456789abcdef01234567');
     write(path.join(store, 'plan.pdf'), 'a plan');
-    for (const [why, more, presses] of [['alone', '', '\r'], ['and words after it', ' read page 2', '']]) {
+    const other = path.join(F.base, 'uploads', '2026-11-01-89abcdef0123456701234567', 'other.pdf');
+    write(other, 'another');
+    for (const [why, more, presses] of [['alone', '', '\r'], ['and words after it', ' read page 2', ''], ['and another stored file', ` ${other}`, '']]) {
       const at = path.join(store, 'plan.pdf');
       s = pane(['⏺ Compacted while idle', '─'.repeat(60), `❯ ${dropped} ${at}${more}`, '─'.repeat(60), '  ⏵⏵ bypass permissions on (shift+tab to cycle)']);
       await until(() => s.shows().includes('bypass permissions'), `an answer and its file, ${why}`);
@@ -205,11 +207,16 @@ test("the supervisor's own pane: a lost Enter is pressed, at most three times, n
     // inputs with no box or mark the kit reads: the line alone gets its Enter, words after it get none, and are raised
     const [x, y] = [text.slice(0, 50), text.slice(50)];
     for (const [why, shown, presses] of [
-      ['no mark', ['⏺ Earlier output', '', text, '', '  ready'], '\r'],
+      ['no mark', ['⏺ Earlier output', '', text, '', '1 shell running'], '\r'],
+      ['no mark, a row after a blank one', ['⏺ Earlier output', '', text, '', 'and more'], ''],
+      ['no mark, two rows after a blank one', ['⏺ Earlier output', '', text, '', 'and more', '  ready'], ''],
+      ['no mark, a rule under it', ['⏺ Earlier output', '', text, '─'.repeat(60)], ''],
+      ['no mark, a quote above it', ['⏺ Earlier output', '> a quoted line', '', text, '', '1 shell running'], '\r'],
+      ['no mark, an empty quote above it', ['⏺ Earlier output', '>', '', text, '', '1 shell running'], '\r'],
+      ['a rule under the footer', ['⏺ work', '─'.repeat(60), `❯ ${text}`, '─'.repeat(60), '  ⏵⏵ bypass permissions on', '─'.repeat(60)], '\r'],
       ['no mark, words on its row', ['⏺ Earlier output', '', `${text} and more`, '', '  ready'], ''],
       ['no mark, words under it', ['⏺ Earlier output', '', text, 'and more', '', '  ready'], ''],
-      ['no mark, three rows after a blank one', ['⏺ Earlier output', '', text, '', 'one', 'two', '  three'], ''],
-      ['a left bar', ['⏺ Earlier output', '', `┃  ${text}`, '┃', '  ready'], '\r'],
+      ['a left bar', ['⏺ Earlier output', '', `┃  ${text}`, '┃', '1 shell running'], '\r'],
       ['a left bar, words under it', ['⏺ Earlier output', '', `┃  ${text}`, '┃  and more', '┃', '  ready'], ''],
       ['wrapped at the first column', ['⏺ Earlier output', '', `> ${x}`, y, '', '1 shell running'], '\r'],
       ['words under it at the first column', ['⏺ Earlier output', '', `> ${x}`, y, 'and more', '', '1 shell running'], ''],
@@ -225,12 +232,20 @@ test("the supervisor's own pane: a lost Enter is pressed, at most three times, n
       if (!presses) assert.ok(F.run(['metrics', '--json'], { DEVTEAM_ROLE: '' }).stdout.includes('delivery-unsent'), `raised: ${why}`);
     }
     // far up a pane with no mark, it is the conversation's: sent
-    s = pane([text, '', ...Array.from({ length: 12 }, () => 'line'), '  ready']);
-    await until(() => s.shows().includes('ready'), 'the line far up, no mark');
+    for (const [why, under] of [['far up', Array.from({ length: 12 }, () => 'line')], ['a short reply under it', ['⏺ Done.', 'All of it']], ['far up, a rule at the end', [...Array.from({ length: 12 }, () => 'line'), '─'.repeat(60)]]]) {
+      s = pane([text, '', ...under, '  ready']);
+      await until(() => s.shows().includes('ready'), `the line, no mark: ${why}`);
+      deliver(3600);
+      F.tick();
+      assert.equal(s.keys(), '', `no Enter: ${why}`);
+      assert.ok(!fs.existsSync(sent), `the rescue ends: ${why}`);
+    }
+    // a pane that shows nothing says nothing of the line: kept for a later look
+    s = pane(['']);
     deliver(3600);
     F.tick();
-    assert.equal(s.keys(), '', 'no Enter for a line far up');
-    assert.ok(!fs.existsSync(sent), 'the rescue ends for a line far up');
+    assert.equal(s.keys(), '', 'no Enter into a blank pane');
+    assert.ok(fs.existsSync(sent), 'the record waits for a pane it can read');
     // an agent that draws no box, the line wrapped under its mark: read to its end
     s = pane(['⏺ Earlier output', `> ${text.slice(0, 50)}`, `  ${text.slice(50)}`, '', '1 shell running']);
     await until(() => s.shows().includes('1 shell running'), 'the wrapped line');
