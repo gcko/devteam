@@ -31,6 +31,12 @@ test('A1: worker.md §4 asks every spec for a Today (sources) table, and the sou
   assert.match(sourcesBullet(), /The reviewer reads only that table for code facts; a claim in the body that isn't in it is a finding/, sourcesBullet());
 });
 
+// A first-pass rejection study: the largest share of findings a draft could have avoided was a change
+// that left another caller, reader or test of what it changed unmentioned.
+test('A1b: the sources bullet asks for every other caller, reader and test of what the ticket changes, listed in Today', () => {
+  assert.match(sourcesBullet(), /For each function, field, file or line of text the ticket changes or removes, search for its other callers, readers and tests, and list each in that table with what it does afterwards\./, sourcesBullet());
+});
+
 test('A2: worker.md §4 gives the acceptance table a red seen cell per check, deferred only to a plan task, each red its own', () => {
   const b = checksBullet();
   assert.match(b, /`check \| done-when \| fails when \| red seen`/, b);
