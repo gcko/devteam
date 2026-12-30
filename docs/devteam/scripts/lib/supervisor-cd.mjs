@@ -151,7 +151,9 @@ export function strayMerge(lex, bare, input) {
   // the merges in one reading of the line, each with the folder it runs in (null: not known)
   const merges = (before) => {
     const found = [];
-    let dir = typeof input.cwd === 'string' && path.isAbsolute(input.cwd) ? input.cwd : null; // null: not known
+    // the folders the shell may be in, more than one after a cd to a folder the line itself may make. null: not known
+    let dirs = [typeof input.cwd === 'string' && path.isAbsolute(input.cwd) ? input.cwd : null];
+    let made = false; // a $(…) has run, which may have made a folder that isn't there yet: A=$(mkdir x); cd x
     // the folder is followed only through the cds a line opens with (after set, export or an assignment), each
     // run in the shell itself; after a cd anywhere else it is not known, and the PR's repo has to be said
     const { toks } = lex(command, before);
@@ -160,14 +162,19 @@ export function strayMerge(lex, bare, input) {
       const t = toks[n];
       if (!Array.isArray(t)) { if (t === ';' || t === '\n') continue; if (t === toks[n + 1] && (t === '&' || t === '|')) { n++; continue; } break; }
       const w = t[0].text;
+      if (t.some((x) => x.expands && /\$\(|`/.test(x.text))) made = true;
       if (w === 'exit' || w === 'set' || w === 'export' || (t.every((x) => /^[A-Za-z_]\w*=/.test(x.text)) && !t.some((x) => GH.test(x.text)))) continue;
       const after = toks[n + 1];
       if (w !== 'cd' || (toks[n - 1] === '|' && toks[n - 2] === '|') || !(after === undefined || after === ';' || after === '\n' || (after !== undefined && after === toks[n + 2]))) break;
       opening++;
       const to = t.slice(1).find((x) => !/^-./.test(x.text));
       const text = to?.text.replace(/^~(?=\/|$)/, process.env.HOME ?? '~');
-      const next = !to || to.expands || text === '-' ? null : path.isAbsolute(text) ? text : dir && path.resolve(dir, text);
-      dir = next && !fs.existsSync(next) ? dir : next; // a cd to no folder fails, and the shell stays: cd sub; cd sub
+      dirs = [...new Set(dirs.flatMap((dir) => {
+        const next = !to || to.expands || text === '-' ? null : path.isAbsolute(text) ? text : dir && path.resolve(dir, text);
+        if (!next || fs.existsSync(next)) return [next];
+        return made ? [dir, next] : [dir]; // a cd to no folder fails, and the shell stays: cd sub; cd sub
+      }))];
+      if (dirs.length > 8) dirs = [null]; // more than any real line has
     }
     let seen = 0;
     const read = (src, depth) => {
@@ -205,7 +212,10 @@ export function strayMerge(lex, bare, input) {
       for (const sub of subs) read(sub, depth + 1);
     };
     read(command, 0);
-    return found.map((f) => ({ ...f, at: seen > opening ? null : dir }));
+    // a folder not made yet is in the checkout its nearest folder is in
+    const near = (p) => { while (!fs.existsSync(p)) p = path.dirname(p); return p; };
+    const ats = seen > opening || dirs.includes(null) ? [null] : [...new Set(dirs.map(near))];
+    return found.flatMap((f) => ats.map((at) => ({ ...f, at })));
   };
   // both readings (see lex); one they agree on is not asked about twice
   const found = merges(false);
