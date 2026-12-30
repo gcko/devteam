@@ -190,7 +190,7 @@ export function frameFor(it: Loose) {
 frameFor.key = (addr: Loose): string | null => { try { return addr ? `frame:${new URL(addr).host}` : null; } catch { return null; } };
 // A project frame the hub's own Content-Security-Policy refused (box: 2: the gateway's frame-src names
 // each project's host as it knew them when it served this page, fixed until a reload). The selected
-// tab's reloads the page once per host (sessionStorage, across the reload; the hash is kept), and if
+// tab's reloads the page once per host (sessionStorage, across the reload; the address is kept), and if
 // still refused says the hub doesn't know the project yet. A hidden one (a fleetAsk) never reloads:
 // its ask ends with that error. Which item a violation refuses is the lib's (C14, C15).
 function frameRefused(ev: SecurityPolicyViolationEvent) {
