@@ -37,7 +37,8 @@ if (R.fast) { const real = os.uptime, from = real(); os.uptime = () => from + (r
 fs.linkSync = (a, b) => {
   const m = /(?:log-(guard)|log-holds.([a-z-]+)[^/]*).[0-9]+$/.exec(String(b)), what = m && (m[1] ?? m[2]);
   if (what === R.at && !stopped && skip-- <= 0) stop();
-  // busy: a line it watches lands before each of its first three holds, so the fourth decides under the guard
+  // busy: a line it watches lands before each of its first three holds, so the fourth decides under the guard (third: a shell command run before the last of them)
+  if (what === 'guard' && R.third && spoiled === 2) spawnSync('sh', ['-c', R.third]);
   if (what === 'guard' && R.busy && spoiled < 3) appendFileSync(R.busy, JSON.stringify({ v: 1, id: 'm-20260101-00000000' + ++spoiled + '-supervisor', type: 'message', op: 'new', at: new Date().toISOString(), by: 'supervisor', to: 'supervisor', kind: 'info', text: 'busy', re: 'm-20260101-000000009-supervisor' }) + '\\n');
   linkSync(a, b);
   if (what) note(what);
@@ -47,9 +48,9 @@ fs.writeFileSync = (f, text, ...more) => {
   return writeFileSync(f, text, ...more);
 };
 Error.stackTraceLimit = 60;
-const { execFileSync } = cp, terminal = (cmd) => { if (R.busy && cmd === 'tmux') note(/underGuard/.test(new Error().stack) ? 'tmux under the guard' : 'tmux'); };
-cp.execFileSync = (cmd, ...more) => { terminal(cmd); return execFileSync(cmd, ...more); };
-cp.spawnSync = (cmd, args, ...more) => { terminal(cmd); if (cmd === 'sh' && String(args?.[1]).includes('gaps.txt')) note('check'); if (cmd === 'ps' && R.ps) note('ps'); return spawnSync(cmd, args, ...more); };
+const { execFileSync } = cp, outside = (cmd, args) => { const what = cmd === 'tmux' ? cmd : cmd === 'git' && args?.includes('fetch') ? 'fetch' : null; if (R.busy && what) note(/underGuard/.test(new Error().stack) ? what + ' under the guard' : what); };
+cp.execFileSync = (cmd, ...more) => { outside(cmd, more[0]); return execFileSync(cmd, ...more); };
+cp.spawnSync = (cmd, args, ...more) => { outside(cmd, args); if (cmd === 'sh' && String(args?.[1]).includes('gaps.txt')) note('check'); if (cmd === 'ps' && R.ps) note('ps'); return spawnSync(cmd, args, ...more); };
 syncBuiltinESMExports();
 `;
 const SUP = { DEVTEAM_ROLE: 'supervisor' };
@@ -142,6 +143,7 @@ function atTarget(title, slug, scope = null) {
   F.sup(['goal', 'reading', g, '--run']);
   return g;
 }
+const busyLog = () => path.join(F.logDir, `supervisor-${new Date().toISOString().slice(0, 7)}.jsonl`);
 const askMet = (g) => first(F.sup(['ask', '--class', 'goal-met', '--goal', g, '--recommendation', 'yes']));
 // the lines that name the goal, its question or its item, in the order of their writing
 const since = (n) => lines().slice().sort((a, b) => a.at.localeCompare(b.at)).filter((l) => l.at > n);
@@ -365,7 +367,10 @@ test("a supervisor's thread on a subject already talked about names that thread 
 });
 test("the owner's words on a busy log are saved in the fourth round, and no terminal is asked under the guard", async () => {
   // with the responder on, where the owner's words go rests on whether its terminal is up
-  const t = thread('On a busy log'), over = thread('Over for now'), busy = path.join(F.logDir, `supervisor-${new Date().toISOString().slice(0, 7)}.jsonl`);
+  const t = thread('On a busy log'), over = thread('Over for now'), busy = busyLog();
+  const route = (text) => { const [l, ...more] = lines().filter((x) => x.type === 'turn' && x.text === text); assert.deepEqual(more, []); return [l.routed_to, l.delivered, l.routed_session]; };
+  F.owner(['thread', 'say', thread('On a quiet log'), 'Words on a quiet log']);
+  const quiet = route('Words on a quiet log');
   F.owner(['thread', 'resolve', over]);
   for (const args of [['say', t, 'Words on a busy log'], ['new', 'A thread on a busy log'], ['reopen', over, 'Back on a busy log']]) {
     const r = await command(['thread', ...args], {}, { at: 'nothing', busy }).end;
@@ -374,8 +379,32 @@ test("the owner's words on a busy log are saved in the fourth round, and no term
     assert.ok(holds >= 4, `${args[0]}: ${r.order.join(', ')}`);
     assert.ok(r.order.slice(0, r.order.indexOf('guard')).includes('tmux'), `${args[0]} asks a terminal before the guard: ${r.order.join(', ')}`);
     assert.ok(!r.order.includes('tmux under the guard'), `${args[0]}: ${r.order.join(', ')}`);
-    assert.equal(lines().filter((l) => l.type === 'turn' && l.text === args.at(-1)).length, 1);
+    assert.deepEqual(route(args.at(-1)), quiet, `${args[0]} goes where it would on a quiet log`);
   }
+});
+test('a note on an artifact is proposed on a busy log, and nothing is fetched under the guard', async () => {
+  atTarget('A noted page', 'a-noted-page');
+  const page = path.join(F.old, 'docs/devteam/project/artifacts/a-noted-page/index.html'), noted = F.g(['rev-parse', 'HEAD'], F.old).trim();
+  // the noted copy's fingerprint, as the page sends it: each file's path and blob id
+  const files = F.g(['ls-tree', '-r', 'HEAD:docs/devteam/project/artifacts/a-noted-page'], F.old).trim().split('\n').map((l) => l.split(/\s+/)).map(([, , oid, name]) => `${name}\0${oid}\n`);
+  const fp = crypto.createHash('sha256').update(files.join('')).digest('hex');
+  const t = first(F.owner(['thread', 'new', '--subject', JSON.stringify({ kind: 'artifact', slug: 'a-noted-page', fp, at: 'main', path: 'index.html', anchor: { selector: 'p', text: 'a-noted-page' } }), '--', 'Make it rounder']));
+  assert.match(F.run(F.old, ['thread', 'ready', t, '--outcome', 'Rounder'], SUP).err, /main's copy is still the one the owner noted/);
+  fs.appendFileSync(page, '<p>rounder</p>\n');
+  F.g(['commit', '-qam', 'rounder'], F.old); F.g(['push', '-q', 'origin', 'main'], F.old);
+  // no browser here, so its picture is a fixed one
+  const shot = { stamp: '20260101-000000001', w: 10, h: 10, src: 'main', sha: noted, dirty: false, anchor: 'found', dark: false, sum: { light: 'a'.repeat(64) } };
+  const lib = path.join(F.old, 'docs/devteam/scripts/lib/artifacts.mjs'), was = cliRead(fs.readFileSync, fs, lib, 'utf8'), pic = 'export const markShot = ';
+  assert.equal(was.split(pic).length, 2);
+  try {
+    fs.writeFileSync(lib, was.replace(pic, `${pic}async () => ({ shot: ${JSON.stringify(shot)}, files: [], lines: [] }); export const realShot = `));
+    // main goes back to the copy the owner noted once the third round has looked
+    const r = await command(['thread', 'ready', t, '--outcome', 'Rounder'], SUP, { at: 'nothing', busy: busyLog(), third: `git -C ${F.old} push -qf origin ${noted}:main` }).end;
+    assert.ok(r.order.filter((x) => x === 'guard').length >= 4, r.order.join(', '));
+    assert.ok(!r.order.includes('fetch under the guard'), r.order.join(', '));
+    saved(r);
+    assert.equal(sets(t, 'ready').length, 1);
+  } finally { fs.writeFileSync(lib, was); F.g(['push', '-qf', 'origin', 'HEAD:main'], F.old); }
 });
 test('one signed press used twice at once opens one thread', async () => {
   const { privateKey, publicKey } = crypto.generateKeyPairSync('ed25519'), port = 45161, home = path.join(F.base, 'press'), pub = path.join(home, 'key.pub');

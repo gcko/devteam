@@ -1027,7 +1027,8 @@ export function cmdThread() {
       // the picture takes seconds: the owner may have closed the thread meanwhile
       propose({ ready: { outcome, at: nowIso() }, shot: r.shot }, (now) => {
         if (shotAnswers(threadViewOf(t.id), now) !== answers) die(`${t.id} changed while its picture was taken (a new turn of the owner's, a hand-over or a mark): read it, then propose again`);
-        landed(now);
+        // it may fetch main, which nothing does under the guard: the fourth round keeps the third's answer, as routeOf does
+        if (round <= GUARD_LIMITS.rounds) landed(now);
       });
       written = true;
       try { shotSweep(t.id, Date.now()); } catch (e) { warn(`old pictures not removed: ${e.message}`); }
