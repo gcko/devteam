@@ -34,7 +34,12 @@ test('A1: worker.md §4 asks every spec for a Today (sources) table, and the sou
 // A first-pass rejection study: the largest share of findings a draft could have avoided was a change
 // that left another caller, reader or test of what it changed unmentioned.
 test('A1b: the sources bullet asks for every other caller, reader and test of what the ticket changes, listed in Today', () => {
-  assert.match(sourcesBullet(), /For each function, field, file or line of text the ticket changes or removes, search for its other callers, readers and tests, and list each in that table with what it does afterwards\./, sourcesBullet());
+  const b = sourcesBullet();
+  // scoped: functions and fields changed or removed, files removed or moved, lines another file reads
+  assert.match(b, /For each function or field the ticket changes or removes, file it removes, renames or moves, and line it changes that another file quotes, greps or parses,/, b);
+  // recorded as facts: where each reader is, what it depends on, and the search, empty ones included
+  assert.match(b, /list there every other caller, reader and test as `path:line` and what it depends on, with the search command you ran, or `none: <command>` when empty\./, b);
+  assert.doesNotMatch(b, /afterwards/, 'Today holds facts; the effect of the change belongs in the body');
 });
 
 test('A2: worker.md §4 gives the acceptance table a red seen cell per check, deferred only to a plan task, each red its own', () => {
