@@ -387,7 +387,7 @@ test("the supervisor's session: a merge the merge command has no form for goes t
 
 test('a command that merges nothing asks gh nothing, and goes through', () => {
   ghLog();
-  for (const c of ['gh pr view 1522', 'git merge main', 'echo "gh pr merge 1522"', "git commit -m 'gh pr merge 1522'", 'gh pr merge 1522 --disable-auto', 'gh pr merge --help', "cat <<'E'\ngh pr merge 1522\nE", 'gh issue list --search merge']) assert.equal(mergeHook(c), null, c);
+  for (const c of ['gh pr view 1522', 'git merge main', 'echo "gh pr merge 1522"', "git commit -m 'gh pr merge 1522'", 'gh pr merge 1522 --disable-auto', 'gh pr merge --help', 'gh pr merge -dh 1522', 'gh pr merge -hR acme/home 1522', "cat <<'E'\ngh pr merge 1522\nE", 'gh issue list --search merge']) assert.equal(mergeHook(c), null, c);
   assert.deepEqual(ghLog(), []);
 });
 
@@ -398,7 +398,14 @@ test('the PR is read where the command would merge it: its -R, its folder', () =
   mergeHook('gh pr merge 7', { from: path.join(MHOME, 'sub') });
   mergeHook('gh pr merge -dR acme/other 7');
   mergeHook('set -e; A=1; cd sub || exit 1; gh pr merge 7 | tail -1');
-  assert.deepEqual(ghLog(), [`${MHOME}|pr view 7 -R acme/other --json headRefName,isCrossRepository,url,files`, ...Array(2).fill(`${MHOME}/sub|pr view 7 --json headRefName,isCrossRepository,url,files`), `${MHOME}|pr view 7 -R acme/other --json headRefName,isCrossRepository,url,files`, `${MHOME}/sub|pr view 7 --json headRefName,isCrossRepository,url,files`]);
+  mergeHook('cd ~/sub && gh pr merge 7', { env: { DEVTEAM_ROLE: 'supervisor', HOME: MHOME } });
+  assert.deepEqual(ghLog(), [`${MHOME}|pr view 7 -R acme/other --json headRefName,isCrossRepository,url,files`, ...Array(2).fill(`${MHOME}/sub|pr view 7 --json headRefName,isCrossRepository,url,files`), `${MHOME}|pr view 7 -R acme/other --json headRefName,isCrossRepository,url,files`, ...Array(2).fill(`${MHOME}/sub|pr view 7 --json headRefName,isCrossRepository,url,files`)]);
+});
+
+test('the merge check comes after the cd check, and a crash in it lets the command through', () => {
+  assert.match(mergeHook(`cd ${MHOME}/.worktrees/kit-9-spike && gh pr merge 1522`) ?? '', /would leave this session inside a worktree/);
+  pr(5, 'ticket/kit-5-odd', { files: 'no list' }); // the check throws on it
+  assert.equal(mergeHook('gh pr merge 5'), null);
 });
 
 test("a merge whose PR can't be told or read is refused, with how to say it", () => {
@@ -416,7 +423,7 @@ test("a merge whose PR can't be told or read is refused, with how to say it", ()
 test('supervisor.md names the merge of a thread session where it says how to merge, and where a handoff brings it', () => {
   const md = cliRead(fs.readFileSync, fs, path.join(KIT_ROOT, 'docs/devteam/process/supervisor.md'), 'utf8').split('\n');
   for (const start of ['- **Merging.**', '| `handoff` |']) assert.match(md.find((l) => l.startsWith(start)) ?? '', /merge --session <t-id>/, start);
-  assert.match(md.find((l) => l.startsWith('- **Merging.**')), /still merges with `gh pr merge`: an outside one, or the home records PR of a ticket with no code/);
+  assert.match(md.find((l) => l.startsWith('- **Merging.**')), /still merges with `gh pr merge`: an outside one, or the home records PR of a ticket with no code \(then `ticket done-elsewhere <id> --records-pr <n>`\)/);
 });
 
 test('every other session is left to its own deny rules', () => {

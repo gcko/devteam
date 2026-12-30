@@ -137,9 +137,9 @@ export function strayCd(lex, input) {
 // null: the PR's branch is one devteam.mjs merge lands (session/, ticket/, plan/, chore-), and a merge by
 // hand runs no gate and logs no act (merged-without-merge). session/, plan/ and chore- are home's alone; a
 // ticket's PR in home that holds only its own records passes when the ticket's worktree changes no file, or
-// is gone: merge has nothing to land there (ticket done-elsewhere --pr closes it). The PR is read with gh; one that can't be told or read is refused,
-// saying how to name it. A help against a slip, not a wall: a script file, gh api and the forge's button are
-// not looked at. lex, bare: bash-ok's.
+// is gone: merge has nothing to land there (ticket done-elsewhere --records-pr closes it). The PR is read
+// with gh; one that can't be told or read is refused, saying how to name it. A help against a slip, not a
+// wall: a script file, gh api and the forge's button are not looked at. lex, bare: bash-ok's.
 export function strayMerge(lex, bare, input) {
   if (process.env.DEVTEAM_ROLE !== 'supervisor' || ['DEVTEAM_TICKET', 'DEVTEAM_FEATURE', 'DEVTEAM_THREAD'].some((k) => process.env[k])) return null;
   const { command } = input.tool_input;
