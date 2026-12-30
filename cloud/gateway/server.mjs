@@ -1140,11 +1140,13 @@ export function createGateway(opts = {}) {
     deadline = setTimeout(() => { up.destroy(); none(); }, opts.hubDeadlineMs ?? 15000);
   });
   // project-ids@1: the list with each row's `id` and `was` the gateway's own, the ids of new projects
-  // and new names saved first. A row it gives none (off the port block, or the state file can't be
-  // read or written) loses what it came with. Any string may be in the list, so roots are a Map's keys.
+  // and new names saved first. They go to the one row taken for each port (listedByPort), so a list
+  // that repeats a row can't make the answer outgrow it; every other row, and every row when the state
+  // file can't be read or written, loses what it came with. Any string may be in the list, so roots
+  // are a Map's keys.
   let idsWhy = null;
   const idRows = (list) => {
-    const given = new Map();
+    const given = new Map(); // row -> its { id, was }
     try {
       const now = store.load();
       if (now.passkeys.length > 0) {
@@ -1152,7 +1154,9 @@ export function createGateway(opts = {}) {
         const { projects: kept, changed } = giveIds(now.projects ?? {}, rows);
         if (changed) store.save({ ...now, projects: kept });
         const nameOf = new Map(rows.map((x) => [x.root, x.name]));
-        for (const [id, p] of Object.entries(kept)) if (nameOf.has(p.root)) given.set(p.root, { id, was: p.names.filter((n) => n !== nameOf.get(p.root)) });
+        const ours = new Map();
+        for (const [id, p] of Object.entries(kept)) if (nameOf.has(p.root)) ours.set(p.root, { id, was: p.names.filter((n) => n !== nameOf.get(p.root)) });
+        for (const x of listedByPort(list, BLOCK).values()) given.set(x, ours.get(x.root));
       }
       idsWhy = null;
     } catch (e) {
@@ -1160,13 +1164,11 @@ export function createGateway(opts = {}) {
       if (e.message !== idsWhy) log(`the projects' ids can't be kept, so the hub's list goes without them: ${e.message}`);
       idsWhy = e.message;
     }
-    const onBlock = (x) => { try { return BLOCK.includes(Number(x.port)); } catch { return false; } };
     return list.map((x) => {
       if (!x || typeof x !== 'object') return x;
-      const ours = given.has(x.root) && onBlock(x) ? given.get(x.root) : null;
-      if (!ours && !Object.hasOwn(x, 'id') && !Object.hasOwn(x, 'was')) return x;
+      if (!given.has(x) && !Object.hasOwn(x, 'id') && !Object.hasOwn(x, 'was')) return x;
       const { id, was, ...rest } = x;
-      return { ...rest, ...ours };
+      return { ...rest, ...given.get(x) };
     });
   };
   // No hub answering (nothing on the port, or an answer no list could be) is the empty list with

@@ -4,6 +4,7 @@
 // project's dashboard; the last tests drive the built hub in headless Chrome.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
@@ -694,5 +695,56 @@ test('a push with no id, or about several projects, carries no address; a notifi
     on.notificationclick({ notification: { close() {}, data: { url: '/#beta' } }, waitUntil: (x) => { done = x; } });
     await done;
     assert.deepEqual(did, hears ? { opened: [], posted: [{ hash: '#beta' }] } : { opened: [`${origin}/#beta`], posted: [] }, String(open));
+  }
+});
+
+test('only the one row taken for each port carries the id and the names, however many rows a list repeats', async (t) => {
+  const names = Array.from({ length: 20 }, (_, i) => String(i).padStart(3, '0').repeat(66));
+  const F = await box(t, 'repeated', { list: [], projects: { [A]: { root: '/a', names } } });
+  const one = `{"root":"/a","port":${P}}`;
+  const other = `{"root":"/a","port":${P + 1},"id":"${B}","was":["x"]}`;
+  F.raw = `{"hub":1,"instances":[${Array(20000).fill(one).join(',')},${other},${other}]}`;
+  const r = await F.gw.req('GET', '/instances.json');
+  assert.ok(r.body.length <= F.raw.length + 2 * (JSON.stringify({ id: A, was: names }).length), `the hub's ${F.raw.length} bytes came back as ${r.body.length}`);
+  const list = r.json.instances;
+  assert.equal(list.length, 20002, 'every row is passed on');
+  assert.deepEqual(list.flatMap((x, i) => (Object.hasOwn(x, 'id') || Object.hasOwn(x, 'was') ? [[i, x.port, x.id, x.was]] : [])), [[0, P, A, names], [20000, P + 1, A, names]], 'one row a port, and the folder\'s id and names on both');
+});
+
+// project-ids@1's own list, written out: taken from the code, a name missing there would be missing here
+const OWN_ALL = ['.devteam', 'api', 'auth', 'box-health.json', 'box.json', 'build', 'c', 'dev', 'instances.json', 'manifest.webmanifest', 'memory.json', 'next', 'operator', 'public', 'push', 'sw.js', 'token', 'upload', 'w', 'mcp', '.well-known', 'healthz', 'index.html', 'icon-180.png', 'icon-192.png', 'icon-512.png', '_next', '404', 'csp-hashes.json'];
+test('every segment of the gateway\'s own is never a project\'s, alone or with a view after it', async (t) => {
+  const dir = hubDir(t);
+  fs.mkdirSync(path.join(dir, '_next'));
+  fs.writeFileSync(path.join(dir, '404.html'), 'the hub\'s 404 page');
+  const F = await box(t, 'own-all', { list: [], extra: { hubApp: dir } });
+  // the port block holds 25 projects, so in two lists; an ordinary name in each shows its list was read
+  for (const part of [OWN_ALL.slice(0, 20), OWN_ALL.slice(20)]) {
+    F.list = ['plain', ...part].map((n, i) => row(n, P + i));
+    assert.match(String((await F.nav('/plain/goals')).headers.location), /^\/p-[a-z2-7]{8}\/goals$/, 'an ordinary name moves');
+    const moved = [];
+    for (const n of part) for (const at of [`/${n}`, `/${n}/goals`]) if (/^\/p-/.test(String((await F.nav(at)).headers.location))) moved.push(at);
+    assert.deepEqual(moved, []);
+  }
+});
+
+test('a View person reads both routes, and changes nothing through them', async (t) => {
+  const F = await box(t, 'viewer', { list: [row('alpha', P)], projects: seeded, extra: { hubApp: hubDir(t) } });
+  const s = F.state();
+  const at = Date.now();
+  const token = crypto.randomBytes(32);
+  const vi = { id: 'p-vvvvvvvvvvvv', name: 'Vi', role: 'member', level: 'view', methods: [{ id: 'm-vvvvvvvvvvvv', type: 'passkey', key: 'vi', label: 'phone', added_at: new Date(at).toISOString(), last_used: null, data: {} }], pushSubs: [], added_at: new Date(at).toISOString(), last_seen: null, notices: [], rev: 1 };
+  fs.writeFileSync(path.join(F.gw.dir, 'state.json'), JSON.stringify({ ...s, people: [...s.people, vi], peopleSessions: [{ hash: crypto.createHash('sha256').update(token).digest('base64url'), person: vi.id, method: vi.methods[0].id, at, expires: at + 3600e3 }] }));
+  const ask = (method, route) => F.gw.req(method, route, { cookie: `devteam_session=${token.toString('base64url')}` });
+  assert.equal((await ask('GET', '/box.json')).json.level, 'view', 'signed in at View');
+  const page = await ask('GET', `/${A}/goals`);
+  assert.deepEqual([page.status, /the hub page/.test(page.body)], [200, true]);
+  for (const method of ['GET', 'HEAD']) {
+    const r = await ask(method, '/old-alpha/goals?x=1');
+    assert.deepEqual([r.status, r.headers.location], [302, `/${A}/goals?x=1`], method);
+  }
+  for (const [method, route] of [['POST', `/${A}/goals`], ['POST', '/alpha/goals'], ['GET', '/public'], ['GET', `/${A}/../public`]]) {
+    const r = await ask(method, route);
+    assert.deepEqual([r.status, /View only/.test(r.body)], [403, true], `${method} ${route}`);
   }
 });
