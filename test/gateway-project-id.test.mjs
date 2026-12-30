@@ -670,3 +670,24 @@ test('a name\'s redirect at its edges: a new project at once, the hub\'s own fil
   F.raw = 'not a list';
   assert.deepEqual(await goes('/alpha/goals'), [302, `/${A}/goals`], 'with no list, the names kept still lead there');
 });
+
+test('a push with no id, or about several projects, carries no address; a notification from before ids still opens its project', async (t) => {
+  const rows = (n) => Array.from({ length: n }, (_, i) => ({ ...row(`n${i}`, P + i), inbox: 1, id: `p-${'a'.repeat(7)}${'abcd'[i]}` }));
+  const ports = [P, P + 1, P + 2, P + 3];
+  assert.deepEqual(G.inboxNews({}, rows(3), ports).messages.map((m) => m.at), ['/p-aaaaaaaa', '/p-aaaaaaab', '/p-aaaaaaac']);
+  assert.deepEqual(G.inboxNews({}, rows(4), ports).messages.map((m) => [m.url, Object.hasOwn(m, 'at')]), [['/', false]], 'one push for many projects opens the hub');
+  for (const id of [undefined, null, 7, 'p-', '../auth', `${A}/x`, [A]]) assert.equal(Object.hasOwn(G.inboxNews({}, [{ ...rows(1)[0], id }], ports).messages[0], 'at'), false, String(id));
+  const F = await box(t, 'before', { list: [] });
+  const code = (await F.gw.req('GET', '/sw.js')).body;
+  const origin = 'https://box.example';
+  for (const [open, hears] of [[`/${A}`, true], ['/index.html', true], [`/${A}x/goals`, false], [`/dev/${A}`, false], [null, false]]) {
+    const did = { opened: [], posted: [] };
+    const on = {};
+    const self = { location: { origin }, addEventListener: (n, f) => { on[n] = f; }, clients: { matchAll: async () => (open ? [{ url: `${origin}${open}`, focus: async () => {}, postMessage: (m) => did.posted.push({ ...m }) }] : []), openWindow: async (x) => { did.opened.push(x); } } };
+    vm.runInNewContext(code, { self, URL });
+    let done = null;
+    on.notificationclick({ notification: { close() {}, data: { url: '/#beta' } }, waitUntil: (x) => { done = x; } });
+    await done;
+    assert.deepEqual(did, hears ? { opened: [], posted: [{ hash: '#beta' }] } : { opened: [`${origin}/#beta`], posted: [] }, String(open));
+  }
+});
