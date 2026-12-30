@@ -477,12 +477,27 @@ export function resendSupervisorLostEnter() {
   resendLostEnter(key, target, lines);
 }
 export const paneWaiting = (id) => (activeWorker(id) ? paneWaitingIn(id) : null);
-// What is typed in a pane's input box ('' when empty), or null with none: the lowest box between two rules, to
+// What is typed in OpenCode's input ('' when empty), or null with none on the screen: the rows with a bar at their
+// left over its closing edge, as wide as that edge (a sidebar can stand beside it), less its last filled one, the
+// model's.
+export function barDraft(screen) {
+  const e = screen.findLastIndex((l) => /^\s*╹▀{8,}/.test(l));
+  if (e < 0) return null;
+  const from = screen[e].indexOf('╹');
+  const to = from + /^╹▀+/.exec(screen[e].slice(from))[0].length;
+  const rows = [];
+  for (let i = e - 1; i >= 0 && screen[i][from] === '┃'; i--) rows.unshift(screen[i].slice(from + 1, to).trim());
+  const filled = rows.filter(Boolean);
+  return filled.length ? filled.slice(0, -1).join(' ') : null;
+}
+// What is typed in a pane's input box ('' when empty), or null with none: OpenCode's, or the lowest box between two rules, to
 // the first rule under it drawn as its top one is (one typed in the draft is words), else, for an agent that draws none, what paneDraftIn
 // reads and the rows right under it, to a blank one or the harness's chrome (a long line wrapped).
 export function boxDraft(target) {
   const screen = paneScreen(target);
   if (paneAskingIn(screen)) return null; // a dialog stands where the box was: what is above it is the conversation
+  const bar = barDraft(screen);
+  if (bar !== null) return bar;
   const lines = unboxed(screen);
   for (let i = lines.length - 1; i >= 0; i--) {
     if (!PANE_INPUT.test(lines[i].trim()) || inputBoxAt(lines, i, lines.length) === null) continue;
@@ -504,8 +519,8 @@ export const rowEnds = (l) => BOX_ONLY.test(l) || PANE_TOKENS.test(l) || !paneNo
 // after it but the kit's own paste, 'words' in there with something after it, or in a box that can't be read to
 // its top, 'gone' submitted, 'asking' a dialog is up, 'unseen' nothing to
 // read. On a pane with no box or mark round it nothing tells a draft
-// or a reply from a footer: pressed only when nothing at all follows it, raised when a row or two do, and past
-// that the conversation has moved on.
+// or a reply from a footer: pressed only when nothing at all follows it, raised when up to
+// 8 rows do, and past that the conversation has moved on.
 export function lineIn(target, rec) {
   const box = sessionBox(target, rec);
   if (!box) return 'gone';
@@ -514,6 +529,7 @@ export function lineIn(target, rec) {
   const screen = paneScreen(target);
   if (paneAskingIn(screen)) return 'asking';
   const lines = unboxed(screen);
+  if (barDraft(screen) !== null) return 'gone';
   if (!lines.some((l) => l.trim())) return 'unseen'; // tmux didn't answer, or the pane isn't drawn yet
   const tail = squash(rec.text).slice(-40);
   const mark = lines.findLastIndex((l) => PANE_INPUT.test(l.trim()));
@@ -529,7 +545,7 @@ export function lineIn(target, rec) {
   if (rows > 8) return 'gone';
   const text = squash(lines.slice(from, at + 1).join(''));
   if (pastedAfter(text.slice(text.lastIndexOf(tail) + tail.length), rec.text) || (under.length && !rowEnds(under[0])) || under.some((l) => ANY_RULE.test(l))) return 'words';
-  return rows > 2 ? 'gone' : rows ? 'words' : 'kit';
+  return rows ? 'words' : 'kit';
 }
 // kit-2285: what keeps a thread session's input box from taking a line (sessionLineTaken), or null when
 // it reads empty: { kind: 'kit', text, at } a line the kit typed, unsent, and nothing after it but what the

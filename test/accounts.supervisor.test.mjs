@@ -206,7 +206,16 @@ test("the supervisor's own pane: a lost Enter is pressed, at most three times, n
     }
     // inputs with no box or mark the kit reads: the line alone gets its Enter, words after it get none, and are raised
     const [x, y] = [text.slice(0, 50), text.slice(50)];
+    // OpenCode 2.6.7's input, as captured from it: a left bar closed by an edge, its model line inside, hints under it
+    // and, on a wide terminal, a sidebar beside it
+    const oc = (rows, side = '') => [...['', ...rows, '', 'Build · Big Pickle OpenCode'].map((l) => `┃  ${l}`.padEnd(62) + side), `╹${'▀'.repeat(60)}`, '   ⬝⬝⬝⬝ esc interrupt      ctrl+p commands', '', '  /work/proj', '  2.6.7'];
+    const talk = ['┃', '┃  an older turn', '┃', '', '   an older reply', ''];
     for (const [why, shown, presses] of [
+      ['OpenCode', [...talk, ...oc([x, y])], '\r'],
+      ['OpenCode, a sidebar beside it', [...talk, ...oc([x, y], 'Getting started')], '\r'],
+      ['OpenCode, words on its row', [...talk, ...oc([x, `${y} and more`])], ''],
+      ['OpenCode, words under it', [...talk, ...oc([x, y, '', 'and more'])], ''],
+      ['no mark, a short reply or a frame under it', ['⏺ Earlier output', '', text, '', 'one', 'two', 'three', '  ready'], ''],
       ['no mark', ['⏺ Earlier output', '', text, '', '1 shell running'], '\r'],
       ['no mark, a row after a blank one', ['⏺ Earlier output', '', text, '', 'and more'], ''],
       ['no mark, two rows after a blank one', ['⏺ Earlier output', '', text, '', 'and more', '  ready'], ''],
@@ -232,13 +241,22 @@ test("the supervisor's own pane: a lost Enter is pressed, at most three times, n
       if (!presses) assert.ok(F.run(['metrics', '--json'], { DEVTEAM_ROLE: '' }).stdout.includes('delivery-unsent'), `raised: ${why}`);
     }
     // far up a pane with no mark, it is the conversation's: sent
-    for (const [why, under] of [['far up', Array.from({ length: 12 }, () => 'line')], ['a short reply under it', ['⏺ Done.', 'All of it']], ['far up, a rule at the end', [...Array.from({ length: 12 }, () => 'line'), '─'.repeat(60)]]]) {
+    for (const [why, under] of [['far up', Array.from({ length: 12 }, () => 'line')], ['far up, a rule at the end', [...Array.from({ length: 12 }, () => 'line'), '─'.repeat(60)]]]) {
       s = pane([text, '', ...under, '  ready']);
       await until(() => s.shows().includes('ready'), `the line, no mark: ${why}`);
       deliver(3600);
       F.tick();
       assert.equal(s.keys(), '', `no Enter: ${why}`);
       assert.ok(!fs.existsSync(sent), `the rescue ends: ${why}`);
+    }
+    // sent in OpenCode: the line in the conversation right above, the input empty, or showing its own suggestion
+    for (const [why, rows] of [['empty', ['']], ['its suggestion', ['Ask anything… "What is the tech stack?"']]]) {
+      s = pane(['┃', `┃  ${x}`, `┃  ${y}`, '┃', '', ...oc(rows)]);
+      await until(() => s.shows().includes('2.6.7'), `OpenCode, sent: ${why}`);
+      deliver(3600);
+      F.tick();
+      assert.equal(s.keys(), '', `no Enter in OpenCode once sent: ${why}`);
+      assert.ok(!fs.existsSync(sent), `the rescue ends in OpenCode: ${why}`);
     }
     // a pane that shows nothing says nothing of the line: kept for a later look
     s = pane(['']);
