@@ -224,6 +224,7 @@ test("the supervisor's own pane: a lost Enter is pressed, at most three times, n
       ['no mark, an empty quote above it', ['⏺ Earlier output', '>', '', text, '', '1 shell running'], '\r'],
       ['a rule under the footer', ['⏺ work', '─'.repeat(60), `❯ ${text}`, '─'.repeat(60), '  ⏵⏵ bypass permissions on', '─'.repeat(60)], '\r'],
       ['no mark, words on its row', ['⏺ Earlier output', '', `${text} and more`, '', '  ready'], ''],
+      ['no mark, words on its row and nothing under it', ['⏺ Earlier output', '', `${text} and more`, '', '1 shell running'], ''],
       ['no mark, words under it', ['⏺ Earlier output', '', text, 'and more', '', '  ready'], ''],
       ['a left bar', ['⏺ Earlier output', '', `┃  ${text}`, '┃', '1 shell running'], '\r'],
       ['a left bar, words under it', ['⏺ Earlier output', '', `┃  ${text}`, '┃  and more', '┃', '  ready'], ''],
