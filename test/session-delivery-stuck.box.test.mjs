@@ -59,6 +59,12 @@ test('kit-2285: a thread session\'s input box is read whole, and only while its 
     assert.ok(until(() => enters() > e, 10000), 'P13: pressed once it is quiet');
   });
 
+  await t.test('P15: a list of 13 short lines under a cursor, between two rules: no box, and its words no one\'s draft', () => {
+    const rule = '─'.repeat(100);
+    drawn(bare(['● Pick a file', '', rule, '❯ alpha.txt', ...Array.from({ length: 12 }, (_, n) => `  file-${n}.txt`), rule, '  13 files']));
+    assert.match(status(), /its terminal shows no input box the kit can read/, 'P15');
+  });
+
   await t.test('P11: a dialog up, the turn it took under a rule in the conversation: not read as its box', () => {
     drawn(box(), true);
     ok(['thread', 'say', T, 'words before a dialog']);

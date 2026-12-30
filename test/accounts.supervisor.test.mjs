@@ -94,9 +94,9 @@ test("the supervisor's own pane: a lost Enter is pressed, at most three times, n
     const text = '[devteam answer q-1 from owner] read it with: devteam.mjs questions --id q-1';
     const sent = path.join(F.root, 'docs/devteam/run/sent', `${encodeURIComponent(`${F.session}:sup-enter`)}.json`);
     const deliver = (agoSec) => write(sent, JSON.stringify({ text, at: new Date(Date.now() - agoSec * 1000).toISOString() }));
-    const pane = (shown) => {
+    const pane = (shown, more = '') => {
       spawnSync('tmux', ['kill-window', '-t', `=${F.session}:sup-enter`]);
-      const s = F.agent('sup-enter', shown, F.root);
+      const s = F.agent('sup-enter', shown, F.root, more);
       for (const n of ['supervisor-pane', 'supervisor-pane-role']) write(path.join(F.root, 'docs/devteam/run', n), `=${F.session}:sup-enter`);
       return s;
     };
@@ -141,23 +141,52 @@ test("the supervisor's own pane: a lost Enter is pressed, at most three times, n
     assert.equal(s.keys(), '\r\r\r\r', 'a record pressed a moment ago is not pressed again');
     assert.equal(json(cliRead(fs.readFileSync, fs, sent, 'utf8')).tries, 1, 'and it is put back as it was');
     fs.rmSync(sent, { force: true });
-    // the echo of a submitted line, then the bottom changes after a press: a reply, or the owner typing
-    // their own line (no client in a test, so only the bottom tells): no second or third Enter
-    const echo = [`> ${text}`, '⏺ Done.', '─'.repeat(60), '❯ ', '─'.repeat(60), '  ⏵⏵ bypass permissions on (shift+tab to cycle)'];
-    for (const after of [[`> ${text}`, '⏺ Done, and more besides.', '─'.repeat(60), '❯ ', '─'.repeat(60), '  ⏵⏵ bypass permissions on (shift+tab to cycle)'], [`> ${text}`, '⏺ Done.', '─'.repeat(60), '❯ and next could you', '─'.repeat(60), '  ⏵⏵ bypass permissions on (shift+tab to cycle)']]) {
-      s = pane(echo);
-      await until(() => s.shows().includes('Done.'), 'the echo');
+    // the echo of a submitted line in the conversation, the box empty or holding someone's own words: the line was
+    // sent, so no Enter, and the rescue ends (kit-2285: only what the input box holds counts)
+    for (const typed of ['', 'and next could you']) {
+      s = pane([`> ${text}`, '⏺ Done.', '─'.repeat(60), `❯ ${typed}`, '─'.repeat(60), '  ⏵⏵ bypass permissions on (shift+tab to cycle)']);
+      await until(() => s.shows().includes('bypass permissions'), 'the echo');
       deliver(3600);
       F.tick();
-      await until(() => s.keys() === '\r', 'the one Enter a static echo gets');
-      s = pane(after);
-      await until(() => s.shows().includes(after[3] === '❯ ' ? 'besides' : 'next could'), 'the changed bottom');
-      later();
-      F.tick();
-      if (fs.existsSync(sent)) { later(); F.tick(); }
-      assert.equal(s.keys(), '', `no more Enters once the bottom changed: ${after[1]} / ${after[3]}`);
-      assert.ok(!fs.existsSync(sent), 'the rescue ends');
+      assert.equal(s.keys(), '', `no Enter for a line that was sent: "${typed}"`);
+      assert.ok(!fs.existsSync(sent), `the rescue ends: "${typed}"`);
     }
+    // kit-2285: words or a picture someone added after the stuck line, however short: theirs to send, never the kit's
+    const boxed = (...rows) => ['⏺ Compacted while idle', '─'.repeat(60), `❯ ${text}${rows[0]}`, ...rows.slice(1), '─'.repeat(60), '  ⏵⏵ bypass permissions on (shift+tab to cycle)'];
+    for (const [why, shown] of [['words on its row', boxed(' and one more thing')], ['a row of words under it', boxed('', '  and one more thing')], ['a picture', boxed(' [Image #1]')], ['a pasted text', boxed(' [Pasted text #1 +12 lines]')]]) {
+      s = pane(shown);
+      await until(() => s.shows().includes('bypass permissions'), why);
+      deliver(3600);
+      F.tick();
+      assert.equal(s.keys(), '', `no Enter: ${why}`);
+      assert.equal(json(cliRead(fs.readFileSync, fs, sent, 'utf8')).tries, undefined, `kept, no Enter counted: ${why}`);
+    }
+    // the same words, typed between the rescue's look and its Enter: it looks again before the key
+    const swap = path.join(F.base, 'swap');
+    const [before, after] = [boxed(''), boxed(' and one more thing')];
+    s = pane(before, `setInterval(()=>{if(fs.existsSync(${JSON.stringify(swap)})){fs.rmSync(${JSON.stringify(swap)});console.log('\\x1b[2J\\x1b[H'+${JSON.stringify(after.join('\n'))})}},50);`);
+    await until(() => s.shows().includes('devteam answer'), 'the stuck line');
+    deliver(3600);
+    const looked = F.tickAsync({ DEVTEAM_LOST_ENTER_CLAIM_DELAY_MS: '6000' });
+    await new Promise((r) => setTimeout(r, 3500));
+    write(swap, '');
+    await until(() => s.shows().includes('one more thing'), 'the words typed after it');
+    await looked;
+    assert.equal(s.keys(), '', 'no Enter once words follow the line');
+    assert.equal(json(cliRead(fs.readFileSync, fs, sent, 'utf8')).tries, undefined, 'the record as it was');
+    // an answer's own picture is the kit's paste: the line says how many files came with it
+    const dropped = `${text} (1 file dropped)`;
+    s = pane(['⏺ Compacted while idle', '─'.repeat(60), `❯ ${dropped} [Image #1]`, '─'.repeat(60), '  ⏵⏵ bypass permissions on (shift+tab to cycle)']);
+    await until(() => s.shows().includes('Image #1'), 'the answer and its picture');
+    write(sent, JSON.stringify({ text: dropped, at: new Date(Date.now() - 3600 * 1000).toISOString() }));
+    F.tick();
+    await until(() => s.keys() === '\r', 'one Enter for an answer with its own picture');
+    // an agent that draws no box, the line wrapped under its mark: read to its end
+    s = pane(['⏺ Earlier output', `> ${text.slice(0, 50)}`, `  ${text.slice(50)}`, '', '1 shell running']);
+    await until(() => s.shows().includes('1 shell running'), 'the wrapped line');
+    deliver(3600);
+    F.tick();
+    await until(() => s.keys() === '\r', 'one Enter for a line wrapped with no box round it');
     for (const shown of [[`❯ ${text}`, '✻ Thinking… (esc to interrupt)'], [`❯ ${text}`, 'Do you want to proceed?', '❯ 1. Yes', '  2. No'], [...MENU, `❯ ${text}`]]) {
       s = pane(shown);
       await until(() => s.shows().includes('devteam answer'), 'the pane');

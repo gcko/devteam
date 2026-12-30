@@ -402,11 +402,12 @@ export function resendLostEnter(key, target, lines) {
   try { rec = readJson(file); } catch { return; }
   const tail = squash(rec.text ?? '').slice(-40);
   if (!tail || !ripe(rec)) return;
+  // kit-2285: pressed only while the input box holds the kit's line and nothing else, whoever's pane it is
+  const holds = sessionBox(target, rec);
   // paneBody reads a pane's last 8 lines, and the paths of a few files after the line are more: then the input box, whole
   let body = paneBody(lines, tail);
-  const box = body.text.includes(tail) ? '' : squash(boxDraft(target) ?? '');
-  if (box.includes(tail)) {
-    if (sessionBox(target)?.kind !== 'kit') return; // a draft someone typed after it: theirs to send, and unsentDeliveries names the line
+  if (holds?.kind === 'kit' && !body.text.includes(tail)) {
+    const box = squash(boxDraft(target) ?? '');
     body = { text: box, digest: crypto.createHash('sha1').update(box).digest('hex') };
     lines = paneScreen(target); // the spinner is above a tall box, a task list between
   }
@@ -426,7 +427,9 @@ export function resendLostEnter(key, target, lines) {
     putBack();
     return null;
   };
-  if (!body.text.includes(tail)) { if (claim()) drop(); return; } // submitted: nothing left to press
+  // the box empty, or holding only someone's own words: submitted, nothing left to press
+  if (!holds || (holds.kind === 'words' && !holds.ours)) { if (claim()) drop(); return; }
+  if (holds.kind !== 'kit') return; // words after the line are theirs to send, and a box it can't read isn't pressed: unsentDeliveries names a line it finds
   // kit-2285: every press spent and the text still in the input box: the record stays, for unsentDeliveries
   if (Number(rec.tries) >= LOST_ENTER_TRIES && boxHolds(target, rec.text)) return;
   // every line captured, chrome and all: a footer's or a spinner's busy marker counts
@@ -448,6 +451,8 @@ export function resendLostEnter(key, target, lines) {
       if (boxHolds(target, cur.text)) { try { writeJson(claimed, { ...cur, tries: LOST_ENTER_TRIES }); putBack(); } catch { drop(); } } else drop();
       return null;
     }
+    // looked at again with the lock held, right before the key: someone may have typed since
+    if (sessionBox(target, cur)?.kind !== 'kit') { putBack(); return null; }
     const pressed = tmux(['send-keys', '-t', target, 'Enter']);
     const tries = done + 1;
     const typedAt = cur.typed_at ?? cur.at;
@@ -474,13 +479,19 @@ export function resendSupervisorLostEnter() {
 }
 export const paneWaiting = (id) => (activeWorker(id) ? paneWaitingIn(id) : null);
 // What is typed in a pane's input box ('' when empty), or null with none: the lowest box between two rules,
-// else, for an agent that draws none, what paneDraftIn reads.
+// else, for an agent that draws none, what paneDraftIn reads and the indented lines right under it (a long
+// line wrapped).
 export function boxDraft(target) {
   const screen = paneScreen(target);
   if (paneAskingIn(screen)) return null; // a dialog stands where the box was: what is above it is the conversation
   const lines = unboxed(screen);
   for (let i = lines.length - 1; i >= 0; i--) if (PANE_INPUT.test(lines[i].trim())) { const typed = inputBoxAt(lines, i, lines.length); if (typed !== null) return typed; }
-  return paneDraftIn(lines);
+  const first = paneDraftIn(lines);
+  if (!first) return first;
+  const at = lines.findLastIndex((l) => PANE_INPUT.test(l.trim()));
+  const under = lines.slice(at + 1);
+  const end = under.findIndex((l) => !/^\s{2,}\S/.test(l));
+  return [first, ...under.slice(0, end < 0 ? under.length : end).map((l) => l.trim())].join(' ');
 }
 // Whether a pane's input box holds a line the kit typed (its last 40 characters, as the rescue reads
 // them): the box itself, never the conversation above it, where a line that was sent shows too.
@@ -492,23 +503,25 @@ export function boxHolds(target, text) {
 // it reads empty: { kind: 'kit', text, at } a line the kit typed, unsent, and nothing after it but what the
 // kit pasted with it (a picture's chip, another file's path); { kind: 'words', ours } someone else's words,
 // ours the kit's line when it is in there too; { kind: 'unread', last } no box the kit can read (a dialog, a
-// draft taller than the pane), last the line it typed there last, if that may be what fills it.
-export function sessionBox(target) {
+// draft taller than the pane), last the line it typed there last, if that may be what fills it. rec: the
+// record of that line, for a caller that holds it claimed.
+export function sessionBox(target, rec = null) {
   if (!sessionLineTaken(target)) return null;
   const draft = squash(boxDraft(target) ?? '');
-  let rec = null;
-  try { rec = readJson(sentFile(paneKey(target))); } catch {}
+  if (!rec) try { rec = readJson(sentFile(paneKey(target))); } catch {}
   const mine = typeof rec?.text === 'string' && !rec.taken && squash(rec.text) ? { text: rec.text, at: rec.typed_at ?? rec.at } : null;
   if (!draft) return { kind: 'unread', last: mine };
   if (!mine) return { kind: 'words', ours: null };
   const sent = squash(mine.text);
   if (draft.startsWith(sent)) {
-    // each chip or path is the kit's only for a file of the turn: one more is something someone pasted after it
+    // each chip or path is the kit's only for a file of the turn (or, for an answer, as many as its line says were
+    // dropped): one more is something someone pasted after it
     const files = threadLog().objects.get(typedTurnId(mine.text))?.files;
+    const count = files?.length ?? Number(/ \((\d+) files? dropped\)$/.exec(mine.text)?.[1] ?? 0);
     let pasted = 0;
     let after = draft.slice(sent.length).replace(/\[Image#\d+\]|\[Pastedtext#\d+[^\]]*\]/g, () => { pasted++; return ''; });
     for (const p of droppedPaths(files) ?? []) { const q = squash(shellQuote(p)); if (after.startsWith(q)) { after = after.slice(q.length); pasted++; } }
-    if (!after && pasted <= (files?.length ?? 0)) return { kind: 'kit', ...mine };
+    if (!after && pasted <= count) return { kind: 'kit', ...mine };
   }
   // the whole line among other words, or the start of one too long for the box to be read to its end
   return { kind: 'words', ours: draft.includes(sent) || (draft.length >= 40 && sent.startsWith(draft)) ? mine : null };
@@ -760,8 +773,10 @@ export function paneAskingIn(rawLines) {
     if (!m) continue;
     const after = idx.filter((j) => j > i).map((j) => lines[j].trim());
     if (after.some((l) => PANE_WORKING.test(l) || PANE_INPUT.test(l) || SHELL_PROMPT.test(l))) return null;
-    // a draft of any height is the input box; a menu's choice between two rules far apart is not
-    if (inputBoxAt(lines, i, MENU_OPTION.test(lines[i]) ? 12 : lines.length) !== null) continue;
+    // a draft of any height is the input box: past 12 rows only one whose first row is long enough to have wrapped
+    // (half the rule above it), never a menu's choice between two rules far apart
+    const rule = lines.slice(0, i).findLast((l) => l.trim()) ?? '';
+    if (inputBoxAt(lines, i, MENU_OPTION.test(lines[i]) || lines[i].trim().length * 2 < rule.trim().length ? 12 : lines.length) !== null) continue;
     const at = m[1].length + m[2].length + m[3].length;
     // the nearest line above or below it (a blank line between them or not) starts where its words do
     const near2 = [idx[idx.indexOf(i) - 1], idx[idx.indexOf(i) + 1]].filter((j) => j !== undefined && Math.abs(j - i) <= 2);
