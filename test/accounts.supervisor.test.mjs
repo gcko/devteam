@@ -272,6 +272,7 @@ test("the supervisor's own pane: a lost Enter is pressed, at most three times, n
       ['its palette on a narrow pane', ['     Search commands  esc', '', '     Suggested', ...oc([x, y])], text, '', true],
       ['its list over the edge of the input', ['     Select model        esc', '', '     Big Pickle', '     Another one', '  2.6.7'], text, '', true],
       ['its palette over a conversation with a rule', ['     Search commands                    esc', '     Switch model', '  ' + '─'.repeat(50), '', ...oc([x, y])], text, '', true],
+      ['its palette over a reply that quotes', ['     Search commands                    esc', '     Switch model', '  > a quoted line', '', ...oc([x, y])], text, '', true],
       ['its list over the edge of the input, a rule under its title', ['     Select model        esc', '', '  ' + '─'.repeat(50), '     Another one', '  2.6.7'], text, '', true],
       ['a key list in its conversation', ['   keys:  close   esc', '', ...oc([x, y])], text, '', true],
       ['a key list in its conversation, the line sent', ['   keys:  close   esc', '', ...oc([''])], text, '', false],
