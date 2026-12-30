@@ -25,7 +25,20 @@ export function pathHead(path: string): HubHead | null {
   const m = /^\/(p-[a-z2-7]{8})(?:\/(.*)|\?.*)?$/.exec(String(path));
   return m && { key: m[1], head: m[2] ? `#${m[2]}` : null, ot: null };
 }
-export const pathOf = (id: string, head: string): string => (head.length > 1 ? `/${id}/${head.slice(1)}` : `/${id}`);
+// A project's address at a head. The head is its frame's word, and a path isn't kept as written the way a hash is:
+// '..' or a backslash would leave /<id>/, a second # or a tab would open another view. So the address is parsed as
+// the browser will, and is the bare /<id> unless it is still under /<id>/ and decodes to the same view.
+export function pathOf(id: string, head: string): string {
+  const bare = `/${id}`;
+  if (!head) return bare;
+  const to = `${bare}/${head.slice(1)}`;
+  try {
+    const u = new URL(to, 'http://h');
+    const got = u.pathname + u.search;
+    if (u.host === 'h' && !u.hash && got.startsWith(`${bare}/`) && decodeURIComponent(got) === decodeURIComponent(to)) return got;
+  } catch {}
+  return bare;
+}
 
 // a history entry the hub wrote
 export const hubMarked = (s: unknown): boolean => Boolean(s) && typeof s === 'object' && (s as { hub?: unknown }).hub === 1 && typeof (s as { key?: unknown }).key === 'string';
