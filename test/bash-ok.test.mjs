@@ -303,6 +303,126 @@ test('a crash in the cd check lets the call go on, and the rm check still holds'
   assert.match(rm.stdout, /removes a path built from a variable/);
 });
 
+// ---- the supervisor's merges by hand ----
+// a home of its own, its origin acme/home, and a gh first on PATH that answers `pr view <which>` from a
+// file named for it and logs its folder and words; it never merges: the hook only reads
+const MHOME = path.join(fs.realpathSync(cwd), 'merge-home');
+const GH = path.join(fs.realpathSync(cwd), 'gh-bin');
+linkScripts(MHOME);
+for (const a of [['init', '-q'], ['remote', 'add', 'origin', 'git@github.com:Acme/home.git']]) assert.equal(spawnSync('git', a, { cwd: MHOME }).status, 0);
+fs.mkdirSync(path.join(MHOME, 'sub'));
+fs.mkdirSync(path.join(GH, 'prs'), { recursive: true });
+fs.writeFileSync(path.join(GH, 'gh'), `#!/bin/sh\necho "$PWD|$*" >> '${GH}/log'\ncase "$3" in -*) w=current;; *) w=$(printf %s "$3" | tr '/:' '__');; esac\n[ -f '${GH}/slow' ] && sleep 6 >/dev/null\nexec cat "${GH}/prs/$w"\n`, { mode: 0o755 });
+const pr = (which, headRefName, more = {}) => fs.writeFileSync(path.join(GH, 'prs', String(which).replace(/[/:]/g, '_')), JSON.stringify({ headRefName, isCrossRepository: false, url: `https://github.com/acme/home/pull/${Number(which) || 1522}`, files: [{ path: 'README.md' }], ...more }));
+const ghLog = () => { const f = path.join(GH, 'log'); const l = fs.existsSync(f) ? fs.readFileSync(f, 'utf8').split('\n').filter(Boolean) : []; fs.rmSync(f, { force: true }); return l; };
+const mergeHook = (command, { env = { DEVTEAM_ROLE: 'supervisor' }, from = MHOME, ...more } = {}) => {
+  const r = spawnSync(process.execPath, [path.join(MHOME, 'docs/devteam/scripts/devteam.mjs'), 'bash-ok', '42'], { cwd, input: JSON.stringify({ tool_name: 'Bash', cwd: from, tool_input: { command }, ...more }), encoding: 'utf8', env: { ...roleEnv(env), PATH: `${GH}:${process.env.PATH}` } });
+  assert.deepEqual([r.status, r.stderr], [42, ''], command);
+  return r.stdout ? JSON.parse(r.stdout).hookSpecificOutput.permissionDecisionReason : null;
+};
+const T1 = 't-20261227-081559339-owner';
+pr(1522, `session/${T1}`);
+pr(7, 'fix-typo');
+
+test("the supervisor's session: a gh pr merge of a PR the merge command lands is refused, naming the command", () => {
+  pr(2, 'ticket/web-04-checkout'); pr(3, 'plan/checkout'); pr(4, 'chore-log');
+  const r = mergeHook(`cd ${MHOME}; D=$(node x decide 2>&1 | tail -1); echo $D; gh pr merge 1522 --merge --match-head-commit ${'4'.repeat(40)} 2>&1 | tail -1`);
+  assert.match(r ?? '', new RegExp(`^devteam: not run: \`gh pr merge 1522 .*its branch session/${T1} lands only through the merge command.*Run \`devteam\\.mjs merge --session ${T1}\`\\.$`));
+  assert.match(mergeHook('gh pr merge 2 --merge') ?? '', /Run `devteam\.mjs merge web-04-checkout`/);
+  assert.match(mergeHook('gh pr merge 3 --squash') ?? '', /Run `devteam\.mjs merge --plan checkout`/);
+  assert.match(mergeHook('gh pr merge 4 -d') ?? '', /Run `devteam\.mjs merge --chore log`/);
+});
+
+test("the supervisor's session: a merge by hand is found however it is written, its subagent's and a background one too", () => {
+  pr('current', `session/${T1}`);
+  pr(`https://github.com/acme/home/pull/1522`, `session/${T1}`);
+  for (const c of ['gh pr merge', 'gh pr merge --merge 1522', 'gh pr merge -t "a title" -b text 1522', 'gh pr -R acme/home merge 1522', 'gh pr merge 1522 --repo=acme/home', 'gh pr merge https://github.com/acme/home/pull/1522', 'timeout 60 gh pr merge 1522', 'gh pr merge -sb "text" 1522', 'gh pr merge -dR acme/home 1522', 'gh pr merge -Racme/home 1522', 'gh pr merge -dst "a title" 1522', 'GH_TOKEN=x gh pr merge 1522', 'OUT=$(gh pr merge 1522 2>&1)', "bash -c 'gh pr merge 1522'", "eval 'gh pr merge 1522'", 'gh pr view 7 && gh pr merge 7 && gh pr merge 1522']) assert.match(mergeHook(c) ?? '', /merge --session/, c);
+  assert.match(mergeHook('gh pr merge 1522', { agent_id: 'a1' }), /merge --session/);
+  assert.match(mergeHook('', { tool_input: { command: 'gh pr merge 1522', run_in_background: true } }), /merge --session/);
+});
+
+test("the supervisor's session: a merge the merge command has no form for goes through", () => {
+  const own = (id) => ({ files: [{ path: `docs/devteam/project/tickets/${id}/spec.md` }, { path: `docs/devteam/project/tickets/${id}/reviews/final-1.md` }] });
+  pr(11, 'ticket/kit-9-spike', own('kit-9-spike'));
+  // kit-9-spike's worktree changes no file; kit-8-built's has code, so merge lands its records with it
+  const g = (at, ...a) => { const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...a], { cwd: at, encoding: 'utf8' }); assert.equal(r.status, 0, r.stderr); };
+  for (const id of ['kit-9-spike', 'kit-8-built']) {
+    const w = path.join(MHOME, '.worktrees', id);
+    fs.mkdirSync(w, { recursive: true });
+    g(w, 'init', '-q', '-b', `ticket/${id}`);
+    g(w, 'commit', '-q', '--allow-empty', '-m', 'main');
+    g(w, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+    g(w, 'commit', '-q', '--allow-empty', '-m', 'a handoff');
+    if (id === 'kit-8-built') { fs.writeFileSync(path.join(w, 'a.txt'), 'code'); g(w, 'add', '-A'); g(w, 'commit', '-q', '-m', 'code'); }
+    g(w, 'update-ref', `refs/remotes/origin/ticket/${id}`, 'HEAD');
+  }
+  pr(10, 'ticket/kit-7-gone', own('kit-7-gone'));
+  assert.equal(mergeHook('gh pr merge 10'), null, 'its worktree is gone');
+  pr(8, 'ticket/kit-8-built', own('kit-8-built'));
+  assert.match(mergeHook('gh pr merge 8 --merge') ?? '', /merge kit-8-built`\. Only the home records PR of a ticket with no code may be merged by hand\.$/, 'the records of a ticket with code');
+  pr(12, `session/${T1}`, { isCrossRepository: true });
+  // home renamed on the forge: a PR at its new name is still home's
+  fs.writeFileSync(path.join(GH, 'prs', 'acme_home'), JSON.stringify({ url: 'https://github.com/acme/home' }));
+  for (const [n, b] of [[13, 'chore-release'], [14, 'plan/x'], [15, 'session/x']]) pr(n, b, { url: `https://github.com/acme/other/pull/${n}` });
+  for (const c of ['gh pr merge 7 --merge', 'gh pr merge 11 --merge', 'gh pr merge 12', 'gh pr merge 13 -R acme/other', 'gh pr merge 14 -R acme/other', 'gh pr merge 15 -R acme/other']) assert.equal(mergeHook(c), null, c);
+  fs.writeFileSync(path.join(GH, 'prs', 'acme_home'), JSON.stringify({ url: 'https://github.com/acme/other' }));
+  assert.match(mergeHook('gh pr merge 15 -R acme/other') ?? '', /merge --session x/, 'home, renamed to acme/other');
+  fs.writeFileSync(path.join(GH, 'prs', 'acme_home'), JSON.stringify({ url: 'https://github.com/acme/home' }));
+  // what can't be read counts as home, or as a ticket with code
+  fs.rmSync(path.join(GH, 'prs', 'acme_home'));
+  assert.match(mergeHook('gh pr merge 15 -R acme/other') ?? '', /merge --session x/, "home's name on the forge can't be read");
+  g(MHOME, 'remote', 'rename', 'origin', 'gone');
+  try { assert.match(mergeHook('gh pr merge 15 -R acme/other') ?? '', /merge --session x/, 'home has no origin'); } finally { g(MHOME, 'remote', 'rename', 'gone', 'origin'); }
+  fs.writeFileSync(path.join(GH, 'prs', 'acme_home'), JSON.stringify({ url: 'https://github.com/acme/home' }));
+  fs.mkdirSync(path.join(MHOME, '.worktrees', 'kit-6-broken'));
+  fs.writeFileSync(path.join(MHOME, '.worktrees', 'kit-6-broken', '.git'), 'gitdir: /nowhere\n');
+  pr(6, 'ticket/kit-6-broken', own('kit-6-broken'));
+  assert.match(mergeHook('gh pr merge 6') ?? '', /merge kit-6-broken/, "the ticket's worktree can't be read");
+  // near misses: another ticket's records, records beside code, a ticket's PR in another repo
+  pr(16, 'ticket/kit-9-spike', own('kit-99-other'));
+  pr(17, 'ticket/kit-9-spike', { files: [...own('kit-9-spike').files, { path: 'README.md' }] });
+  pr(18, 'ticket/kit-9-spike', { ...own('kit-9-spike'), url: 'https://github.com/acme/other/pull/18' });
+  for (const n of [16, 17, 18]) assert.match(mergeHook(`gh pr merge ${n} -R acme/x`) ?? '', /merge kit-9-spike/, String(n));
+});
+
+test('a command that merges nothing asks gh nothing, and goes through', () => {
+  ghLog();
+  for (const c of ['gh pr view 1522', 'git merge main', 'echo "gh pr merge 1522"', "git commit -m 'gh pr merge 1522'", 'gh pr merge 1522 --disable-auto', 'gh pr merge --help', "cat <<'E'\ngh pr merge 1522\nE", 'gh issue list --search merge']) assert.equal(mergeHook(c), null, c);
+  assert.deepEqual(ghLog(), []);
+});
+
+test('the PR is read where the command would merge it: its -R, its folder', () => {
+  ghLog();
+  mergeHook('gh pr merge 7 -R acme/other');
+  mergeHook('cd sub && gh pr merge 7');
+  mergeHook('gh pr merge 7', { from: path.join(MHOME, 'sub') });
+  mergeHook('gh pr merge -dR acme/other 7');
+  mergeHook('set -e; A=1; cd sub || exit 1; gh pr merge 7 | tail -1');
+  assert.deepEqual(ghLog(), [`${MHOME}|pr view 7 -R acme/other --json headRefName,isCrossRepository,url,files`, ...Array(2).fill(`${MHOME}/sub|pr view 7 --json headRefName,isCrossRepository,url,files`), `${MHOME}|pr view 7 -R acme/other --json headRefName,isCrossRepository,url,files`, `${MHOME}/sub|pr view 7 --json headRefName,isCrossRepository,url,files`]);
+});
+
+test("a merge whose PR can't be told or read is refused, with how to say it", () => {
+  for (const c of ['gh pr merge $N --merge', 'gh pr merge 7 -R $R', 'cd $D && gh pr merge 7', 'GH_REPO=acme/other gh pr merge 7', 'for n in 7 8; do gh pr merge $n; done', '(cd sub && git fetch -q); gh pr merge 7', 'pushd sub && popd; gh pr merge 7', 'cd sub | cat; gh pr merge 7', "bash -c 'cd sub'; gh pr merge 7", 'OUT=$(gh pr merge 7); cd sub', 'cd sub || cd /; gh pr merge 7']) assert.match(mergeHook(c) ?? '', /can't tell which PR it merges.*, or the home records PR of a ticket with no code, write its number and `-R <owner>\/<repo>` out/, c);
+  pr('https://github.com/acme/home/pull/7', 'fix-typo');
+  for (const c of ['cd $D && gh pr merge 7 -R acme/home', 'cd $D && gh pr merge https://github.com/acme/home/pull/7']) assert.equal(mergeHook(c), null, c);
+  assert.match(mergeHook('gh pr merge 404') ?? '', /could not read that PR.*, or the home records PR of a ticket with no code, run it again/);
+  // gh takes 6 s an answer: the reads share 15 s, so the third is cut off
+  fs.writeFileSync(path.join(GH, 'slow'), '');
+  const t = Date.now();
+  try { assert.match(mergeHook('gh pr merge 7; gh pr merge 7; gh pr merge 7') ?? '', /could not read that PR/, 'three slow reads'); } finally { fs.rmSync(path.join(GH, 'slow')); }
+  assert.ok(Date.now() - t < 28000, 'inside the hook\'s 30 s');
+});
+
+test('supervisor.md names the merge of a thread session where it says how to merge, and where a handoff brings it', () => {
+  const md = cliRead(fs.readFileSync, fs, path.join(KIT_ROOT, 'docs/devteam/process/supervisor.md'), 'utf8').split('\n');
+  for (const start of ['- **Merging.**', '| `handoff` |']) assert.match(md.find((l) => l.startsWith(start)) ?? '', /merge --session <t-id>/, start);
+  assert.match(md.find((l) => l.startsWith('- **Merging.**')), /still merges with `gh pr merge`: an outside one, or the home records PR of a ticket with no code/);
+});
+
+test('every other session is left to its own deny rules', () => {
+  for (const env of [{}, { DEVTEAM_ROLE: 'worker', DEVTEAM_TICKET: 'abc-12-x' }, { DEVTEAM_ROLE: 'session', DEVTEAM_THREAD: T1 }, { DEVTEAM_ROLE: 'supervisor', DEVTEAM_TICKET: 'abc-12-x' }]) assert.equal(mergeHook('gh pr merge 1522', { env }), null, JSON.stringify(env));
+});
+
 // ---- it fails closed ----
 // The whole hook as a session runs it: the entry the kit writes into every policy, its command under sh.
 // Lifted from the source, so a test can point it at another kit and node.
