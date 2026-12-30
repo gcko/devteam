@@ -1552,7 +1552,7 @@ export const LIMIT_REACHED = '(usage|rate|session|weekly|daily|hourly|\\d+-hour)
 // error, ∷ from 2.1.347 (kit-1836). Every reader anchored on a line's first mark is built on this one
 // class, so a new mark is added once; a reader adds its own (⏺ ●, a box's │) beside it.
 export const PANE_MARK = '[⎿■✖!∷]';
-export const LIMIT_HIT = `^(?:${PANE_MARK}\\s*)?you(?:['’]ve| have) hit your (\\w+ )*limit`;
+export const LIMIT_HIT = `^(?:${PANE_MARK}\\s*)?you(?:['’]ve| have) hit your ([\\w-]+ )*limit`;
 export const PANE_WAITS = [
   // a banner says the limit was reached or when it resets; "rate limit" on its own is too common in
   // code and prose the pane may be showing (see PANE_CODE)
