@@ -5,6 +5,7 @@ import { ARTIFACT_AT } from '../artifacts.mjs';
 import { BOUND_ASK_REFUSED } from '../answers.mjs';
 import { CLIENT_TURN } from '../threads.mjs';
 import { FILES_TOO_LONG } from '../hub/operator.mjs';
+import { GUARD_LIMITS } from '../engine/guard.mjs';
 import { LINE_MAX } from '../log.mjs';
 import { LINK_ID } from '../links.mjs';
 import { OUTCOME_MAX } from '../threads.mjs';
@@ -409,13 +410,18 @@ export function cmdThread() {
   // alone (threadLog), so a reply waits for no whole read of the log; a check that reads more has it read whole. What
   // it read is kept for the save, so nothing is read under the guard. lines may be a function, asked once, under it.
   // It throws what stopped it: decided says it, openWith once its lock is let go.
+  let round = 0, went;
+  // where the owner's words go. It asks tmux, which nothing does under the guard (log-engine@1 §2): the fourth round,
+  // which checks there, keeps what the third found, and a turn nobody answers still comes to the supervisor.
+  const routeOf = (t) => (round > GUARD_LIMITS.rounds ? went : (went = responderRoute(t, routeObjects(t.subject))));
   const deciding = (check, { by, on = null, main = false }) => {
+    round = 0;
     if (by === 'supervisor') seedOwnerCursor(); // the floor it pins is read from the whole log, never from this part
     const thread = (l) => on === null || l.id === on || l.thread === on;
     let d;
     const r = decideAndAppend({
       ...onThreads((l) => l.type === 'question' || (['thread', 'turn', 'message'].includes(l.type) && thread(l)) || (l.type === 'message' && l.re !== undefined) || (d.also ?? []).includes(l.type), { main }),
-      by, check: () => { d = check(); setLogCache(threadLog()); return d; },
+      by, check: () => { round++; d = check(); setLogCache(threadLog()); return d; },
       lines: () => (typeof d.lines === 'function' ? d.lines() : d.lines),
     });
     return { ...d, ...r };
@@ -620,7 +626,7 @@ export function cmdThread() {
       if (n >= THREAD_OPEN_MAX) die(`${n} threads are open, the most a project keeps: resolve some first (thread list --open)`);
       // routed before either line is written (kit-104), and both lines checked with the route on the
       // turn's: a refused first turn leaves no thread with none
-      const route = responderRoute({ subject }, routeObjects(subject));
+      const route = routeOf({ subject });
       const start = { type: 'thread', title, subject, frame };
       // with the owner's name on both (kit-252) too, which only files made too long before
       // (round 20, final O's minor: with the Send's id, which the turn carries too)
@@ -794,7 +800,7 @@ export function cmdThread() {
       // words at the encoded cap fit a line alone, not always with eight links or ten files: the line
       // as appendLog will build it, checked here so the refusal says what to do about it
       // the owner's turn is routed before its line is written (kit-104), and the size check sees the route
-      const route = by === 'owner' ? responderRoute(t, routeObjects(t.subject)) : null;
+      const route = by === 'owner' ? routeOf(t) : null;
       const line0 = { type: 'turn', thread: t.id, text: words, refs: refs.length ? refs : undefined, files, pending: by !== 'owner' && flags.pending ? true : undefined, ...(route ? routedFields(route) : {}), re, off_subject: off, no_ask: noAsk, asks: threadSession && flags.asks ? true : undefined, client: client ?? undefined, client_hash: clientHash, spot: spot ?? undefined };
       // what the kit saw (plannerSaw), left off a turn it won't fit beside the gateway's signature
       const line = { ...line0, ...(by === 'owner' ? plannerSaw(t, line0, keptProof(proof, line0.text), shown, answering) : {}) };
@@ -1132,7 +1138,7 @@ export function cmdThread() {
       if (n >= THREAD_OPEN_MAX) die(`${n} threads are open, the most a project keeps: resolve some first (thread list --open)`);
       const had = now.subject ? openOn(now.subject, threadLog().objects, now) : null;
       if (had) die(openNow(had));
-      const route = words ? responderRoute(now, routeObjects(now.subject)) : null;
+      const route = words ? routeOf(now) : null;
       const line = words ? { type: 'turn', thread: t.id, text: words, ...routedFields(route), ...(client ? { client, client_hash: hash0 } : {}) } : null;
       const saw = words && by === 'owner' ? plannerSaw(now, line, keptProof(proof, line.text), shown, answering) : {};
       if (words && !lineFits(line, by)) die(ownerTooLong(Buffer.byteLength(`${JSON.stringify(logLineFor(line, by, `u-00000000-000000000-${by}`))}\n`) - LINE_MAX));

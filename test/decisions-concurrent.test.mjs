@@ -23,7 +23,7 @@ import os from 'node:os';
 import { syncBuiltinESMExports } from 'node:module';
 const R = JSON.parse(process.env.RACE), at = (what) => path.join(R.dir, R.name + '.' + what);
 const { linkSync, appendFileSync, writeFileSync } = fs, { spawnSync } = cp;
-let stopped = false, failed = false, skip = R.skip ?? 0;
+let stopped = false, failed = false, skip = R.skip ?? 0, spoiled = 0;
 const note = (what) => appendFileSync(at('order'), what + '\\n');
 const stop = () => {
   stopped = true;
@@ -37,6 +37,8 @@ if (R.fast) { const real = os.uptime, from = real(); os.uptime = () => from + (r
 fs.linkSync = (a, b) => {
   const m = /(?:log-(guard)|log-holds.([a-z-]+)[^/]*).[0-9]+$/.exec(String(b)), what = m && (m[1] ?? m[2]);
   if (what === R.at && !stopped && skip-- <= 0) stop();
+  // busy: a line it watches lands before each of its first three holds, so the fourth decides under the guard
+  if (what === 'guard' && R.busy && spoiled < 3) appendFileSync(R.busy, JSON.stringify({ v: 1, id: 'm-20260101-00000000' + ++spoiled + '-supervisor', type: 'message', op: 'new', at: new Date().toISOString(), by: 'supervisor', to: 'supervisor', kind: 'info', text: 'busy', re: 'm-20260101-000000009-supervisor' }) + '\\n');
   linkSync(a, b);
   if (what) note(what);
 };
@@ -44,7 +46,10 @@ fs.writeFileSync = (f, text, ...more) => {
   if (R.fail && !failed && typeof f === 'number' && String(text).includes(R.fail)) { failed = true; throw Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' }); }
   return writeFileSync(f, text, ...more);
 };
-cp.spawnSync = (cmd, args, ...more) => { if (cmd === 'sh' && String(args?.[1]).includes('gaps.txt')) note('check'); if (cmd === 'ps' && R.ps) note('ps'); return spawnSync(cmd, args, ...more); };
+Error.stackTraceLimit = 60;
+const { execFileSync } = cp, terminal = (cmd) => { if (R.busy && cmd === 'tmux') note(/underGuard/.test(new Error().stack) ? 'tmux under the guard' : 'tmux'); };
+cp.execFileSync = (cmd, ...more) => { terminal(cmd); return execFileSync(cmd, ...more); };
+cp.spawnSync = (cmd, args, ...more) => { terminal(cmd); if (cmd === 'sh' && String(args?.[1]).includes('gaps.txt')) note('check'); if (cmd === 'ps' && R.ps) note('ps'); return spawnSync(cmd, args, ...more); };
 syncBuiltinESMExports();
 `;
 const SUP = { DEVTEAM_ROLE: 'supervisor' };
@@ -353,6 +358,24 @@ test("a supervisor's half-saved thread, and a half-saved move, name a command th
 test("a supervisor's thread on a subject already talked about names that thread first, whatever its words ask", async () => {
   const g = newGoal('Talked about'), t = first(F.owner(['thread', 'new', 'About it', '--subject', item(`goal:${g}`)]));
   refused(await command(['thread', 'new', '--subject', item(`goal:${g}`), '--title', 'Again', '--', 'Which one do you prefer, round or square?'], SUP, { at: 'nothing' }).end, new RegExp(`${t} is already open on this subject`));
+  // and so does the most it may keep open: 20, written by hand and resolved again
+  const many = (by, more) => { const at = new Date().toISOString(); fs.appendFileSync(path.join(F.logDir, `${by}-${at.slice(0, 7)}.jsonl`), Array.from({ length: 20 }, (_, i) => `${JSON.stringify({ v: 1, id: `t-20260101-0000001${10 + i}-supervisor`, type: 'thread', at, by, ...more })}\n`).join('')); };
+  many('supervisor', { op: 'new', title: 'One of many', subject: { kind: 'item', ref: `goal:${F.goal}` } });
+  try { refused(await command(['thread', 'new', '--subject', item(`goal:${newGoal('One too many')}`), '--title', 'Too many', '--', 'Which one do you prefer, round or square?'], SUP, { at: 'nothing' }).end, /\d+ threads you started are open/); } finally { many('owner', { op: 'set', status: 'resolved', outcome: 'done' }); }
+});
+test("the owner's words on a busy log are saved in the fourth round, and no terminal is asked under the guard", async () => {
+  // with the responder on, where the owner's words go rests on whether its terminal is up
+  const t = thread('On a busy log'), over = thread('Over for now'), busy = path.join(F.logDir, `supervisor-${new Date().toISOString().slice(0, 7)}.jsonl`);
+  F.owner(['thread', 'resolve', over]);
+  for (const args of [['say', t, 'Words on a busy log'], ['new', 'A thread on a busy log'], ['reopen', over, 'Back on a busy log']]) {
+    const r = await command(['thread', ...args], {}, { at: 'nothing', busy }).end;
+    saved(r);
+    const holds = r.order.filter((x) => x === 'guard').length;
+    assert.ok(holds >= 4, `${args[0]}: ${r.order.join(', ')}`);
+    assert.ok(r.order.slice(0, r.order.indexOf('guard')).includes('tmux'), `${args[0]} asks a terminal before the guard: ${r.order.join(', ')}`);
+    assert.ok(!r.order.includes('tmux under the guard'), `${args[0]}: ${r.order.join(', ')}`);
+    assert.equal(lines().filter((l) => l.type === 'turn' && l.text === args.at(-1)).length, 1);
+  }
 });
 test('one signed press used twice at once opens one thread', async () => {
   const { privateKey, publicKey } = crypto.generateKeyPairSync('ed25519'), port = 45161, home = path.join(F.base, 'press'), pub = path.join(home, 'key.pub');
