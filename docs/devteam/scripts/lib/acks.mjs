@@ -130,13 +130,13 @@ export const ACK_LENGTHS = [{ label: 'Yes for 2 weeks', days: 14 }, { label: 'Ye
 // The facts: the detail as it reads, but for its clock: every number with a time unit ("5 min", "3 h",
 // "5.3h", "2 d", "4 days", "1 day(s)", "12 minutes") is an age or a wait that ticks, and is masked. On
 // the findings whose duration is a measurement (MEASURED_DURATION: a gate's or a test's median, a reply's
-// latency, a probe's mean run) nothing is masked. A one-letter unit is lower case only, so "1.2M tokens"
+// latency, a probe's mean run, a save's longest hold or read) nothing is masked. A one-letter unit is lower case only, so "1.2M tokens"
 // stays a count. Every other number (a count, a percentage, a severity, an id) is a fact. Where a
 // finding's age is its risk, its own threshold shows as a rise in severity (a certificate at 3 days,
 // fleet-idle at twice its limit), which ends the ruling (rulingHolds); a countdown asked at its last
 // threshold already (COUNTDOWN, asked high) has none left, so its clock is a fact then.
 // test/ack-budget.test.mjs probes every finding template the kit writes, clock against measurement.
-export const MEASURED_DURATION = new Set(['slow-gate', 'slow-test', 'reply-slow', 'probe-costly']);
+export const MEASURED_DURATION = new Set(['slow-gate', 'slow-test', 'reply-slow', 'probe-costly', 'save-held-long', 'save-replay-slow']);
 export const COUNTDOWN = new Set(['cert-expiring']);
 // escaped-defects reads the same whatever its detail says: its subject, the all-time total, changes
 // with each new defect, while the detail's window count and retro date change with time alone (a
