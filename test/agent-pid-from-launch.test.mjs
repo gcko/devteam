@@ -53,7 +53,18 @@ const hookOf = () => {
   return command ? { command, hash: 'sha256:' + crypto.createHash('sha256').update(command).digest('hex') } : null;
 };
 if (args[0] === 'app-server') {
-  // Codex's: it answers while its input is open, and ends with it
+  // Codex's: it answers while its input is open, and ends with it. codex-loud's answer comes in two parts,
+  // cut inside a letter, and a process of its own, which no signal to it reaches, goes on talking for a while.
+  // codex-hung says nothing and stays with its input closed, half a minute at most.
+  if (which === 'codex-hung') return void setTimeout(() => {}, 30000);
+  if (which === 'codex-loud') {
+    const h = hookOf(), a = Buffer.from(JSON.stringify({ id: 2, result: { data: [{ hooks: [{ key: 'k:é', source: 'sessionFlags', command: h.command, currentHash: h.hash }] }] } }) + '\\n'), cut = a.indexOf('é') + 1;
+    fs.writeSync(1, a.subarray(0, cut));
+    return void setTimeout(() => {
+      fs.writeSync(1, a.subarray(cut));
+      cp.spawn(process.execPath, ['-e', 'process.stdout.on("error",()=>process.exit());let n=0;const i=setInterval(()=>{console.log(JSON.stringify({method:"x/y"}));if(++n===100)clearInterval(i)},10)'], { detached: true, stdio: ['ignore', 'inherit', 'ignore'] });
+    }, 100);
+  }
   let b = '';
   process.stdin.on('end', () => process.exit(0));
   process.stdin.on('data', (d) => { b += d; if (b.includes('hooks/list')) { b = ''; const h = hookOf(); setTimeout(() => console.log(JSON.stringify({ id: 2, result: { data: [{ hooks: h ? [{ key: 'k:0', source: 'sessionFlags', command: h.command, currentHash: h.hash }] : [] }] } })), 50); } });
@@ -322,6 +333,28 @@ test('Codex that gives no hash gets no hook, and its session no record', { skip:
     assert.equal(codexHook(F, path.join(F.base, 'none')), null);
     assert.ok(!HARNESSES.codex.start('go', { agentHook: null }).some((a) => a.startsWith('hooks.')), 'no hook, so nothing for it to ask about');
     for (const agentHook of [{ command: 'x' }, { command: 'x', key: 'k' }, { command: 'x', hash: 'h' }, { key: 'k', hash: 'h' }]) assert.ok(!HARNESSES.codex.start('go', { agentHook }).some((a) => a.startsWith('hooks.')), `nor one with only ${Object.keys(agentHook)}`);
+  } finally { F.done(); }
+});
+
+// a Codex of another kind, behind the launcher
+const codexLike = (F, which) => { const f = path.join(F.base, which); write(f, `#!/bin/sh\n${process.execPath} ${AGENT} ${which} "$@"\nexit $?\n`); fs.chmodSync(f, 0o755); return f; };
+test('Codex that answers in two parts and goes on talking: its hook is read once, and whole', { skip: linux ? false : 'no /proc' }, () => {
+  const F = fixture('aploud');
+  try {
+    const got = codexHook(F, codexLike(F, 'codex-loud'));
+    assert.ok(got?.hash, 'what follows the answer does not lose the hook');
+    assert.equal(got.key, 'k:é');
+  } finally { F.done(); }
+});
+test('Codex that stays and says nothing: no hook, in time, and it is ended with its launcher', { skip: linux ? false : 'no /proc' }, async () => {
+  const F = fixture('aphung');
+  try {
+    const bin = codexLike(F, 'codex-hung'), t0 = Date.now();
+    assert.equal(codexHook(F, bin), null);
+    assert.ok(Date.now() - t0 < 25000, 'it was not waited for');
+    const left = () => fs.readdirSync('/proc').filter((p) => { try { const w = fs.readFileSync(`/proc/${p}/cmdline`, 'utf8').split('\0'); return /^\d+$/.test(p) && (w[1] === bin || (w[1] === AGENT && w[2] === 'codex-hung')); } catch { return false; } });
+    for (let n = 0; n < 20 && left().length; n++) await new Promise((r) => setTimeout(r, 100));
+    assert.deepEqual(left(), [], 'neither outlives the call');
   } finally { F.done(); }
 });
 

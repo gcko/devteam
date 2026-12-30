@@ -151,11 +151,12 @@ export const agentHook = {
   // Codex runs no hook nobody trusted, so its start names this one by the hash Codex itself gives it
   // (harness@1's agentHook option): { command, key, hash }, or null when Codex doesn't say, and then
   // the start has no hook and the session no record. Its server answers on a pipe and ends with it,
-  // so a node of its own holds the pipe open until the answer.
+  // so a node of its own holds the pipe open until the answer. It takes the answer once, whatever
+  // follows it, and ends Codex with any launcher it was started by.
   codex(name, bin, folder) {
     const command = agentHook.command(name);
     const ask = [{ id: 1, method: 'initialize', params: { clientInfo: { name: 'devteam', title: 'devteam', version: '1' }, capabilities: { experimentalApi: true } } }, { method: 'initialized' }, { id: 2, method: 'hooks/list', params: { cwds: [folder] } }].map((o) => `${JSON.stringify(o)}\n`).join('');
-    const holder = 'const [bin,ask,...args]=process.argv.slice(1);const c=require("node:child_process").spawn(bin,args,{stdio:["pipe","pipe","ignore"]});let b="";c.on("error",()=>process.exit(1));c.stdin.on("error",()=>{});c.stdout.on("data",(d)=>{b+=d;for(const l of b.split("\\n").slice(0,-1)){let o=null;try{o=JSON.parse(l)}catch{}if(o&&o.id===2){process.stdout.write(l);c.kill("SIGKILL");return}}});setTimeout(()=>c.kill("SIGKILL"),8000).unref();c.stdin.write(ask)';
+    const holder = 'const [bin,ask,...args]=process.argv.slice(1);const c=require("node:child_process").spawn(bin,args,{stdio:["pipe","pipe","ignore"],detached:true});const end=()=>{try{process.kill(-c.pid,"SIGKILL")}catch{}};let b="";c.on("error",()=>process.exit(1));c.stdin.on("error",()=>{});c.stdout.setEncoding("utf8");c.stdout.on("data",(d)=>{b+=d;for(const l of b.split("\\n").slice(0,-1)){let o=null;try{o=JSON.parse(l)}catch{}if(o&&o.id===2){c.stdout.destroy();process.stdout.write(l);end();return}}});setTimeout(end,8000).unref();c.stdin.write(ask)';
     const r = spawnSync(process.execPath, ['-e', holder, bin, ask, 'app-server', ...HARNESSES.codex.hookArgs({ command })], { cwd: folder, encoding: 'utf8', timeout: 10000, stdio: ['ignore', 'pipe', 'ignore'] });
     try {
       const mine = JSON.parse(r.stdout).result.data[0].hooks.filter((h) => h.source === 'sessionFlags' && h.command === command);
