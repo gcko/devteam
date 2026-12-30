@@ -1,7 +1,7 @@
 {
   "file": "test/project-hosts-e2e.test.mjs",
   "ticket": "kit-2314-box-project-id-routes",
-  "sha256": "cf6d5cfa148ffe159f2c61f9ebe09fde2d33b63067ee22ce6e159d5d79eb2723",
-  "source_sha256": "cf6d5cfa148ffe159f2c61f9ebe09fde2d33b63067ee22ce6e159d5d79eb2723",
+  "sha256": "39a0d515dd2699272f11ddff77c406043f25fbe1ac336b759cb4716e77687d90",
+  "source_sha256": "39a0d515dd2699272f11ddff77c406043f25fbe1ac336b759cb4716e77687d90",
   "note": "kit-2314-box-project-id-routes: C3 and C7 read the hub's address for beta as /<id>/<view>, where they read #beta/<view>; every other check is as it was. Before: kit-1092-csp-in-the-tree"
 }

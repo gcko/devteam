@@ -464,7 +464,7 @@ test("C6 PL-S8: the hub, its Your sign-in and the Passkeys page work on the box'
 test("C7 PL-S8: a push's notificationclick selects that project in the open hub", CHROME, async () => {
   const r = await rig();
   await onHub(r);
-  const id = await r.page.ev(`fetch('/instances.json').then((x) => x.json()).then((j) => j.instances.find((x) => x.name === 'beta').id)`);
+  const id = await poll(() => r.page.ev(`fetch('/instances.json').then((x) => x.json()).then((j) => j.instances.find((x) => x.name === 'beta')?.id)`), "beta's row, with its id, in the box's /instances.json");
   assert.match(id, /^p-[a-z2-7]{8}$/, "beta's id");
   await r.page.ev(`navigator.serviceWorker.register('sw.js').then(() => navigator.serviceWorker.ready).then((x) => { x.active.postMessage({ wake: 1 }); return 1; })`);
   const sw = await poll(() => r.dt.attach((x) => x.type === 'service_worker' && x.url === `${r.box}/sw.js`), "the hub's service worker");
