@@ -41,6 +41,7 @@ import { currentReadings } from './goals.mjs';
 import { dateOnly } from './base.mjs';
 import { decisionAuthorityGap } from './questions.mjs';
 import { defaultGap } from './questions.mjs';
+import { depWait } from './dep-wait.mjs';
 import { die } from './base.mjs';
 import { draining } from './fleet.mjs';
 import { effectivePriorities } from './holds.mjs';
@@ -1316,7 +1317,8 @@ export function mergeLines() {
     const lines = new Map();
     // a worker that sent its merge-request and then logged merging or blocked waits on its merge as one in
     // awaiting-word does: in line while that request stands (made since its finals approved it, with no
-    // ruling to it since) and its dependencies have landed (one waiting on them keeps its chain wait).
+    // ruling to it since). Whatever its phase, one whose dependencies haven't all landed is out: it can't
+    // land before them, so it keeps its chain wait (depWait) and neither heads the line nor runs its clock.
     // A fixed one (finalsHold's fixed) is linePlace's to place, its confirm included, as in awaiting-word.
     const lastRuled = new Map(), lastAsked = new Map();
     for (const m of told) {
@@ -1330,7 +1332,7 @@ export function mergeLines() {
       const { id } = t;
       const p = workerState(id)?.phase;
       if (!isActive(t) || isHeld(t) || !(['awaiting-word', 'final-review'].includes(p) || waiting(p)) || landedSha(id) || ['park', 'let-go'].includes(ticketMode(t))) continue;
-      if (waiting(p) && (t.depends_on ?? []).some((d) => !landedSha(d))) continue;
+      if ((t.depends_on ?? []).some((d) => !landedSha(d))) continue;
       if (openQs.some((q) => questionWaitsOn(q, id)) || openAsks().some((m) => m.kind !== 'merge-request' && [m.created_by, m.ticket].includes(id))) continue;
       const ok = finalsHold(t);
       // aged out past next_move_stall_hours, unless its repo's merges are held on purpose (merge hold):
@@ -1576,9 +1578,12 @@ export function ticketMoves() {
         return m;
       }
       const w = workerState(id);
-      const phase = w?.phase ?? null;
+      // its only wait its unmerged dependencies (depWait): its rows are a blocked one's, so its move is its
+      // chain's (T9), and its early merge-request or blocked note naming them is no ask (T5, T6)
+      const depsOnly = depWait(t, w?.phase ?? null).length > 0;
+      const phase = depsOnly ? 'blocked' : w?.phase ?? null;
       const run = w?.phase_started_at ?? null;
-      const msg = asks.get(id);
+      const msg = depsOnly ? null : asks.get(id);
       // A worker whose window is gone, or whose agent exited, receives nothing: a word or an answer
       // for it waits until it is resumed, and a phase in flight is held by nobody (T8b).
       // (paneWaiting reads the pane once, and that read is what agentExited reports.)
