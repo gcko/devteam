@@ -143,7 +143,8 @@ export function strayCd(lex, input) {
 export function strayMerge(lex, bare, input) {
   if (process.env.DEVTEAM_ROLE !== 'supervisor' || ['DEVTEAM_TICKET', 'DEVTEAM_FEATURE', 'DEVTEAM_THREAD'].some((k) => process.env[k])) return null;
   const { command } = input.tool_input;
-  if (!/\bgh\b/.test(command) || !/\bmerge\b/.test(command) || command.length > 20000) return null;
+  const GH = /(?:\b|\\n)g(?:\\\n|[\\'"$])*h\b/; // gh as the raw text may spell it: g''h, "g"h, g\h. lex takes the quoting off
+  if (!GH.test(command) || command.length > 20000) return null;
   const VALUE = /^--(?:author-email|body|body-file|match-head-commit|subject|repo)$/;
   const found = [];
   const CD = /^(?:cd|pushd|popd)$/;
@@ -152,18 +153,19 @@ export function strayMerge(lex, bare, input) {
   // the folder is followed only through the cds a line opens with (after set, export or an assignment), each
   // run in the shell itself; after a cd anywhere else it is not known, and the PR's repo has to be said
   const { toks } = lex(command);
-  const cds = new Set();
+  let opening = 0;
   for (let n = 0; n < toks.length; n++) {
     const t = toks[n];
     if (!Array.isArray(t)) { if (t === ';' || t === '\n') continue; if (t === toks[n + 1] && (t === '&' || t === '|')) { n++; continue; } break; }
     const w = t[0].text;
-    if (w === 'exit' || w === 'set' || w === 'export' || (t.every((x) => /^[A-Za-z_]\w*=/.test(x.text)) && !t.some((x) => /\bgh\b/.test(x.text)))) continue;
+    if (w === 'exit' || w === 'set' || w === 'export' || (t.every((x) => /^[A-Za-z_]\w*=/.test(x.text)) && !t.some((x) => GH.test(x.text)))) continue;
     const after = toks[n + 1];
     if (w !== 'cd' || (toks[n - 1] === '|' && toks[n - 2] === '|') || !(after === undefined || after === ';' || after === '\n' || (after !== undefined && after === toks[n + 2]))) break;
-    cds.add(t.map((x) => x.text).join(' '));
+    opening++;
     const to = t.slice(1).find((x) => !/^-./.test(x.text));
     const text = to?.text.replace(/^~(?=\/|$)/, process.env.HOME ?? '~');
-    dir = !to || to.expands || text === '-' ? null : path.isAbsolute(text) ? text : dir && path.resolve(dir, text);
+    const next = !to || to.expands || text === '-' ? null : path.isAbsolute(text) ? text : dir && path.resolve(dir, text);
+    dir = next && !fs.existsSync(next) ? dir : next; // a cd to no folder fails, and the shell stays: cd sub; cd sub
   }
   let seen = 0;
   const read = (src, depth) => {
@@ -201,7 +203,7 @@ export function strayMerge(lex, bare, input) {
     for (const sub of subs) read(sub, depth + 1);
   };
   read(command, 0);
-  if (seen > cds.size) dir = null;
+  if (seen > opening) dir = null;
   const main = path.resolve(path.dirname(process.argv[1]), '..', '..', '..');
   const run = (cmd, args, cwd, timeout) => { const r = spawnSync(cmd, args, { cwd, encoding: 'utf8', timeout, killSignal: 'SIGKILL', stdio: ['ignore', 'pipe', 'ignore'] }); return r.status === 0 ? r.stdout : null; };
   const ownerRepo = (url) => /([^/:]+\/[^/:]+?)(?:\.git)?\/?$/.exec(url.trim())?.[1].toLowerCase() ?? null;

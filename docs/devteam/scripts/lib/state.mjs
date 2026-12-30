@@ -345,6 +345,8 @@ if (process.argv[2] === 'bash-ok') {
         if (c === '\\') { j++; continue; }
         if (c === '\n' && pending.length) { let k = j + 1; while (pending.length) { const h = pending.shift(); k = skipBody(k, h.delim, h.tabs); } j = k - 1; continue; }
         if (close === ')' && c === '<' && s[j + 1] === '<' && s[j + 2] !== '<') { const h = heredocAt(j); if (h.delim) pending.push(h); j = h.end - 1; continue; }
+        if (close === ')' && c === '$' && s[j + 1] === '$') { j++; continue; }
+        if (close === ')' && c === '$' && s[j + 1] === "'") { let k = j + 2; while (k < s.length && s[k] !== "'") k += s[k] === '\\' ? 2 : 1; j = k; continue; }
         if (close === ')' && c === "'") { const k = s.indexOf("'", j + 1); if (k < 0) return s.length; j = k; continue; }
         if (close === ')' && c === '"') { let k = j + 1; while (k < s.length && s[k] !== '"') k += s[k] === '\\' ? 2 : 1; j = k; continue; }
         if (close === ')' && c === '(') depth++;
@@ -384,7 +386,7 @@ if (process.argv[2] === 'bash-ok') {
       if (c === '"') {
         let j = i + 1;
         while (j < s.length && s[j] !== '"') {
-          if (s[j] === '\\') { cur().text += s[j + 1] ?? ''; j += 2; continue; }
+          if (s[j] === '\\') { if (s[j + 1] !== '\n') cur().text += s[j + 1] ?? ''; j += 2; continue; }
           if (s[j] === '$' || s[j] === '`') {
             cur().expands = true;
             if (s[j] === '$' && s[j + 1] === '(') { const e = skipSubst(j + 2, ')'); cur().text += s.slice(j, e); j = e; continue; }
@@ -401,6 +403,18 @@ if (process.argv[2] === 'bash-ok') {
         cur().expands = true;
         if (c === '$' && s[i + 1] === '(') { const e = skipSubst(i + 2, ')'); cur().text += s.slice(i, e); i = e; continue; }
         if (c === '`') { const e = skipSubst(i + 1, '`'); cur().text += s.slice(i, e); i = e; continue; }
+        if (s[i + 1] === '$') { cur().text += '$$'; i += 2; continue; } // the shell's pid: a ' after it opens a plain '…'
+        if (s[i + 1] === '"') { i++; continue; } // $"…" is "…"
+        if (s[i + 1] === "'") { // $'…': \' \\ and \n are the character they stand for; its other escapes stay as written
+          let j = i + 2;
+          for (; j < s.length && s[j] !== "'"; j++) {
+            if (s[j] === '\\' && s[j + 1] === 'n') { cur().text += '\n'; j++; continue; }
+            if (s[j] === '\\' && "'\\".includes(s[j + 1] ?? ' ')) j++;
+            cur().text += s[j];
+          }
+          i = j + 1;
+          continue;
+        }
         cur().text += c;
         i++;
         continue;

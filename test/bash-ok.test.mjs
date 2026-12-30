@@ -44,6 +44,11 @@ test('refused: an rm of a variable, glob, brace or $(…), wherever it sits and 
     'rm -rf /tmp/run-{a,b}',
     'if [ -d x ]; then rm -r `cat list`; fi',
     '/bin/rm -f ./*.tmp',
+    "echo $'it\\'s'; rm -rf $X",
+    "OUT=$(echo $'it\\'s'); rm -rf $X",
+    "echo $$'a\\'; rm -rf $X",
+    "OUT=$(echo $$'a\\'); rm -rf $X",
+    "rm -rf $'/tmp/a b'",
     // wrappers
     'timeout 30 rm -rf "$X"',
     'timeout -k 5 30s rm -rf "$X"',
@@ -341,6 +346,10 @@ test("the supervisor's session: a merge by hand is found however it is written, 
   assert.match(mergeHook('', { tool_input: { command: 'gh pr merge 1522', run_in_background: true } }), /merge --session/);
 });
 
+test("the supervisor's session: a merge by hand is found when quoting splits its words", () => {
+  for (const c of ["g''h pr merge 1522", "gh pr mer''ge 1522", '"g"h pr merge 1522', "'gh' 'pr' 'merge' 1522", 'g\\h pr merge 1522', 'gh p\\r mer\\ge 1522', 'gh "pr" m"erg"e 1522', 'g\\\nh pr merge 1522', 'gh pr mer\\\nge 1522', 'gh pr "mer\\\nge" 1522', "$'gh' pr merge 1522", "g$'h' pr merge 1522", 'gh pr $"merge" 1522', "echo $'it\\'s'; gh pr merge 1522", "OUT=$(echo $'it\\'s'); gh pr merge 1522", "echo $$'a\\'; gh pr merge 1522", "OUT=$(echo $$'a\\'); gh pr merge 1522", "bash -c $'set -e\\ngh pr merge 1522'", "/usr/bin/g''h pr merge 1522", "bash -c \"g''h pr mer''ge 1522\"", "OUT=$(g''h pr merge 1522)"]) assert.match(mergeHook(c) ?? '', /merge --session/, c);
+});
+
 test("the supervisor's session: a merge the merge command has no form for goes through", () => {
   const own = (id) => ({ files: [{ path: `docs/devteam/project/tickets/${id}/spec.md` }, { path: `docs/devteam/project/tickets/${id}/reviews/final-1.md` }] });
   pr(11, 'ticket/kit-9-spike', own('kit-9-spike'));
@@ -387,7 +396,7 @@ test("the supervisor's session: a merge the merge command has no form for goes t
 
 test('a command that merges nothing asks gh nothing, and goes through', () => {
   ghLog();
-  for (const c of ['gh pr view 1522', 'git merge main', 'echo "gh pr merge 1522"', "git commit -m 'gh pr merge 1522'", 'gh pr merge 1522 --disable-auto', 'gh pr merge --help', 'gh pr merge -dh 1522', 'gh pr merge -hR acme/home 1522', "cat <<'E'\ngh pr merge 1522\nE", 'gh issue list --search merge']) assert.equal(mergeHook(c), null, c);
+  for (const c of ['gh pr view 1522', 'git merge main', 'echo "gh pr merge 1522"', "git commit -m 'gh pr merge 1522'", 'gh pr merge 1522 --disable-auto', 'gh pr merge --help', 'gh pr merge -dh 1522', 'gh pr merge -hR acme/home 1522', "cat <<'E'\ngh pr merge 1522\nE", 'gh issue list --search merge', "echo g''h pr merge 1522", "g''h pr view 1522 -q '.merge'", "\"g''h\" pr merge 1522", "'gh pr merge 1522'", "echo $'gh pr merge 1522'"]) assert.equal(mergeHook(c), null, c);
   assert.deepEqual(ghLog(), []);
 });
 
@@ -402,6 +411,19 @@ test('the PR is read where the command would merge it: its -R, its folder', () =
   assert.deepEqual(ghLog(), [`${MHOME}|pr view 7 -R acme/other --json headRefName,isCrossRepository,url,files`, ...Array(2).fill(`${MHOME}/sub|pr view 7 --json headRefName,isCrossRepository,url,files`), `${MHOME}|pr view 7 -R acme/other --json headRefName,isCrossRepository,url,files`, ...Array(2).fill(`${MHOME}/sub|pr view 7 --json headRefName,isCrossRepository,url,files`)]);
 });
 
+test('a cd the line opens with twice is judged as one: the folder is the one the shell is in', () => {
+  ghLog();
+  const S = `${MHOME}/sub`;
+  for (const c of [`cd ${S}; cd ${S}; gh pr merge 7`, `cd ${S} && cd ${S} && gh pr merge 7`, 'cd sub; cd sub; gh pr merge 7', 'cd sub\ncd sub\ngh pr merge 7', 'cd sub; cd ..; cd sub; gh pr merge 7']) {
+    assert.equal(mergeHook(c), null, c);
+    assert.deepEqual(ghLog(), [`${S}|pr view 7 --json headRefName,isCrossRepository,url,files`], c);
+  }
+  // a folder of the same name inside: the second cd goes into it
+  fs.mkdirSync(path.join(S, 'sub'));
+  mergeHook('cd sub; cd sub; gh pr merge 7');
+  assert.deepEqual(ghLog(), [`${S}/sub|pr view 7 --json headRefName,isCrossRepository,url,files`]);
+});
+
 test('the merge check comes after the cd check, and a crash in it lets the command through', () => {
   assert.match(mergeHook(`cd ${MHOME}/.worktrees/kit-9-spike && gh pr merge 1522`) ?? '', /would leave this session inside a worktree/);
   pr(5, 'ticket/kit-5-odd', { files: 'no list' }); // the check throws on it
@@ -409,7 +431,7 @@ test('the merge check comes after the cd check, and a crash in it lets the comma
 });
 
 test("a merge whose PR can't be told or read is refused, with how to say it", () => {
-  for (const c of ['gh pr merge $N --merge', 'gh pr merge 7 -R $R', 'cd $D && gh pr merge 7', 'GH_REPO=acme/other gh pr merge 7', 'for n in 7 8; do gh pr merge $n; done', '(cd sub && git fetch -q); gh pr merge 7', 'pushd sub && popd; gh pr merge 7', 'cd sub | cat; gh pr merge 7', "bash -c 'cd sub'; gh pr merge 7", 'OUT=$(gh pr merge 7); cd sub', 'cd sub || cd /; gh pr merge 7']) assert.match(mergeHook(c) ?? '', /can't tell which PR it merges.*, or the home records PR of a ticket with no code, write its number and `-R <owner>\/<repo>` out/, c);
+  for (const c of ['gh pr merge $N --merge', 'gh pr merge 7 -R $R', 'cd $D && gh pr merge 7', 'GH_REPO=acme/other gh pr merge 7', 'for n in 7 8; do gh pr merge $n; done', '(cd sub && git fetch -q); gh pr merge 7', 'pushd sub && popd; gh pr merge 7', 'cd sub | cat; gh pr merge 7', "bash -c 'cd sub'; gh pr merge 7", 'OUT=$(gh pr merge 7); cd sub', 'cd sub || cd /; gh pr merge 7', '(cd sub); cd sub; gh pr merge 7', 'cd sub; (cd sub); gh pr merge 7', "A=$(g''h pr merge 7); cd sub", 'cd $D; cd /gone; gh pr merge 7']) assert.match(mergeHook(c) ?? '', /can't tell which PR it merges.*, or the home records PR of a ticket with no code, write its number and `-R <owner>\/<repo>` out/, c);
   pr('https://github.com/acme/home/pull/7', 'fix-typo');
   for (const c of ['cd $D && gh pr merge 7 -R acme/home', 'cd $D && gh pr merge https://github.com/acme/home/pull/7']) assert.equal(mergeHook(c), null, c);
   assert.match(mergeHook('gh pr merge 404') ?? '', /could not read that PR.*, or the home records PR of a ticket with no code, run it again/);
@@ -427,7 +449,7 @@ test('supervisor.md names the merge of a thread session where it says how to mer
 });
 
 test('every other session is left to its own deny rules', () => {
-  for (const env of [{}, { DEVTEAM_ROLE: 'worker', DEVTEAM_TICKET: 'abc-12-x' }, { DEVTEAM_ROLE: 'session', DEVTEAM_THREAD: T1 }, { DEVTEAM_ROLE: 'supervisor', DEVTEAM_TICKET: 'abc-12-x' }]) assert.equal(mergeHook('gh pr merge 1522', { env }), null, JSON.stringify(env));
+  for (const env of [{}, { DEVTEAM_ROLE: 'worker', DEVTEAM_TICKET: 'abc-12-x' }, { DEVTEAM_ROLE: 'session', DEVTEAM_THREAD: T1 }, ...[{ DEVTEAM_TICKET: 'abc-12-x' }, { DEVTEAM_THREAD: T1 }, { DEVTEAM_FEATURE: 'checkout' }].map((e) => ({ DEVTEAM_ROLE: 'supervisor', ...e }))]) assert.equal(mergeHook('gh pr merge 1522', { env }), null, JSON.stringify(env));
 });
 
 // ---- it fails closed ----
