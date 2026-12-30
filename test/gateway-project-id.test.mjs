@@ -1,13 +1,14 @@
 // A project's address on a box is https://<box>/<id>/<view> (project-ids@1 in cloud/gateway.mjs): the id is the
 // gateway's own, kept in its state file against the project's folder, so a rename keeps it. A real gateway on
 // box.localhost, a stand-in hub that lists the projects, and test/fixtures/dashboard-frame-fake.html as each
-// project's dashboard; the last tests drive the built hub in headless Chrome.
+// project's dashboard; the later tests drive the built hub in headless Chrome, and the last asks its own module.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import vm from 'node:vm';
 import { testDir } from './lib/kit.mjs';
 import { canDrive, openChrome } from './lib/chrome.mjs';
@@ -876,4 +877,14 @@ test('a file attached in the Overview\'s thread box goes to /upload, also while 
   assert.equal(await p.ev('__sent[0]'), '/upload?name=a.txt 200', 'sent to /upload, and taken');
   await p.until('the file, a pill that is attached', "!!document.querySelector('#tl-card .att-pill[data-pill-state=\"ok\"]')");
   assert.equal(await p.at(), `/${A}/overview`, "alpha's address still waits");
+});
+
+// the hub's own rule for a row's id (apps/hub/src/lib/hub-shell-box.ts, as its build compiles it for Node)
+const HUB_BOX = path.join(testDir, '..', 'apps', 'hub', 'lib-dist', 'lib', 'hub-shell-box.js');
+test('a row\'s id counts only on a box: 2 box: under box: 1, and with no box, the project keeps the address it has today', { skip: fs.existsSync(HUB_BOX) || process.env.CI ? false : 'build apps/hub first (npm run build)' }, async () => {
+  const { projectId } = await import(pathToFileURL(HUB_BOX).href);
+  const alpha = row('alpha', P, { id: A });
+  assert.equal(projectId(alpha, 2), A, 'box: 2');
+  assert.equal(projectId(alpha, 1), null, 'box: 1');
+  assert.equal(projectId(alpha, undefined), null, 'no box, as on a laptop');
 });
