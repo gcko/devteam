@@ -59,33 +59,49 @@ test('A2: a plan draft fails the check its mutant breaks, and passes whole', () 
   } finally { F.done(); }
 });
 
-test('A2b: a fast task on a ticket rated high fails, unless it cites a ruling; a ticket rated neither is unaffected', () => {
+test('A2b: a bare fast task on a ticket rated high fails; a reason or a ruling on its Model line passes; a ticket rated neither is unaffected', () => {
   const { F, add, commit, sc, failed } = setup('selfcheck-fast-high');
+  const why = (o) => o.checks.find((c) => c.check === 'fast-on-high')?.why;
   try {
-    // risk: high, Task 1 fast: fails, naming the task and worker.md §3
+    // risk: high, Task 1 a bare fast: fails, naming the task and worker.md §3
     add('sc-31-risk', { risk: 'high', uncertainty: 'low' });
     commit('sc-31-risk', { 'plan.md': PLAN });
     const r = sc('sc-31-risk', ['plan']).out;
-    assert.deepEqual(failed(r), ['fast-on-high'], 'a fast task on a risk: high ticket fails');
-    assert.match(r.checks.find((c) => c.check === 'fast-on-high').why, /Task 1 is Model: fast on a ticket with risk: high: worker\.md §3/);
+    assert.deepEqual(failed(r), ['fast-on-high'], 'a bare fast task on a risk: high ticket fails');
+    assert.match(why(r), /^Task 1 is Model: fast with no reason and no ruling on a ticket with risk: high: worker\.md §3/);
     // uncertainty: high: fails the same way
     add('sc-32-unc', { risk: 'normal', uncertainty: 'high' });
     commit('sc-32-unc', { 'plan.md': PLAN });
     const u = sc('sc-32-unc', ['plan']).out;
-    assert.deepEqual(failed(u), ['fast-on-high'], 'a fast task on an uncertainty: high ticket fails');
-    assert.match(u.checks.find((c) => c.check === 'fast-on-high').why, /Task 1 .*uncertainty: high.*worker\.md §3/);
-    // a ruling cited in the task and copied under ## Rulings (worker.md §7) allows fast
+    assert.deepEqual(failed(u), ['fast-on-high'], 'a bare fast task on an uncertainty: high ticket fails');
+    assert.match(why(u), /^Task 1 .*uncertainty: high.*worker\.md §3/);
+    // a reason after fast on its Model line passes (worker.md §3)
+    commit('sc-31-risk', { 'plan.md': PLAN.replace('Model: fast\n', 'Model: fast (running commands and recording results)\n') });
+    assert.deepEqual(failed(sc('sc-31-risk', ['plan']).out), [], 'a reason in parentheses passes');
+    // a ruling on the Model line, copied under ## Rulings (worker.md §7), passes; the bare id and its -supervisor form are one ruling
     const ID = 'm-20261201-101500123';
-    const ruled = PLAN.replace('Model: fast\n', `Model: fast (ruling ${ID})\n`) + `\n## Rulings\n\n- ${ID} (supervisor): Task 1 may be fast, it only moves a file\n`;
-    commit('sc-31-risk', { 'plan.md': ruled });
-    assert.deepEqual(failed(sc('sc-31-risk', ['plan']).out), [], 'a fast task citing a ruling passes');
-    // the id must be a ruling the plan carries: one cited in the task alone doesn't count
+    const rulings = `\n## Rulings\n\n- ${ID} (supervisor): Task 1 may be fast\n`;
+    commit('sc-31-risk', { 'plan.md': PLAN.replace('Model: fast\n', `Model: fast (${ID}-supervisor)\n`) + rulings });
+    assert.deepEqual(failed(sc('sc-31-risk', ['plan']).out), [], 'a suffixed id on the Model line matches the bare id under ## Rulings');
+    // an id the plan's ## Rulings doesn't carry is no ruling, and no reason either
     commit('sc-31-risk', { 'plan.md': PLAN.replace('Model: fast\n', `Model: fast (ruling ${ID})\n`) });
     assert.deepEqual(failed(sc('sc-31-risk', ['plan']).out), ['fast-on-high'], 'a ruling id not under ## Rulings does not count');
+    // a ruling id elsewhere in the task, off its Model line, doesn't pass a bare fast
+    commit('sc-31-risk', { 'plan.md': PLAN.replace('Model: fast\n', `Model: fast\nSee ruling ${ID} for the scope.\n`) + rulings });
+    assert.deepEqual(failed(sc('sc-31-risk', ['plan']).out), ['fast-on-high'], 'a ruling id off the Model line does not pass');
+    // several bare fast tasks are named in one failure
+    commit('sc-31-risk', { 'plan.md': PLAN.replace('- Model: `strong`', '- Model: `fast`') });
+    const two = sc('sc-31-risk', ['plan']).out;
+    assert.deepEqual(failed(two), ['fast-on-high']);
+    assert.match(why(two), /^Task 1, 2 are Model: fast with no reason/, 'both tasks are named in one failure');
+    // a fenced block and inline code are not the task's Model line, and a Task heading in a fence is no task
+    const mentions = PLAN.replace('Model: fast\n', 'A mechanical task says `Model: fast`.\n```md\n### Task 3: example\nModel: fast\n```\nModel: strong\n');
+    commit('sc-31-risk', { 'plan.md': mentions });
+    assert.deepEqual(failed(sc('sc-31-risk', ['plan']).out), [], 'fenced and inline mentions of fast are ignored, and the fenced Task 3 is no task');
     // every task strong on a high ticket passes
     commit('sc-32-unc', { 'plan.md': PLAN.replace('Model: fast', 'Model: strong') });
     assert.deepEqual(failed(sc('sc-32-unc', ['plan']).out), [], 'all strong on a high ticket passes');
-    // a ticket rated risk: normal, uncertainty: low: the fast task is not this check's, and the check isn't listed
+    // a ticket rated risk: normal, uncertainty: low: the bare fast task is not this check's, and the check isn't listed
     add('sc-33-low', { risk: 'normal', uncertainty: 'low' });
     commit('sc-33-low', { 'plan.md': PLAN });
     const l = sc('sc-33-low', ['plan']).out;

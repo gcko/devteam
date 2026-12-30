@@ -857,8 +857,54 @@ export function mdTables(lines) {
   }
   return tables;
 }
-// A ruling's message id as a draft cites it (worker.md §7: copied under ## Rulings with its id)
+// A ruling's message id as a draft cites it (worker.md §7: copied under ## Rulings with its id). Two
+// ids are one ruling by their date-time part, so m-20261201-101500123 and its -supervisor form match.
 export const RULING_ID = /\bm-\d{8}-\d{9}(?:-[a-z0-9]+)*\b/g;
+export const rulingKey = (id) => id.match(/^m-\d{8}-\d{9}/)[0];
+// A task's own Model line: the line opens with the field (a list marker or emphasis before it at most),
+// never a mention in prose or in inline code; value is fast or strong, rest what follows it on the line.
+export const MODEL_LINE = /^\s{0,3}(?:[-*+]\s+)?[*_]{0,2}Model[*_]{0,2}\s*:\s*[*_]{0,2}\s*(`?)\s*(fast|strong)\b\s*\1[*_]{0,2}(.*)$/i;
+// Which lines are inside a fenced code block, its fence lines included (``` or ~~~, closed by a
+// fence of the same character at least as long with nothing after it; unclosed runs to the end).
+export function fencedLines(lines) {
+  let fence = null;
+  return lines.map((raw) => {
+    const f = raw.match(/^\s{0,3}(`{3,}|~{3,})/);
+    if (fence) { if (f && f[1][0] === fence[0] && f[1].length >= fence.length && !raw.trim().slice(f[1].length).trim()) fence = null; return true; }
+    if (f) { fence = f[1]; return true; }
+    return false;
+  });
+}
+// fast-on-high (worker.md §3): on a ticket whose risk or uncertainty is high every task is strong unless
+// its Model line says why fast is enough (any words after fast) or cites a ruling the plan carries under
+// ## Rulings. Fenced blocks are skipped whole: a task heading or a Model line in one counts for nothing.
+export function fastOnHighTasks(lines) {
+  const ruled = new Set((mdSection(lines, /^##\s+Rulings\b/i) ?? []).join('\n').match(RULING_ID)?.map(rulingKey) ?? []);
+  const bad = [];
+  const fenced = fencedLines(lines);
+  let task = null; // { n, depth, model }
+  const close = () => { if (task?.model && task.model.tier === 'fast' && !task.model.ok) bad.push(task.n); };
+  for (const [i, raw] of lines.entries()) {
+    if (fenced[i]) continue;
+    const h = raw.trim().match(/^(#{1,6})\s/);
+    if (h) {
+      if (task && h[1].length <= task.depth) { close(); task = null; }
+      const t = raw.trim().match(/^(#{2,4})\s+Task\s+(\d+)\b/i);
+      if (t) { close(); task = { n: t[2], depth: t[1].length, model: null }; }
+      continue;
+    }
+    if (!task || task.model) continue;
+    const m = raw.match(MODEL_LINE);
+    if (!m) continue;
+    const rest = m[3];
+    const ids = rest.match(RULING_ID) ?? [];
+    // a line citing an id stands on the ruling alone; otherwise any word after the tier is its reason
+    const ok = ids.length ? ids.some((id) => ruled.has(rulingKey(id))) : /[a-z]{2,}/i.test(rest);
+    task.model = { tier: m[2].toLowerCase(), ok };
+  }
+  close();
+  return [...new Set(bad)];
+}
 // The mechanical checks on a draft: [{ check, ok, why }]. Pure, so a test can hold each to its mutant.
 // ticket ({ risk, uncertainty }), when given, adds fast-on-high to a plan's checks if either is high.
 export function selfCheckDraft(stage, text, ticket = null) {
@@ -889,13 +935,15 @@ export function selfCheckDraft(stage, text, ticket = null) {
   }
   add('tldr-shape', tldrGap(text));
   // tasks: ### Task N (any heading depth from 2), each to the next heading of that depth or higher
+  // a heading inside a fenced block is the block's text, not a task or a task's end
   const tasks = new Map();
+  const fenced = fencedLines(lines);
   lines.forEach((l, i) => {
-    const m = l.trim().match(/^(#{2,4})\s+Task\s+(\d+)\b/i);
+    const m = !fenced[i] && l.trim().match(/^(#{2,4})\s+Task\s+(\d+)\b/i);
     if (!m) return;
     const depth = m[1].length;
     const body = [];
-    for (const x of lines.slice(i + 1)) { const h = x.trim().match(/^(#{1,6})\s/); if (h && h[1].length <= depth) break; body.push(x); }
+    for (let j = i + 1; j < lines.length; j++) { const x = lines[j]; const h = !fenced[j] && x.trim().match(/^(#{1,6})\s/); if (h && h[1].length <= depth) break; body.push(x); }
     tasks.set(m[2], body.join('\n'));
   });
   const tldr = mdSection(lines, /^##\s+TL;?DR\b/i) ?? [];
@@ -914,13 +962,10 @@ export function selfCheckDraft(stage, text, ticket = null) {
   const noFiles = [...tasks].filter(([, b]) => !/\bFiles\b[*_]*\s*:/i.test(b)).map(([n]) => n);
   const noModel = [...tasks].filter(([, b]) => !/\bModel\b[*_]*\s*:\s*[*_`]*\s*(fast|strong)\b/i.test(b)).map(([n]) => n);
   add('tasks-buildable', noFiles.length ? `Task ${noFiles.join(', ')} name(s) no files (a Files: line)` : noModel.length ? `Task ${noModel.join(', ')} carry no Model: fast or strong line` : null);
-  // worker.md §3: on risk: high or uncertainty: high every task is strong, unless a supervisor's ruling,
-  // copied under the plan's ## Rulings with its message id, allows fast and the task cites that id
   const high = ['risk', 'uncertainty'].filter((k) => ticket?.[k] === 'high');
   if (high.length) {
-    const ruled = new Set((mdSection(lines, /^##\s+Rulings\b/i) ?? []).join('\n').match(RULING_ID) ?? []);
-    const fast = [...tasks].filter(([, b]) => /\bModel\b[*_]*\s*:\s*[*_`]*\s*fast\b/i.test(b) && !(b.match(RULING_ID) ?? []).some((m) => ruled.has(m))).map(([n]) => n);
-    add('fast-on-high', fast.length ? `Task ${fast.join(', ')} ${fast.length > 1 ? 'are' : 'is'} Model: fast on a ticket with ${high.map((k) => `${k}: high`).join(' and ')}: worker.md §3 makes every task strong there; make it strong, or cite the supervisor's ruling allowing fast (its m-… id, also under ## Rulings) in the task` : null);
+    const fast = fastOnHighTasks(lines);
+    add('fast-on-high', fast.length ? `Task ${fast.join(', ')} ${fast.length > 1 ? 'are' : 'is'} Model: fast with no reason and no ruling on a ticket with ${high.map((k) => `${k}: high`).join(' and ')}: worker.md §3 makes every task strong there unless its Model line says why fast is enough (\`Model: fast (<why>)\`) or cites a supervisor's ruling (its m-… id, also under ## Rulings)` : null);
   }
   return res;
 }
