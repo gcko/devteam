@@ -17,7 +17,6 @@ import { UPKEEP_NEVER_PAUSED } from './log.mjs';
 import { activeTickets } from './graph.mjs';
 import { ancestorOf } from './base.mjs';
 import { appendLog } from './log-sync.mjs';
-import { appendWords } from './log-sync.mjs';
 import { applyGoalOrder } from './log-sync.mjs';
 import { archivableArtifacts } from './artifact-notes.mjs';
 import { archiveRecords } from './artifact-notes.mjs';
@@ -39,8 +38,10 @@ import { correctionOf } from './log-sync.mjs';
 import { coverage } from './graph.mjs';
 import { covered } from './observe.mjs';
 import { dateOnly } from './base.mjs';
+import { decideAndAppend } from './engine/guard.mjs';
 import { detachedWorktree } from './pr-checks.mjs';
 import { die } from './base.mjs';
+import { dieThrows } from './base.mjs';
 import { doneElsewhereSha } from './graph.mjs';
 import { dropLogCache } from './log-sync.mjs';
 import { droppedPaths } from './sessions.mjs';
@@ -98,10 +99,13 @@ import { median } from './base.mjs';
 import { memo } from './graph.mjs';
 import { mergeShaFor } from './repos.mjs';
 import { mergedAt } from './repos.mjs';
+import { mintId } from './log-sync.mjs';
 import { moveFlag } from './next-moves.mjs';
 import { nextMoveOf } from './next-moves.mjs';
+import { notSaved } from './answers.mjs';
 import { nowIso } from './base.mjs';
 import { nudgeSupervisor } from './sessions.mjs';
+import { onWholeLog } from './engine/answer.mjs';
 import { out } from './base.mjs';
 import { ownEntry } from './canvas-command.mjs';
 import { ownerChannel } from './log.mjs';
@@ -113,6 +117,7 @@ import { positional } from './state.mjs';
 import { projectFileText } from './repos.mjs';
 import { projectInRepo } from './state.mjs';
 import { projectRel } from './state.mjs';
+import { questionThreadLines } from './answers.mjs';
 import { questionView } from './log-sync.mjs';
 import { questions } from './log-sync.mjs';
 import { quoteData } from './links.mjs';
@@ -128,14 +133,15 @@ import { repo } from './repos.mjs';
 import { repoReadable } from './repos.mjs';
 import { repoRoot } from './state.mjs';
 import { resolveCommit } from './log-sync.mjs';
-import { resolveQuestionThreads } from './answers.mjs';
 import { restartCommands } from './holds.mjs';
 import { runDir } from './state.mjs';
 import { runPath } from './state.mjs';
 import { sameAnswer } from './questions.mjs';
+import { sayThreads } from './answers.mjs';
 import { seedWorktree } from './check-ticket.mjs';
 import { sendParkRulings } from './holds.mjs';
 import { sessionGoals } from './holds.mjs';
+import { setDieThrows } from './base.mjs';
 import { setMainRefCache } from './log.mjs';
 import { setupMarker } from './check-ticket.mjs';
 import { slug } from './base.mjs';
@@ -147,6 +153,7 @@ import { threadMoves } from './next-moves.mjs';
 import { threadViews } from './threads.mjs';
 import { tickets } from './graph.mjs';
 import { turnAnswer } from './answers.mjs';
+import { upkeepGoal } from './log-sync.mjs';
 import { upkeepOrVirtual } from './holds.mjs';
 import { warn } from './base.mjs';
 import { weight } from './graph.mjs';
@@ -155,7 +162,6 @@ import { wordsLines } from './log-sync.mjs';
 import { wordsStdin } from './base.mjs';
 import { wordsTooLong } from './log-sync.mjs';
 import { worktreeRecords } from './fleet.mjs';
-import { writeHold } from './holds.mjs';
 import { writeJson } from './base.mjs';
 import { writerClass } from './log.mjs';
 /* imports end */
@@ -272,41 +278,50 @@ export function goalMetPlan(v, answer) {
 // one the log shows archived by a met turn before (a line with archived true and a goal, any goal:
 // only this writes one, kit-934's commands write goal null), so a rerun or a later met turn of any
 // goal it is drawn for never archives a restored item again, whatever the clocks say.
-// artifact restore brings any item back; no file moves. The words for the caller's output, or ''
-// when nothing was written.
+// artifact restore brings any item back; no file moves. It returns the lines, each [fields, by], for the caller to save
+// with the goal's own, in the same hold and under that lock (archiveLocked); said(r) is what became of them, or ''.
 export function archiveOnMet(goalId, why) {
-  dropLogCache();
-  const g = logGet(goalId);
-  if (g?.type !== 'goal' || g.status !== 'met') return '';
-  const list = archivableArtifacts(goalId).map((a) => a.slug);
-  if (!list.length) return '';
-  fs.mkdirSync(runDir, { recursive: true });
-  const done = withLock(runPath('artifact-archive'), () => {
-    dropLogCache();
-    const rec = archiveRecords();
-    const before = new Set(readLog().lines.filter((l) => l.type === 'artifact' && l.archived === true && typeof l.goal === 'string' &&['supervisor', 'owner'].includes(l.by) && typeof l.id === 'string').map((l) => l.id.slice('artifact:'.length)));
-    const wrote = [];
-    for (const slug of list) {
-      const cur = rec.get(slug);
-      if (cur?.by === 'owner' || before.has(slug)) continue;
-      appendLog({ type: 'artifact', ...(cur ? { op: 'set' } : {}), id: `artifact:${slug}`, archived: true, goal: goalId, reason: why }, 'supervisor');
-      wrote.push(slug);
-    }
-    return wrote;
-  });
-  return done.length ? `archived ${plural(done.length, 'Library item')} drawn for it: ${done.join(', ')} (artifact restore <slug> brings one back)` : '';
+  const rec = archiveRecords();
+  const before = new Set(readLog().lines.filter((l) => l.type === 'artifact' && l.archived === true && typeof l.goal === 'string' && ['supervisor', 'owner'].includes(l.by) && typeof l.id === 'string').map((l) => l.id.slice('artifact:'.length)));
+  const slugs = archivableArtifacts(goalId, null, true).map((a) => a.slug).filter((slug) => rec.get(slug)?.by !== 'owner' && !before.has(slug));
+  const lines = slugs.map((slug) => [{ type: 'artifact', ...(rec.has(slug) ? { op: 'set' } : {}), id: `artifact:${slug}`, archived: true, goal: goalId, reason: why }, 'supervisor']);
+  const said = ({ missing, why: stop }) => {
+    if (lines.some((l) => missing.includes(l))) return `the Library items drawn for it were not all archived (${stop}): artifact archive <slug> does the rest`;
+    return lines.length ? `archived ${plural(lines.length, 'Library item')} drawn for it: ${slugs.join(', ')} (artifact restore <slug> brings one back)` : '';
+  };
+  return { lines, said };
 }
+// The lock those lines are decided and saved under (log-engine@1 §3), taken before the guard. A measure's check, which
+// takes minutes, has run by then.
+export function archiveLocked(fn) {
+  fs.mkdirSync(runDir, { recursive: true });
+  const was = dieThrows;
+  let held = false;
+  setDieThrows((true)); // a wait that runs out is thrown, so what it means is said
+  try { return withLock(runPath('artifact-archive'), () => { held = true; return fn(); }, { staleMs: 60000 }); } catch (e) {
+    if (held) throw e;
+    throw new Error(!/timed out waiting/.test(e?.message ?? '') ? `nothing was saved: ${e?.message ?? e}` : 'nothing was saved: another goal is being marked met, or Library items are being archived, and it has not finished. Send this again in a minute');
+  } finally { setDieThrows((was)); }
+}
+// What the owner's answer to goal-met question v does (goalMetPlan's plan), as lines for the answer's own hold: the
+// reading, then the goal, then what is archived with it. goal: it is to be marked met. said(r): what became of them,
+// or null when the goal's own were not all written.
 export function goalMetApply(v, plan, by, chan) {
-  if (!plan.g) return plan.why;
+  if (!plan.g) return { goal: null, lines: [], said: () => plan.why };
   const { g, m, r } = plan;
   const unit = m.unit;
   // the reading is the supervisor's, as goal reading writes it: the check's number, or the owner's yes
-  if (r) appendLog({ type: 'observation', source: m.source, subject: g.id, kind: 'reading', detail: m.source === 'repo' ? `reading ${r.value}${unit ? ` ${unit}` : ''} on ${r.on} at ${r.sha.slice(0, 12)}, read again for ${v.id}` : `reading ${r.value}${unit ? ` ${unit}` : ''} from ${m.check}, read again for ${v.id}: ${r.out.slice(-300)}`, measure: { value: r.value, unit }, ...(r.sha ? { sha: r.sha } : {}), refs: [g.id, v.id] }, 'supervisor');
-  else appendLog({ type: 'observation', source: 'owner', subject: g.id, kind: 'reading', detail: `the owner said yes to ${v.id}`, measure: { value: 1, unit }, approved: v.id, refs: [g.id, v.id] }, 'supervisor');
-  if (r && !reached(g, m.target, r.value)) return `${g.id} keeps running: its check reads ${r.value}${unit ? ` ${unit}` : ''} now${r.sha ? ` (${r.on} at ${r.sha.slice(0, 12)})` : ''}, not its target ${m.target}`;
-  appendLog({ type: 'goal', op: 'set', id: g.id, status: 'met', decision: { verdict: 'met', question: v.id }, ...chan }, by);
-  const archived = archiveOnMet(g.id, `${g.id} is met (the owner's Yes to ${v.id})`);
-  return `${g.id} is met${r ? ` (its check reads ${r.value}${unit ? ` ${unit}` : ''}${r.sha ? ` on ${r.on} at ${r.sha.slice(0, 12)}` : ''})` : ''}${archived ? `; ${archived}` : ''}`;
+  const reading = [r ? { type: 'observation', source: m.source, subject: g.id, kind: 'reading', detail: m.source === 'repo' ? `reading ${r.value}${unit ? ` ${unit}` : ''} on ${r.on} at ${r.sha.slice(0, 12)}, read again for ${v.id}` : `reading ${r.value}${unit ? ` ${unit}` : ''} from ${m.check}, read again for ${v.id}: ${r.out.slice(-300)}`, measure: { value: r.value, unit }, ...(r.sha ? { sha: r.sha } : {}), refs: [g.id, v.id] }
+    : { type: 'observation', source: 'owner', subject: g.id, kind: 'reading', detail: `the owner said yes to ${v.id}`, measure: { value: 1, unit }, approved: v.id, refs: [g.id, v.id] }, 'supervisor'];
+  if (r && !reached(g, m.target, r.value)) return { goal: null, lines: [reading], said: ({ missing }) => (missing.includes(reading) ? null : `${g.id} keeps running: its check reads ${r.value}${unit ? ` ${unit}` : ''} now${r.sha ? ` (${r.on} at ${r.sha.slice(0, 12)})` : ''}, not its target ${m.target}`) };
+  const met = [{ type: 'goal', op: 'set', id: g.id, status: 'met', decision: { verdict: 'met', question: v.id }, ...chan }, by];
+  const archive = archiveOnMet(g.id, `${g.id} is met (the owner's Yes to ${v.id})`);
+  return { goal: g.id, lines: [reading, met, ...archive.lines], said: (saved) => {
+    if ([reading, met].some((l) => saved.missing.includes(l))) return null;
+    const archived = archive.said(saved);
+    if (archive.lines.some((l) => saved.missing.includes(l))) return `${g.id} is met, but ${archived}`;
+    return `${g.id} is met${r ? ` (its check reads ${r.value}${unit ? ` ${unit}` : ''}${r.sha ? ` on ${r.on} at ${r.sha.slice(0, 12)}` : ''})` : ''}${archived ? `; ${archived}` : ''}`;
+  } };
 }
 // A goal's owed hand checks (kit-1363, supervisor.md §6): its supervisor-written hand-check
 // observations, oldest first, minus those a supervisor's hand-check-dropped names; and the listing
@@ -668,6 +683,25 @@ export function cmdGoal() {
     if (!logGet(v)) die(`--from ${v}: no record ${v} in the log`);
     return v;
   };
+  // Every decision below is checked and saved in one step (log-engine@1 §4): check refuses, or returns { lines, … }, and
+  // is asked again when a line it may rest on lands before they are saved. heard: it records what the owner said, so
+  // whatever they write meanwhile counts too. met: it marks the goal met, which the Library's items follow, under their
+  // lock. waits: it names what the goal waits on. It returns what check did, with the lines written and missing, or says the refusal.
+  const save = (check, { by = 'supervisor', heard = false, met = false, waits = false } = {}) => {
+    const on = ['goal', 'question', 'act', 'decision', 'thread', ...(heard ? ['turn'] : []), ...(met ? ['artifact'] : []), ...(met || waits ? ['feature', 'ticket'] : [])];
+    let d;
+    const decide = () => decideAndAppend({ ...onWholeLog((l) => on.includes(l.type) || (l.type === 'observation' && l.subject === id)), by, check: () => (d = check()), lines: () => (typeof d.lines === 'function' ? d.lines() : d.lines) });
+    try { const r = met ? archiveLocked(decide) : decide(); return { ...d, ...r }; } catch (e) { return notSaved(e); }
+  };
+  // The first line is saved and one after it is not: the command has saved, and warns of what is missing (log-engine@1 §4).
+  const partly = ({ missing, why }, words) => { if (missing.length) warn(`${words} (${why})`); };
+  // Where the goal stood when this command first read it: a verdict or a status given since, by another command, stands.
+  let stood;
+  const stands = (g) => {
+    const u = g.updates.filter((x) => x.decision !== undefined || x.status !== undefined).pop() ?? null;
+    if (stood === undefined) stood = u?.at ?? null;
+    if ((u?.at ?? null) !== stood) die(`${g.id} was decided while this ran: ${u.decision?.verdict ?? u.status} (the ${u.by}, ${u.at}). Nothing more was saved; read it (goal show ${g.id}), and decide again if you still mean to`);
+  };
   if (sub === 'add') {
     const { by } = writer();
     const from = fromFlag();
@@ -683,31 +717,33 @@ export function cmdGoal() {
     const { by } = writer();
     const approved = flagStr('approved') ?? null;
     if (approved && by !== 'supervisor') die('the owner changes a goal directly; --approved is the supervisor applying an owner answer');
-    if (by === 'supervisor' && (logGet(id).status ?? 'draft') !== 'draft' && !approved) die(`${id} is ${logGet(id).status}; only the owner changes it now (class goal-change): ask a goal-change question with --goal ${id} --change '<the change>' --recommendation "<the choice you recommend>", then goal set ${id} --approved <qid>`);
-    if (approved) {
-      // an earlier answer carried forward with --change is checked as such (its question recorded no change)
-      const problem = goalChangeProblem(logGet(approved), id, approved, logGet(approved)?.type === 'question' && !questionView(logGet(approved)).change && flagStr('change') !== undefined ? { carried: true } : null);
-      if (problem) die(`goal set --approved: ${problem}`);
-      if (logObjects('goal').some((g) => g.updates.some((u) => u.approved === approved)) || calls().some((a) => a.approved_by === approved)) die(`${approved} already authorised a change; ask again for another`);
-      // the answer authorises the change the question proposed, applied as is
-      if (Object.values(fields()).some((x) => x !== undefined)) die('goal set --approved applies the change its question proposed; pass no other fields');
-      const qv = questionView(logGet(approved));
-      if (qv.change) {
-        if (flagStr('change') !== undefined) die(`${approved} proposed its change; --change is only for carrying forward an earlier answer that didn't record one`);
-        return out(`updated ${id} (${appendLog({ type: 'goal', op: 'set', id, ...qv.change, approved }, by).id})`);
+    const change = () => {
+      if (by === 'supervisor' && (logGet(id).status ?? 'draft') !== 'draft' && !approved) die(`${id} is ${logGet(id).status}; only the owner changes it now (class goal-change): ask a goal-change question with --goal ${id} --change '<the change>' --recommendation "<the choice you recommend>", then goal set ${id} --approved <qid>`);
+      if (approved) {
+        // an earlier answer carried forward with --change is checked as such (its question recorded no change)
+        const problem = goalChangeProblem(logGet(approved), id, approved, logGet(approved)?.type === 'question' && !questionView(logGet(approved)).change && flagStr('change') !== undefined ? { carried: true } : null);
+        if (problem) die(`goal set --approved: ${problem}`);
+        if (logObjects('goal').some((g) => g.updates.some((u) => u.approved === approved)) || calls().some((a) => a.approved_by === approved)) die(`${approved} already authorised a change; ask again for another`);
+        // the answer authorises the change the question proposed, applied as is
+        if (Object.values(fields()).some((x) => x !== undefined)) die('goal set --approved applies the change its question proposed; pass no other fields');
+        const qv = questionView(logGet(approved));
+        if (qv.change) {
+          if (flagStr('change') !== undefined) die(`${approved} proposed its change; --change is only for carrying forward an earlier answer that didn't record one`);
+          return { lines: [{ type: 'goal', op: 'set', id, ...qv.change, approved }], said: `updated ${id} (${id})` };
+        }
+        // carrying forward an answer given before changes were recorded on the question
+        const carried = jsonFlag('change') ?? die(`${approved} was asked before changes were recorded on goal-change questions: carry the owner's answer forward with --change '{…}', the change they chose ("${qv.answer}")`);
+        const bad = Object.keys(carried).filter((k) => !GOAL_CHANGE_FIELDS.includes(k));
+        if (!Object.keys(carried).length || bad.length) die(`--change sets goal fields (${GOAL_CHANGE_FIELDS.join(', ')})${bad.length ? `; not ${bad.join(', ')}` : ''}`);
+        return { said: `updated ${id} (${id}), carrying ${approved} forward`, lines: [{ type: 'goal', op: 'set', id, ...carried, approved, carried: true }, { type: 'act', class: 'carry-answer', what: `applied your earlier answer to ${approved} ("${qv.answer}") to ${id}: set ${Object.keys(carried).join(', ')}`, refs: [id, approved], reversible: true }] };
       }
-      // carrying forward an answer given before changes were recorded on the question
-      const carried = jsonFlag('change') ?? die(`${approved} was asked before changes were recorded on goal-change questions: carry the owner's answer forward with --change '{…}', the change they chose ("${qv.answer}")`);
-      const bad = Object.keys(carried).filter((k) => !GOAL_CHANGE_FIELDS.includes(k));
-      if (!Object.keys(carried).length || bad.length) die(`--change sets goal fields (${GOAL_CHANGE_FIELDS.join(', ')})${bad.length ? `; not ${bad.join(', ')}` : ''}`);
-      const line = appendLog({ type: 'goal', op: 'set', id, ...carried, approved, carried: true }, by);
-      appendLog({ type: 'act', class: 'carry-answer', what: `applied your earlier answer to ${approved} ("${qv.answer}") to ${id}: set ${Object.keys(carried).join(', ')}`, refs: [id, approved], reversible: true }, 'supervisor');
-      return out(`updated ${id} (${line.id}), carrying ${approved} forward`);
-    }
-    const f = fields();
-    registryPreconditionCheck(id, { ...logGet(id), ...Object.fromEntries(Object.entries(f).filter(([, x]) => x !== undefined)) });
-    appendLog({ type: 'goal', op: 'set', id, ...f }, by);
-    return out(`updated ${id}`);
+      const f = fields();
+      registryPreconditionCheck(id, { ...logGet(id), ...Object.fromEntries(Object.entries(f).filter(([, x]) => x !== undefined)) });
+      return { lines: [{ type: 'goal', op: 'set', id, ...f }], said: `updated ${id}` };
+    };
+    const r = save(change, { by });
+    out(r.said);
+    return partly(r, `${id} is changed, but not the act that says ${approved} was carried forward`);
   }
   // The goal order in one step: the owner's ids, 1..n, the rest after in their own order (the
   // owner's terminal or the dashboard); or the supervisor applying an answered goal-change --order
@@ -721,9 +757,11 @@ export function cmdGoal() {
     if (process.env.DEVTEAM_ROLE) die(`goal order is the owner's (DEVTEAM_ROLE=${process.env.DEVTEAM_ROLE}): the supervisor asks one goal-change --order question, then goal order --approved <qid>`);
     const { by } = ownerWriter('the owner orders the goals; ask one goal-change --order question, then goal order --approved <qid>');
     if (!ids.length) die('usage: goal order <g-id> <g-id> … (the owner) | goal order [<g-id> …] --approved <qid> (the supervisor)');
-    const why = goalOrderRefusal(ids, readLog().byType.get('goal') ?? []);
-    if (why) die(`goal order: ${why}`);
-    const said = applyGoalOrder(ids, by);
+    const said = applyGoalOrder(() => {
+      const why = goalOrderRefusal(ids, readLog().byType.get('goal') ?? []);
+      if (why) die(`goal order: ${why}`);
+      return ids;
+    }, by);
     nudgeSupervisor(`[devteam goal order from owner] the goals are in a new order: devteam.mjs goal list`);
     return out(said);
   }
@@ -733,15 +771,15 @@ export function cmdGoal() {
   if (sub === 'approve' || sub === 'decide') {
     // dropped files go with the owner's own verdict, on its question's answer line (kit-722)
     if (flags.files !== undefined && (flags['from-chat'] !== undefined || flags['from-turn'] !== undefined)) die("--files go with the owner's own answer: goal decide --from-chat or --from-turn records the owner's words, and the files would not be theirs");
-    const said = flags['from-chat'] ? chatAnswer('goal decide') : null;
+    let said = flags['from-chat'] ? chatAnswer('goal decide') : null;
     const fromTurn = flags['from-turn'] !== undefined;
     // a goal is approved on its design, never on words said before it: the whole turn, newer than the question
     if (fromTurn && flags['from-chat'] !== undefined) die('goal decide: --from-turn or --from-chat, not both');
     if (fromTurn && ['said', 'at', 'seen-turn'].some((k) => flags[k] !== undefined)) die('goal decide --from-turn takes the whole turn: a goal is approved on its design, so --said, --at and --seen-turn aren\'t accepted there');
     const { by } = said || fromTurn ? ownerWriter(null, { heard: true }) : ownerWriter();
     const chat = said ? { channel: 'chat' } : fromTurn ? { channel: 'thread' } : {};
-    const g = logGet(id);
-    if (g?.type !== 'goal') die(`no goal ${id}`);
+    if (logGet(id)?.type !== 'goal') die(`no goal ${id}`);
+    stands(logGet(id)); // from the first read: the look below reads the log again
     const verdict = sub === 'approve' ? 'approve' : positional[2];
     if (!['approve', 'refine', 'let-go', 'restore'].includes(verdict)) die('usage: goal decide <g-id> approve|refine|let-go|restore [--notes "…"] [--files <json>] [--question q-…] [--from-chat --said "…" | --from-turn <u-id>]');
     if (flags.files !== undefined && verdict === 'restore') die('goal decide restore answers no question, so no line would hold the files');
@@ -752,84 +790,105 @@ export function cmdGoal() {
     if (fromTurn && verdict === 'restore') die("goal decide restore is the owner's undo of a let go, not an answer to a question; it doesn't come from a thread");
     // Restore undoes a let go: the goal gets back the status it had, parked, and its questions return.
     if (verdict === 'restore') {
-      if (g.status !== 'abandoned') die(`${id} is ${g.status ?? 'draft'}, not let go; nothing to restore`);
-      const born = readLog().lines.find((l) => l.id === id && l.op === 'new')?.status ?? 'draft';
-      const statuses = [{ at: g.created_at, status: born }, ...g.updates.filter((u) => u.status !== undefined)];
-      const lastGo = statuses.map((u) => u.status).lastIndexOf('abandoned');
-      const prior = statuses.slice(0, lastGo).map((u) => u.status).filter((x) => x !== 'abandoned').pop() ?? 'draft';
-      // the owner's notes are kept whole however long, as the other verdicts' are (wordsLines)
-      const restoreNotes = decideNotes()?.trim() || undefined;
-      if (restoreNotes && Buffer.byteLength(restoreNotes) > OWNER_WORDS_MAX) die(wordsTooLong(Buffer.byteLength(restoreNotes)));
-      const restorePlan = wordsLines({ type: 'goal', op: 'set', id, status: prior, decision: { verdict: 'restore', notes: restoreNotes }, hold: { mode: 'park', reason: 'restored from let go' } }, by, 'decision.notes');
-      if (!restorePlan) die(`${id}: the notes are too long to keep from here; nothing was saved. Shorten them, or give them on the dashboard or in your own terminal.`);
-      appendWords(restorePlan, by);
+      const { prior, ...r } = save(() => {
+        const g = logGet(id);
+        stands(g);
+        if (g.status !== 'abandoned') die(`${id} is ${g.status ?? 'draft'}, not let go; nothing to restore`);
+        const born = readLog().lines.find((l) => l.id === id && l.op === 'new')?.status ?? 'draft';
+        const statuses = [{ at: g.created_at, status: born }, ...g.updates.filter((u) => u.status !== undefined)];
+        const lastGo = statuses.map((u) => u.status).lastIndexOf('abandoned');
+        const prior = statuses.slice(0, lastGo).map((u) => u.status).filter((x) => x !== 'abandoned').pop() ?? 'draft';
+        // the owner's notes are kept whole however long, as the other verdicts' are (wordsLines)
+        const restoreNotes = decideNotes()?.trim() || undefined;
+        if (restoreNotes && Buffer.byteLength(restoreNotes) > OWNER_WORDS_MAX) die(wordsTooLong(Buffer.byteLength(restoreNotes)));
+        const restorePlan = wordsLines({ type: 'goal', op: 'set', id, status: prior, decision: { verdict: 'restore', notes: restoreNotes }, hold: { mode: 'park', reason: 'restored from let go' } }, by, 'decision.notes');
+        if (!restorePlan) die(`${id}: the notes are too long to keep from here; nothing was saved. Shorten them, or give them on the dashboard or in your own terminal.`);
+        return { prior, lines: [...restorePlan.parts, restorePlan.line] };
+      }, { by });
+      if (r.missing.length) die(`${id} was not restored: only a part of your notes was written (${r.why}), which counts for nothing; send it again`);
       nudgeSupervisor(`[devteam goal restore ${id} from owner] it is back as ${prior}, parked; its questions are in the inbox again`);
       return out(`${id}: restored as ${prior}, parked (goal hold ${id} run --owner to run it)`);
     }
-    if (verdict === 'let-go' && isUpkeep(g)) die(`Upkeep can't be let go: ${UPKEEP_NEVER_PAUSED}`);
+    if (verdict === 'let-go' && isUpkeep(logGet(id))) die(`Upkeep can't be let go: ${UPKEEP_NEVER_PAUSED}`);
     const notes = decideNotes()?.trim() || undefined;
     if (verdict === 'refine' && !notes) die('refine needs --notes: what the planner should change');
-    const ask = flagStr('question') ? questions().find((q) => q.id === flagStr('question')) : questions().find((q) => q.kind === 'goal-approval' && q.goal === id && q.status === 'open');
-    if (flagStr('question') && (!ask || ask.kind !== 'goal-approval' || ask.goal !== id)) die(`${flagStr('question')} is not a goal-approval question for ${id}`);
-    if ((said || fromTurn) && ask?.status !== 'open') die(`goal decide --from-${said ? 'chat' : 'turn'} answers ${id}'s open goal-approval question, and there is none`);
-    const turn = fromTurn ? turnAnswer('goal decide', ask) : null;
-    if (flags.files !== undefined && ask?.status !== 'open') die(`goal decide --files: ${id} has no open goal-approval question, so no line would hold the files`);
-    const files = filesFlag();
-    if (verdict === 'approve') {
-      const c = goalCheck(g);
-      if (c.definition.length && !flags.force) die(`${id} is not fully defined:\n  - ${c.definition.join('\n  - ')}\n(--force to approve anyway)`);
-      if (!ask && !flags.force) die(`${id} has no design up for approval: the supervisor writes and reviews the design first, then asks (ask --kind goal-approval --goal ${id}); --force to approve without one`);
-    }
-    const status = { approve: 'ready', refine: undefined, 'let-go': 'abandoned' }[verdict];
-    const answerLine = ask?.status === 'open' ? { type: 'question', op: 'set', id: ask.id, answer: `${{ approve: 'Approve', refine: 'Refine', 'let-go': 'Let go' }[verdict]}${notes ? ` — ${notes}` : ''}`, ...chat, ...(said ? { said } : turn ? { said: turn.said, turn: turn.turn } : {}), files } : null;
-    // the owner's notes are kept whole however long, on the goal and on the answer (wordsLines); both
-    // are planned before either is written
-    if (notes && Buffer.byteLength(notes) > OWNER_WORDS_MAX) die(wordsTooLong(Buffer.byteLength(notes)));
-    const goalPlan = wordsLines({ type: 'goal', op: 'set', id, status, decision: { verdict, notes, question: ask?.id }, ...chat }, by, 'decision.notes');
-    const answerPlan = answerLine ? wordsLines(answerLine, by, 'answer') : null;
-    if (!goalPlan || (answerLine && !answerPlan)) die(files ? 'That has too many files, or files with names too long, to keep with one decision: attach fewer files (your notes are kept whatever their length).' : said || turn ? `${id} could not be decided from ${said ? 'chat' : 'a thread'}: the owner's words as said go on the answer's line whole, and one line holds at most ${LINE_MAX.toLocaleString('en-US')} bytes; nothing was saved. Ask the owner to decide on the dashboard or in their own terminal, where notes of any length are kept whole.` : `${id}: the notes are too long to keep from here; nothing was saved. Shorten them, or give them on the dashboard or in your own terminal.`);
-    appendWords(goalPlan, by);
-    if (answerPlan) appendWords(answerPlan, by);
+    let files;
+    const { ask, turn, status, goalPlan, answerPlan, threads, ...r } = save(() => {
+      const g = logGet(id);
+      stands(g);
+      if (said) said = chatAnswer('goal decide');
+      const ask = flagStr('question') ? questions().find((q) => q.id === flagStr('question')) : questions().find((q) => q.kind === 'goal-approval' && q.goal === id && q.status === 'open');
+      if (flagStr('question') && (!ask || ask.kind !== 'goal-approval' || ask.goal !== id)) die(`${flagStr('question')} is not a goal-approval question for ${id}`);
+      if ((said || fromTurn) && ask?.status !== 'open') die(`goal decide --from-${said ? 'chat' : 'turn'} answers ${id}'s open goal-approval question, and there is none`);
+      const turn = fromTurn ? turnAnswer('goal decide', ask) : null;
+      if (flags.files !== undefined && ask?.status !== 'open') die(`goal decide --files: ${id} has no open goal-approval question, so no line would hold the files`);
+      files ??= filesFlag();
+      if (verdict === 'approve') {
+        const c = goalCheck(g);
+        if (c.definition.length && !flags.force) die(`${id} is not fully defined:\n  - ${c.definition.join('\n  - ')}\n(--force to approve anyway)`);
+        if (!ask && !flags.force) die(`${id} has no design up for approval: the supervisor writes and reviews the design first, then asks (ask --kind goal-approval --goal ${id}); --force to approve without one`);
+      }
+      const status = { approve: 'ready', refine: undefined, 'let-go': 'abandoned' }[verdict];
+      const answerLine = ask?.status === 'open' ? { type: 'question', op: 'set', id: ask.id, answer: `${{ approve: 'Approve', refine: 'Refine', 'let-go': 'Let go' }[verdict]}${notes ? ` — ${notes}` : ''}`, ...chat, ...(said ? { said } : turn ? { said: turn.said, turn: turn.turn } : {}), files } : null;
+      // the owner's notes are kept whole however long, on the goal and on the answer (wordsLines); both
+      // are planned before either is written
+      if (notes && Buffer.byteLength(notes) > OWNER_WORDS_MAX) die(wordsTooLong(Buffer.byteLength(notes)));
+      const goalPlan = wordsLines({ type: 'goal', op: 'set', id, status, decision: { verdict, notes, question: ask?.id }, ...chat }, by, 'decision.notes');
+      const answerPlan = answerLine ? wordsLines(answerLine, by, 'answer') : null;
+      if (!goalPlan || (answerLine && !answerPlan)) die(files ? 'That has too many files, or files with names too long, to keep with one decision: attach fewer files (your notes are kept whatever their length).' : said || turn ? `${id} could not be decided from ${said ? 'chat' : 'a thread'}: the owner's words as said go on the answer's line whole, and one line holds at most ${LINE_MAX.toLocaleString('en-US')} bytes; nothing was saved. Ask the owner to decide on the dashboard or in their own terminal, where notes of any length are kept whole.` : `${id}: the notes are too long to keep from here; nothing was saved. Shorten them, or give them on the dashboard or in your own terminal.`);
+      // its answer resolves the question's thread, as answer's does (kit-720)
+      const threads = !answerLine || said ? [] : turn ? questionThreadLines(ask.id, null, 'supervisor', { turn: { id: turn.turn, thread: logGet(turn.turn)?.thread, said: turn.said } }) : questionThreadLines(ask.id, answerLine.answer, by);
+      return { ask, turn, status, goalPlan, answerPlan, threads, lines: [...goalPlan.parts, goalPlan.line, ...(answerPlan ? [...answerPlan.parts, answerPlan.line] : []), ...threads.flatMap((t) => t.lines)] };
+    }, { by, heard: !!said || fromTurn });
+    if (r.missing.includes(goalPlan.line)) die(`${id} was not decided: only a part of your notes was written (${r.why}), which counts for nothing; send it again`);
     if (!said && !turn) nudgeSupervisor(`[devteam goal ${verdict} ${id} from owner] read it with: devteam.mjs goal show ${id}${verdict === 'let-go' ? `; its sessions park: goal park-sessions ${id}` : ''}${droppedWords(files)}`, droppedPaths(files));
     out(`${id}: ${verdict}${status ? ` (${status})` : ''}${verdict === 'let-go' ? '; its sessions park and its questions leave the inbox (goal decide restore undoes it)' : ''}`);
-    // its answer resolves the question's thread, as answer's does (kit-720)
-    if (ask?.status === 'open' && turn) resolveQuestionThreads(ask.id, null, 'supervisor', { turn: { id: turn.turn, thread: logGet(turn.turn)?.thread, said: turn.said } });
-    else if (ask?.status === 'open' && !said) resolveQuestionThreads(ask.id, `${{ approve: 'Approve', refine: 'Refine', 'let-go': 'Let go' }[verdict]}${notes ? ` — ${notes}` : ''}`, by);
+    if (answerPlan && r.missing.includes(answerPlan.line)) return partly(r, `${id} is decided, but ${ask.id} is still open: its answer was not written; answer it by deciding again (goal decide ${id} ${verdict})`);
+    sayThreads(ask?.id, threads, r, turn);
     return;
   }
   // The goal's toggle (planning.md §1, holds): run, drain or park. The owner sets any; the
   // supervisor drains a running goal (with a reason) and releases only its own drain.
   if (sub === 'hold') {
-    const g = goalArg(id) ?? die('usage: goal hold <g-id|upkeep> run|drain|park [--reason "…"] [--for <cause>…] [--until <YYYY-MM-DD>] [--owner]');
+    const known = goalArg(id) ?? die('usage: goal hold <g-id|upkeep> run|drain|park [--reason "…"] [--for <cause>…] [--until <YYYY-MM-DD>] [--owner]');
     const mode = positional[2];
     if (!['run', 'drain', 'park'].includes(mode)) die('usage: goal hold <g-id|upkeep> run|drain|park [--reason "…"] [--for <cause>…] [--until <YYYY-MM-DD>] [--owner]');
     const by = flags.owner ? ownerWriter().by : (supervisorOnly('goal hold'), 'supervisor');
-    if (isUpkeep(g) && mode !== 'run') die(`goal hold upkeep ${mode}: ${UPKEEP_NEVER_PAUSED}`);
-    if (g.status === 'met') die(`${g.id} is met; there is no work to hold`);
-    if (g.status === 'abandoned') die(`${g.id} is let go: goal decide ${g.id} restore brings it back, parked`);
-    const why = holdRefusal({ mode }, g.hold ?? { mode: 'run' }, g.hold_by ?? null, by);
-    if (why) die(`goal hold: ${why}`);
-    const reason = flagStr('reason')?.trim();
-    if (by === 'supervisor' && !reason) die('the supervisor says why: --reason "…"');
-    // a drain names what it waits on (holdCause): the supervisor's is checked, the owner's written as given
-    const causes = flags.for !== undefined ? [...new Set(listFlag('for').map((c) => String(c).trim()).filter(Boolean))] : [];
-    // trimmed, as ticket hold reads it; a bare or blank --until is still a date given, for the shape rules
-    const until = flagStr('until')?.trim() || null;
-    const dated = flags.until !== undefined;
-    if (dated && !causes.length && by === 'supervisor') die('--until goes with --for: name what the hold waits on');
-    if ((causes.length || dated || flags.for !== undefined) && mode !== 'drain') die('--for goes with a drain');
-    if (dated && until === null) die('--until needs a date (YYYY-MM-DD)');
-    if (by === 'supervisor' && mode === 'drain' && !isUpkeep(g)) {
-      const refusal = holdCause({ kind: 'goal', id: g.id, causes, until, whole: null });
-      if (refusal) die(refusal);
-    }
-    const extra = { ...(causes.length ? { hold_for: causes } : {}), ...(causes.length || until !== null ? { hold_until: until } : {}) };
-    const before = goalMode(g);
-    const line = writeHold(g, { mode, ...(reason ? { reason: reason.slice(0, 300) } : {}) }, by, extra);
-    dropLogCache();
+    if (isUpkeep(known) && mode !== 'run') die(`goal hold upkeep ${mode}: ${UPKEEP_NEVER_PAUSED}`);
+    const { g, before, reason, ...saved } = save(() => {
+      const g = goalArg(id);
+      if (g.status === 'met') die(`${g.id} is met; there is no work to hold`);
+      if (g.status === 'abandoned') die(`${g.id} is let go: goal decide ${g.id} restore brings it back, parked`);
+      const why = holdRefusal({ mode }, g.hold ?? { mode: 'run' }, g.hold_by ?? null, by);
+      if (why) die(`goal hold: ${why}`);
+      const reason = flagStr('reason')?.trim();
+      if (by === 'supervisor' && !reason) die('the supervisor says why: --reason "…"');
+      // a drain names what it waits on (holdCause): the supervisor's is checked, the owner's written as given
+      const causes = flags.for !== undefined ? [...new Set(listFlag('for').map((c) => String(c).trim()).filter(Boolean))] : [];
+      // trimmed, as ticket hold reads it; a bare or blank --until is still a date given, for the shape rules
+      const until = flagStr('until')?.trim() || null;
+      const dated = flags.until !== undefined;
+      if (dated && !causes.length && by === 'supervisor') die('--until goes with --for: name what the hold waits on');
+      if ((causes.length || dated || flags.for !== undefined) && mode !== 'drain') die('--for goes with a drain');
+      if (dated && until === null) die('--until needs a date (YYYY-MM-DD)');
+      if (by === 'supervisor' && mode === 'drain' && !isUpkeep(g)) {
+        const refusal = holdCause({ kind: 'goal', id: g.id, causes, until, whole: null });
+        if (refusal) die(refusal);
+      }
+      const extra = { ...(causes.length ? { hold_for: causes } : {}), ...(causes.length || until !== null ? { hold_until: until } : {}) };
+      const before = goalMode(g);
+      return { g, before, reason, lines: () => {
+        // Upkeep's own line is made the first time it is held, in the same hold
+        const born = isUpkeep(g) && !upkeepGoal() ? mintId('goal', by) : null, on = born ?? g.id;
+        return [...(born ? [{ type: 'goal', id: born, kind: 'upkeep', title: 'Upkeep' }] : []), { type: 'goal', op: 'set', id: on, hold: { mode, ...(reason ? { reason: reason.slice(0, 300) } : {}) }, ...extra },
+          ...(by === 'supervisor' ? [{ type: 'act', decision: citing(), class: 'goal-hold', what: `${mode === 'drain' ? 'drained' : 'released my drain on'} ${isUpkeep(g) ? 'Upkeep' : `"${g.title}"`}: ${reason}${causes.length ? ` (for ${causes.join(', ')})` : ''}`, refs: [on], reversible: true }] : [])];
+      } };
+    }, { by, waits: true });
+    const line = saved.written.find((l) => l.hold);
+    if (!line) die(`Upkeep's hold was not saved (${saved.why}); run it again`);
     const name = isUpkeep(g) ? 'upkeep' : g.id;
-    const now = goalArg(isUpkeep(g) ? 'upkeep' : g.id);
-    if (by === 'supervisor') appendLog({ type: 'act', decision: citing(), class: 'goal-hold', what: `${mode === 'drain' ? 'drained' : 'released my drain on'} ${isUpkeep(g) ? 'Upkeep' : `"${g.title}"`}: ${reason}${causes.length ? ` (for ${causes.join(', ')})` : ''}`, refs: [now.id], reversible: true }, 'supervisor');
+    const now = goalArg(name);
+    partly(saved, `${name}'s hold is saved (${holdWords(mode)}), but not the act that records it`);
     out(`${isUpkeep(g) ? 'Upkeep' : g.id} is ${holdWords(mode)} (${line.id})`);
     if (mode === 'park') {
       if (by === 'supervisor') { const sent = sendParkRulings({ goal: now }); out(sent.length ? `told ${sent.join(', ')} to commit, push, write a handoff and park` : 'no running session of it to tell'); }
@@ -855,12 +914,16 @@ export function cmdGoal() {
     if (process.env.DEVTEAM_ROLE !== 'supervisor') die('goal hand-check: the supervisor records a hand check (DEVTEAM_ROLE=supervisor); you do it when the goal-met question lists it');
     supervisorOnly('goal hand-check');
     const g = logGet(id ?? '');
-    if (g?.type !== 'goal' || isUpkeep(g) || ['met', 'abandoned'].includes(g.status)) die(`${id ?? 'goal hand-check <g-id>'}: a hand check is recorded against a running goal, one not met or let go`);
+    const running = (g) => { if (g?.type !== 'goal' || isUpkeep(g) || ['met', 'abandoned'].includes(g.status)) die(`${id ?? 'goal hand-check <g-id>'}: a hand check is recorded against a running goal, one not met or let go`); };
+    running(g);
     if (flags.drop !== undefined) {
       const o = flagStr('drop');
-      if (!handChecksOwed(id).checks.some((c) => c.id === o)) die(`${o ?? '--drop <o-id>'} is no owed check of ${id} (goal hand-check ${id} lists them)`);
-      const reason = flagStr('reason')?.trim() || die('goal hand-check --drop needs --reason: why the check is no longer owed');
-      return out(appendLog({ type: 'observation', source: 'supervisor', subject: id, kind: 'hand-check-dropped', detail: reason, refs: [o] }, 'supervisor').id);
+      return out(save(() => {
+        running(logGet(id));
+        if (!handChecksOwed(id).checks.some((c) => c.id === o)) die(`${o ?? '--drop <o-id>'} is no owed check of ${id} (goal hand-check ${id} lists them)`);
+        const reason = flagStr('reason')?.trim() || die('goal hand-check --drop needs --reason: why the check is no longer owed');
+        return { lines: [{ type: 'observation', source: 'supervisor', subject: id, kind: 'hand-check-dropped', detail: reason, refs: [o] }] };
+      }).written[0].id);
     }
     if (flags.what === undefined && flags.steps === undefined) {
       const { checks } = handChecksOwed(id);
@@ -872,10 +935,13 @@ export function cmdGoal() {
     if (Buffer.byteLength(what) > 120) die(`--what is at most 120 bytes (${Buffer.byteLength(what)}): say what to check; the steps say how`);
     if (Buffer.byteLength(steps) > 600) die(`--steps is at most 600 bytes (${Buffer.byteLength(steps)})`);
     if (CRED_WORDS.test(what) || CRED_WORDS.test(steps)) die('a login, secret or access grant is asked at once, as an owner-action (with --secrets for a secret), never owed');
-    const open = questions().find((q) => q.class === 'goal-met' && q.goal === id && q.status === 'open');
-    if (open) die(`${open.id} is open and won't list it: withdraw it, record the check, and ask again`);
-    if (Buffer.byteLength(JSON.stringify(handChecksOwed(id, { what, steps }).listing)) > 2200) die("the goal-met question can't list them all: combine or drop one (goal hand-check <g-id> --drop <o-id> --reason r)");
-    return out(appendLog({ type: 'observation', source: 'supervisor', subject: id, kind: 'hand-check', detail: `${what}\n\nSteps: ${steps}` }, 'supervisor').id);
+    return out(save(() => {
+      running(logGet(id));
+      const open = questions().find((q) => q.class === 'goal-met' && q.goal === id && q.status === 'open');
+      if (open) die(`${open.id} is open and won't list it: withdraw it, record the check, and ask again`);
+      if (Buffer.byteLength(JSON.stringify(handChecksOwed(id, { what, steps }).listing)) > 2200) die("the goal-met question can't list them all: combine or drop one (goal hand-check <g-id> --drop <o-id> --reason r)");
+      return { lines: [{ type: 'observation', source: 'supervisor', subject: id, kind: 'hand-check', detail: `${what}\n\nSteps: ${steps}` }] };
+    }).written[0].id);
   }
   if (sub === 'status') {
     const { by } = ownerWriter();
@@ -884,21 +950,33 @@ export function cmdGoal() {
     const to = positional[2];
     if (!['draft', 'ready', 'met', 'abandoned'].includes(to)) die('status is draft, ready, met or abandoned');
     if (to === 'ready') die(`a goal becomes ready through its design: goal decide ${id} approve`);
+    stands(g);
     // Met means the measure says so: a repo goal's is read now, on main, and a prod goal's from
     // production; an owner goal's is the owner's yes. --force sets it anyway (the owner's call).
     const m = measureOf(g);
-    if (to === 'met' && !flags.force && ['repo', 'prod'].includes(m.source) && m.check) {
+    const checked = to === 'met' && !flags.force && ['repo', 'prod'].includes(m.source) && !!m.check;
+    if (checked) {
       const r = runMeasureCheck(g, { question: questions().find((q) => q.class === 'goal-met' && q.goal === id && q.status === 'open')?.id ?? null });
       if (!reached(g, m.target, r.value)) die(`${id}'s check reads ${r.value}${r.sha ? ` on ${r.on} (${r.sha.slice(0, 12)})` : ' from production'}, not its target ${m.target}${ownerChannel() === 'dashboard' ? '; the goal keeps running' : '; --force to set it met anyway'}`);
     }
     if (to === 'met' && !flags.force && m.source === 'owner' && !goalReadings(id).some((x) => x.measure.value >= 1)) die(`${id} is met when the owner says so: answer its goal-met question, or record it with goal reading ${id} --value 1 --owner; --force to set it met anyway`);
-    // marking it met answers its open goal-met question (Yes), as goal decide answers an approval
-    const ask = to === 'met' ? questions().find((q) => q.class === 'goal-met' && q.goal === id && q.status === 'open') : null;
-    const set = appendLog({ type: 'goal', op: 'set', id, status: to, ...(to === 'met' ? { decision: { verdict: 'met', ...(ask ? { question: ask.id } : {}) } } : {}) }, by);
-    if (ask) appendLog({ type: 'question', op: 'set', id: ask.id, answer: GOAL_MET_CHOICES[0].label }, by);
-    out(`${id} is ${to}${ask ? ` (and ${ask.id} is answered Yes)` : ''}`);
-    if (ask) resolveQuestionThreads(ask.id, GOAL_MET_CHOICES[0].label, by);
-    const archived = to === 'met' ? archiveOnMet(id, `${id} is met (goal status met, ${set.at}${ask ? `, answering ${ask.id}` : ''})`) : '';
+    // marking it met answers its open goal-met question (Yes), as goal decide answers an approval, and archives what was
+    // drawn for it, all in one hold; the check has run by then, and counts only for the goal it read
+    const { ask, answer, threads, archive, ...r } = save(() => {
+      const cur = logGet(id);
+      if (to === 'met' && goalMetBasis(cur) !== goalMetBasis(g)) die(`${id} changed while ${checked ? 'its check' : 'this'} ran; nothing was saved: read it again (goal show ${id})`);
+      stands(cur);
+      const ask = to === 'met' ? questions().find((q) => q.class === 'goal-met' && q.goal === id && q.status === 'open') : null;
+      const answer = ask ? { type: 'question', op: 'set', id: ask.id, answer: GOAL_MET_CHOICES[0].label } : null;
+      const threads = ask ? questionThreadLines(ask.id, GOAL_MET_CHOICES[0].label, by) : [];
+      const archive = to === 'met' ? archiveOnMet(id, `${id} is met (goal status met${ask ? `, answering ${ask.id}` : ''})`) : { lines: [], said: () => '' };
+      return { ask, answer, threads, archive, lines: [{ type: 'goal', op: 'set', id, status: to, ...(to === 'met' ? { decision: { verdict: 'met', ...(ask ? { question: ask.id } : {}) } } : {}) }, ...(answer ? [answer] : []), ...archive.lines, ...threads.flatMap((t) => t.lines)] };
+    }, { by, met: to === 'met' });
+    const answered = !!ask && !r.missing.includes(answer);
+    out(`${id} is ${to}${answered ? ` (and ${ask.id} is answered Yes)` : ''}`);
+    if (ask && !answered) partly(r, `${id} is met, but ${ask.id} is still open: answer it Yes`);
+    else if (ask) sayThreads(ask.id, threads, r, null);
+    const archived = archive.said(r);
     if (archived) out(archived);
     return;
   }
@@ -919,16 +997,18 @@ export function cmdGoal() {
     const g = logGet(id ?? '');
     const level = Number(positional[2]);
     if (g?.type !== 'goal' || isUpkeep(g) || !impactOf(level)) die(usage);
-    if (['met', 'abandoned'].includes(g.status)) die(`${id} is ${g.status === 'met' ? 'met' : 'let go'}; its impact orders nothing now`);
     const rationale = flagStr('rationale')?.trim() || die(`goal impact needs --rationale: why, against the strategy (${strategyRel})`);
     const confidence = flagNum('confidence');
     if (confidence !== undefined && !(confidence >= 0 && confidence <= 1)) die('--confidence is a number from 0 to 1');
-    const now = goalImpact(id);
-    if (now?.by === 'owner') die(`the owner set ${id}'s impact to ${now.level} (${now.words}) when correcting ${now.decision}, and that stands. If you think it is wrong now, ask them; they change it with: correct ${now.decision} --impact <1-4> --reason "…"`);
     if (strategyState() !== 'written') warn(`${strategyRel} is ${strategyState() === 'missing' ? 'not on main yet' : 'still the template'}: an impact is judged against the strategy, so draft it and ask the owner to approve it (supervisor.md §1)`);
-    const a = authorise('goal-impact', null, null, [id], 'goal impact');
-    const line = appendLog({ type: 'decision', class: 'goal-impact', what: `${g.title}: ${IMPACT_WORDS[level]} (impact ${level} of 4)`, rationale, confidence, refs: [id], impact: level, reversible: true, rung: a.rung, ceiling: a.ceiling, authority: a.authority }, 'supervisor');
-    return out(line.id);
+    return out(save(() => {
+      const g = logGet(id);
+      if (['met', 'abandoned'].includes(g.status)) die(`${id} is ${g.status === 'met' ? 'met' : 'let go'}; its impact orders nothing now`);
+      const now = goalImpact(id);
+    if (now?.by === 'owner') die(`the owner set ${id}'s impact to ${now.level} (${now.words}) when correcting ${now.decision}, and that stands. If you think it is wrong now, ask them; they change it with: correct ${now.decision} --impact <1-4> --reason "…"`);
+      const a = authorise('goal-impact', null, null, [id], 'goal impact');
+      return { lines: [{ type: 'decision', class: 'goal-impact', what: `${g.title}: ${IMPACT_WORDS[level]} (impact ${level} of 4)`, rationale, confidence, refs: [id], impact: level, reversible: true, rung: a.rung, ceiling: a.ceiling, authority: a.authority }] };
+    }).written[0].id);
   }
   if (sub === 'reading') {
     if (!id || logGet(id)?.type !== 'goal') die('usage: goal reading <g-id> --run | --approved <goal-met qid> | --value n [--source s] [--detail d]');
@@ -939,16 +1019,22 @@ export function cmdGoal() {
     if (flags.run) {
       if (!['repo', 'prod'].includes(m.source) || !m.check) die(`${id} is read ${m.source ? `from ${m.source}` : 'by hand (no measure source)'}; --run runs a repo or prod measure's check`);
       const r = runMeasureCheck(g);
-      appendLog({ type: 'observation', source: m.source, subject: id, kind: 'reading', detail: m.source === 'repo' ? `reading ${r.value}${unit ? ` ${unit}` : ''} on ${r.on} at ${r.sha.slice(0, 12)}` : `reading ${r.value}${unit ? ` ${unit}` : ''} from ${m.check}: ${r.out.slice(-300)}`, measure: { value: r.value, unit }, ...(r.sha ? { sha: r.sha } : {}), refs: [id] }, by);
+      // the check can take minutes: its number is the goal's only while it is measured as it was
+      save(() => {
+        if (canonical(measureOf(logGet(id))) !== canonical(m)) die(`${id}'s measure changed while its check ran; nothing was recorded: read it again`);
+        return { lines: [{ type: 'observation', source: m.source, subject: id, kind: 'reading', detail: m.source === 'repo' ? `reading ${r.value}${unit ? ` ${unit}` : ''} on ${r.on} at ${r.sha.slice(0, 12)}` : `reading ${r.value}${unit ? ` ${unit}` : ''} from ${m.check}: ${r.out.slice(-300)}`, measure: { value: r.value, unit }, ...(r.sha ? { sha: r.sha } : {}), refs: [id] }] };
+      }, { by });
       return out(`recorded ${r.value} for ${id}${r.sha ? ` (${r.on} at ${r.sha.slice(0, 12)})` : ''}`);
     }
     const approved = flagStr('approved');
     if (approved !== undefined) {
       if (m.source !== 'owner') die(`--approved records an owner goal's yes; ${id} is read ${m.source ? `from ${m.source}` : 'by hand'}`);
-      const problem = goalMetProblem(logGet(approved), id, approved);
-      if (problem) die(`${approved} does not attest ${id}: ${problem}`);
-      if (goalReadings(id).some((x) => x.approved === approved)) die(`${approved} already recorded ${id}'s reading; one answer, one reading`);
-      appendLog({ type: 'observation', source: 'owner', subject: id, kind: 'reading', detail: `the owner said yes to ${approved}`, measure: { value: 1, unit }, approved, refs: [id, approved] }, by);
+      save(() => {
+        const problem = goalMetProblem(logGet(approved), id, approved);
+        if (problem) die(`${approved} does not attest ${id}: ${problem}`);
+        if (goalReadings(id).some((x) => x.approved === approved)) die(`${approved} already recorded ${id}'s reading; one answer, one reading`);
+        return { lines: [{ type: 'observation', source: 'owner', subject: id, kind: 'reading', detail: `the owner said yes to ${approved}`, measure: { value: 1, unit }, approved, refs: [id, approved] }] };
+      }, { by });
       return out(`recorded 1 for ${id} (${approved})`);
     }
     if (['repo', 'prod'].includes(m.source)) die(`${id} is read from ${m.source}: the kit runs its check (goal reading ${id} --run), nobody types the number`);

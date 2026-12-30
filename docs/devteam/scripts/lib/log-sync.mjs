@@ -35,6 +35,7 @@ import { checkLine } from './log.mjs';
 import { command } from './state.mjs';
 import { commonDir } from './state.mjs';
 import { copyGrant } from './secrets.mjs';
+import { decideAndAppend } from './engine/guard.mjs';
 import { detailCloseAt } from './decide.mjs';
 import { detailCloseHours } from './decide.mjs';
 import { die } from './base.mjs';
@@ -75,8 +76,10 @@ import { mainSha } from './log.mjs';
 import { memo } from './graph.mjs';
 import { mergeShaCache } from './repos.mjs';
 import { nearlySameQuestion } from './ask.mjs';
+import { notSaved } from './answers.mjs';
 import { nowIso } from './base.mjs';
 import { onLogFile } from './engine/guard.mjs';
+import { onWholeLog } from './engine/answer.mjs';
 import { out } from './base.mjs';
 import { outsideDirs } from './log.mjs';
 import { ownEntry } from './canvas-command.mjs';
@@ -121,6 +124,7 @@ import { tickets } from './graph.mjs';
 import { tryLock } from './log.mjs';
 import { turnUses } from './threads.mjs';
 import { underGuard } from './engine/guard.mjs';
+import { warn } from './base.mjs';
 import { writeJsonAtomic } from './probes.mjs';
 import { writerClass } from './log.mjs';
 /* imports end */
@@ -399,11 +403,6 @@ export const CLAIM_UNSETTLED = `That has a box claim link (/auth/claim) with mor
 // keep in parts: a short field, never their answer or decision notes): what to cut, and that nothing
 // was saved. A byte is a plain letter; others take more.
 export const ownerTooLong = (over) => `That is too long to keep in one entry, so nothing was saved. Shorten it by about ${over.toLocaleString('en-US')} characters (fewer if it has accented letters, emoji, quotation marks or line breaks, which take more room), or put the detail in a file and drop it in.`;
-// Write what wordsLines planned: the parts, then the line. The line is appendLog's result.
-export function appendWords(plan, by) {
-  for (const p of plan.parts) appendLog(p, by);
-  return appendLog(plan.line, by);
-}
 // The fold's side (fold): every owner's part, by record, writer and sum; and the whole words a line's
 // words_whole names, or null while a part is missing or they don't hash to it.
 export function wordsPartsOf(lines) {
@@ -556,6 +555,15 @@ export function appendLog(fields, by = logWriter(), { unless = null } = {}) {
   return result.parsed;
 }
 
+// The id appendLog would give this writer's next line of a type, for a line that others saved in the same hold name.
+// Asked under the guard: no line in the file is dated after its last, so no id there has a later time.
+export function mintId(type, by) {
+  const last = (readText(path.join(isPlanFile(logFileFor(by, type)) ? durableLogDir() : liveLogDir(), logFileFor(by, type))) ?? '').trimEnd().split('\n').pop();
+  let after = 0;
+  try { after = Date.parse(JSON.parse(last).at) + 1 || 0; } catch {}
+  const at = new Date(Math.max(Date.now(), after)).toISOString();
+  return `${SCHEMA['x-id'].prefix[type]}-${at.slice(0, 10).replace(/-/g, '')}-${at.slice(11, 23).replace(/[:.]/g, '')}-${by}`;
+}
 // The live file and the durable copy of one log file as one text: whichever extends the other, else
 // the durable one with the live lines it lacks.
 export function mergeLogText(live, durable) {
@@ -1810,30 +1818,41 @@ export function goalTitleAt(g, at) {
 // it proposed (ids, when given, must be it), once, on goals still live.
 export function goalOrderApproved(qid, ids) {
   supervisorOnly('goal order --approved');
-  const q = logGet(qid);
-  if (q?.type !== 'question') die(`goal order --approved: ${qid} is not a question`);
-  const v = questionView(q);
-  if (v.class !== 'goal-change' || !v.order || v.order.length < 2) die(`goal order --approved: ${qid} proposes no order (a one-goal change is goal set <g-id> --approved ${qid})`);
-  if (v.status !== 'answered') die(`goal order --approved: ${qid} is not answered by the owner (${v.status})`);
-  if (!v.matched) die(`goal order --approved: ${qid} was answered "${v.answer}", not its recommendation ("${v.recommendation}"); ask again for the order the owner wants`);
-  const shown = orderContextProblem(v, readLog().byType.get('goal') ?? []);
-  if (shown) die(`goal order --approved: ${shown}; ask again`);
-  if ((readLog().byType.get('goal') ?? []).some((g) => g.updates.some((u) => u.approved === qid)) || calls().some((a) => a.approved_by === qid)) die(`goal order --approved: ${qid} already authorised a change; ask again for another`);
-  if (ids.length && canonical(ids) !== canonical(v.order)) die(`goal order --approved: ${ids.join(' ')} is not the order ${qid} proposed (${v.order.join(' ')}); give none to apply it`);
-  const why = goalOrderRefusal(v.order, readLog().byType.get('goal') ?? []);
-  if (why) die(`goal order --approved: ${why}, so the order ${qid} proposed can't be applied as approved; ask again`);
-  return out(applyGoalOrder(v.order, 'supervisor', qid));
+  return out(applyGoalOrder(() => {
+    const goals = readLog().byType.get('goal') ?? [];
+    const q = logGet(qid);
+    if (q?.type !== 'question') die(`goal order --approved: ${qid} is not a question`);
+    const v = questionView(q);
+    if (v.class !== 'goal-change' || !v.order || v.order.length < 2) die(`goal order --approved: ${qid} proposes no order (a one-goal change is goal set <g-id> --approved ${qid})`);
+    if (v.status !== 'answered') die(`goal order --approved: ${qid} is not answered by the owner (${v.status})`);
+    if (!v.matched) die(`goal order --approved: ${qid} was answered "${v.answer}", not its recommendation ("${v.recommendation}"); ask again for the order the owner wants`);
+    const shown = orderContextProblem(v, goals);
+    if (shown) die(`goal order --approved: ${shown}; ask again`);
+    if (goals.some((g) => g.updates.some((u) => u.approved === qid)) || calls().some((a) => a.approved_by === qid)) die(`goal order --approved: ${qid} already authorised a change; ask again for another`);
+    if (ids.length && canonical(ids) !== canonical(v.order)) die(`goal order --approved: ${ids.join(' ')} is not the order ${qid} proposed (${v.order.join(' ')}); give none to apply it`);
+    const why = goalOrderRefusal(v.order, goals);
+    if (why) die(`goal order --approved: ${why}, so the order ${qid} proposed can't be applied as approved; ask again`);
+    return v.order;
+  }, 'supervisor', qid));
 }
 // The order written: one goal line per planned goal, then one act: the owner's own record of it
 // (goal-order, never a call), or the supervisor's applying the owner's answer (goal-change, the
-// owner-only class the answer was asked in, with approved_by).
-export function applyGoalOrder(ids, by, approved = null) {
-  const goals = [...(readLog().byType.get('goal') ?? [])];
-  const plan = goalOrderPlan(ids, goals);
-  for (const p of plan) appendLog({ type: 'goal', op: 'set', id: p.id, priority: p.priority, ...(approved ? { approved } : {}) }, by);
-  const title = (id) => goals.find((g) => g.id === id)?.title ?? id;
-  appendLog({ type: 'act', class: by === 'owner' ? 'goal-order' : 'goal-change', what: `${approved ? `applied ${approved}: ` : ''}put the goals in order: ${ids.map((id, i) => `${i + 1}. ${title(id)}`).join(', ')}${plan.length > ids.length ? '; the rest after them, in their order' : ''}`, refs: plan.map((p) => p.id), reversible: true, ...(approved ? { approved_by: approved } : {}) }, by);
-  dropLogCache();
+// owner-only class the answer was asked in, with approved_by). named refuses, or returns the ids in their
+// order; it is asked again, and each place counted again, when another line on a goal, a question or a call lands
+// before these are saved (log-engine@1 §4).
+export function applyGoalOrder(named, by, approved = null) {
+  let ids, title, r;
+  const check = () => {
+    ids = named();
+    const goals = [...(readLog().byType.get('goal') ?? [])];
+    const plan = goalOrderPlan(ids, goals);
+    title = (id) => goals.find((g) => g.id === id)?.title ?? id;
+    return [...plan.map((p) => ({ type: 'goal', op: 'set', id: p.id, priority: p.priority, ...(approved ? { approved } : {}) })),
+      { type: 'act', class: by === 'owner' ? 'goal-order' : 'goal-change', what: `${approved ? `applied ${approved}: ` : ''}put the goals in order: ${ids.map((id, i) => `${i + 1}. ${title(id)}`).join(', ')}${plan.length > ids.length ? '; the rest after them, in their order' : ''}`, refs: plan.map((p) => p.id), reversible: true, ...(approved ? { approved_by: approved } : {}) }];
+  };
+  try { r = decideAndAppend({ ...onWholeLog((l) => ['goal', 'question', 'act', 'decision'].includes(l.type)), by, check, lines: (d) => d }); } catch (e) { return notSaved(e); }
+  if (r.missing.length === 1 && r.missing[0].type === 'act') warn(`the order is saved, but not the act that records it (${r.why})`);
+  else if (r.missing.length) die(`only part of the order was saved (${r.why}): ${approved ? `ask again for the order, since ${approved} is used` : 'give it again'}`);
   return ids.map((id, i) => `${i + 1} ${id} ${title(id)}`).join('\n');
 }
 
