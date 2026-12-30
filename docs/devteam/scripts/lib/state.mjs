@@ -121,6 +121,7 @@ import { shotSlice } from './artifacts.mjs';
 import { slug } from './base.mjs';
 import { spawnSync } from 'node:child_process';
 import { strayCd } from './supervisor-cd.mjs';
+import { strayMerge } from './supervisor-cd.mjs';
 import { timedOut } from './box-pins.mjs';
 import { tuningBindingFails } from './check-ticket.mjs';
 import { warn } from './base.mjs';
@@ -418,26 +419,31 @@ if (process.argv[2] === 'bash-ok') {
     '!': null, then: null, do: null, else: null, elif: null, if: null, while: null, until: null, '{': null, '}': null,
   };
   const ASSIGN = /^[A-Za-z_][A-Za-z0-9_]*=/;
+  // where a command's own word is, past its assignments and the wrappers looked through
+  const bare = (words) => {
+    let i = 0;
+    for (;;) {
+      const t = words[i]?.text;
+      if (t === undefined) break;
+      if (ASSIGN.test(t)) { i++; continue; }
+      if (!Object.hasOwn(WRAP, t)) break;
+      const takes = WRAP[t];
+      i++;
+      while (words[i] && /^-/.test(words[i].text) && words[i].text !== '--') { if (takes?.test(words[i].text)) i++; i++; }
+      if (words[i]?.text === '--') i++;
+      if (t === 'env') while (words[i] && ASSIGN.test(words[i].text)) i++;
+      if (t === 'timeout' && words[i] && /^[\d.]+[smhd]?$/.test(words[i].text)) i++;
+      if (t === 'taskset' && words[i]) i++; // its mask or cpu list
+      if (t === 'flock' && words[i]) i++; // its lock file or fd
+    }
+    return i;
+  };
   const risky = (command, depth = 0) => {
     if (depth > 3) return null;
     const { cmds, subs } = lex(command);
     for (const sub of subs) { const hit = risky(sub, depth + 1); if (hit) return hit; }
     for (const words of cmds) {
-      let i = 0;
-      for (;;) {
-        const t = words[i]?.text;
-        if (t === undefined) break;
-        if (ASSIGN.test(t)) { i++; continue; }
-        if (!Object.hasOwn(WRAP, t)) break;
-        const takes = WRAP[t];
-        i++;
-        while (words[i] && /^-/.test(words[i].text) && words[i].text !== '--') { if (takes?.test(words[i].text)) i++; i++; }
-        if (words[i]?.text === '--') i++;
-        if (t === 'env') while (words[i] && ASSIGN.test(words[i].text)) i++;
-        if (t === 'timeout' && words[i] && /^[\d.]+[smhd]?$/.test(words[i].text)) i++;
-        if (t === 'taskset' && words[i]) i++; // its mask or cpu list
-        if (t === 'flock' && words[i]) i++; // its lock file or fd
-      }
+      const i = bare(words);
       const cmd = words[i]?.text ?? '';
       const rest = words.slice(i + 1);
       if (/^(?:\S*\/)?(?:ba|z|da)?sh$/.test(cmd)) {
@@ -477,6 +483,7 @@ if (process.argv[2] === 'bash-ok') {
   else if (!other) {
     let stray = null;
     try { stray = strayCd(lex, input); } catch {} // the rm check above has passed the call
+    if (!stray) try { stray = strayMerge(lex, bare, input); } catch {}
     if (stray) process.stdout.write(`${JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: stray } })}\n`);
   }
   process.exit(checked);
