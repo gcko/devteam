@@ -1,7 +1,7 @@
 {
   "file": "test/flash-hub.test.mjs",
-  "ticket": "kit-1782-tests-read-the-app-not-the-old-page",
-  "sha256": "98c388191a61b6523cd5742952083d55483af8e3ccec23918a459cbbb00d2fff",
-  "source_sha256": "4ac6f132ed0f8b7563c6b656b20fa4ad3a3566a5f0ba34ac2305f211404d7a4f",
-  "note": "A4.4 and A4.5 state the too-long message, which the app's tTooLong isn't on the page to give"
+  "ticket": "kit-2080-hub-messages-off-overview",
+  "sha256": "f7012f36c7a6d0b763d1b6abba2916fe4e173b4748348bc7ce45b66f92028516",
+  "source_sha256": "f7012f36c7a6d0b763d1b6abba2916fe4e173b4748348bc7ce45b66f92028516",
+  "note": "kit-2080 checks that an unknown project's tab and a failed Settings row say why there; A4.4 and A4.5 state the too-long message, which the app's tTooLong isn't on the page to give"
 }

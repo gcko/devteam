@@ -356,25 +356,49 @@ export function startDetached(self, args, logFile) {
   return r.status === 0;
 }
 // Main's recurring checks, when each is due (recurringNextSlot over its landings and its results in
-// the log), and the runner that runs the due ones: each in an unseeded detached checkout of main, in
-// its own process group under timeout_s, judged by its fail rule, its output scrubbed, one
-// recurring-run line logged as the supervisor with detector recurring. Nothing is kept but the log
-// and the tails in run/recurring/<name>/, so deleting run/recurring/ changes no due time.
+// the log; once a day after KILLS killed runs in a row), and the runner that runs the due ones: each in
+// an unseeded detached checkout of main, in its own process group under timeout_s, judged by its fail
+// rule, its output scrubbed, one recurring-run line logged as the supervisor with detector recurring.
+// Nothing is kept but the log and the tails in run/recurring/<name>/, so deleting run/recurring/
+// changes no due time.
 export const recurringRunDue = Object.freeze({
   KEEP: 16384,
   TAILS: 20,
+  KILLS: 3,
   // the check and checkout running now, for the signal handlers
   state: { current: null },
+  // each entry checks() handed back with the daily interval: main's own, and when its schedule began
+  daily: new WeakMap(),
+  own: (entry) => recurringRunDue.daily.get(entry)?.entry ?? entry,
+  // How a run ended, from its line: killed (its timeout, or the SIGKILL or SIGTERM of a stop, in the
+  // words log() writes), finished (it ended by itself, whatever its result), else null: a takeover, no
+  // checkout or no start says neither
+  ended(o) {
+    if (o.run.status !== 'error' || Number.isInteger(o.run.exit)) return 'finished';
+    if (/ \((killed at \d+s|ended by SIG(KILL|TERM))\)$/.test(String(o.detail ?? ''))) return 'killed';
+    return / \(ended by SIG[A-Z0-9]+\)$/.test(String(o.detail ?? '')) ? 'finished' : null;
+  },
+  // Whether the last KILLS runs that say how they ended were all killed: one result per slot, its
+  // earliest start, and none from before the schedule began, as recurringNextSlot counts them
+  killedInARow(results, start) {
+    const first = new Map();
+    for (const r of results) if (r.at >= start && !(first.get(r.slot)?.at <= r.at)) first.set(r.slot, r);
+    const last = [...first.values()].filter((r) => r.ended).sort((a, b) => (a.at < b.at ? -1 : 1)).slice(-recurringRunDue.KILLS);
+    return last.length === recurringRunDue.KILLS && last.every((r) => r.ended === 'killed');
+  },
   // only the supervisor's detector recurring lines count, one result (pass, fail, error) per slot;
   // a run's start is its line's time less its seconds (the runner logs at the end)
   results(name) {
     return logObjects('observation')
       .filter((o) => o.kind === 'recurring-run' && o.subject === `recurring:${name}` && o.detector === 'recurring' && o.created_by === 'supervisor' && ['pass', 'fail', 'error'].includes(o.run?.status) && typeof o.run.slot === 'string')
-      .map((o) => ({ slot: o.run.slot, at: new Date(recurringFailures.runStart(o.created_at, o.run.seconds)).toISOString() }));
+      .map((o) => ({ slot: o.run.slot, at: new Date(recurringFailures.runStart(o.created_at, o.run.seconds)).toISOString(), ended: recurringRunDue.ended(o) }));
   },
   // the entry's landings: each merge-chore act citing an answered recurring-edit question that shows
-  // this name, oldest first; main's entry when the last of them isn't it, at main's last commit to the file
+  // this name, oldest first; main's entry when the last of them isn't it, at main's last commit to the
+  // file. For an entry on the daily interval, that entry alone, from when its own schedule began
   landings(name, entry, ref) {
+    const daily = recurringRunDue.daily.get(entry);
+    if (daily) return [{ at: daily.start, entry }];
     const R = recurringRegistry;
     const views = new Map(R.questions().map((v) => [v.id, v]));
     const out = [];
@@ -392,7 +416,9 @@ export const recurringRunDue = Object.freeze({
     return out;
   },
   // main's checks in name order, each { name, entry, due, slot, next, start }; nothing when main's
-  // file has a problem, an entry breaks the shape or the registry is over the cap
+  // file has a problem, an entry breaks the shape or the registry is over the cap. One that runs more
+  // often than daily and was killed KILLS times in a row comes back with every 1d until a run finishes,
+  // so what reads its interval (recurring-stale) waits the day too; own() is main's entry
   checks(nowMs = Date.now()) {
     const R = recurringRegistry;
     const ref = mainRef();
@@ -409,8 +435,14 @@ export const recurringRunDue = Object.freeze({
     for (const name of Object.keys(r.jobs).sort()) {
       const entry = r.jobs[name];
       if (entry.kind !== 'check') continue;
-      const s = recurringNextSlot(recurringRunDue.landings(name, entry, ref), recurringRunDue.results(name), nowMs);
-      if (s) checks.push({ name, entry, ...s });
+      const results = recurringRunDue.results(name);
+      const s = recurringNextSlot(recurringRunDue.landings(name, entry, ref), results, nowMs);
+      if (!s) continue;
+      const hourly = /^(\d+)h$/.exec(entry.every);
+      if (!hourly || Number(hourly[1]) >= 24 || !recurringRunDue.killedInARow(results, new Date(s.start).toISOString())) { checks.push({ name, entry, ...s }); continue; }
+      const day = { ...entry, every: '1d' };
+      recurringRunDue.daily.set(day, { entry, start: s.start });
+      checks.push({ name, entry: day, ...recurringNextSlot(recurringRunDue.landings(name, day, ref), results, nowMs) });
     }
     return { checks, problem: null };
   },
@@ -903,8 +935,8 @@ export const recurringChores = Object.freeze({
     return { runs, open, due, slot: s.slot, due_since: dueSince, next: s.next, overdue, stuck, held, mode, state };
   },
   // the started line: as the supervisor, detector recurring, for the slot it was due for
-  logStart(name, slot, ref, how) {
-    return appendLog({ type: 'observation', source: 'recurring', kind: 'recurring-run', subject: `recurring:${name}`, detector: 'recurring', severity: 0, valence: 0, detail: `${name}: started for ${slot} (${how})`, source_key: `recurring:${name}:${slot}:started:${ref}`, run: { status: 'started', slot, ref } }, 'supervisor');
+  startLine(name, slot, ref, how) {
+    return { type: 'observation', source: 'recurring', kind: 'recurring-run', subject: `recurring:${name}`, detector: 'recurring', severity: 0, valence: 0, detail: `${name}: started for ${slot} (${how})`, source_key: `recurring:${name}:${slot}:started:${ref}`, run: { status: 'started', slot, ref } };
   },
   // a live chores ticket of this job's that no started line names: a start cut short after writing it
   // (before its line). The next start takes it up rather than write a second.
@@ -1091,9 +1123,10 @@ export function recurringDashboard() {
   const entries = rc.checks.map(({ name, entry, next }) => {
     const st = RF.state(name, entry);
     const last = st.results.at(-1) ?? null;
-    const reg = RF.registered(name, entry);
+    const own = recurringRunDue.own(entry);
+    const reg = RF.registered(name, own);
     return {
-      name, title: entry.title, what: entry.what, kind: entry.kind, by: null, every: entry.every, on: entry.on ?? null, at: entry.at ?? null,
+      name, title: entry.title, what: entry.what, kind: entry.kind, by: null, every: own.every, on: entry.on ?? null, at: entry.at ?? null,
       state: !last ? 'never' : last.status === 'pass' ? 'passing' : 'failing',
       fails_in_a_row: st.stretch.length,
       last: last ? { status: last.status, at: last.at, seconds: last.seconds, excerpt: typeof last.excerpt === 'string' ? last.excerpt.slice(-200) : null } : null,

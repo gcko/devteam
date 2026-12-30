@@ -554,15 +554,24 @@ test('exit codes', async (t) => {
   assert.doesNotMatch(both.stdout, /^failed: test\/fixtures\/run\/pass\.mjs/m);
 });
 
+// A shared dir short enough for tmux's sockets, though the shell's own TMPDIR may be a long one
+const shortShared = (t) => {
+  const S = fs.mkdtempSync(path.join(os.tmpdir().length <= 35 ? os.tmpdir() : '/tmp', 'dt-rs-'));
+  t.after(() => fs.rmSync(S, { recursive: true, force: true }));
+  return S;
+};
+// One too long for them, as an agent session's TMPDIR is, in a short folder
+const longIn = (base) => { const S = path.join(base, 'x'.repeat(60), 'tmp'); fs.mkdirSync(S, { recursive: true }); return S; };
+
 test('per-file temp and the shim', async (t) => {
   const { out, env } = fixtureEnv(t);
-  const S = fresh('shared');
-  t.after(() => fs.rmSync(S, { recursive: true, force: true }));
+  const S = shortShared(t);
   // the first run, which makes the shim, under a umask that would leave it group-writable
   const r = await runRunner([fx('env.mjs')], { env: { ...env, DEVTEAM_TEST_SHARED_TMP: S }, umask: '002' });
   assert.equal(r.code, 0, r.stdout + r.stderr);
   const e = readJson(path.join(out, 'env.json'));
-  if (fs.existsSync('/tmp')) assert.match(e.TMPDIR, /^\/tmp\/dtr-/);
+  assert.match(path.basename(e.TMPDIR), /^dtr-[A-Za-z0-9]{6}$/);
+  assert.equal(path.dirname(e.TMPDIR), process.platform === 'darwin' ? '/tmp' : S, 'in the shared dir, not in /tmp');
   assert.equal(e.tmpdir, e.TMPDIR);
   assert.equal(fs.existsSync(e.TMPDIR), false, 'the scratch folder is gone');
   assert.equal(e.shared, S);
@@ -576,6 +585,45 @@ test('per-file temp and the shim', async (t) => {
   const again = await runRunner([fx('env.mjs')], { env: { ...env, DEVTEAM_TEST_SHARED_TMP: S } });
   assert.equal(again.code, 0, again.stdout + again.stderr);
   assert.equal(readJson(path.join(out, 'env.json')).PATH.split(path.delimiter)[1], second, 'the shim is reused');
+});
+
+test('a shared dir too long for tmux: the scratch folder goes in its nearest short ancestor', { skip: process.platform === 'darwin' ? 'macOS keeps /tmp' : false }, async (t) => {
+  const { out, env } = fixtureEnv(t);
+  const base = shortShared(t), S = longIn(base);
+  // a killed runner's folder there, two hours old
+  const stale = path.join(base, 'dtr-Stale1');
+  fs.mkdirSync(stale);
+  fs.writeFileSync(path.join(stale, '.dtr-owner'), String(spawnSync(process.execPath, ['-e', '']).pid));
+  fs.utimesSync(stale, Date.now() / 1000 - 7200, Date.now() / 1000 - 7200);
+  const r = await runRunner([fx('env.mjs')], { env: { ...env, DEVTEAM_TEST_SHARED_TMP: S } });
+  assert.equal(r.code, 0, r.stdout + r.stderr);
+  const e = readJson(path.join(out, 'env.json'));
+  assert.equal(path.dirname(e.TMPDIR), base, 'beside the long path, not in /tmp');
+  assert.equal(fs.existsSync(stale), false, 'swept there, not in the long shared dir');
+  assert.equal(e.shared, S);
+  assert.equal(fs.existsSync(e.TMPDIR), false, 'the scratch folder is gone');
+});
+
+test('no short place for the scratch folder: /tmp, as before', { skip: fs.existsSync('/tmp') ? false : 'no /tmp' }, async (t) => {
+  const { out, env } = fixtureEnv(t);
+  // a git checkout, and what is above it, is no place for scratch
+  const base = shortShared(t), S = longIn(base);
+  fs.mkdirSync(path.join(base, '.git'));
+  const r = await runRunner([fx('env.mjs')], { env: { ...env, DEVTEAM_TEST_SHARED_TMP: S } });
+  assert.equal(r.code, 0, r.stdout + r.stderr);
+  const e = readJson(path.join(out, 'env.json'));
+  assert.equal(path.dirname(e.TMPDIR), '/tmp', 'not in the long shared dir');
+  assert.equal(fs.existsSync(e.TMPDIR), false, 'the scratch folder is gone');
+});
+
+test('macOS, or a short shared dir that can\'t be written to: /tmp', { skip: fs.existsSync('/tmp') ? false : 'no /tmp' }, (t) => {
+  const S = shortShared(t);
+  const short = (dir) => dir;
+  assert.equal(R.scratchHome(S, short, 'linux'), S);
+  assert.equal(R.scratchHome(S, short, 'darwin'), '/tmp', 'macOS keeps /tmp, however short its temp dir');
+  if (process.getuid?.() === 0) return; // root can write anywhere
+  fs.chmodSync(S, 0o500);
+  assert.equal(R.scratchHome(S, short, 'linux'), '/tmp', 'one that can\'t be written to is passed over');
 });
 
 test('an unsafe shim is refused, and so is a shared dir that does not exist', async (t) => {
@@ -651,11 +699,11 @@ test('an unset PATH gives the child no empty PATH entry', async (t) => {
 
 test('the default shared dir', async (t) => {
   const { out, env } = fixtureEnv(t);
-  const X = fresh('tmpdir');
-  t.after(() => fs.rmSync(X, { recursive: true, force: true }));
+  const X = shortShared(t);
   const r = await runRunner([fx('env.mjs')], { env: { ...env, DEVTEAM_TEST_SHARED_TMP: undefined, TMPDIR: X } });
   assert.equal(r.code, 0, r.stdout + r.stderr);
   assert.equal(readJson(path.join(out, 'env.json')).shared, X);
+  assert.deepEqual(fs.readdirSync(X).filter((n) => n.startsWith('dtr-')), [], 'the runner makes no scratch folder for itself');
 });
 
 test('two files at once claim distinct port blocks', async (t) => {
@@ -781,7 +829,7 @@ function killFixtures(out) {
   for (const f of ['pids.json', 'survivor-pid.json']) { try { recs.push(readJson(path.join(out, f))); } catch {} }
   for (const o of recs) {
     for (const p of [o, o.file, o.detached, o.server]) if (p?.pid > 1 && !isDead(p.pid) && argsOf(p.pid) === p.args) try { process.kill(p.pid, 'SIGKILL'); } catch {}
-    if (o.socket && realTmuxPath && /^\/tmp\/dtr-|^\/private\/tmp\/dtr-/.test(o.socket)) spawnSync(realTmuxPath, ['-S', o.socket, 'kill-server'], { stdio: 'ignore', timeout: 5000 });
+    if (o.socket && realTmuxPath && /\/dtr-[A-Za-z0-9]{6}\/dt-tmux-/.test(o.socket)) spawnSync(realTmuxPath, ['-S', o.socket, 'kill-server'], { stdio: 'ignore', timeout: 5000 });
   }
 }
 // a shared dir of the test's own, so its port locks can be read
@@ -941,6 +989,36 @@ test('an output pipe that closes stops the run and cleans up every running file'
   assert.equal(r.code, 141, r.stderr);
   assert.equal(fs.existsSync(timings), false, 'an interrupted run writes no timings');
   await allDead(readJson(path.join(out, 'pids.json')), S);
+});
+
+test('a killed runner\'s scratch folder is removed an hour on, once its file\'s process is gone', async (t) => {
+  // first, so no other teardown's failure skips it: a stopped process never ends by itself
+  let owner = 0;
+  t.after(() => { if (owner && /--test .*hang\.mjs/.test(argsOf(owner))) try { process.kill(owner, 'SIGKILL'); } catch {} });
+  const f = hangEnv(t), { out } = f;
+  const env = { ...f.env, DEVTEAM_TEST_SHARED_TMP: shortShared(t) };
+  const run = runRunner([fx('hang.mjs')], { env, deadline: 60000 });
+  assert.ok(await waitFor(path.join(out, 'pids.json'), 30000), 'the fixture started');
+  const o = readJson(path.join(out, 'pids.json'));
+  const twoHoursOld = () => { const at = Date.now() / 1000 - 7200; fs.utimesSync(o.scratch, at, at); };
+  const next = async () => { const r = await runRunner([fx('pass.mjs')], { env }); assert.equal(r.code, 0, r.stdout + r.stderr); };
+  // The file's process, not the runner. Stopped here: with its runner dead, node --test ends itself
+  // (exit 7) at its next line of output, and it may not have reported the first test yet.
+  owner = Number(cliRead(fs.readFileSync, fs, path.join(o.scratch, '.dtr-owner'), 'utf8').split(' ')[0]);
+  assert.match(argsOf(owner), /--test .*hang\.mjs/, 'the owner is the file\'s process, not the runner');
+  process.kill(owner, 'SIGSTOP');
+  process.kill(run.child.pid, 'SIGKILL');
+  assert.equal((await run).signal, 'SIGKILL');
+  twoHoursOld();
+  await next();
+  assert.equal(fs.existsSync(o.scratch), true, 'its file still runs there: left');
+  process.kill(owner, 'SIGKILL');
+  assert.ok(await deadSoon(owner));
+  twoHoursOld();
+  // a loaded machine can use up a sweep's 2 s: the next run carries on
+  for (let i = 0; i < 5 && fs.existsSync(o.scratch); i++) await next();
+  assert.equal(fs.existsSync(o.scratch), false, 'nobody runs there: removed');
+  if (o.server) assert.ok(await deadSoon(o.server.pid), 'its tmux server ended with it');
 });
 
 for (const [sig, how, code] of [['SIGINT', 'the runner\'s group', 130], ['SIGTERM', 'the runner', 143]]) {

@@ -37,7 +37,7 @@ import { withLock } from '../log.mjs';
 // Seconds, but for keepHolds and rounds (counts), and the two limits of the timing file (bytes).
 export const GUARD_LIMITS = Object.freeze({
   unseen: 60, unseenLong: 180, wait: 20, waitLong: 180, keepHolds: 100, rounds: 3, longRead: 90,
-  outerWait: 45, outerUnseen: 60, timingBytes: 1024, timingFileBytes: 2 * 1024 * 1024,
+  outerWait: 45, outerUnseen: 60, answerUnseen: 600, timingBytes: 1024, timingFileBytes: 2 * 1024 * 1024,
 });
 export const guardDir = () => path.join(runDir, 'log-guard');
 
@@ -299,6 +299,33 @@ export function takeOuter(file, { staleMs, waitMs = 0, once = false }, io = guar
   try { clearLeftFolder(`${file}.lock`, h); } catch (e) { freeHold(h); throw e; }
   outerHeld.set(dir, h);
   return { mark: () => markLockFolder(`${file}.lock`, h), free: () => { outerHeld.delete(dir); freeHold(h); } };
+}
+
+// ---- one owner answer, one use (§5) ----
+// The answers and decisions this process is using, each its folder's name -> its hold. dispatch takes them before a
+// command's first check and lets them go once it has finished; a command that dies lets them go as it exits.
+const spending = new Map();
+let freeAtExit = false;
+// Takes the lock of each answer or decision named, in the one order (§3), then forgets what was read to name them:
+// null, or the name of the one that was waited for too long, with none held.
+export function holdSpends(names, io = guardMachine) {
+  if (!runDir || !names.length) return null;
+  if (!freeAtExit) { freeAtExit = true; process.on('exit', freeSpends); }
+  for (const name of [...new Set(names)].sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)))) {
+    const h = takeHold(path.join(runDir, 'log-holds', name), { unseen: GUARD_LIMITS.answerUnseen, wait: () => GUARD_LIMITS.outerWait }, io);
+    if (!h) { freeSpends(); return name; }
+    spending.set(name, h);
+  }
+  forgetMain();
+  dropLogCache();
+  return null;
+}
+export function freeSpends() { for (const [name, h] of spending) { spending.delete(name); freeHold(h); } }
+// Asked right before a command acts outside the log: why it may not, or null. Its hold can be passed on only by a
+// waiter that can't see this process.
+export function spendLost() {
+  for (const [name, h] of spending) if (highestHold(h.dir) !== h.n) return `another command took over ${name.replace(/^(answer|decision)-/, '')} while this one ran, so nothing more was done: run it again`;
+  return null;
 }
 
 // ---- deciding, then saving (§4) ----

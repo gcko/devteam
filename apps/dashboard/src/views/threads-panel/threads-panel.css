@@ -94,6 +94,14 @@
      resolve side, whose head is those words */
   .th-row .th-last.th-wait { grid-column: 2 / span 2; grid-row: 3; min-width: 0; font-size: 12px; color: var(--muted); white-space: normal; }
   .tl-turns:has(> .tl-wait) ~ .tl-bar:not(.res) .tl-st { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .tl-wait.own { text-align: right; } /* a Send on its way: under the owner's own bubble */
+  .tl-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } /* read out, not drawn */
+  /* Send (kit-2266): a round arrow beside the field, one line tall as the empty box's field is; while a Send is on its way
+     a spinner takes the arrow's place, in a button of the same size that still takes a press */
+  .tl-send { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 34px; padding: 0; border-radius: 50%; font-size: 18px; }
+  .tl-send.sending { background: var(--surface); border-color: transparent; color: transparent; }
+  .tl-send.sending::after { content: ""; position: absolute; inset: 3px; border-radius: 50%; border: 2px solid var(--line); border-top-color: var(--fg); animation: spin .7s linear infinite; }
+  @media (prefers-reduced-motion: reduce) { .tl-send.sending::after { animation-duration: 2.5s; } }
   /* the three states: ready to accept a green check, your move a filled blue dot, waiting a hollow grey one */
   .th-st.you, .th-st.wait { display: block; width: 7px; height: 7px; margin-top: 5px; border-radius: 50%; box-sizing: border-box; }
   .th-st.you { background: var(--blue); }

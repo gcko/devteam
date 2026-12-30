@@ -775,4 +775,309 @@ export function memoryRecorder(log, scan) {
     say,
   };
 }
+// session-bounds@1 (test/contracts/session-bounds.md): whose process this is, what a session may use, and when
+// it is held. Pure: readings go in as arguments, nothing is read, signalled or written here, and it names nothing
+// outside this region.
+export const sessionBounds = {
+  v: 1,
+  // A kind of session is a row; the first whose marker is in a process's environment wins.
+  //   when    any of these: [variable] is set, or [variable, value, …] is one of the values
+  //   name    the variable the session's name is in
+  //   home    known: DEVTEAM_HOME is a project here; folder: else its agent's folder is in one; any: neither is needed
+  //   job     what a job of it is, for whoever may stop one: whole, all of it; child, what its agent starts; null, none
+  //   stopAt  how many times its bound it may use before that; null: it is only reported
+  kinds: [
+    { kind: 'check', when: [['RECURRING']], name: 'RECURRING', home: 'any', job: 'whole', stopAt: 1, held: false },
+    { kind: 'owner', when: [['ROLE', 'session'], ['THREAD']], name: 'THREAD', home: 'any', job: null, stopAt: null, held: false },
+    { kind: 'service', when: [['ROLE', 'responder', 'operator']], name: 'ROLE', home: 'any', job: null, stopAt: null, held: false },
+    { kind: 'worker', when: [['TICKET']], name: 'TICKET', home: 'known', job: 'child', stopAt: 1, held: true },
+    { kind: 'planner', when: [['FEATURE']], name: 'FEATURE', home: 'known', job: 'child', stopAt: 1, held: true },
+    { kind: 'supervisor', when: [['ROLE', 'supervisor']], name: 'ROLE', home: 'folder', job: 'child', stopAt: 2, held: false },
+  ],
+  databases: ['postgres', 'postmaster', 'mysqld', 'mariadbd', 'mongod', 'redis-server', 'valkey-server', 'memcached', 'clickhouse-server'],
+  shells: ['bash', 'zsh', 'sh', 'fish', 'dash', 'ksh', 'tcsh', 'csh', 'login', 'nu', 'xonsh', 'elvish', 'pwsh'],
+  // The markers of an environment's text (NUL between entries), without their DEVTEAM_; nothing else of it.
+  // Null for an empty one: a process in the middle of its exec has that.
+  env(text) {
+    if (!text) return null;
+    const o = {};
+    for (const l of String(text ?? '').split('\0')) {
+      const m = /^DEVTEAM_(RECURRING|ROLE|THREAD|TICKET|FEATURE|HOME)=([^]*)$/.exec(l);
+      if (m && m[2] !== '') o[m[1]] = m[2];
+    }
+    return o;
+  },
+  // A session's id, 8 hex: FNV-1a of its kind, project path and name. It names its temp folder too.
+  id(kind, root, name) {
+    let h = 0x811c9dc5;
+    for (const b of Buffer.from([kind, root ?? '', name ?? ''].join('\0'))) h = Math.imul(h ^ b, 0x01000193) >>> 0;
+    return h.toString(16).padStart(8, '0');
+  },
+  // <temp>/dt/<id>, or null past 60 characters, where a socket's path may no longer fit.
+  tempFolder(temp, id) {
+    const p = `${String(temp).replace(/\/+$/, '')}/dt/${id}`;
+    return Buffer.byteLength(p) > 60 ? null : p;
+  },
+  program: (words) => memoryBase(words?.[0] ?? '').replace(/^-/, '').replace(/:$/, '').replace(/\.exe$/, ''),
+  isTmux: (words) => /^tmux(\.|$)/.test(sessionBounds.program(words)),
+  // Where node's script may be in its words: past its own options. After one of them
+  // comes either what it takes or the script, so both places are given; none when node runs no script.
+  scripts(words) {
+    const at = [];
+    if (sessionBounds.program(words) !== 'node') return at;
+    for (let i = 1; i < words.length; i++) {
+      if (/^(-e|-p|-pe|-c|--eval|--print|--check|--test|--run)(=|$)/.test(words[i])) break;
+      if (words[i].startsWith('-')) continue;
+      at.push(i);
+      if (i === 1 || !/^-[^=]*$/.test(words[i - 1])) break;
+    }
+    return at;
+  },
+  // What starts processes for other sessions too: 'tmux', a 'database' or a devteam 'server'; else null.
+  apart(words) {
+    if (sessionBounds.isTmux(words)) return 'tmux';
+    if (sessionBounds.databases.includes(sessionBounds.program(words))) return 'database';
+    const server = (i) => (memoryKitScript(words[i]) && ['hub', 'dashboard'].includes(words[i + 1])) || /(^|\/)(opt\/devteam|cloud)\/gateway\.mjs$/.test(words[i]);
+    return sessionBounds.scripts(words).some(server) ? 'server' : null;
+  },
+  // A process's parent in table, or undefined. One younger than its child isn't its parent: it has that one's old id.
+  parent(table, p) {
+    const q = p.ppid === p.pid ? undefined : table.get(p.ppid);
+    return q && q.start <= p.start ? q : undefined;
+  },
+  // Map(pid → { pid, from, start, kind, id, root, project, name, by, agent, runs, led, run, own, shared }) for procs,
+  // [{ pid, ppid, start, words, env, cwd }]. agents, [{ pid, start }], are the sessions' agents: nothing here works out
+  // which they are. From here on it is for the next look: from, the parent's id where it was first seen; agent, whether it
+  // is one that was given; runs, a hash of an agent's command line; led, whether an agent's session is its by where it was seen;
+  // run, whether a check is; own and shared, the markers that are the process's and those that are its tmux server's; and
+  // missed, on one of before that isn't in procs, which is kept once.
+  owner(seen, { roots = [], before = new Map(), agents = [] } = {}) {
+    // nothing in a command line, or beside it in the environment, is a process in the middle of its exec: not read
+    const procs = seen.map((p) => (p.words?.length ? p : { ...p, words: null, env: p.env && Object.keys(p.env).length ? p.env : null }));
+    const table = new Map(procs.map((p) => [p.pid, p])), got = new Map(), served = new Set();
+    const known = roots.map((r) => ({ root: r.root.replace(/\/+$/, ''), name: r.name }));
+    const folderOf = (cwd) => known.filter((r) => cwd === r.root || cwd?.startsWith(`${r.root}/`)).sort((a, b) => b.root.length - a.root.length)[0] ?? null;
+    const program = (p) => sessionBounds.program(p.words);
+    const isShell = (p) => sessionBounds.shells.includes(program(p));
+    const isTmux = (p) => sessionBounds.isTmux(p.words);
+    const given = new Set(agents.map((a) => `${a.pid} ${a.start}`));
+    const rowOf = (kind) => sessionBounds.kinds.find((k) => k.kind === kind);
+    // a check's runner, whose process id its marker starts with; null when it has gone or the id is another's by now
+    const isRunner = (q) => !!q?.words && sessionBounds.scripts(q.words).some((i) => memoryKitScript(q.words[i]) && q.words[i + 1] === 'recurring');
+    const runner = (p) => {
+      const q = table.get(parseInt(p.env?.RECURRING, 10));
+      return isRunner(q) && q.start <= p.start ? q : null;
+    };
+    const atHome = (home) => known.find((r) => r.root === (home ?? '').replace(/\/+$/, '')) ?? null;
+    // A given agent is what its own role says, whatever else its environment has; a supervisor's project is its folder's.
+    const agentRow = (p) => { const { ROLE } = p.env; return rowOf({ session: 'owner', responder: 'service', operator: 'service' }[ROLE] ?? ROLE); };
+    const marked = (p, env, was, up, rows = sessionBounds.kinds) => {
+      for (const row of rows) {
+        if (!row.when.some(([k, ...values]) => env[k] && (!values.length || values.includes(env[k])))) continue;
+        // a home the tmux server gave says nothing of a session that sets none itself
+        const home = row.home === 'known' ? p.env.HOME : env.HOME;
+        let at = atHome(home);
+        if (rows.length === 1 && row.home === 'folder') at = folderOf(p.cwd);
+        if (row.home === 'known' && !at) continue;
+        // the operator has none, whatever home its tmux server has
+        const none = row.kind === 'service' && env.ROLE === 'operator';
+        if (none) at = null;
+        // no project of its own: that of the parent it stands under when that is of its kind, else the one it had, else that of the session it was started in, else its folder's
+        if (!at && !none) { const from = [sessionBounds.parent(table, p) && up?.kind === row.kind ? up : null, was, up].find((s) => s?.root && (s.kind === row.kind || row.kind === 'check')); at = from ? { root: from.root, name: from.project } : folderOf(p.cwd); }
+        if (row.home === 'folder' && !at) continue;
+        const raw = row.kind === 'check' ? env.RECURRING.slice(env.RECURRING.lastIndexOf(':') + 1) : (env.ROLE === 'session' ? p.env : env)[row.name] ?? '';
+        return { kind: row.kind, id: sessionBounds.id(row.kind, at?.root, raw), root: at?.root ?? null, project: at?.name ?? null, name: raw };
+      }
+      return null;
+    };
+    // What one first seen under no session has beside its session's own markers is its tmux server's: a thread's when its
+    // role is another; a check's when it is a worker's or planner's, when a tmux here has the same, or when the check's
+    // runner has gone; a home when it is a supervisor's, whose launch sets none.
+    const servers = procs.filter((p) => isTmux(p) && p.env);
+    const stray = (p, k) => {
+      const { ROLE, RECURRING } = p.env, own = ['worker', 'planner'].includes(ROLE);
+      if (k === 'HOME') return ROLE === 'supervisor' && (!RECURRING || stray(p, 'RECURRING'));
+      if (k === 'THREAD') return own || ROLE === 'supervisor';
+      return k === 'RECURRING' && (own || servers.some((t) => t.env.RECURRING === RECURRING) || !runner(p));
+    };
+    const settle = (p) => {
+      const parent = sessionBounds.parent(table, p);
+      const had = before.get(p.pid), was = had && had.start === p.start ? had : null;
+      const past = before.get(p.ppid), above = parent ? got.get(parent.pid) : past?.start <= p.start ? past : undefined;
+      if (parent && (served.has(parent.pid) || (isTmux(parent) && parent.env))) served.add(p.pid);
+      // unread, it keeps what was known, else what its parent has
+      let own = { ...was?.own }, shared = { ...above?.shared, ...was?.shared };
+      if (p.env) {
+        // Under a tmux that can be asked, what isn't the server's is its own. A role under a shell of none is a pane whose
+        // server went. With its parent missing or unread it can't be told.
+        const loose = !served.has(p.pid) && (!above?.id || !parent?.env || (p.env.ROLE && (isShell(parent) || !parent.words) && !parent.env.ROLE));
+        // with another role it has started another program since: what was its own then may be its shell's
+        const asWas = !!was && (was.own.ROLE ?? was.shared.ROLE) === p.env.ROLE;
+        // what the kit's own program doesn't have, it set for this one: node takes no orphans over, but as process 1
+        const starter = !!parent?.env && !!parent.words && parent.pid !== 1 && sessionBounds.scripts(parent.words).some((i) => memoryKitScript(parent.words[i]));
+        own = {}; shared = {};
+        for (const [k, v] of Object.entries(p.env)) {
+          // a check's: straight under its runner, under what is known to be the check's, or known so itself
+          const check = k === 'RECURRING' && ((!!was?.run && was.own[k] === v) || (!!parent && runner(p) === parent) || (!!parent && !!above?.run && above.own[k] === v));
+          const its = check || (starter && parent.env[k] !== v) || (above?.shared[k] !== v && ((asWas && was.own[k] === v) || (was?.shared[k] !== v && !(loose && stray(p, k)))));
+          (its ? own : shared)[k] = v;
+        }
+        // all that a tmux server has, its panes get
+        if (isTmux(p)) shared = { ...p.env };
+      }
+      // a pane is no part of the check or the owner's session that happened to start its tmux server
+      const up = parent && isTmux(parent) && rowOf(above?.kind)?.job !== 'child' ? null : above;
+      // Not given again, it is one while it runs the same: a child caught between its fork and its exec looks like its
+      // agent. What is a tmux, a database or a server by now was never one.
+      const now = given.has(`${p.pid} ${p.start}`), runs = !now && !was?.agent ? null : p.words ? sessionBounds.id('', p.words.join('\0')) : was?.runs ?? null;
+      const agent = (now || (!!was?.agent && (was.runs ?? runs) === runs)) && !sessionBounds.apart(p.words);
+      // What an agent starts is its session's, whatever markers it sets, but for another agent and a check straight under
+      // its runner; and what a tmux, a database or a server starts goes by its markers again.
+      const row = agent && p.env ? agentRow(p) : null, check = !!parent && runner(p) === parent;
+      // Where it was first seen says who started it: another parent since is one that takes orphans over. Its environment
+      // is needed only under a runner, where it may be a check.
+      const from = was?.from ?? p.ppid, stood = !!parent && !!above?.id && from === p.ppid && !!p.words && (!!p.env || !isRunner(parent));
+      // an agent not given at this look, whose command line can't be read, may be a child of one that is a tmux by now
+      const leads = !!parent && (above?.agent ? !!parent.words || given.has(`${parent.pid} ${parent.start}`) : !!parent.words && !sessionBounds.apart(parent.words));
+      const led = !agent && !check && stood && leads && (above.agent || above.led);
+      const stays = !agent && !check && !led && !!was?.led;
+      const mine = p.env && !led && !stays ? (row && marked(p, p.env, was?.agent ? was : null, null, [row])) ?? (row?.home === 'folder' && !p.cwd ? null : marked(p, own, was?.id ? was : null, up)) : null;
+      // an agent that was never read is no one's yet: what it stands under may be another's
+      const s = led ? above : mine ?? (agent ? (was?.agent && was.id ? was : null) : was?.id ? was : up?.id ? up : null);
+      const e = { pid: p.pid, from, start: p.start, agent, runs: agent ? runs : null, led: led || stays, run: false, own, shared };
+      if (s) {
+        // straight under its runner, under what is so, or so at an earlier look
+        const run = s.kind === 'check' && !sessionBounds.apart(p.words) && (check || (was?.id === s.id && was.run) || (above?.id === s.id && above.run && stood && leads));
+        return got.set(p.pid, { ...e, kind: s.kind, id: s.id, root: s.root, project: s.project, name: s.name, run, by: mine ? 'marker' : was?.id && !led ? 'before' : 'parent' });
+      }
+      const f = folderOf(p.cwd), tree = f && /^\/\.worktrees\/([^/]+)/.exec(p.cwd.slice(f.root.length))?.[1];
+      got.set(p.pid, { ...e, kind: tree ? 'folder' : 'none', id: null, root: tree ? f.root : null, project: tree ? f.name : null, name: tree || null, by: tree ? 'folder' : 'none' });
+    };
+    const upwards = (p) => {
+      // parents first; a table read while processes came and went can hold a circle, which open ends
+      const chain = [], open = new Set();
+      for (let q = p; q && !open.has(q.pid); q = sessionBounds.parent(table, q)) { chain.push(q); open.add(q.pid); if (got.has(q.pid)) break; }
+      return chain;
+    };
+    for (const p of procs) if (!got.has(p.pid)) for (const q of upwards(p).reverse()) if (!got.has(q.pid)) settle(q);
+    // one that this look missed is remembered for the next
+    for (const [pid, e] of before) if (!got.has(pid) && !e.missed) got.set(pid, { ...e, missed: true });
+    return got;
+  },
+  // Map(id → { id, kind, project, name, processes, memory, agents: [pid] }): each session's totals.
+  sessions(procs, owners) {
+    const out = new Map();
+    for (const p of procs) {
+      const e = owners.get(p.pid);
+      if (!e?.id || e.start !== p.start) continue;
+      if (!out.has(e.id)) out.set(e.id, { id: e.id, kind: e.kind, project: e.project, name: e.name, processes: 0, memory: 0, agents: [] });
+      const s = out.get(e.id);
+      s.processes++; s.memory += isBytes(p.memory) ? p.memory : 0;
+      if (e.agent) s.agents.push(p.pid);
+    }
+    return out;
+  },
+  // What a session may use, and the machine's marks: { off, processes, memory, temp, tmp, marks: { tmp, volume, memory },
+  // set, problem }. text is bounds.json's, null when there is none; machine is { memory, volume, tmpLimit } in bytes.
+  bounds(text, { memory = null, volume = null, tmpLimit = null } = {}) {
+    const G = MEMORY_GIB, some = (v) => isBytes(v) && v > 0;
+    const b = {
+      off: false, processes: 600, memory: some(memory) ? Math.max(4 * G, Math.floor(memory / 6)) : 4 * G, temp: 10 * G, tmp: G / 2,
+      marks: { tmp: some(tmpLimit) ? G : null, volume: some(volume) ? Math.min(50 * G, Math.floor(volume / 10)) : null, memory: some(memory) ? Math.floor(memory * 0.85) : null },
+      set: [], problem: null,
+    };
+    if (text === null || text === undefined) return b;
+    let o;
+    try { o = JSON.parse(text); } catch { o = undefined; }
+    if (!memoryIsMap(o) || o.v !== 1) return { ...b, problem: `the bounds file is ${String(text).trim() === '' ? 'empty' : o === undefined ? 'not JSON' : 'not a session-bounds@1 object'}: the defaults apply` };
+    const bad = [];
+    const take = (to, from, k, ok, name) => { if (!Object.hasOwn(from, k)) return; if (ok(from[k])) { to[k] = from[k]; b.set.push(name); } else bad.push(name); };
+    take(b, o, 'off', (v) => typeof v === 'boolean', 'off');
+    for (const k of ['processes', 'memory', 'temp', 'tmp']) take(b, o, k, some, k);
+    if (memoryIsMap(o.marks)) for (const k of ['tmp', 'volume', 'memory']) take(b.marks, o.marks, k, some, `marks.${k}`);
+    else if (Object.hasOwn(o, 'marks')) bad.push('marks');
+    if (bad.length) b.problem = `the bounds file has a wrong value for ${bad.join(', ')}: the default applies there`;
+    return b;
+  },
+  // A line for bounds.jsonl, built afresh from the contract's fields, or null when it can't be one. The name and the
+  // project are kept only when, with one of roots, they give the session's own id: no other word can pass for them.
+  line(o, { roots = [] } = {}) {
+    if (!memoryIsMap(o) || !['stop', 'peak'].includes(o.type) || !memoryAtOk(o.at)) return null;
+    if (typeof o.session !== 'string' || !/^[0-9a-f]{8}$/.test(o.session) || !sessionBounds.kinds.some((k) => k.kind === o.kind)) return null;
+    const l = { v: 1, type: o.type, at: o.at, session: o.session, kind: o.kind };
+    const at = typeof o.name !== 'string' ? undefined : [...roots, null].find((r) => sessionBounds.id(o.kind, r?.root.replace(/\/+$/, ''), o.name) === o.session);
+    if (at !== undefined) { if (at) l.project = at.name; if (/^[a-z][a-z0-9]*(-[a-z0-9]+)*$/.test(o.name)) l.name = o.name; }
+    if (o.type === 'stop') {
+      if (['processes', 'memory', 'temp', 'tmp'].includes(o.over)) l.over = o.over;
+      if (['tmp', 'volume', 'memory'].includes(o.mark)) l.mark = o.mark;
+      if (!l.over && !l.mark) return null;
+    }
+    for (const k of o.type === 'stop' ? ['used', 'bound', 'processes', 'bytes'] : ['processes', 'memory', 'temp', 'tmp']) if (isCount(o[k])) l[k] = o[k];
+    if (o.type === 'stop' && o.dry === true) l.dry = true;
+    return l;
+  },
+  // bounds.jsonl's text: { lines, skipped }. A torn line, one of another version or with no type, and a stop or
+  // peak with no session or time is skipped; a newer type is left out.
+  read(text) {
+    const lines = [];
+    let skipped = 0;
+    for (const t of String(text ?? '').split('\n')) {
+      if (!t.trim()) continue;
+      let l = null;
+      try { l = JSON.parse(t); } catch {}
+      const known = ['stop', 'peak'].includes(l?.type);
+      if (memoryIsMap(l) && l.v === 1 && typeof l.type === 'string' && !known) continue;
+      if (!memoryIsMap(l) || l.v !== 1 || !known || !memoryAtOk(l.at) || typeof l.session !== 'string') skipped++;
+      else lines.push(l);
+    }
+    return { lines, skipped };
+  },
+  STOPS: 3, WITHIN_MS: 6 * 3600000, ONE_STOP_MS: 600000, SUSPECT_MS: 600000, GROWING: 0.5,
+  // a list from a file: null is an empty one, and an entry that isn't an object is left out
+  list: (xs) => (Array.isArray(xs) ? xs.filter(memoryIsMap) : []),
+  // Who brought the box down, a row for each boot of a restart loop: { at, loop, session, why }, why 'growing', 'last' or
+  // null. starts: [{ at, session }], workers' and planners' alone. boots: every boot, [{ at, loop, died, last }]: loop
+  // names the restart loop it is in (null outside one); died is the time of the last look before it, last that look's
+  // [{ session, share }], share being the most the session used of any one of its bounds.
+  deaths({ starts = [], boots = [] } = {}) {
+    const ms = (x) => Date.parse(x.at), list = sessionBounds.list;
+    const from = list(starts).filter((s) => Number.isFinite(ms(s))).sort((a, b) => ms(a) - ms(b));
+    const all = list(boots).filter((b) => Number.isFinite(ms(b))).sort((a, b) => ms(a) - ms(b));
+    return all.flatMap((b, i) => {
+      if (!b.loop) return [];
+      const row = { at: b.at, loop: b.loop, session: null, why: null }, died = Date.parse(b.died);
+      if (!Number.isFinite(died)) return [row];
+      const life = from.filter((s) => ms(s) <= died && (i === 0 || ms(s) >= ms(all[i - 1])));
+      const order = new Map(life.map((s, n) => [s.session, n]));
+      const grew = list(b.last).filter((x) => order.has(x.session) && x.share > sessionBounds.GROWING).sort((x, y) => y.share - x.share || order.get(y.session) - order.get(x.session))[0];
+      if (grew) return [{ ...row, session: grew.session, why: 'growing' }];
+      const late = life.at(-1);
+      return [late && died - ms(late) <= sessionBounds.SUSPECT_MS ? { ...row, session: late.session, why: 'last' } : row];
+    });
+  },
+  // { held, why, count, of } for session { id, kind }: why 'stops', 'growing' or 'suspect'; count of `of` is where its
+  // stops stand now. stops: bounds.jsonl's lines; clears: [{ at, session }]; starts and boots as deaths takes them.
+  held(session, { stops = [], clears = [], starts = [], boots = [], now, off = false } = {}) {
+    const B = sessionBounds, may = !!B.kinds.find((k) => k.kind === session.kind)?.held;
+    const mine = (xs, what) => B.list(xs).filter((x) => x.session === session.id && Number.isFinite(Date.parse(x.at))).map((x) => ({ t: Date.parse(x.at), what, x }));
+    // in the order they happened; at the same moment a stop and a death come before a clear
+    const all = [...mine(B.list(stops).filter((s) => s.type === 'stop' && s.over && !s.dry), 'stop'), ...mine(B.deaths({ starts, boots }), 'death'), ...mine(clears, 'clear')].sort((a, b) => a.t - b.t);
+    let why = null, cleared = -Infinity, last = -Infinity, counted = [], suspected = new Set();
+    for (const { t, what, x } of all) {
+      if (what === 'stop') {
+        // the rest of one accident belongs to its first stop, also across a clear
+        if (t - last < B.ONE_STOP_MS) continue;
+        last = t;
+        counted.push(t);
+        if (t - cleared <= B.WITHIN_MS || t - (counted.at(-B.STOPS) ?? -Infinity) <= B.WITHIN_MS) why ??= 'stops';
+      } else if (what === 'death') {
+        if (x.why === 'growing') why ??= 'growing';
+        else if (suspected.has(x.loop)) why ??= 'suspect';
+        else suspected.add(x.loop);
+      } else if (why) { why = null; cleared = t; counted = []; suspected = new Set(); }
+      if (!may) why = null;
+    }
+    return { held: why !== null && !off, why: off ? null : why, count: counted.filter((t) => now - t <= B.WITHIN_MS).length, of: now - cleared <= B.WITHIN_MS || counted.some((t) => t - cleared <= B.WITHIN_MS) ? 1 : B.STOPS };
+  },
+};
 /* box-memory end */

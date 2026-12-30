@@ -206,6 +206,14 @@ test('a dependency that doesn\'t exist, or was closed unmerged, and a cycle are 
   assert.deepEqual(mine, ['ticket:ch-02-bad fix-dependency:ch-01-gone', 'ticket:ch-03-ca break-cycle:ch-04-cb']);
 });
 
+test('blocked behind a dependency closed unmerged or in a cycle, or down a chain to one: status never reads it as waiting TO MERGE', () => {
+  world([{ id: 'ch-01-gone', superseded: 'ch-09-other' }, { id: 'ch-02-bad', deps: ['ch-01-gone'], phase: 'blocked' }, { id: 'ch-03-ca', deps: ['ch-04-cb'], phase: 'blocked' }, { id: 'ch-04-cb', deps: ['ch-03-ca'], phase: 'blocked' }, { id: 'ch-05-root' }, { id: 'ch-06-fine', deps: ['ch-05-root'], phase: 'blocked' }, { id: 'ch-07-on-cycle', deps: ['ch-03-ca'], phase: 'blocked' }, { id: 'ch-08-on-bad', deps: ['ch-02-bad'], phase: 'blocked' }], H);
+  const rows = ok(old, ['status'], SUP).split('\n');
+  const row = (id) => rows.find((l) => l.includes(` ${id} `)) ?? '';
+  for (const id of ['ch-02-bad', 'ch-03-ca', 'ch-04-cb', 'ch-07-on-cycle', 'ch-08-on-bad']) assert.doesNotMatch(row(id), /TO MERGE/, `${id}: ${row(id)}`);
+  assert.match(row('ch-06-fine'), /WAITING ON ch-05-root TO MERGE\]/, 'the control');
+});
+
 test('graph --shape names the critical path, classes a whole-file edge as a collision, and parallelism-low names the cut', () => {
   const ts = Array.from({ length: 7 }, (_, i) => ({ id: `ch-0${i + 1}-s${i}`, deps: i ? [`ch-0${i}-s${i - 1}`] : [], touches: i >= 1 && i <= 3 ? ['src/big.js', `t${i}/**`] : [`t${i}/**`] }));
   ts[1].touches = ['src/big.js'];

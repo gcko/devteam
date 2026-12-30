@@ -8,7 +8,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { gitShim, json, write } from './lib/kit.mjs';
 import { kitFns } from './lib/kit-code.mjs';
 import { cliRead } from './lib/cli-source.mjs';
-import { MIN, F, old, ok, g, SUP, sup, gd, G, RUN, sv, W, add, phase, ask, tell, on, put, commit, final, main, ticket, world, movesNow, move, metrics, said, statusOf, SEVEN, inLine, H } from './lib/merge-line-fixture.mjs';
+import { MIN, F, old, ok, g, SUP, sup, gd, G, RUN, sv, W, add, phase, message, ask, tell, on, put, commit, final, main, ticket, world, movesNow, move, metrics, said, statusOf, SEVEN, inLine, H } from './lib/merge-line-fixture.mjs';
 
 test('seven approved, no merge request, a landing an hour ago: all wait to merge, no finding, the goal waits; with 3 h and no landing, one finding and the goal is stalled', () => {
   world(SEVEN);
@@ -285,4 +285,70 @@ test('blocked with a merge-request but a dependency not landed stays out of line
   assert.equal(json(ok(old, ['status', '--json'], SUP)).tickets.find((r) => r.id === 'ch-01-a').merge_line, undefined);
   ask('ch-01-a', 30 * MIN);
   assert.equal(json(ok(old, ['status', '--json'], SUP)).tickets.find((r) => r.id === 'ch-01-a').merge_line.n, 1);
+});
+
+// A merge-request sent before its dependencies merged is a chain wait, not a turn: it neither heads the
+// line nor runs its stall clock, status reads it as waiting on them, and nothing calls it stuck.
+test('approved and asking to merge before its dependency merged: out of line, WAITING ON <dep> TO MERGE, the line not STALLED, no supervisor finding', () => {
+  const W0 = { ...SEVEN[0], ticket: { depends_on: ['ch-40-dep'] } };
+  world([W0, SEVEN[1]], 5 * H);
+  ticket('ch-40-dep');
+  const req = ask('ch-01-a', 2 * H);
+  let ms = movesNow();
+  assert.ok(!['merge-line', 'merge-it', 'give-word', 'answer-message'].includes(move('ch-01-a', ms).move), JSON.stringify(move('ch-01-a', ms)));
+  assert.equal(move('ch-01-a', ms).ref?.id, 'ch-40-dep', 'its move is its chain\'s');
+  assert.notEqual(move('ch-02-b', ms).flag, 'stalled', 'the one that could land is not behind a stopped line');
+  assert.match(statusOf('ch-01-a'), /\[awaiting-word, \d+m WAITING ON ch-40-dep TO MERGE\]/);
+  assert.doesNotMatch(statusOf('ch-02-b'), /STALLED|of 2/, 'alone among those that could land');
+  assert.match(statusOf('ch-02-b'), /WAITING ON SUPERVISOR TO MERGE\]/);
+  const kinds = (m) => m.findings.filter((x) => x.subject.includes('ch-01-a') || x.subject === req || /merge-line/.test(x.subject)).map((x) => `${x.kind} ${x.subject}`);
+  assert.deepEqual(kinds(metrics()), [], 'no waiting-on-supervisor, unanswered-message, or merge-line stall on it');
+  // the control: the same with its dependency landed heads a line of two, stopped 5 h after the landing
+  main([{ lands: 'ch-40-dep', ago: 6 * H }]);
+  assert.match(statusOf('ch-01-a'), /WAITING TO MERGE: 1 of 2, last landing 5 h ago, STALLED\]/);
+  // blocked with only its early request standing: the same chain wait
+  world([W0, SEVEN[1]], 5 * H);
+  ticket('ch-40-dep');
+  const r = ask('ch-01-a', 30 * MIN);
+  phase('ch-01-a', 'blocked', 15 * MIN);
+  ms = movesNow();
+  assert.ok(!['merge-line', 'merge-it', 'answer-message'].includes(move('ch-01-a', ms).move), JSON.stringify(move('ch-01-a', ms)));
+  assert.doesNotMatch(statusOf('ch-02-b'), /STALLED/);
+  assert.deepEqual(metrics().findings.filter((x) => x.subject.includes('ch-01-a') || x.subject === r).map((x) => `${x.kind} ${x.subject}`), [], 'no blocked or unanswered-message on it');
+  // a blocked note naming the dependency is free text (a real question, often): the supervisor's to answer
+  message('ch-01-a', { kind: 'blocked', text: 'ch-40-dep is not merged: should I stub it?' }, 10 * MIN);
+  phase('ch-01-a', 'blocked', 5 * MIN);
+  assert.equal(move('ch-01-a').move, 'answer-message');
+});
+
+test('merging behind an unmerged dependency is a dependency wait (merge refuses it); final review idle after its request waits on it however silent, and works again with a new line', () => {
+  const W0 = { ...SEVEN[0], ticket: { depends_on: ['ch-40-dep'] } };
+  for (const req of [false, true]) {
+    world([W0, SEVEN[1]]);
+    ticket('ch-40-dep');
+    if (req) ask('ch-01-a', 30 * MIN);
+    phase('ch-01-a', 'merging', 20 * MIN);
+    const m = move('ch-01-a');
+    assert.deepEqual([m.move !== 'merge-it', m.ref?.id], [true, 'ch-40-dep'], `merging, request ${req}: ${JSON.stringify(m)}`);
+  }
+  // finals approved, its request sent, then idle on the dependency (worker.md): silent past stale with its
+  // window and agent live is no stall
+  world([{ ...W0, phase: 'final-review' }, SEVEN[1]]);
+  ticket('ch-40-dep');
+  const req = ask('ch-01-a', 2 * H);
+  let ms = movesNow();
+  assert.equal(move('ch-01-a', ms).ref?.id, 'ch-40-dep', JSON.stringify(move('ch-01-a', ms)));
+  assert.match(statusOf('ch-01-a'), /\[final-review, 120m WAITING ON ch-40-dep TO MERGE\]/);
+  let k = said().filter((x) => x.includes('ch-01-a') || x.includes(req));
+  assert.deepEqual(k, [], 'no stale-worker, unanswered-message or move finding');
+  // a real line since its request: it is working again, so its own moves and findings stand
+  message('ch-01-a', { kind: 'info', text: 'found a bug, fixing it' }, 30 * MIN);
+  ms = movesNow();
+  assert.equal(move('ch-01-a', ms).move, 'answer-message', JSON.stringify(move('ch-01-a', ms)));
+  assert.doesNotMatch(statusOf('ch-01-a'), /TO MERGE/);
+  k = said();
+  assert.ok(k.includes(`unanswered-message ${req}`), k.join('; '));
+  // a new merge-request after that line: lines count from the newest request, so it waits on its dependency again
+  ask('ch-01-a', 20 * MIN);
+  assert.equal(move('ch-01-a').ref?.id, 'ch-40-dep', JSON.stringify(move('ch-01-a')));
 });

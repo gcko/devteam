@@ -14,6 +14,7 @@ import { SHELLS } from './sessions.mjs';
 import { SKIP_PERMISSIONS } from './accounts.mjs';
 import { SUPERVISOR_UP_CHECK } from './state.mjs';
 import { SUPERVISOR_UP_FILE } from './state.mjs';
+import { accountsMove } from './accounts.mjs';
 import { boxHealthProblem } from './hub/health.mjs';
 import { capBytes } from './threads.mjs';
 import { cmdMachineMemory } from './hub/memory.mjs';
@@ -726,7 +727,7 @@ export function promptReadable(pane, s, mark = sh('tmux', ['display', '-p', '-t'
   sh('tmux', ['set-option', '-p', '-t', pane, '@devteam-prompt-readable', String(Date.now())]);
   return true;
 }
-export const machineUsage = 'usage: machine status [--questions | --knowledge] [--in <dir>…] [--notes <file>] | machine tell <repo> <message> | machine alert <text> | machine alert --clear | machine limit-state <pane> | machine pane-state <pane> | machine memory [--since 24h] [--per-ticket] [--json] | machine health [--json] | machine boot-notice | machine events [n] | machine prune [--quick] [--apply] [--json] [--only <class>[,<class>…]] | machine prune --restore [<id>|<path>|<run>]';
+export const machineUsage = 'usage: machine status [--questions | --knowledge] [--in <dir>…] [--notes <file>] | machine tell <repo> <message> | machine alert <text> | machine alert --clear | machine limit-state <pane> | machine pane-state <pane> | machine memory [--since 24h] [--per-ticket] [--json] | machine health [--json] | machine accounts [--use ccswap [--approved <question>] | --use claude-swap] | machine boot-notice | machine events [n] | machine prune [--quick] [--apply] [--json] [--only <class>[,<class>…]] | machine prune --restore [<id>|<path>|<run>]';
 // tell and alert speak on the machine: the operator's, or the owner's at a terminal; never a session
 // in a fleet, which would be speaking as someone else.
 export function machineSpeaker(what) {
@@ -751,6 +752,7 @@ export function cmdMachine() {
   if (sub === 'boot-notice') return machineBootNotice();
   if (sub === 'events') return machineEvents();
   if (sub === 'prune') return machinePrune();
+  if (sub === 'accounts') return accountsMove(flags.use === undefined ? undefined : flagStr('use') ?? '', { approved: flags.approved === undefined ? null : flagStr('approved') ?? '' });
   if (sub === 'status') return flags.questions ? machineQuestions() : flags.knowledge ? machineKnowledge() : machineStatus();
   die(machineUsage, 2);
 }

@@ -375,6 +375,8 @@ const EDITS = {
   'Back to the question (#926)': (s) => s.replace('</bar>', `${QA_BACK}$&`),
   'one line for no subject (#925)': (s) => s.replace(/<details class="tl-ctx"><summary>(<i class="icon-message-circle"[^]*?)<\/summary><\/details>/, '<div class="tl-ctx tl-ctx-line">$1</div>'),
   "the goal chip's link (#925)": (s, name) => (name === "the feed's question row" ? s.replace('<span class="sj-chip">', '<span class="sj-chip" data-sj-peek="#goal/g-1">') : s),
+  'the hold read out (kit-2266)': (s) => s.replace('id="tl-c-turns"></div>', '$&<div class="tl-sr" id="tl-c-said" role="status" aria-live="polite"></div>'),
+  'Send an icon (kit-2266)': (s) => s.replace('<button type="button" data-tl-send>Send</button>', '<button type="button" class="tl-send" data-tl-send aria-label="Send" title="Send"><i class="icon-arrow-up" aria-hidden="true"></i></button>'),
   "the question's error line gone (#1244)": (s) => s.replace('<div class="err small"></div>', ''),
 };
 const edited = (name, without = null) => Object.entries(EDITS).reduce((s, [n, f]) => (n === without ? s : f(s, name)), BEFORE[name]);
@@ -532,18 +534,21 @@ test("a message too long to keep is refused in the page's words (#967)", async (
 });
 test('a Send on its way past 5 seconds says how long, until the server answers (#1295)', async (t) => {
   t.mock.timers.enable({ apis: ['setInterval', 'Date'] });
-  const s = await send();
-  const p = s.go('hello'), err = s.el['e-tl'];
+  // the chat's line, as tlCardBody draws it for a Send on its way (kit-2266)
+  const line = { textContent: 'Sending…' };
+  const s = await send({ els: { 'tl-c-turns': { querySelector: (q) => (q === '.tl-wait.own' ? line : null) } } });
+  const p = s.go('hello');
   p.apply();
   t.mock.timers.tick(4000);
-  assert.equal(err.textContent, '');
+  assert.equal(line.textContent, 'Sending…');
   t.mock.timers.tick(3000);
-  assert.equal(err.textContent, "Still sending: 7 s so far. The server hasn't answered yet.");
+  assert.equal(line.textContent, "Still sending: 7 s so far. The server hasn't answered yet.");
   globalThis.window = { unflash() {} };
   try { p.onOk({ out: 't-1\n' }); } finally { delete globalThis.window; }
-  assert.equal(err.textContent, '');
+  assert.equal(line.textContent, 'Sending…', 'answered: until a read shows the turn');
   t.mock.timers.tick(5000);
-  assert.equal(err.textContent, '', 'and stays gone');
+  assert.equal(line.textContent, 'Sending…', 'and no count again');
+  assert.equal(s.el['e-tl'].textContent, '', 'nothing under the field');
 });
 
 // final-1 F1: until kit-1761 fills sjCard, the head is today's <details>; tlCtx gives '' in a question's view, so a head

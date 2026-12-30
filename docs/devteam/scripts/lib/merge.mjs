@@ -19,12 +19,13 @@ import { ciFixApproval } from './pr-checks.mjs';
 import { citing } from './questions.mjs';
 import { cmdMergeHold } from './world-model.mjs';
 import { componentsOf } from './graph.mjs';
+import { correctionOf } from './log-sync.mjs';
 import { covered } from './observe.mjs';
+import { decideAndAppend } from './engine/guard.mjs';
 import { decisionFor } from './questions.mjs';
 import { deployingFiles } from './world-model.mjs';
 import { detachedWorktree } from './pr-checks.mjs';
 import { die } from './base.mjs';
-import { dropLogCache } from './log-sync.mjs';
 import { execFileSync } from 'node:child_process';
 import { fetchMain } from './log-sync.mjs';
 import { fileParts } from './graph.mjs';
@@ -58,6 +59,7 @@ import { ladder } from './links.mjs';
 import { landRecords } from './world-model.mjs';
 import { landedSha } from './graph.mjs';
 import { leafWords } from './graph.mjs';
+import { lineFits } from './log-sync.mjs';
 import { loadSettings } from './settings.mjs';
 import { logGet } from './log-sync.mjs';
 import { logObjects } from './log-sync.mjs';
@@ -113,8 +115,10 @@ import { sessionRepoCi } from './world-model.mjs';
 import { sessionWallFails } from './world-model.mjs';
 import { setMainLogCache } from './repos.mjs';
 import { settingsAt } from './settings.mjs';
+import { shq } from './scores.mjs';
 import { slug } from './base.mjs';
 import { spawnSync } from 'node:child_process';
+import { spendLost } from './engine/guard.mjs';
 import { supervisorOnly } from './log.mjs';
 import { ticketMode } from './holds.mjs';
 import { tickets } from './graph.mjs';
@@ -160,6 +164,7 @@ export function cmdMerge() {
   const held = id && !dry && !landedOutside ? mergeHoldOf(R.name) : null;
   if (held && !held.ended) die(`${R.name}'s merges are held until ${held.until.slice(0, 16)}Z: ${held.reason}. Merge once it ends, or lift it first: merge release ${R.name}`);
   const viaGit = S.forge === 'git';
+  const typedPr = ['title', 'body-file'].filter((k) => flagStr(k)).map((k) => ` --${k} ${shq(flagStr(k))}`).join('');
   if (viaGit && !flagStr('title') && !flagStr('body-file')) {
     // The PR, with no forge: run/pr/<branch>.md in home's run/ (ticket ids are unique across
     // repos), a '# <title>' line then the body (worker.md §8).
@@ -310,6 +315,13 @@ export function cmdMerge() {
   // A chore PR that changes files outside project/ (the agent config, the forge config) carries an
   // owner answer; real kit files need it in a kit class (KIT_CLASSES). project/ files are the supervisor's.
   let approved = flagStr('approved') ?? null;
+  // the answer and the decision this merge rests on, as its checks below read them
+  const restsOn = () => {
+    const d = flagStr('decision') ? logGet(flagStr('decision')) : null;
+    const said = (q) => { const v = q?.startsWith('q-') && logGet(q)?.type === 'question' ? questionView(logGet(q)) : null; return v && [v.status, v.answer, v.label, v.answered_at]; };
+    return [[approved, said(approved)], [d?.approved_by, said(d?.approved_by)], [d?.id, d && correctionOf(d)?.at]].map(([on, v]) => [on, JSON.stringify(v ?? null)]);
+  };
+  const rested = restsOn();
   let standing = null;
   // gates this PR adds as the supervisor's own call (gateAdditions): run at its head below, and
   // logged as their own gate-add act once it lands
@@ -671,21 +683,50 @@ export function cmdMerge() {
   // landed), then the code. A code landing that fails after them leaves home with the records, their
   // own act logged, and the link without the code and no act for it; merge again re-checks and lands
   // only the code.
+  // What has landed is recorded however long the log is busy, and nothing drops its line (log-engine@1 §5): an
+  // answer or decision that changed since the checks adds a warning to an act (rests). It returns the line, or
+  // null, said aloud, when it can't be written at all.
+  // once: for --landed, which has done nothing itself: looked at with the rest, and it may still refuse.
+  const record = (l, { rests = false, once = null } = {}) => {
+    let warning = '';
+    try {
+      const r = decideAndAppend({
+        keepWaiting: !once, by: 'supervisor', outside: () => '',
+        read: () => ({ state: rests ? restsOn() : rested, path: 'full', reason: 'no-index-yet' }),
+        check: (now) => { once?.(); return [...new Set(now.filter(([, v], i) => v !== rested[i][1]).map(([on]) => on))].join(' and '); }, // what changed
+        watch: (x) => (rests && ['question', 'decision'].includes(x.type)) || (!!once && x.type === 'act'),
+        lines: (changed, _, unchecked) => {
+          warning = !rests ? '' : changed ? `; warning: ${changed} changed while this ${once ? 'was checked' : 'landed'}` : unchecked ? '; warning: the log was too busy to check its approval again as this was saved' : '';
+          const said = { ...l, ...(l.what ? { what: `${l.what}${warning}` } : {}) };
+          return [warning && !lineFits(said, 'supervisor') ? l : said]; // a warning never costs the line
+        },
+      });
+      if (warning) warn(`merged${warning}`);
+      return r.written[0];
+    } catch (e) {
+      if (once) die(e?.message ?? String(e));
+      warn(`this landed, but its line could not be written (${e?.message ?? e}): ${String(l.what ?? l.detail).slice(0, 400)}`);
+      return null;
+    }
+  };
   // records adopted above (recOwn): their act, now that every check passed
   if (recOwn) {
-    const ra = appendLog({ type: 'act', class: 'merge-word', what: `merged home's ticket/${id} at ${rec.sha}: the records of ${id}, ahead of its code in ${R.name}`, refs: [], reversible: false }, 'supervisor');
-    out(`the records of ${id} at ${rec.sha.slice(0, 12)} are on home's ${repo('home').settings.main_branch} in the kit's own records merge ${recOwn.tip.slice(0, 12)}: logged their landing (${ra.id})`);
+    const ra = record({ type: 'act', class: 'merge-word', what: `merged home's ticket/${id} at ${rec.sha}: the records of ${id}, ahead of its code in ${R.name}`, refs: [], reversible: false });
+    out(`the records of ${id} at ${rec.sha.slice(0, 12)} are on home's ${repo('home').settings.main_branch} in the kit's own records merge ${recOwn.tip.slice(0, 12)}: ${ra ? `logged their landing (${ra.id})` : 'their landing is still not in the log'}`);
   }
-  const rerun = `merge ${id ? id : plan ? `--plan ${plan}` : sessionT ? `--session ${sessionT}` : `--chore ${chore}`}${approved ? ` --approved ${approved}` : ''}`;
+  const given = `${approved ? ` --approved ${approved}` : ''}${flagStr('decision') ? ` --decision ${flagStr('decision')}` : ''}${flags.force ? ' --force' : ''}${flags['no-gates'] ? ' --no-gates' : ''}${typedPr}`;
+  const rerun = `merge ${id ? id : plan ? `--plan ${plan}` : sessionT ? `--session ${sessionT}` : `--chore ${chore}`}${given}`;
   if (rec && !rec.landed) {
+    const lost = spendLost();
+    if (lost) die(lost);
     const why = landRecords(id, rec, R.name);
     if (why?.maybe) die(`the records of ${id} may have landed in home (${why.maybe}): run ${rerun} again; it recognises the kit's own records merge and logs their act, or lands them`);
     if (why) die(`the records of ${id} did not land in home (${why}); nothing landed: verify from the start`);
     // Its own act, logged as it lands: the merge it made on home's main is named by what merge did,
     // never inferred from git later (a subject, a tree or a parent is anything anyone can push). No
     // refs: the ticket isn't merged until its code lands (merged-without-merge reads merge-word refs).
-    const ra = appendLog({ type: 'act', class: 'merge-word', what: `merged home's ticket/${id} at ${rec.sha}: the records of ${id}, ahead of its code in ${R.name}`, refs: [], reversible: false }, 'supervisor');
-    out(`landed the records of ${id} at ${rec.sha.slice(0, 12)} in home (${ra.id})`);
+    const ra = record({ type: 'act', class: 'merge-word', what: `merged home's ticket/${id} at ${rec.sha}: the records of ${id}, ahead of its code in ${R.name}`, refs: [], reversible: false });
+    out(`landed the records of ${id} at ${rec.sha.slice(0, 12)} in home (${ra?.id ?? 'not in the log'})`);
   }
   // The code lands onto the main the checks judged (kit-162): what they cleared holds only there.
   // A fetch that fails or times out can't tell: it refuses, never clears (T3-1). The landing's git
@@ -727,6 +768,8 @@ export function cmdMerge() {
         // the merge's own sha, before its push: the only landing a rerun adopts (final-15 F1)
         const noted = recurringRegistry.recordLanding(recurringRegistry.landingFile(R.name, branch, sha), head, checkedMain);
         if (noted) return `couldn't record the landing merge ${head.slice(0, 12)} before its push (${noted}); nothing pushed`;
+        const lost = spendLost();
+        if (lost) return lost;
         // the checked commit, by sha: never HEAD, read again at push time (final-11 F5)
         const pushed = recurringRegistry.git([...noHooks, 'push', '--quiet', '--no-verify', `--force-with-lease=${mainBranch}:${checkedMain}`, 'origin', `${head}:refs/heads/${mainBranch}`], { cwd: wt });
         if (!pushed.ok) {
@@ -750,7 +793,7 @@ export function cmdMerge() {
     // 60 + 3 x 15 + 2 x 2 = 109 s on gh (with records in home, 218 s for both landings' gh calls).
     // The git fetches are apart: moved()'s is bounded (recurringRegistry.git, 120 s), the one after
     // landing is too (kit-791: 120 s, 240 s with records in home)
-    const gone = moved();
+    const gone = moved() ?? spendLost();
     if (gone) return gone;
     const merged = R.gh(['pr', 'merge', String(pr.number), `--${S.merge_method}`, ...(S.merge_admin === true ? ['--admin'] : []), '--match-head-commit', sha], ghMerge);
     if (merged !== null) return null;
@@ -785,33 +828,40 @@ export function cmdMerge() {
   // when it began) log one act, and the second is refused
   const landedLock = relanded?.outside ? path.join(runDir, 'landings', encodeURIComponent(R.name), `landed-${encodeURIComponent(id)}`) : null;
   if (landedLock) fs.mkdirSync(path.dirname(landedLock), { recursive: true });
-  const logAct = (fn) => (landedLock ? withLock(landedLock, () => {
-    dropLogCache();
+  const once = landedLock ? () => {
     const had = logObjects('act').find((a) => a.class === cls && String(a.what ?? '').startsWith(`merged ${branch} at ${sha}`) && (a.repo ?? null) === (onR.repo ?? null));
     if (had) die(`${branch}${inR} at ${sha.slice(0, 12)}: another run logged its landing meanwhile (${had.id}); nothing logged`);
-    return fn();
-  }) : fn());
+  } : null;
+  const logAct = (fn) => (landedLock ? withLock(landedLock, fn) : fn());
   // A release-production decision is carried out by the release act, never by the merge act.
-  const act = logAct(() => appendLog({ type: 'act', decision: releaseDecision ? undefined : citing(), class: cls, what: `merged ${branch} at ${sha}${rec ? `; records at ${rec.sha} in home` : ''}${relanded?.outside ? `; landed outside merge in ${relanded.tip.slice(0, 12)}, every check run after (merge --landed)` : ''}${['park', 'let-go'].includes(heldBy) ? ` while its goal is ${holdWords(heldBy)}, with --force` : jobsForced ? ` while its goal is ${jobsForced}, with --force` : ''}${standing?.tag ? ` (upstream ${standing.tag} at ${standing.tagSha}, verbatim${standing.policy ? ', under settings.upstream_sync "adopt"' : ''})` : standing ? ` (${standing.what}, under the owner's standing rule)` : ''}${coveredNotes.map((n) => `; ${n}`).join('')}${pinned?.pin ? `; pin ${pinned.pin.name}@${pinned.pin.version} ${pinned.pin.integrity}` : ''}`, refs: id ? [id] : plan ? [plan] : sessionT ? [`session-${sessionT}`] : [`chore-${chore}`], reversible: false, approved_by: approved ?? standing?.rule?.id ?? undefined, ...onR }, 'supervisor'));
+  const act = logAct(() => record({ type: 'act', decision: releaseDecision ? undefined : citing(), class: cls, what: `merged ${branch} at ${sha}${rec ? `; records at ${rec.sha} in home` : ''}${relanded?.outside ? `; landed outside merge in ${relanded.tip.slice(0, 12)}, every check run after (merge --landed)` : ''}${['park', 'let-go'].includes(heldBy) ? ` while its goal is ${holdWords(heldBy)}, with --force` : jobsForced ? ` while its goal is ${jobsForced}, with --force` : ''}${standing?.tag ? ` (upstream ${standing.tag} at ${standing.tagSha}, verbatim${standing.policy ? ', under settings.upstream_sync "adopt"' : ''})` : standing ? ` (${standing.what}, under the owner's standing rule)` : ''}${coveredNotes.map((n) => `; ${n}`).join('')}${pinned?.pin ? `; pin ${pinned.pin.name}@${pinned.pin.version} ${pinned.pin.integrity}` : ''}`, refs: id ? [id] : plan ? [plan] : sessionT ? [`session-${sessionT}`] : [`chore-${chore}`], reversible: false, approved_by: approved ?? standing?.rule?.id ?? undefined, ...onR }, { rests: true, once }));
+  if (!act) {
+    // the way back keeps the answer's one use (log-engine@1 §5): a landing merge of the exact head is logged by merge
+    // --landed, the kit's own while main ends in it by the same merge; a squash or a rebase by no command
+    const on = [approved, flagStr('decision')].filter(Boolean).join(' and ');
+    const byHand = `record it by hand: observe --subject project --kind note --detail "merged ${branch} at ${sha.slice(0, 12)}${on ? ` on ${on}` : ''}, its act not written"${on ? ` (${on} is used by it: carry out nothing else on it)` : ''}`;
+    const after = [gateAdds?.length && 'its new gate', tuned.length && 'the signal tuning it carries out', release && 'its release', pinned?.pin && "the pin's install"].filter(Boolean);
+    die(`${branch}${inR} at ${sha.slice(0, 12)} is on ${mainBranch}, with no act in the log: ${id && (viaGit || S.merge_method === 'merge') ? `merge ${id} --landed${given} checks it where it landed and logs its act` : !id && viaGit ? `run ${rerun} again now: while ${mainBranch} still ends in that merge, it logs its act; once ${mainBranch} has moved on, ${byHand}` : `no command logs it later, so ${byHand}`}${after.length ? `. Not done or logged yet either: ${after.join(', ')}` : ''}`);
+  }
   // Adding a gate is the supervisor's own act (constitutional gate-add), recorded apart from the merge
   // so the owner sees each new check in the act feed and can correct it.
   if (gateAdds?.length) {
-    const ga = appendLog({ type: 'act', class: 'gate-add', what: `added gate${gateAdds.length > 1 ? 's' : ''} ${gateAdds.map(([n, spec]) => `${n} (${JSON.stringify(typeof spec === 'string' ? spec : spec.cmd).slice(0, 200)})`).join(', ')} to settings.gates by merging ${branch} at ${sha}`, refs: [...act.refs, act.id], reversible: false }, 'supervisor');
-    out(`added gate${gateAdds.length > 1 ? 's' : ''} ${gateAdds.map(([n]) => n).join(', ')} (${ga.id})`);
+    const ga = record({ type: 'act', class: 'gate-add', what: `added gate${gateAdds.length > 1 ? 's' : ''} ${gateAdds.map(([n, spec]) => `${n} (${JSON.stringify(typeof spec === 'string' ? spec : spec.cmd).slice(0, 200)})`).join(', ')} to settings.gates by merging ${branch} at ${sha}`, refs: [...act.refs, act.id], reversible: false });
+    out(`added gate${gateAdds.length > 1 ? 's' : ''} ${gateAdds.map(([n]) => n).join(', ')} (${ga?.id ?? 'not in the log'})`);
   }
   for (const d of tuned) {
-    const ta = appendLog({ type: 'act', class: 'signal-tuning', decision: d.id, what: `changed ${d.tuning.key} as ${d.id} decided, by merging ${branch} at ${sha}`, refs: [...act.refs, act.id], reversible: true }, 'supervisor');
-    out(`carried out ${d.id}: ${d.tuning.key} (${ta.id})`);
+    const ta = record({ type: 'act', class: 'signal-tuning', decision: d.id, what: `changed ${d.tuning.key} as ${d.id} decided, by merging ${branch} at ${sha}`, refs: [...act.refs, act.id], reversible: true });
+    out(`carried out ${d.id}: ${d.tuning.key} (${ta?.id ?? 'not in the log'})`);
   }
   if (release) {
-    const rel = appendLog({ type: 'act', class: 'release-production', decision: release.decision, rung: release.rung, what: `released ${release.target}${inR} to production by merging ${branch} at ${sha} (release: merge)`, refs: [release.target, act.id], reversible: false, ...onR }, 'supervisor');
-    out(`released ${release.target}${inR} to production (${rel.id})`);
+    const rel = record({ type: 'act', class: 'release-production', decision: release.decision, rung: release.rung, what: `released ${release.target}${inR} to production by merging ${branch} at ${sha} (release: merge)`, refs: [release.target, act.id], reversible: false, ...onR });
+    out(`released ${release.target}${inR} to production (${rel?.id ?? 'not in the log'})`);
   }
   // The pin after the merge: main's pin installed (layout 1: verified, unused; layout 2: current switched
   // to the folder installed before), best effort: a failure is a finding and the merge stays done.
   if (pinned?.pin) {
     const p = pinned.pin;
-    const note = (kind, detail, key) => appendLog({ type: 'observation', source: 'supervisor', subject: `package:v${p.version}`, kind, detail: detail.slice(0, 900), severity: kind === 'package-pinned' ? 1 : 2, valence: kind === 'package-pinned' ? 1 : -1, source_key: `package-merge:${sha}:${key}`, refs: [act.id] }, 'supervisor');
+    const note = (kind, detail, key) => record({ type: 'observation', source: 'supervisor', subject: `package:v${p.version}`, kind, detail: detail.slice(0, 900), severity: kind === 'package-pinned' ? 1 : 2, valence: kind === 'package-pinned' ? 1 : -1, source_key: `package-merge:${sha}:${key}`, refs: [act.id] });
     for (const s of pinned.skips) note('package-pin-skipped', `merge of ${branch} at ${sha.slice(0, 12)}: the pin check of ${p.name}@${p.version} was skipped (${s.cause}): ${s.why}`, s.cause);
     const i = fetched.ok ? pkgRun(['install']) : { exit: 1, line: `not run: the fetch of ${mainBranch} after the landing failed` };
     if (i.exit === 0) { out(`pin: ${i.line}`); note('package-pinned', `merge of ${branch} at ${sha.slice(0, 12)}: ${i.line}`, 'installed'); } else {
