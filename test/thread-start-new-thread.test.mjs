@@ -72,7 +72,7 @@ test('kit-2315: a thread made after the tick read the log has its session starte
   let said = '';
   tick.stdout.on('data', (d) => { said += d; });
   tick.stderr.on('data', (d) => { said += d; });
-  const ended = new Promise((r) => tick.on('exit', r));
+  const ended = new Promise((r) => tick.on('close', r));
   assert.ok(await until(() => fs.existsSync(held)), `the tick read the log and stopped at its next tmux call: ${said}`);
   // no room as it is written, so the turn is held and the tick is what starts its session
   const { T, said: sent } = newThread(F, 'the first words', FULL);
