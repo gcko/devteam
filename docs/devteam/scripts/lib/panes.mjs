@@ -477,27 +477,31 @@ export function resendSupervisorLostEnter() {
   resendLostEnter(key, target, lines);
 }
 export const paneWaiting = (id) => (activeWorker(id) ? paneWaitingIn(id) : null);
-// What is typed in OpenCode's input ('' when empty), or null with none on the screen: the rows with a bar at their
-// left over its closing edge, as wide as that edge (a sidebar can stand beside it), less its last filled one, the
-// model's.
-export function barDraft(screen) {
+// OpenCode's input, or null with none on the screen: the rows with a bar at their left over its closing edge, as
+// wide as that edge (a sidebar can stand beside it), less its last filled one, the model's. An edge with a prompt
+// mark or a rule under it is a quote of one, above the pane's own box. text: what is typed there ('' when empty).
+// full: it has the 6 rows it scrolls from at the least, so its start may be out of sight.
+export function barBox(screen) {
   const e = screen.findLastIndex((l) => /^\s*╹▀{8,}/.test(l));
-  if (e < 0) return null;
+  if (e < 0 || screen.slice(e + 1).some((l) => ANY_RULE.test(l) || PANE_INPUT.test(l.trim()))) return null;
   const from = screen[e].indexOf('╹');
   const to = from + /^╹▀+/.exec(screen[e].slice(from))[0].length;
   const rows = [];
   for (let i = e - 1; i >= 0 && screen[i][from] === '┃'; i--) rows.unshift(screen[i].slice(from + 1, to).trim());
-  const filled = rows.filter(Boolean);
-  return filled.length ? filled.slice(0, -1).join(' ') : null;
+  const typed = rows.slice(1, rows.findLastIndex(Boolean)); // under its blank top row, over the model's
+  if (typed.length && !typed.at(-1)) typed.pop();
+  return rows.some(Boolean) ? { text: typed.filter(Boolean).join(' '), full: typed.length >= 6 } : null;
 }
+// A list or dialog of OpenCode's over its screen: its title row ends in the key that closes it. An Enter there picks.
+export const barMenu = (screen) => screen.some((l) => /\S\s{2,}esc(\s{3,}.*)?$/.test(l)) && screen.some((l) => /^\s*╹▀{8,}/.test(l));
 // What is typed in a pane's input box ('' when empty), or null with none: OpenCode's, or the lowest box between two rules, to
 // the first rule under it drawn as its top one is (one typed in the draft is words), else, for an agent that draws none, what paneDraftIn
 // reads and the rows right under it, to a blank one or the harness's chrome (a long line wrapped).
 export function boxDraft(target) {
   const screen = paneScreen(target);
   if (paneAskingIn(screen)) return null; // a dialog stands where the box was: what is above it is the conversation
-  const bar = barDraft(screen);
-  if (bar !== null) return bar;
+  const bar = barBox(screen);
+  if (bar) return bar.text;
   const lines = unboxed(screen);
   for (let i = lines.length - 1; i >= 0; i--) {
     if (!PANE_INPUT.test(lines[i].trim()) || inputBoxAt(lines, i, lines.length) === null) continue;
@@ -522,6 +526,7 @@ export const rowEnds = (l) => BOX_ONLY.test(l) || PANE_TOKENS.test(l) || !paneNo
 // or a reply from a footer: pressed only when nothing at all follows it, raised when up to
 // 8 rows do, and past that the conversation has moved on.
 export function lineIn(target, rec) {
+  if (barMenu(paneScreen(target))) return 'asking';
   const box = sessionBox(target, rec);
   if (!box) return 'gone';
   if (box.kind === 'kit') return 'kit';
@@ -529,7 +534,7 @@ export function lineIn(target, rec) {
   const screen = paneScreen(target);
   if (paneAskingIn(screen)) return 'asking';
   const lines = unboxed(screen);
-  if (barDraft(screen) !== null) return 'gone';
+  if (barBox(screen)) return 'gone';
   if (!lines.some((l) => l.trim())) return 'unseen'; // tmux didn't answer, or the pane isn't drawn yet
   const tail = squash(rec.text).slice(-40);
   const mark = lines.findLastIndex((l) => PANE_INPUT.test(l.trim()));
@@ -563,6 +568,12 @@ export function sessionBox(target, rec = null) {
   const sent = squash(mine.text);
   if (draft.startsWith(sent)) {
     if (!pastedAfter(draft.slice(sent.length), mine.text)) return { kind: 'kit', ...mine };
+  }
+  // OpenCode's input scrolled: the line's end is all that shows of it, or words after it have pushed it out of sight
+  if (barBox(paneScreen(target))?.full) {
+    const tail = sent.slice(-40);
+    const at = draft.lastIndexOf(tail);
+    return at >= 0 && sent.endsWith(draft.slice(0, at + tail.length)) && !pastedAfter(draft.slice(at + tail.length), mine.text) ? { kind: 'kit', ...mine } : { kind: 'words', ours: mine };
   }
   // the whole line among other words, or the start of one too long for the box to be read to its end
   return { kind: 'words', ours: draft.includes(sent) || (draft.length >= 40 && sent.startsWith(draft)) ? mine : null };

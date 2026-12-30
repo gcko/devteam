@@ -258,6 +258,29 @@ test("the supervisor's own pane: a lost Enter is pressed, at most three times, n
       assert.equal(s.keys(), '', `no Enter in OpenCode once sent: ${why}`);
       assert.ok(!fs.existsSync(sent), `the rescue ends in OpenCode: ${why}`);
     }
+    // OpenCode's input shows at most 6 rows on a short pane, then scrolls: the start of a long line is out of sight
+    const long = `${text} ${Array.from({ length: 40 }, (_, n) => `word${n} is`).join(' ')} done`;
+    const last = (n) => { const w = long.split(' '); const rows = []; while (w.length) { let r = ''; while (w.length && r.length + w[0].length < 50) r += `${w.shift()} `; rows.push(r.trim()); } return rows.slice(-n); };
+    const palette = oc([x, y]).map((l, k) => (k === 1 ? '┃  [dev    Search commands                    esc    er]' : k === 2 ? '┃  read    Switch model               ctrl+x m      s' : l));
+    const quoted = (rows, real) => ['⏺ OpenCode shows:', ...oc(rows), '─'.repeat(60), `❯ ${real}`, '─'.repeat(60), '  ⏵⏵ bypass permissions on'];
+    for (const [why, shown, said, presses, kept] of [
+      ['a long line, scrolled', oc(last(6)), long, '\r', true],
+      ['a long line, scrolled, words after it', oc([...last(5), 'and more']), long, '', true],
+      ['rows of words, the line out of sight', oc(['one', 'two', 'three', 'four', 'five', 'six']), long, '', true],
+      ['its palette open over the input', palette, text, '', true],
+      ['its palette open beside the input', ['   Search commands                    esc', '   Switch model', ...oc([x, y])], text, '', true],
+      ['its palette on a narrow pane', ['     Search commands  esc', '', '     Suggested', ...oc([x, y])], text, '', true],
+      ['quoted in Claude Code, the line alone in the real box', quoted([''], text), text, '\r', true],
+      ['the line quoted, words in the real box', quoted([x, y], 'my own words'), text, '', false],
+    ]) {
+      s = pane(shown);
+      await until(() => s.shows().includes(shown.at(-1).trim()), `OpenCode: ${why}`);
+      write(sent, JSON.stringify({ text: said, at: new Date(Date.now() - 3600 * 1000).toISOString() }));
+      F.tick();
+      if (presses) await until(() => s.keys() === presses, `one Enter: ${why}`);
+      assert.equal(s.keys(), presses, `Enters: ${why}`);
+      assert.equal(fs.existsSync(sent), kept, `the record: ${why}`);
+    }
     // a pane that shows nothing says nothing of the line: kept for a later look
     s = pane(['']);
     deliver(3600);
