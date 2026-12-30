@@ -304,7 +304,9 @@ if (process.argv[2] === 'bash-ok') {
   const WHY = 'Run any multi-step shell command, heredoc, or `rm` of a variable, glob or `$(…)` as a script file you write with your file tool and then run, never inline: a permission prompt stops the whole session. In that file, delete only paths built with `${VAR:?}` on every part, under a directory the script made or names literally, and never a path read from a file or from `$(…)`.';
   // the line as simple commands, each a list of words { text, expands }; subs: the text of each $(…) and `…`;
   // toks: the same commands with the separators between them, one character each
-  const lex = (src) => {
+  // plain: read as it was before $'…', $"…" and a line continuation in "…" were known. Each check judges both readings
+  // and refuses if either finds something, so a line that throws one reading off still meets the other
+  const lex = (src, plain = false) => {
     const s = String(src ?? '');
     const cmds = [];
     const subs = [];
@@ -340,16 +342,12 @@ if (process.argv[2] === 'bash-ok') {
     const skipSubst = (i, close) => {
       let depth = 1;
       const pending = [];
-      let comment = false; // in one, $'…' has no escapes: its ' may stand alone
       for (let j = i; j < s.length; j++) {
         const c = s[j];
-        if (c === '\n') comment = false;
-        else if (c === '#' && /[\s;&|(]/.test(s[j - 1])) comment = true;
         if (c === '\\') { j++; continue; }
         if (c === '\n' && pending.length) { let k = j + 1; while (pending.length) { const h = pending.shift(); k = skipBody(k, h.delim, h.tabs); } j = k - 1; continue; }
         if (close === ')' && c === '<' && s[j + 1] === '<' && s[j + 2] !== '<') { const h = heredocAt(j); if (h.delim) pending.push(h); j = h.end - 1; continue; }
-        if (close === ')' && c === '$' && s[j + 1] === '$') { j++; continue; }
-        if (close === ')' && !comment && c === '$' && s[j + 1] === "'") { let k = j + 2; while (k < s.length && s[k] !== "'") k += s[k] === '\\' ? 2 : 1; j = k; continue; }
+        if (close === ')' && !plain && c === '$' && s[j + 1] === "'") { let k = j + 2; while (k < s.length && s[k] !== "'") k += s[k] === '\\' ? 2 : 1; j = k; continue; }
         if (close === ')' && c === "'") { const k = s.indexOf("'", j + 1); if (k < 0) return s.length; j = k; continue; }
         if (close === ')' && c === '"') { let k = j + 1; while (k < s.length && s[k] !== '"') k += s[k] === '\\' ? 2 : 1; j = k; continue; }
         if (close === ')' && c === '(') depth++;
@@ -389,7 +387,7 @@ if (process.argv[2] === 'bash-ok') {
       if (c === '"') {
         let j = i + 1;
         while (j < s.length && s[j] !== '"') {
-          if (s[j] === '\\') { if (s[j + 1] !== '\n') cur().text += s[j + 1] ?? ''; j += 2; continue; }
+          if (s[j] === '\\') { if (plain || s[j + 1] !== '\n') cur().text += s[j + 1] ?? ''; j += 2; continue; }
           if (s[j] === '$' || s[j] === '`') {
             cur().expands = true;
             if (s[j] === '$' && s[j + 1] === '(') { const e = skipSubst(j + 2, ')'); cur().text += s.slice(j, e); j = e; continue; }
@@ -406,9 +404,8 @@ if (process.argv[2] === 'bash-ok') {
         cur().expands = true;
         if (c === '$' && s[i + 1] === '(') { const e = skipSubst(i + 2, ')'); cur().text += s.slice(i, e); i = e; continue; }
         if (c === '`') { const e = skipSubst(i + 1, '`'); cur().text += s.slice(i, e); i = e; continue; }
-        if (s[i + 1] === '$') { cur().text += '$$'; i += 2; continue; } // the shell's pid: a ' after it opens a plain '…'
-        if (s[i + 1] === '"') { i++; continue; } // $"…" is "…"
-        if (s[i + 1] === "'") { // $'…': \' \\ and \n are the character they stand for; its other escapes stay as written
+        if (!plain && s[i + 1] === '"') { i++; continue; } // $"…" is "…"
+        if (!plain && s[i + 1] === "'") { // $'…': \' \\ and \n are the character they stand for; its other escapes stay as written
           let j = i + 2;
           for (; j < s.length && s[j] !== "'"; j++) {
             if (s[j] === '\\' && s[j + 1] === 'n') { cur().text += '\n'; j++; continue; }
@@ -455,20 +452,20 @@ if (process.argv[2] === 'bash-ok') {
     }
     return i;
   };
-  const risky = (command, depth = 0) => {
+  const risky = (command, plain, depth = 0) => {
     if (depth > 3) return null;
-    const { cmds, subs } = lex(command);
-    for (const sub of subs) { const hit = risky(sub, depth + 1); if (hit) return hit; }
+    const { cmds, subs } = lex(command, plain);
+    for (const sub of subs) { const hit = risky(sub, plain, depth + 1); if (hit) return hit; }
     for (const words of cmds) {
       const i = bare(words);
       const cmd = words[i]?.text ?? '';
       const rest = words.slice(i + 1);
       if (/^(?:\S*\/)?(?:ba|z|da)?sh$/.test(cmd)) {
         const k = rest.findIndex((x) => /^-\w*c\w*$/.test(x.text));
-        if (k >= 0 && rest[k + 1]) { const hit = risky(rest[k + 1].text, depth + 1); if (hit) return hit; }
+        if (k >= 0 && rest[k + 1]) { const hit = risky(rest[k + 1].text, plain, depth + 1); if (hit) return hit; }
         continue;
       }
-      if (cmd === 'eval') { const hit = risky(rest.map((x) => x.text).join(' '), depth + 1); if (hit) return hit; continue; }
+      if (cmd === 'eval') { const hit = risky(rest.map((x) => x.text).join(' '), plain, depth + 1); if (hit) return hit; continue; }
       if (!/^(?:\S*\/)?(?:rm|rmdir)$/.test(cmd)) continue;
       let opts = true;
       for (const a of rest) {
@@ -495,11 +492,11 @@ if (process.argv[2] === 'bash-ok') {
   const other = input?.tool_name && input.tool_name !== 'Bash'; // not this guard's to judge: its matcher is Bash
   if (!other && typeof input?.tool_input?.command !== 'string') unchecked('the call it was given has no command');
   let hit = null;
-  try { hit = other ? null : risky(input.tool_input.command); } catch (e) { unchecked(`it crashed (${String(e?.message ?? e).slice(0, 160)})`); }
+  try { hit = other ? null : risky(input.tool_input.command, false) ?? risky(input.tool_input.command, true); } catch (e) { unchecked(`it crashed (${String(e?.message ?? e).slice(0, 160)})`); }
   if (hit) process.stdout.write(`${JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: `devteam: refused before it could stop on a permission prompt nobody answers: \`${hit.slice(0, 160)}\` removes a path built from a variable, glob or $(…). ${WHY}` } })}\n`);
   else if (!other) {
     let stray = null;
-    try { stray = strayCd(lex, input); } catch {} // the rm check above has passed the call
+    try { stray = strayCd(lex, input) ?? strayCd((src) => lex(src, true), input); } catch {} // the rm check above has passed the call
     if (!stray) try { stray = strayMerge(lex, bare, input); } catch {}
     if (stray) process.stdout.write(`${JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: stray } })}\n`);
   }
