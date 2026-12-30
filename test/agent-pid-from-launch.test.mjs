@@ -284,3 +284,58 @@ test('the hook says nothing and never fails, where nothing can be recorded and w
     assert.deepEqual(files(F), []);
   } finally { F.done(); }
 });
+
+// a start as kit-2106 types it: the table's arguments, in a pane, through the launcher
+const inPane = (F, name, args) => () => { F.ensureSession(); const go = path.join(F.base, `${name}.sh`); write(go, [path.join(BIN, 'codex'), ...args].map((w) => `'${w.replaceAll("'", "'\\''")}'`).join(' ')); execFileSync('tmux', ['new-window', '-d', '-t', `=${F.session}:`, '-n', name, '-c', F.root, `DEVTEAM_HOME='${fs.realpathSync(F.root)}' DEVTEAM_ROLE=worker DEVTEAM_TICKET=${name} sh ${go}`]); };
+// asked in a kit that has started, as a launch asks it
+const codexHook = (F, bin) => {
+  const at = (f) => JSON.stringify(path.join(F.root, 'docs/devteam/scripts', f));
+  const r = spawnSync(process.execPath, ['--input-type=module', '-e', `process.argv[1] = ${at('cli.mjs')}; await (await import(${at('lib/state.mjs')})).init(); const { agentHook } = { ...await import(${at('lib/responder.mjs')}) }; console.log('\\nHOOK ' + JSON.stringify(!agentHook ? 'no agentHook' : agentHook.codex('demo-03-a', ${JSON.stringify(bin)}, ${JSON.stringify(F.root)})));`], { cwd: F.root, env: F.env(), encoding: 'utf8' });
+  const got = JSON.parse(/^HOOK (.*)$/m.exec(r.stdout)?.[1] ?? assert.fail(r.stderr));
+  assert.notEqual(got, 'no agentHook', 'lib/responder.mjs has no agentHook');
+  return got;
+};
+test('a session on Codex: the agent\'s own process, by a hook trusted by its hash, at a start and a resume', { skip: canRun ? false : 'no tmux or no /proc' }, async () => {
+  const F = fixture('apcodex');
+  try {
+    const agentHook = codexHook(F, path.join(BIN, 'codex'));
+    assert.ok(agentHook?.hash && agentHook.key, 'Codex gave the hook\'s hash');
+    const a = await agentOf(inPane(F, 'demo-03-a', HARNESSES.codex.start('go', { agentHook })), 'codex');
+    isAgent(F, 'demo-03-a', a);
+    process.kill(a.pid, 'SIGTERM');
+    await gone(a.pid);
+    const b = await agentOf(inPane(F, 'demo-03-a', HARNESSES.codex.resume('0a1b', 'go', { agentHook })), 'codex resumed');
+    isAgent(F, 'demo-03-a', b);
+    // trust is for that very command: under another's hash it isn't run
+    const c = await agentOf(inPane(F, 'demo-04-a', HARNESSES.codex.start('go', { agentHook: { ...agentHook, hash: 'sha256:0' } })), 'codex untrusted');
+    assert.equal(c.hook, false);
+  } finally { F.done(); }
+});
+
+test('Codex that gives no hash gets no hook, and its session no record', { skip: linux ? false : 'no /proc' }, () => {
+  const F = fixture('apnohash');
+  try {
+    const mute = path.join(F.base, 'mute');
+    write(mute, '#!/bin/sh\nexit 0\n');
+    fs.chmodSync(mute, 0o755);
+    assert.equal(codexHook(F, mute), null);
+    assert.equal(codexHook(F, path.join(F.base, 'none')), null);
+    assert.ok(!HARNESSES.codex.start('go', { agentHook: null }).some((a) => a.startsWith('hooks.')), 'no hook, so nothing for it to ask about');
+    for (const agentHook of [{ command: 'x' }, { command: 'x', key: 'k' }, { command: 'x', hash: 'h' }, { key: 'k', hash: 'h' }]) assert.ok(!HARNESSES.codex.start('go', { agentHook }).some((a) => a.startsWith('hooks.')), `nor one with only ${Object.keys(agentHook)}`);
+  } finally { F.done(); }
+});
+
+test('a restart whose report is lost is known by its command line: Codex\'s hook, or the policy file, for its own session alone', { skip: linux ? false : 'no /proc' }, () => {
+  const F = fixture('apwords');
+  try {
+    const agentHook = codexHook(F, path.join(BIN, 'codex'));
+    const codex = ['/x/codex', ...HARNESSES.codex.start('go', { agentHook })];
+    const file = (n) => `/p/docs/devteam/run/agent/${n}-claude.json`;
+    const run = fs.mkdtempSync(path.join(BIN, 'run-'));
+    write(path.join(run, 'agent/pids/demo-03-a.10.100'), '');
+    // who is given beside the recorded one, when it starts a process with these words
+    const given = (words) => agentRecord.live(run, [{ pid: 10, ppid: 1, start: 100, words: ['/x/first'] }, { pid: 11, ppid: 10, start: 101, words: ['/bin/sh'] }, { pid: 12, ppid: 11, start: 102, words }]).map((r) => r.pid);
+    for (const words of [codex, ['claude', '--settings', file('demo-03-a'), 'go'], ['claude', `--settings=${file('demo-03-a')}`, 'go']]) assert.deepEqual(given(words), [10, 12], words[1]);
+    for (const words of [['/x/codex', 'exec', 'go'], codex.map((w) => w.replace("agent-here 'demo-03-a'", "agent-here 'demo-03-b'")), ['claude', '--settings', file('demo-03-b')], ['cat', file('demo-03-a')], ['claude', '-p', 'go'], ['/bin/sh', '-c', agentHook.command], null]) assert.deepEqual(given(words), [10], String(words?.[1]));
+  } finally { F.done(); }
+});

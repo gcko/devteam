@@ -4,6 +4,7 @@ import path from 'node:path';
 import { ARTIFACTS_REL } from './state.mjs';
 import { ENTER_CONFIRMS } from './panes.mjs';
 import { ENTRY } from './state.mjs';
+import { HARNESSES } from './harness.mjs';
 import { LINK_ID } from './links.mjs';
 import { OWNER_SETTINGS } from './settings.mjs';
 import { PANE_BUSY } from './panes.mjs';
@@ -147,6 +148,20 @@ export const agentHook = {
   command: (name) => `p=$PPID; n=${shq(process.execPath)}; [ -x "$n" ] || n=node; NODE_OPTIONS= "$n" ${shq(path.join(mainRoot, 'docs', 'devteam', 'scripts', 'devteam.mjs'))} agent-here ${shq(name)} --pid "$p" </dev/null >/dev/null 2>&1 || :`,
   // Claude Code's, for a policy file. It runs again on a resume, a clear and a compaction.
   claude: (name) => [{ hooks: [{ type: 'command', command: agentHook.command(name), timeout: 30 }] }],
+  // Codex runs no hook nobody trusted, so its start names this one by the hash Codex itself gives it
+  // (harness@1's agentHook option): { command, key, hash }, or null when Codex doesn't say, and then
+  // the start has no hook and the session no record. Its server answers on a pipe and ends with it,
+  // so a node of its own holds the pipe open until the answer.
+  codex(name, bin, folder) {
+    const command = agentHook.command(name);
+    const ask = [{ id: 1, method: 'initialize', params: { clientInfo: { name: 'devteam', title: 'devteam', version: '1' }, capabilities: { experimentalApi: true } } }, { method: 'initialized' }, { id: 2, method: 'hooks/list', params: { cwds: [folder] } }].map((o) => `${JSON.stringify(o)}\n`).join('');
+    const holder = 'const [bin,ask,...args]=process.argv.slice(1);const c=require("node:child_process").spawn(bin,args,{stdio:["pipe","pipe","ignore"]});let b="";c.on("error",()=>process.exit(1));c.stdin.on("error",()=>{});c.stdout.on("data",(d)=>{b+=d;for(const l of b.split("\\n").slice(0,-1)){let o=null;try{o=JSON.parse(l)}catch{}if(o&&o.id===2){process.stdout.write(l);c.kill("SIGKILL");return}}});setTimeout(()=>c.kill("SIGKILL"),8000).unref();c.stdin.write(ask)';
+    const r = spawnSync(process.execPath, ['-e', holder, bin, ask, 'app-server', ...HARNESSES.codex.hookArgs({ command })], { cwd: folder, encoding: 'utf8', timeout: 10000, stdio: ['ignore', 'pipe', 'ignore'] });
+    try {
+      const mine = JSON.parse(r.stdout).result.data[0].hooks.filter((h) => h.source === 'sessionFlags' && h.command === command);
+      return mine.length === 1 && mine[0].key && mine[0].currentHash ? { command, key: mine[0].key, hash: mine[0].currentHash } : null;
+    } catch { return null; }
+  },
 };
 /* responder-session start */
 // The thread responder (kit-103; fast-threads.md §The session): a second, narrow session that
