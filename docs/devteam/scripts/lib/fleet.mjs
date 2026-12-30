@@ -297,13 +297,14 @@ export function cmdPruneScratch() {
   const dry = !!flags['dry-run'];
   if (!claudeHarness()) return out('prune-scratch: the agent harness is not Claude Code, whose scratch this is; nothing to do');
   const root = claudeScratchRoot(), dt = path.join(os.tmpdir(), 'dt');
-  const real = (d) => !!fs.lstatSync(d, { throwIfNoEntry: false })?.isDirectory(); // not a link to one
+  const real = (d) => { try { return !!fs.lstatSync(d, { throwIfNoEntry: false })?.isDirectory(); } catch { return false; } }; // not a link to one
+  const ls = (d) => { try { return fs.readdirSync(d); } catch { return []; } }; // another user's, or moved away meanwhile
   // the shared one, and the one in the temp folder of each session started here: its name is known only from
   // the prompt file every start leaves (session-bounds@1 §8)
   let prompts = [];
   try { prompts = fs.readdirSync(path.join(mainRoot, 'docs', 'devteam', 'run', 'prompts')).filter((f) => f.endsWith('.txt')).map((f) => f.slice(0, -4)); } catch {}
   const own = new Set(prompts.flatMap((n) => [sessionBounds.id('worker', realPath(mainRoot), n), ...(n.startsWith('plan-') ? [sessionBounds.id('planner', realPath(mainRoot), n.slice(5))] : [])]));
-  const roots = !root ? [] : [root, ...(real(dt) ? fs.readdirSync(dt).filter((h) => own.has(h) && real(path.join(dt, h))).sort().map((h) => path.join(dt, h, path.basename(root))) : [])].filter(real);
+  const roots = !root ? [] : [root, ...(real(dt) ? ls(dt).filter((h) => own.has(h) && real(path.join(dt, h))).sort().map((h) => path.join(dt, h, path.basename(root))) : [])].filter(real);
   if (!roots.length) return out(`no Claude Code scratch at ${root ?? 'claude-<uid> (no uid here)'}`);
   const prefixes = [...new Set([mainRoot, realPath(mainRoot)].map((r) => `${claudeScratchKey(path.join(r, '.worktrees'))}-`))];
   let names = [];
@@ -313,7 +314,7 @@ export function cmdPruneScratch() {
   if (!busy) return out("prune-scratch: tmux or the process table didn't answer, so nothing was removed; run it again");
   // a process in that path, or in a folder inside it (the main checkout's own keeps nothing)
   const busyKeys = [...busy].map(claudeScratchKey).filter(Boolean);
-  const dead = roots.flatMap((r) => fs.readdirSync(r).sort().filter((k) => k.length <= CLAUDE_KEY_MAX && prefixes.some((p) => k.startsWith(p) && k.length > p.length)
+  const dead = roots.flatMap((r) => ls(r).sort().filter((k) => k.length <= CLAUDE_KEY_MAX && prefixes.some((p) => k.startsWith(p) && k.length > p.length)
     && !live.some((l) => k === l || k.startsWith(`${l}-`)) && !busyKeys.some((b) => b === k || b.startsWith(`${k}-`)) && /^-[A-Za-z0-9-]+$/.test(k) && real(path.join(r, k))).map((k) => path.join(r, k)));
   if (!dead.length) return out(`no scratch of removed worktrees under ${root}`);
   const gone = [];

@@ -84,6 +84,17 @@ test('five or more are one line, that names the folder they are in', { skip }, (
   } finally { F.done(); }
 });
 
+test('five or more in one session\'s scratch are one line that names that scratch', { skip }, () => {
+  const F = setup('inner-many');
+  try {
+    const own = F.session('ch-1-t', { there: true }), roots = [F.tmp, own].map((t) => path.join(t, `claude-${uid}`));
+    const at = roots.map((r) => [1, 2, 3, 4, 5].map((n) => { const p = path.join(r, key('/some/where'), sid(n)); write(path.join(p, 'f'), 'x'); return p; }));
+    for (const r of [roots[0], own]) age(r, 4);
+    const fs2 = of(F.prune(), 'scratch-stale');
+    assert.deepEqual(fs2.map((f) => [f.where, f.items?.map((i) => i.where).sort()]).sort(), roots.map((r, i) => [r, at[i].sort()]).sort());
+  } finally { F.done(); }
+});
+
 test('two sessions that give the same name: the folder stays until both worktrees are gone', { skip }, () => {
   const F = setup('same');
   try {
@@ -328,5 +339,14 @@ test('prune-scratch takes the scratch of removed worktrees from these folders to
     const there = path.join(far, path.basename(own), `claude-${uid}`, k, 'f'); write(there, 'x');
     F.ok(F.old, ['prune-scratch'], SUP);
     assert.ok(fs.existsSync(there), 'nothing goes through a link at dt');
+    // a scratch, or the whole of dt, that can't be read (another user's) stops nothing else
+    fs.unlinkSync(F.dt); fs.renameSync(far, F.dt);
+    for (const [d, what] of [[cl, 'a session\'s scratch'], [F.dt, 'dt']]) {
+      const shared = at(F.tmp, 'ch-1-t');
+      fs.chmodSync(d, 0);
+      const r = F.run(['prune-scratch'], SUP, F.old);
+      fs.chmodSync(d, 0o700);
+      assert.deepEqual([r.status, fs.existsSync(shared)], [0, false], `${what} can't be read: the shared one is tidied all the same`);
+    }
   } finally { F.done(); }
 });
