@@ -1,6 +1,7 @@
 /* imports start */
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { BOX_THREAD_KEY } from './hub/operator.mjs';
 import { FULL_SHA } from './base.mjs';
@@ -129,6 +130,7 @@ import { runPath } from './state.mjs';
 import { salienceSettings } from './sensors.mjs';
 import { sameDraft } from './questions.mjs';
 import { selfCheckGap } from './questions.mjs';
+import { sessionBounds } from './hub/memory.mjs';
 import { sessionLineTaken } from './panes.mjs';
 import { sessionPrompt } from './responder.mjs';
 import { sessionThreadOf } from './log.mjs';
@@ -151,6 +153,7 @@ import { tmuxTarget } from './base.mjs';
 import { typeLock } from './log.mjs';
 import { warn } from './base.mjs';
 import { withLock } from './log.mjs';
+import { workerCompactWindow } from './hub/operator.mjs';
 import { worktreeAddOrDie } from './check-ticket.mjs';
 import { worktreeRepo } from './pr-checks.mjs';
 import { writerClass } from './log.mjs';
@@ -338,8 +341,38 @@ export const SESSION_MARKERS = /^(CLAUDECODE|CLAUDE_CODE_(?!DISABLE_ACCOUNT_DIAL
 // `env -u` for the session markers this process or the tmux server carries; empty when there are none.
 export function sessionMarkerPrefix(session = tmuxSession()) {
   const markers = [...new Set([...Object.keys(process.env), ...(sh('tmux', ['show-environment', '-g']) ?? '').split('\n'), ...(sh('tmux', ['show-environment', '-t', `=${session}`]) ?? '').split('\n')].map((l) => l.replace(/^-/, '').split('=')[0]).filter((k) => SESSION_MARKERS.test(k)))].sort();
-  return markers.length ? `env ${markers.map((k) => `-u ${k}`).join(' ')} ` : '';
+  return sessionTemp.lead(markers.length ? `env ${markers.map((k) => `-u ${k}`).join(' ')} ` : '');
 }
+// The temp folder of the worker or planner this command starts (session-bounds@1 §8), which its launch line
+// alone names: this process keeps the temp folder it has, so a tmux server or a worktree_setup it runs does too.
+export const sessionTemp = {
+  start: null,
+  // Which folder, as the start begins: the project's real path, as the hub lists it, so both name the same one.
+  of(role, id) {
+    const dir = ['worker', 'planner'].includes(role) && path.isAbsolute(os.tmpdir()) ? sessionBounds.tempFolder(os.tmpdir(), sessionBounds.id(role, realPath(mainRoot), id)) : null;
+    sessionTemp.start = dir && { role, id, dir };
+  },
+  // Made, or there already: a real folder of this user's that nobody else can read, as is the dt it is in.
+  made(dir) {
+    try {
+      return [path.dirname(dir), dir].every((d) => {
+        try { fs.mkdirSync(d, { mode: 0o700 }); } catch (e) { if (e.code !== 'EEXIST') throw e; }
+        const st = fs.lstatSync(d);
+        if (!st.isDirectory() || st.uid !== process.getuid?.()) return false;
+        if ((st.mode & 0o777) !== 0o700) fs.chmodSync(d, 0o700);
+        return true;
+      });
+    } catch { return false; }
+  },
+  // The launch line's start with the folder before it; as it is with none, or where it can't be made. makeSession
+  // begins a worker's compact window with env only where nothing stands before it, so that word is kept here.
+  lead(strip) {
+    const s = sessionTemp.start;
+    if (!s || !sessionTemp.made(s.dir)) return strip;
+    const env = !strip && s.role === 'worker' && workerCompactWindow(s.id, loadSettings().worker_compact_window) ? 'env ' : '';
+    return `TMPDIR=${shq(s.dir)} ${strip || env}`;
+  },
+};
 // What a tmux server started here keeps in its global environment for every window it ever opens:
 // nothing that says which session started it (the tick's relaunch is the supervisor, and a window
 // the owner opens there would have owner commands refused).
