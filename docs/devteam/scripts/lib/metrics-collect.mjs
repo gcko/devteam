@@ -265,6 +265,7 @@ import { turnsByThread } from './responder.mjs';
 import { unattendedHigh } from './move-findings.mjs';
 import { undeliveredTurns } from './threads.mjs';
 import { unreadWhat } from './sessions.mjs';
+import { unsentDeliveries } from './panes.mjs';
 import { untrackedCovers } from './goals.mjs';
 import { untrackedFacts } from './goals.mjs';
 import { untrackedFindings } from './goals.mjs';
@@ -1248,6 +1249,9 @@ export function collectMetrics(since, reviewsSince = 0) {
   // A session's (kit-109): one high finding per session, naming its overdue turns; while it is open
   // sessionRoute skips the session, so its threads go to the responder or the supervisor
   for (const [w, os] of sessionsOverdue(logNow, now, turnsNow)) add('high', 'session-overdue', w, `${sessionWords(w, logNow)} has ${os.length === 1 ? 'a turn' : `${os.length} turns`} with no reply: ${os.map((o) => (o.why === 'owed' ? `the owner's turn ${o.turn} in ${o.thread}, ${o.min} min` : `its pending reply ${o.turn} in ${o.thread}, ${o.min} min with nothing after it`)).join('; ')}`, `answer each in its thread (thread show <t>, then thread reply <t>), and look at ${w}'s window; its threads go to the responder until then`);
+  // A line the kit typed that is still in the agent's input box after the lost-Enter rescue pressed for it
+  // (kit-2285): that agent never got it, and on a thread's session every later line waits behind it
+  for (const x of unsentDeliveries(now)) add('high', 'delivery-unsent', x.name, `${x.what} is still in its input box, unsent for ${x.min} min, ${x.pressed ? 'though the kit pressed Enter again' : 'and the kit could not press Enter for it'}`, x.name.startsWith('session-t-') ? `session restart --thread ${x.name.slice('session-'.length)} (a fresh window; the turns it never took or answered are typed again)` : `look at its pane (tmux capture-pane -p -t '${tmuxTarget(x.name)}'); resume it if it is stuck, then send it the line again`);
   // A session's turn in a thread that doesn't bind to it: only a hand-written line makes one (a preview
   // whose record is gone can't be checked, so it isn't flagged)
   for (const [id, ts] of turnsNow) {

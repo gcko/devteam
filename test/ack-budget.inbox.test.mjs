@@ -20,6 +20,7 @@ const CLOCKS = {
   blocked: ['waiting 1.2h, and no open question', 'waiting 30.5h, and no open question'],
   'blocked-on-owner': ['1.0h on the owner', '49.0h on the owner'],
   'blocked-without-question': ['45 min with no open question', '600 min with no open question'],
+  'delivery-unsent': ['still in its input box, unsent for 2 min, though the kit pressed Enter again', 'still in its input box, unsent for 1260 min, though the kit pressed Enter again'],
   'detail-follow-up': ['not read or followed up (over 3 days now)', 'not read or followed up (over 3 days now)'],
   'held-long': ['parked for 15 days (waiting on the vendor)', 'parked for 40 days (waiting on the vendor)'],
   'lesson-unkept': ['3 candidates unjudged, the oldest for 25 h: k-1, k-2, k-3 (all: k0a1b2c3d4e5f); no prompt carries one until it is accepted', '3 candidates unjudged, the oldest for 22 days: k-1, k-2, k-3 (all: k0a1b2c3d4e5f); no prompt carries one until it is accepted'],
