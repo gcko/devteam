@@ -1,6 +1,7 @@
 // Each test process owns a block of 100 ports between 20000 and 32699 (below 32768, where Linux
 // starts handing out ephemeral ports; macOS starts at 49152). A block is claimed with a lock file in
-// the shared temp dir (DEVTEAM_TEST_SHARED_TMP, else the temp dir), so the suite's files running
+// the shared temp dir (DEVTEAM_TEST_SHARED_TMP, else the temp dir; less a session's own part of it,
+// sharedRoot below), so the suite's files running
 // side by side, and another checkout's suite, never share one. The lock goes when the process
 // exits; one left by a process that died is cleared once it is an hour old.
 //
@@ -53,7 +54,11 @@ import { cliRead } from './cli-source.mjs';
 
 // test/run.mjs runs each file with a TMPDIR of its own and names the real temp dir in
 // DEVTEAM_TEST_SHARED_TMP: the locks must be where every file sees them.
-export const LOCK_DIR = path.join(process.env.DEVTEAM_TEST_SHARED_TMP || os.tmpdir(), 'devteam-kit-ports');
+// A session's own temp folder is <temp>/dt/<8 hex> (session-bounds@1 §8): the locks go in <temp>, which
+// every session on the machine has in common. The same line is in cli-runner.mjs and run.mjs
+// (shared-temp.test.mjs holds the three alike).
+const sharedRoot = (dir) => dir.replace(/(\/dt\/[0-9a-f]{8})+\/*$/, '') || '/';
+export const LOCK_DIR = path.join(sharedRoot(process.env.DEVTEAM_TEST_SHARED_TMP || os.tmpdir()), 'devteam-kit-ports');
 const dir = LOCK_DIR;
 const BLOCKS = 127;
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
