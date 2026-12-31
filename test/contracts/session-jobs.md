@@ -50,6 +50,7 @@ A job's `pids` are a process with part `job` whose parent isn't in a job of that
 ## 4. For whoever stops one
 
 - Right before the first signal, read each process's start time and command line again. Leave out one whose start time is another, and one that is a tmux, a database or a devteam server by now, with all that is under it.
+- **Then, also right before the first signal, read the way up from each given agent again, parent by parent, and leave out every process that a given agent stands under.** A look can have missed that (W8).
 - **What is unproven never gets a job stopped.** Take it off the session's total before holding that against a bound: it may be another session's, and stopping the job wouldn't end it.
 - Give all the agents at every look, also those of other sessions.
 - What a job starts after the look isn't in `pids`: look again.
