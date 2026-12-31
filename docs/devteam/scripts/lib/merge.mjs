@@ -38,6 +38,7 @@ import { freedBy } from './holds.mjs';
 import { freedLines } from './holds.mjs';
 import { gateAdditions } from './settings.mjs';
 import { gateEnv } from './check-ticket.mjs';
+import { gateLimitChanges } from './settings.mjs';
 import { gentleArgv } from './check-ticket.mjs';
 import { gentleFields } from './check-ticket.mjs';
 import { gentlePlan } from './check-ticket.mjs';
@@ -73,6 +74,7 @@ import { mergeShaCache } from './repos.mjs';
 import { out } from './base.mjs';
 import { outsideProject } from './reviews.mjs';
 import { ownerAnswer } from './world-model.mjs';
+import { ownerGateRuleFor } from './log-sync.mjs';
 import { ownerLinkActFails } from './check-ticket.mjs';
 import { ownerRuleFor } from './log-sync.mjs';
 import { ownerSettingsChanged } from './settings.mjs';
@@ -399,9 +401,21 @@ export function cmdMerge() {
       // A standing rule the owner gave themselves settles a class in owner_rules (constitution.md):
       // only when every changed setting is of such a class, and only the owner's own accepted rule.
       // Never for the jobs: only an answer that showed the exact change lands one (kit-162).
-      const ruled = !approved && !classes.includes('recurring-edit') && !cleared.length && classes.every((c) => (ladder().owner_rules ?? []).includes(c)) && classes.map((c) => ownerRuleFor(c)).every(Boolean);
-      if (ruled) { const rs = classes.map((c) => ownerRuleFor(c)); standing = { rule: rs[0] }; out(`changes owner settings: ${what}; approved by the owner's standing rule${rs.length > 1 ? 's' : ''} ${rs.map((r) => `${r.id} ("${r.statement}")`).join(', ')}`); }
-      else if (!approved) fails.push(kc.length > 1 ? `changes owner settings: ${what}${gatesWhy}; the owner's answer is needed for each class: split this into one PR per class (${kc.join(', ')}), each with --approved <qid> of its class` : `changes owner settings: ${what}${gatesWhy}; the owner's answer is needed: --approved <qid> of class ${classes.join(' or ')}`);
+      // A rule the owner scoped to one gate (gate:<name>) settles a change to that gate's numbers (its
+      // ceiling or floor) and nothing else: every change is a number in gates, each changed gate has
+      // the owner's own accepted rule, and gate-change is in owner_rules. Read first, so the narrowest
+      // rule is the one cited.
+      const limits = changed.every((c) => c.key === 'gates') && !cleared.length && (ladder().owner_rules ?? []).includes('gate-change') ? gateLimitChanges(checkedMain, landed) : null;
+      const limitGates = [...new Set(limits?.changed?.map((c) => c.gate) ?? [])];
+      const limitWhat = limits?.changed?.map((c) => `${c.gate}.${c.field} ${c.from} -> ${c.to}`).join(', ');
+      const gateRules = limitGates.map((g) => ownerGateRuleFor(g));
+      const gateRuled = !approved && limitGates.length > 0 && gateRules.every(Boolean);
+      // where no rule settles it, the refusal names the narrow rule that would, so the owner is asked once
+      const gateHint = limitGates.length ? `; or the owner's standing rule scoped to ${limitGates.length > 1 ? 'each gate' : 'the gate'} approves this and later changes to its numbers without a question each (ask with --rule-scope ${limitGates.map((g) => `gate:${g}`).join(' and ')}, or the owner answers with --rule "…" --rule-scope ${limitGates.map((g) => `gate:${g}`).join(' and ')})` : '';
+      const ruled = !gateRuled && !approved && !classes.includes('recurring-edit') && !cleared.length && classes.every((c) => (ladder().owner_rules ?? []).includes(c)) && classes.map((c) => ownerRuleFor(c)).every(Boolean);
+      if (gateRuled) { standing = { rule: gateRules[0], what: `${limitWhat}, ${gateRules.map((r) => r.id).join(', ')}` }; out(`changes only gate numbers: ${limitWhat}; approved by the owner's standing rule${gateRules.length > 1 ? 's' : ''} ${gateRules.map((r) => `${r.id} (${r.scope}: "${r.statement}")`).join(', ')}`); }
+      else if (ruled) { const rs = classes.map((c) => ownerRuleFor(c)); standing = { rule: rs[0], what: `${what}, ${rs.map((r) => r.id).join(', ')}` }; out(`changes owner settings: ${what}; approved by the owner's standing rule${rs.length > 1 ? 's' : ''} ${rs.map((r) => `${r.id} ("${r.statement}")`).join(', ')}`); }
+      else if (!approved) fails.push(kc.length > 1 ? `changes owner settings: ${what}${gatesWhy}; the owner's answer is needed for each class: split this into one PR per class (${kc.join(', ')}), each with --approved <qid> of its class` : `changes owner settings: ${what}${gatesWhy}; the owner's answer is needed: --approved <qid> of class ${classes.join(' or ')}${gateHint}`);
       else {
         const q = ownerAnswer(approved, 'merge --approved');
         // a landing of repo link changes only: either class of the owner's link questions (each change is bound to the line its answer showed, ownerLinkActFails)

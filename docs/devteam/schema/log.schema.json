@@ -1515,9 +1515,9 @@
             "type": "string"
           },
           "scope": {
-            "description": "Where it applies: the whole project, a component, a feature, a kind of decision, a chore, or a link (link:<id>: wherever that link is in the prompt).",
+            "description": "Where it applies: the whole project, a component, a feature, a kind of decision, a chore, a link (link:<id>: wherever that link is in the prompt), or one gate (gate:<name>: an owner rule that approves changes to that gate's numbers only).",
             "type": "string",
-            "pattern": "^(all|project|component:[a-z0-9-]+|feature:[a-z0-9-]+|class:[a-z0-9-]+|chore:[a-z0-9-]+|link:[a-z0-9-]+)$"
+            "pattern": "^(all|project|component:[a-z0-9-]+|feature:[a-z0-9-]+|class:[a-z0-9-]+|chore:[a-z0-9-]+|link:[a-z0-9-]+|gate:[a-z0-9-]+)$"
           },
           "status": {
             "description": "candidate until it is kept: the supervisor accepts a lesson about how the agents work itself, and only one it sent you (for_owner) waits for you. Accepted ones go into the instructions of every agent they apply to; stale or retired ones no longer do. You can retire any of them.",
@@ -1991,8 +1991,8 @@
           },
           "rule_scope": {
             "type": "string",
-            "pattern": "^(project|component:[a-z0-9-]+|feature:[a-z0-9-]+|class:[a-z0-9-]+|chore:[a-z0-9-]+)$",
-            "description": "Where a standing rule given with the answer applies, unless the owner names another scope (chore:devteam-sync for an upstream sync approval).",
+            "pattern": "^(project|component:[a-z0-9-]+|feature:[a-z0-9-]+|class:[a-z0-9-]+|chore:[a-z0-9-]+|gate:[a-z0-9-]+)$",
+            "description": "Where a standing rule given with the answer applies, unless the owner names another scope (chore:devteam-sync for an upstream sync approval; gate:<name> for changes to that gate's numbers, such as its ceiling).",
             "x-tip": "Where a standing rule given with the answer applies."
           },
           "goal": {
