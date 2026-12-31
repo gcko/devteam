@@ -262,6 +262,16 @@ test('what sets a move aside, and what never does', async (t) => {
     assert.deepEqual(none(), [0, 1]);
   });
 
+  await t.test('C34 a worker\'s ack of an owed move leaves its move-owed raised', () => {
+    P.ticket('ch-34-owed', 'acks');
+    phase(P, 'ch-34-owed', iso(Date.now() - 2 * H), null, 'awaiting-word');
+    // its cover set aside by the supervisor: with the cover up, metrics raises that in place of the move-owed
+    ackLine(P, 'waiting-on-supervisor', 'ch-34-owed', { until: later });
+    ackLine(P, 'move-owed', own('ch-34-owed'), { by: 'ch-34-owed', reason: 'I am on it' });
+    assert.deepEqual(raisedOn(P, 'ticket:ch-34-owed'), [['move-owed', own('ch-34-owed')]]);
+    assert.deepEqual(setAside(P, own('ch-34-owed')), []);
+  });
+
   await t.test('C16 a dated ack lives at most 7 days from when it was written, whatever its until says', () => {
     phase(P, 'ch-24-cap', iso(Date.now() - 10 * DAY), null, 'awaiting-word');
     ackLine(P, 'move-stalled', own('ch-24-cap'), { at: iso(Date.now() - 8 * DAY), until: iso(Date.now() + 2 * DAY) });
