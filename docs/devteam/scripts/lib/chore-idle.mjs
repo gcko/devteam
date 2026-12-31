@@ -52,6 +52,7 @@ import { isFollowUp } from './next-moves.mjs';
 import { isObj } from './canvas-command.mjs';
 import { kitRel } from './state.mjs';
 import { loadSettings } from './settings.mjs';
+import { logGet } from './log-sync.mjs';
 import { logNamesChecked } from './self-model.mjs';
 import { logObjects } from './log-sync.mjs';
 import { mainRef } from './log.mjs';
@@ -76,6 +77,7 @@ import { recurringFailures } from './chores.mjs';
 import { repo } from './repos.mjs';
 import { repoRoot } from './state.mjs';
 import { reviewMemo } from './reviews.mjs';
+import { reviewStats } from './reviews.mjs';
 import { roadmapText } from './goals.mjs';
 import { runDir } from './state.mjs';
 import { setLogCache } from './log-sync.mjs';
@@ -382,6 +384,9 @@ export function retroNumbers(m) {
     phase_hours: m.phase_hours, phase_usd: m.phase_usd, first_pass_rejection: Object.fromEntries(Object.entries(m.reviews.by_stage).map(([k, v]) => [k, v.rejection_rate])),
     escaped_defects: m.escaped_defects, owner_answer_rate_14d: m.owner_questions.answer_rate_14d ?? null, median_answer_hours: m.owner_questions.median_answer_hours,
     flaky_tests: m.gates.flaky_tests.length, slowest_gate: m.gates.gates[0] ? `${m.gates.gates[0].gate} ${m.gates.gates[0].median_seconds}s` : null,
+    // what the numbers above leave out. efficiency has none of its three with no merge, spend or incident
+    usd_all: m.cost.usd_all, usd_all_per_merged: m.efficiency.usd_all_per_merged ?? null, merged_without_cost: m.efficiency.merged_without_cost ?? 0,
+    incidents: m.efficiency.incidents ?? { count: 0, ids: [] }, flaky_gates: Object.fromEntries(m.gates.flaky_gates.map((g) => [g.gate, g.commits])),
   };
 }
 // The trials still open: improvement-trial acts no outcome observation names in its refs. The retro
@@ -408,10 +413,19 @@ export function retroDraft() {
   const ts = tickets();
   const merged = [...ts.keys()].filter((id) => mergedAt(id) && mergedAt(id) > sinceMs);
   const rejected = [];
+  // first passes with no date the kit can read, on tickets merged since the last retro, by stage
+  const undated = {};
   // first passes dated after the last retro (their Date line), as metrics --since reads them: an
   // undated record is left out once there is a retro to be since (reviewStats)
   const reviewedSince = (r) => !last || (r.date !== null && r.date > sinceMs);
-  for (const id of ts.keys()) { const b = ticketBranchRef(id); for (const r of ticketReviews(id, b && !mergeShaFor(id) ? { ref: b } : WORKTREE)) if (r.pass === 1 && !r.variant && r.verdict === 'CHANGES' && reviewedSince(r)) rejected.push(`${id} ${r.stage}`); }
+  for (const id of ts.keys()) { const b = ticketBranchRef(id); for (const r of ticketReviews(id, b && !mergeShaFor(id) ? { ref: b } : WORKTREE)) if (r.pass === 1 && !r.variant) {
+    if (r.verdict === 'CHANGES' && reviewedSince(r)) rejected.push(`${id} ${r.stage}`);
+    if (r.verdict && r.date === null && merged.includes(id)) undated[r.stage] = (undated[r.stage] ?? 0) + 1;
+  } }
+  // the rate of all time has the window's own beside it. A design or graph review is on no ticket, so it has no undated count
+  if (last) nums.first_pass_rejection_since_last_retro = Object.fromEntries(Object.entries(reviewStats(sinceMs).by_stage)
+    .map(([k, v]) => [k, { rate: v.rejection_rate, of: v.first_passes, ...(['design', 'graph'].includes(k) ? {} : { undated: undated[k] ?? 0 }) }])
+    .filter(([, v]) => v.of || v.undated));
   const acts = logObjects('act');
   const corrections = calls().map((a) => ({ a, c: correctionOf(a) })).filter((x) => x.c && after(x.c.at));
   const trials = acts.filter((a) => a.class === 'improvement-trial' && after(a.created_at));
@@ -421,12 +435,20 @@ export function retroDraft() {
   const goals = logObjects('goal').filter((g) => g.status === 'ready');
   const readingDue = goals.filter((g) => !goalReadings(g.id).some((r) => after(r.created_at)));
   const today = dateOnly(nowIso());
-  const rows = ['tickets_merged', 'median_cycle_hours', 'usd_total', 'usd_per_merged_ticket', 'escaped_defects', 'owner_answer_rate_14d', 'median_answer_hours', 'flaky_tests', 'slowest_gate', 'first_pass_rejection', 'phase_hours', 'phase_usd'];
+  // an incident's title, or the start of an observation's detail (it has no title), on one line of a table cell
+  const named = (id) => { const x = logGet(id); const said = String(x?.title ?? x?.detail ?? '').replace(/\s+/g, ' ').trim(); return `${id} ${x?.title || said.length <= 80 ? said : `${said.slice(0, 79)}…`}`.trim().replace(/\\?\|/g, '\\|'); };
+  const incidents = (v) => (v ? [v.count, ...(v.ids?.length ? [v.ids.map(named).join('; ')] : [])].join(': ') : '-');
+  const flips = (v) => (v ? Object.entries(v).map(([g, n]) => `${g} at ${n} commit${n === 1 ? '' : 's'}`).join(', ') || '0' : '-');
+  const rates = (v) => Object.entries(v ?? {}).map(([k, x]) => `${k} ${x.rate ?? '-'} of ${x.of}${x.undated === undefined ? '' : ` (${x.undated} undated on merged tickets)`}`).join(', ') || '-';
+  // each number, what it leaves out right after it: [key, label (the key's words when none), how it reads]
+  const rows = [['tickets_merged'], ['median_cycle_hours'], ['usd_per_merged_ticket'], ['usd_all_per_merged', 'all usd per merge'], ['usd_total'], ['usd_all', 'all usd'], ['merged_without_cost', 'merged with no spend recorded'],
+    ['escaped_defects'], ['incidents', 'incidents recorded', incidents], ['owner_answer_rate_14d'], ['median_answer_hours'], ['flaky_tests'], ['flaky_gates', null, flips], ['slowest_gate'],
+    ['first_pass_rejection', 'first pass rejection, all time'], ...(last ? [['first_pass_rejection_since_last_retro', 'first pass rejection since the last retro', rates]] : []), ['phase_hours'], ['phase_usd']];
   return [
     `# Retro ${today}`, '', `Since: ${last ? last.created_at.slice(0, 16).replace('T', ' ') : 'the start'}`, '',
     '## Summary for the owner', '', '<Two lines: what went well, what changes. This becomes the retro line on the dashboard.>', '',
     '## Numbers', '', '| | Now | Previous retro |', '|---|---|---|',
-    ...rows.map((k) => `| ${k.replace(/_/g, ' ')} | ${fmt(nums[k])} | ${prev ? fmt(prev[k]) : '-'} |`),
+    ...rows.map(([k, label, say = fmt]) => `| ${label ?? k.replace(/_/g, ' ')} | ${say(nums[k])} | ${prev ? say(prev[k]) : '-'} |`),
     '', '```json devteam-retro', JSON.stringify(nums), '```', '',
     '## Since the last retro', '',
     `- **Merged:** ${merged.join(', ') || 'none'}`,
