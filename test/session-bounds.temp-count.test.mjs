@@ -2,7 +2,8 @@
 // folder and its share of /tmp. Real processes and folders of the test's own; /tmp is a stand-in.
 //   C1, C2      two projects, against du; the peaks
 //   F1 to F8    files by their open descriptors
-//   W1 to W7    the walks: cut off, longer next time, never waited for, in turn, one that fails, what they cost, links
+//   W1 to W8    the walks: cut off, longer next time, never waited for, in turn, one that fails, what they cost, links,
+//               none that holds up an end
 //   T1 to T7    whose an entry of /tmp is
 //   B1          the box's boot cleanup
 //   N1          nothing is signalled
@@ -23,6 +24,8 @@ const PROC = fs.existsSync('/proc/self/stat'), skip = PROC ? false : 'needs /pro
 // a temp folder's path is 60 characters at most, so this one is short
 const scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'tc-')));
 after(() => fs.rmSync(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+// a walk doesn't hold this process, so a test that waits for one alone needs something that does
+const held = setInterval(() => {}, 1000); after(() => clearInterval(held));
 let made = 0;
 const folder = (name) => { const d = path.join(scratch, `${name}${++made}`); fs.mkdirSync(d, { recursive: true }); return d; };
 const MB = 2 ** 20, wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -315,6 +318,18 @@ test('W7 a walk has the lowest priority; a name it can\'t read leaves it not who
   const x = of(t, { walk: true, temp: link[0], tmp: link[1] }), id = x.session('kit-1-a'), h = await hand(t); x.has(id, h); fs.mkdirSync(B.tempFolder(link[0], id), { recursive: true });
   await h.tell('write', path.join(real[0], 'dt', id, 'f'), 20); await h.tell('write', path.join(real[1], 'g'), 20);
   const o = x.look().get(id); near(o.temp, 20 * MB, 'its folder'); near(o.tmp, 20 * MB, '/tmp');
+});
+
+test('W8 a walk ends with the watch, and holds up no process that ends without a word', { skip }, async (t) => {
+  const root = folder('p'), temp = folder('t'), dir = folder('d'); let out = 0, stopped = 0; T();
+  fs.mkdirSync(B.tempFolder(temp, B.id('worker', root, 'kit-1-a')), { recursive: true });
+  const w = memory.boundsWatch.start(() => {}, async () => [{ root, name: 'p' }], { dir, every: 20, temp, tmp: folder('m'), walk: () => { out++; return { done: new Promise(() => {}), used: () => 0, stop: () => { stopped++; } }; },
+    read: async () => [{ pid: 9, ppid: 1, sid: 9, start: 9, words: ['node'], env: { HOME: root, ROLE: 'worker', TICKET: 'kit-1-a' }, cwd: '/', memory: 1 }] }); t.after(() => w.stop());
+  await until(() => out === 1, 'a walk'); w.stop(); assert.equal(stopped, 1, 'it ends with the watch');
+  // a walk that takes 30 seconds, in a process that has nothing else to do
+  const code = `const { boundsTemp: T } = await import(${JSON.stringify(new URL('../docs/devteam/scripts/lib/hub/memory.mjs', import.meta.url).href)}); T.walker = "require('node:worker_threads').parentPort.postMessage({ tid: 0 }); setTimeout(() => {}, 30000)"; T.walk([], 1); setTimeout(() => {}, 1000);`;
+  const from = performance.now(), r = spawnSync(process.execPath, ['--input-type=module', '-e', code], { encoding: 'utf8', timeout: 25000 });
+  assert.equal(r.status, 0, `it ends by itself: ${r.signal ?? r.stderr}, after ${Math.round(performance.now() - from)} ms`);
 });
 
 test('T1 an entry of /tmp stays the session\'s that was seen writing it, after the writer has ended and when another writes there', { skip }, async (t) => {

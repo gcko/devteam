@@ -1201,8 +1201,9 @@ parentPort.postMessage({ bytes, big, whole: whole && !cut, cut, used });`,
     const done = import('node:worker_threads').then(({ Worker }) => new Promise((give, fail) => {
       if (ended) return fail(new Error('stopped'));
       thread = new Worker(boundsTemp.walker, { eval: true, env: {}, execArgv: [], workerData: { paths, limit, big: boundsTemp.SEEN }, resourceLimits: { maxOldGenerationSizeMb: 256 } });
-      thread.unref();
       thread.on('message', (m) => { if (m.tid === undefined) give(m); else tid = m.tid; }); thread.once('error', fail); thread.once('exit', () => fail(new Error('its thread ended')));
+      // last, as listening for messages holds the process again
+      thread.unref();
     }));
     return { done, stop() { ended = true; thread?.terminate(); }, used() { try { if (tid) last = Number(fs.readFileSync(`/proc/self/task/${tid}/schedstat`, 'utf8').split(' ')[0]) / 1e6; } catch {} return last; } };
   },
