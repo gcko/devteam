@@ -387,6 +387,8 @@ export function retroNumbers(m) {
     // what the numbers above leave out. efficiency has none of its three with no merge, spend or incident
     usd_all: m.cost.usd_all, usd_all_per_merged: m.efficiency.usd_all_per_merged ?? null, merged_without_cost: m.efficiency.merged_without_cost ?? 0,
     incidents: m.efficiency.incidents ?? { count: 0, ids: [] }, flaky_gates: Object.fromEntries(m.gates.flaky_gates.map((g) => [g.gate, g.commits])),
+    // the part of phase_hours spent on hold: only when some was
+    ...(m.efficiency.held_hours ? { held_hours: m.efficiency.held_hours } : {}),
   };
 }
 // The trials still open: improvement-trial acts no outcome observation names in its refs. The retro
@@ -440,15 +442,16 @@ export function retroDraft() {
   const incidents = (v) => (v ? [v.count, ...(v.ids?.length ? [v.ids.map(named).join('; ')] : [])].join(': ') : '-');
   const flips = (v) => (v ? Object.entries(v).map(([g, n]) => `${g} at ${n} commit${n === 1 ? '' : 's'}`).join(', ') || '0' : '-');
   const rates = (v) => Object.entries(v ?? {}).map(([k, x]) => `${k} ${x.rate ?? '-'} of ${x.of}${x.undated === undefined ? '' : ` (${x.undated} undated on merged tickets)`}`).join(', ') || '-';
+  const phases = (v, of) => Object.entries(v ?? {}).map(([k, x]) => `${k} ${x}${of.held_hours?.[k] ? ` (${of.held_hours[k]} on hold)` : ''}`).join(', ') || '-';
   // each number, what it leaves out right after it: [key, label (the key's words when none), how it reads]
   const rows = [['tickets_merged'], ['median_cycle_hours'], ['usd_per_merged_ticket'], ['usd_all_per_merged', 'all usd per merge'], ['usd_total'], ['usd_all', 'all usd'], ['merged_without_cost', 'merged with no spend recorded'],
     ['escaped_defects'], ['incidents', 'incidents recorded', incidents], ['owner_answer_rate_14d'], ['median_answer_hours'], ['flaky_tests'], ['flaky_gates', null, flips], ['slowest_gate'],
-    ['first_pass_rejection', 'first pass rejection, all time'], ...(last ? [['first_pass_rejection_since_last_retro', 'first pass rejection since the last retro', rates]] : []), ['phase_hours'], ['phase_usd']];
+    ['first_pass_rejection', 'first pass rejection, all time'], ...(last ? [['first_pass_rejection_since_last_retro', 'first pass rejection since the last retro', rates]] : []), ['phase_hours', null, phases], ['phase_usd']];
   return [
     `# Retro ${today}`, '', `Since: ${last ? last.created_at.slice(0, 16).replace('T', ' ') : 'the start'}`, '',
     '## Summary for the owner', '', '<Two lines: what went well, what changes. This becomes the retro line on the dashboard.>', '',
     '## Numbers', '', '| | Now | Previous retro |', '|---|---|---|',
-    ...rows.map(([k, label, say = fmt]) => `| ${label ?? k.replace(/_/g, ' ')} | ${say(nums[k])} | ${prev ? say(prev[k]) : '-'} |`),
+    ...rows.map(([k, label, say = fmt]) => `| ${label ?? k.replace(/_/g, ' ')} | ${say(nums[k], nums)} | ${prev ? say(prev[k], prev) : '-'} |`),
     '', '```json devteam-retro', JSON.stringify(nums), '```', '',
     '## Since the last retro', '',
     `- **Merged:** ${merged.join(', ') || 'none'}`,

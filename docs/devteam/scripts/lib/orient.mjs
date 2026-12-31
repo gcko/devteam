@@ -9,6 +9,7 @@ import { THREAD_SESSION_TARGETS } from './metrics.mjs';
 import { WORKTREE } from './repos.mjs';
 import { ackCount } from './acks.mjs';
 import { appendLog } from './log-sync.mjs';
+import { byTime } from './log-sync.mjs';
 import { calls } from './log-sync.mjs';
 import { closeStuckQuestions } from './move-findings.mjs';
 import { collectMetrics } from './metrics-collect.mjs';
@@ -23,6 +24,7 @@ import { flags } from './state.mjs';
 import { freedAt } from './graph.mjs';
 import { ghSpec } from './repos.mjs';
 import { goalMode } from './holds.mjs';
+import { hours } from './base.mjs';
 import { isActive } from './graph.mjs';
 import { isHeld } from './graph.mjs';
 import { isIncident } from './probes.mjs';
@@ -37,6 +39,7 @@ import { logGet } from './log-sync.mjs';
 import { logObjects } from './log-sync.mjs';
 import { median } from './base.mjs';
 import { memo } from './graph.mjs';
+import { mergeHoldEnd } from './next-moves.mjs';
 import { mergeHoldWords } from './next-moves.mjs';
 import { mergeShaFor } from './repos.mjs';
 import { mergedAt } from './repos.mjs';
@@ -53,6 +56,7 @@ import { readJson } from './base.mjs';
 import { readLog } from './log-sync.mjs';
 import { readsAtOneSha } from './base.mjs';
 import { repo } from './repos.mjs';
+import { repoOfTicketLink } from './repos.mjs';
 import { rest } from './state.mjs';
 import { runPath } from './state.mjs';
 import { sh } from './base.mjs';
@@ -223,6 +227,53 @@ export function incidentsSince(since = 0, until = Infinity) {
   found.sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at));
   return { count: found.length, ids: found.map((x) => x.id) };
 }
+// Hours per phase that tickets spent on hold, most first, over the phases that began from since on (ms), each cut
+// as collectMetrics cuts phase_hours. On hold: while the ticket's own held is set,
+// in any phase; and while its repo's merges are held (merge hold), only where that is what stops it: in merging,
+// and in awaiting-word once it has been in final-review. Holds that overlap count once. A goal's drain or park is none.
+function hoursOnHold(since = 0, now = Date.now()) {
+  // the spans [from, to] a ticket's held was set: set again before it is lifted, it runs from the first. One made
+  // on hold says so on its first line alone, the one the fold took (a second of its id is ignored)
+  const madeHeld = new Set(readLog().lines.filter((l) => l.type === 'ticket' && l.op === 'new' && isHeld(l)).map((l) => `${l.id} ${l.at} ${l.by}`));
+  const ticketSpans = (t) => {
+    const spans = [];
+    let from = madeHeld.has(`${t.id} ${t.created_at} ${t.created_by}`) ? Date.parse(t.created_at) : null;
+    for (const u of (t.updates ?? []).filter((x) => 'held' in x)) {
+      if (isHeld(u)) from ??= Date.parse(u.at);
+      else if (from !== null) { spans.push([from, Date.parse(u.at)]); from = null; }
+    }
+    return from === null ? spans : [...spans, [from, now]];
+  };
+  // the spans a repo's merges were held: at each moment the newest act not yet corrected is in force (mergeHoldActs)
+  const acts = logObjects('act').filter((a) => a.class === 'merge-hold').sort(byTime)
+    .map((a) => ({ repo: a.repo ?? 'home', at: Date.parse(a.created_at), end: a.merge_hold ? mergeHoldEnd(a) : null, corrected: Date.parse(correctionOf(a)?.at ?? '') }));
+  const mergeSpans = Object.fromEntries([...new Set(acts.map((a) => a.repo))].map((name) => {
+    const own = acts.filter((a) => a.repo === name);
+    const marks = [...new Set([...own.flatMap((a) => [a.at, a.end, a.corrected]).filter((x) => Number.isFinite(x) && x < now), now])].sort((a, b) => a - b);
+    return [name, marks.slice(1).map((to, i) => [marks[i], to]).filter(([from]) => own.filter((a) => a.at <= from && !(a.corrected <= from)).at(-1)?.end > from)];
+  }));
+  const spanMs = (from, to, spans) => {
+    let ms = 0, done = from;
+    for (const [a, b] of [...spans].sort((x, y) => x[0] - y[0])) { const s = Math.max(a, done), e = Math.min(b, to); if (e > s) { ms += e - s; done = e; } }
+    return ms;
+  };
+  const lines = new Map();
+  for (const l of logObjects('phase').sort(byTime)) if (tickets().has(l.created_by)) (lines.get(l.created_by) ?? lines.set(l.created_by, []).get(l.created_by)).push(l);
+  const heldMs = {};
+  for (const [id, ls] of lines) {
+    const t = tickets().get(id), own = ticketSpans(t), merges = mergeSpans[repoOfTicketLink(t)] ?? [];
+    if (!own.length && !merges.length) continue;
+    ls.forEach((l, i) => {
+      const at = Date.parse(l.created_at);
+      if (at < since) return;
+      const freed = freedAt(id);
+      const end = i + 1 < ls.length ? Date.parse(ls[i + 1].created_at) : freed ? Math.max(at, freed) : ['done', 'parked'].includes(l.to) ? at : now;
+      const stopsMerge = l.to === 'merging' || (l.to === 'awaiting-word' && ls.slice(0, i).some((x) => x.to === 'final-review'));
+      heldMs[l.to] = (heldMs[l.to] ?? 0) + spanMs(at, end, stopsMerge ? [...own, ...merges] : own);
+    });
+  }
+  return Object.fromEntries(Object.entries(heldMs).sort((a, b) => b[1] - a[1]).map(([k, ms]) => [k, hours(ms)]));
+}
 export function efficiencyOf(m) {
   const split = (o) => {
     const rows = Object.entries(o ?? {}).filter(([k]) => !EFFICIENCY_OVERHEAD.includes(k));
@@ -230,7 +281,10 @@ export function efficiencyOf(m) {
     const waiting = rows.filter(([k]) => EFFICIENCY_WAIT.includes(k)).reduce((a, [, v]) => a + v, 0);
     return { total, waiting, share: total ? waiting / total : null };
   };
-  const h = split(m.phase_hours);
+  // hours on hold are nobody's wait and no work: out of both sides of wait_hours_pct. An open hold is read a
+  // moment after phase_hours was, so a phase never has more on hold than it has; one with none is left out
+  const held = Object.fromEntries(Object.entries(hoursOnHold(m.since ? Date.parse(m.since) : 0)).map(([k, v]) => [k, Math.min(v, m.phase_hours[k] ?? 0)]).filter(([, v]) => v > 0));
+  const h = split(Object.fromEntries(Object.entries(m.phase_hours).map(([k, v]) => [k, v - (held[k] ?? 0)])));
   const u = split(m.phase_usd);
   const points = m.cost?.per_point?.points ?? null;
   const rej = (stage) => m.reviews?.by_stage?.[stage]?.rejection_rate ?? null;
@@ -252,6 +306,7 @@ export function efficiencyOf(m) {
     first_pass_rejection: { spec: rej('spec'), plan: rej('plan'), final: rej('final') },
     mis_rated: m.mis_rated ?? [],
     ...leftOut,
+    ...(Object.keys(held).length ? { held_hours: held } : {}),
   };
 }
 
