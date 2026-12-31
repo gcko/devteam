@@ -1584,7 +1584,10 @@ export function collectMetrics(since, reviewsSince = 0) {
   // more than ACK_BY_MAX_DAYS from when it was written, whatever a hand-edited until says.
   const dated = (o) => o.source === 'ack' && typeof o.until === 'string';
   const ackUntil = (o) => Math.min(Date.parse(o.until), Date.parse(o.created_at) + ACK_BY_MAX_DAYS * DAY);
-  const acks = logObjects('observation').filter((o) => o.kind === 'finding-ack' && (o.source === 'question' ? !!ownerRuling(o, now) : (dated(o) ? now < ackUntil(o) : lasting(o) || now - Date.parse(o.created_at) < ackWindow)));
+  // A move's own finding is set aside by the supervisor or the owner only, as the move is (moveAckWait): a
+  // worker's or a planner's ack of one leaves it raised.
+  const counts = (o) => !/^(?:no-next-move|move-owed|move-stalled) /.test(String(o.subject ?? '')) || ['supervisor', 'owner'].includes(writerClass(o.created_by));
+  const acks = logObjects('observation').filter((o) => o.kind === 'finding-ack' && counts(o) && (o.source === 'question' ? !!ownerRuling(o, now) : (dated(o) ? now < ackUntil(o) : lasting(o) || now - Date.parse(o.created_at) < ackWindow)));
   // An ack of a move finding sets aside that move only: its subject names the move's kind, not the move,
   // so the next move of that kind on that subject (a new stage word) shares it. An ack written before
   // the move's since is of an earlier move and doesn't count, the move found as ackCount finds it

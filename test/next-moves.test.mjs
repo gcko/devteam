@@ -20,7 +20,7 @@ const clone = (v) => JSON.parse(JSON.stringify(v));
 const fixture = (f) => JSON.parse(cliRead(fs.readFileSync, fs, path.join(FIX, f), 'utf8'));
 
 // The contract's closed lists, as the checker knows them.
-const FIELDS = ['subject', 'move', 'words', 'holder', 'ref', 'title', 'since', 'command', 'covered_by', 'quiet', 'via', 'flag', 'rung', 'chore', 'wait', 'chain', 'until'];
+const FIELDS = ['subject', 'move', 'words', 'holder', 'ref', 'title', 'since', 'command', 'covered_by', 'quiet', 'via', 'flag', 'rung', 'chore', 'wait', 'chain', 'until', 'set_aside'];
 // next-move@1 as kit-287 landed it, and the waits goal's additions (kit-570)
 const FIRST_SUBJECT_KINDS = ['goal:', 'ticket:', 'planner:', 'chore:'];
 const SUBJECT_KINDS = [...FIRST_SUBJECT_KINDS, 'follow-up:', 'thread:', 'answer:', 'duty:', 'record:'];
@@ -35,8 +35,11 @@ const CHORE_KEYS = ['branch', 'ahead', 'pr', 'for', 'goal'];
 // goal (kit-176) is optional: a reader takes a chore move without it, as an older writer made it
 const CHORE_OPTIONAL = ['goal'];
 const WAIT_STATES = ['open', 'resolved', 'failed'];
-const ALWAYS = FIELDS.filter((f) => f !== 'chore' && f !== 'wait' && f !== 'chain' && f !== 'until');
-const LISTS = { fields: FIELDS, subject: SUBJECT_KINDS, holder: HOLDERS, 'ref.kind': REF_KINDS, quiet: QUIET, via: VIA_KINDS, flag: FLAGS, rung: RUNGS, chore: CHORE_KEYS, 'wait.state': WAIT_STATES };
+// set_aside (kit-1693): on a move an ack set aside, and its copies
+const ASIDE_KEYS = ['kind', 'words', 'until', 'since', 'held'];
+const ASIDE_KINDS = ['move-owed', 'move-stalled'];
+const ALWAYS = FIELDS.filter((f) => f !== 'chore' && f !== 'wait' && f !== 'chain' && f !== 'until' && f !== 'set_aside');
+const LISTS = { fields: FIELDS, subject: SUBJECT_KINDS, holder: HOLDERS, 'ref.kind': REF_KINDS, quiet: QUIET, via: VIA_KINDS, flag: FLAGS, rung: RUNGS, chore: CHORE_KEYS, 'wait.state': WAIT_STATES, set_aside: ASIDE_KEYS, 'set_aside.kind': ASIDE_KINDS };
 
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/;
 const isIso = (s) => typeof s === 'string' && ISO.test(s) && !Number.isNaN(Date.parse(s));
@@ -99,6 +102,20 @@ function moveErrors(m) {
     const w = m.wait;
     if (!isObj(w) || Object.keys(w).sort().join() !== 'causes,until' || !Array.isArray(w.causes) || !w.causes.length || !(w.until === null || (typeof w.until === 'string' && DATE.test(w.until)))) no('wait-shape', JSON.stringify(w));
     else for (const c of w.causes) if (!isObj(c) || Object.keys(c).sort().join() !== 'ref,state,words' || !nonEmpty(c.ref) || !nonEmpty(c.words) || !WAIT_STATES.includes(c.state)) no('wait-cause', JSON.stringify(c));
+  }
+  if ('set_aside' in m) {
+    const a = m.set_aside;
+    if (m.flag !== 'waiting' || m.rung !== 0) no('aside-flag', `a move set aside is waiting at rung 0 (${m.flag}, ${m.rung})`);
+    if (m.chain) no('aside-chain', 'a line carries no set_aside: its roots do');
+    if (!isObj(a) || Object.keys(a).some((k) => !ASIDE_KEYS.includes(k)) || ASIDE_KEYS.some((k) => k !== 'held' && !(k in a))) no('aside-keys', JSON.stringify(a));
+    else {
+      if (!ASIDE_KINDS.includes(a.kind)) no('aside-kind', String(a.kind));
+      if (a.kind === 'move-owed' && m.holder !== 'supervisor') no('aside-owed', `owed is the supervisor's (${m.holder})`);
+      if ('held' in a && a.held !== true) no('aside-held', JSON.stringify(a.held));
+      if (!nonEmpty(a.words)) no('aside-words', 'empty');
+      if (!isIso(a.until)) no('aside-until', String(a.until));
+      if (!isIso(a.since)) no('aside-since', String(a.since));
+    }
   }
   if (kind === 'chore' && 'chore' in m) {
     const c = m.chore;
@@ -250,7 +267,22 @@ test('next-moves: a broken copy fails the checker, one per rule', () => {
   const set = (base, f) => () => { const m = base(); f(m); return m; };
   const waits = JSON.parse(cliRead(fs.readFileSync, fs, WAITS_FIX, 'utf8')).moves;
   const waiting = () => clone(waits.find((m) => m.wait) ?? assert.fail('no waits fixture move with a wait'));
+  const aside = () => Object.assign(owed(), { flag: 'waiting', rung: 0, words: 'Give the word; set aside until 2026-11-20T09:00Z: the soak', set_aside: { kind: 'move-stalled', words: 'Give the word', until: '2026-11-20T09:00:00.000Z', since: '2026-11-18T09:00:00.000Z' } });
+  assert.deepEqual(moveErrors(aside()), [], 'a move set aside fits (kit-1693)');
+  assert.deepEqual(moveErrors(set(aside, (m) => { m.set_aside.held = true; })()), [], 'and a held ticket\'s copy of one');
   const CASES = [
+    ['aside-flag', set(aside, (m) => { m.flag = 'stalled'; m.rung = 2; })],
+    ['aside-flag', set(aside, (m) => { m.rung = 1; })],
+    ['aside-chain', set(aside, (m) => { m.chain = { ahead: 1, depth: 1, roots: [] }; })],
+    ['aside-keys', set(aside, (m) => { m.set_aside = null; })],
+    ['aside-keys', set(aside, (m) => { delete m.set_aside.until; })],
+    ['aside-keys', set(aside, (m) => { m.set_aside.reason = 'the soak'; })],
+    ['aside-kind', set(aside, (m) => { m.set_aside.kind = 'waiting-on-supervisor'; })],
+    ['aside-owed', set(aside, (m) => { m.set_aside.kind = 'move-owed'; m.holder = 'owner'; })],
+    ['aside-held', set(aside, (m) => { m.set_aside.held = false; })],
+    ['aside-words', set(aside, (m) => { m.set_aside.words = ' '; })],
+    ['aside-until', set(aside, (m) => { m.set_aside.until = 'Friday'; })],
+    ['aside-since', set(aside, (m) => { m.set_aside.since = null; })],
     ...ALWAYS.map((f) => ['field-missing', set(goal, (m) => { delete m[f]; })]),
     ['field-unknown', set(goal, (m) => { m.extra = 1; })],
     ['subject', set(goal, (m) => { m.subject = 'feature:x'; })],
