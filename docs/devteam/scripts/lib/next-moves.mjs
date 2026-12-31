@@ -832,11 +832,12 @@ export function moveFlag(m) {
   if (m.flag === 'waiting' && m.set_aside) return aside(m);
   if (m.flag === 'waiting' && (m.chain?.roots ?? []).some((r) => r?.set_aside && rootStuck({ ...r, flag: aside(r).flag }))) return { flag: 'stalled', rung: 2 };
   // a valid wait (a hold, a place in line behind healthy roots) is never aged into stalled
-  // (a cached merge line is stopped 3 h after its clock: a supervisor that runs no metrics lands nothing)
+  // (a cached merge line is stopped 3 h after its clock: a supervisor that runs no metrics lands nothing;
+  // its worker's confirm of its fixes, a merge-line move the worker holds, waits however long it takes)
   // (a cached merge hold likewise once past its until, else MERGE_HOLD_CAP_MS from its start; and a
   // cached wait on tickets once a root's merge hold, its chain's until, has ended: the root's own state)
   if (m.flag === 'waiting' && (m.chain?.roots ?? []).some((r) => r?.move === 'merge-held' && Date.now() > Date.parse(r.until ?? ''))) return { flag: 'stalled', rung: 2 };
-  if (m.flag === 'waiting') return (m.move === 'merge-line' && Date.now() - Date.parse(m.since) > MERGE_LINE_STOPPED_MS) || (m.move === 'merge-held' && Date.now() > (Date.parse(m.until ?? '') || Date.parse(m.since) + MERGE_HOLD_CAP_MS)) ? { flag: 'stalled', rung: 2 } : { flag: 'waiting', rung: 0 };
+  if (m.flag === 'waiting') return (m.move === 'merge-line' && m.holder !== 'worker' && Date.now() - Date.parse(m.since) > MERGE_LINE_STOPPED_MS) || (m.move === 'merge-held' && Date.now() > (Date.parse(m.until ?? '') || Date.parse(m.since) + MERGE_HOLD_CAP_MS)) ? { flag: 'stalled', rung: 2 } : { flag: 'waiting', rung: 0 };
   // stalled at once (T9b, T9c, a line behind a stuck root) stays stalled when read back from the cache
   if (m.flag === 'stalled') return { flag: 'stalled', rung: 2 };
   if (m.holder === 'nobody') return { flag: 'none', rung: 0 };

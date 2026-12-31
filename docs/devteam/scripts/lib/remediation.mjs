@@ -1362,14 +1362,15 @@ export function hubGoalMoves(c, goals) {
   // the cache's flag is the one read, but a move set aside by an ack is as a fresh read has it once the
   // ack ends: its flag (moveFlag) and its own words again. A line with such a root is made again from its
   // roots (waitMove); the cached command and covers are the first root's, so they go when another leads. A
-  // line with a merge-held root past its until (over) is made again too: that root is stuck, as moveFlag has it
+  // line with a merge-held root past its until (over) is made again too: that root is stuck, as moveFlag has it.
+  // Any other move cached as waiting is aged by moveFlag alone: a goal's own merge hold or merge line can have run out
   const ended = (x) => isObj(x?.set_aside) && moveFlag({ ...x, quiet: null, flag: 'waiting', set_aside: { ...x.set_aside, held: false } }).flag !== 'waiting';
   const over = (r) => r?.move === 'merge-held' && Date.now() > Date.parse(r.until ?? '');
   const again = ({ set_aside: a, ...x }) => ({ ...x, words: a.words });
   const fresh = (m) => {
     if (ended(m)) return { ...again(m), ...moveFlag(m) };
     const roots = Array.isArray(m.chain?.roots) ? m.chain.roots : [];
-    if (!roots.some((r) => ended(r) || over(r))) return m;
+    if (!roots.some((r) => ended(r) || over(r))) return m.flag === 'waiting' ? { ...m, ...moveFlag(m) } : m;
     // the roots are cached stuck first, then oldest, and carry no since: their place stands in for it, so
     // one already stuck when cached leads one whose ack has ended since, even an older one
     const now = roots.map((r) => (ended(r) ? { ...again(r), stuck: r.stuck || rootStuck({ ...r, flag: moveFlag({ ...r, flag: 'waiting' }).flag }) } : over(r) ? { ...r, stuck: true } : r));
