@@ -36,7 +36,7 @@ const THREAD = `thread:${ok(old, ['thread', 'new', 'How is checkout?']).match(/t
 const COMMANDS = {
   act: (...f) => ['act', '--class', 'design-detail', ...f, '--', 'looked into it'],
   decision: (...f) => ['decide', '--class', 'design-detail', ...f, '--', 'look into it'],
-  question: (...f) => ['ask', '--question', 'Should the form keep its one page?', '--recommendation', 'Keep one page', '--default', 'Keep one page', '--stake', '1', '--urgency', '1', '--new-because', 'a test asks it again', ...f],
+  question: (...f) => ['ask', '--reasons', 'missing-info', '--question', 'Should the form keep its one page?', '--recommendation', 'Keep one page', '--default', 'Keep one page', '--stake', '1', '--urgency', '1', '--new-because', 'a test asks it again', ...f],
   problem: (...f) => ['problem', 'add', '--title', 'checkout is down', '--severity', '2', ...f],
 };
 

@@ -87,7 +87,7 @@ before(() => {
   add('web-22-hq', 'hi', 'hq');
   hold('web-22-hq', q1, ['--whole', 'it all waits on the answer']);
   F.owner(['answer', q1, 'Yes']);
-  q2 = firstId(P.sup(['ask', '--question', 'Go on with the second?', '--choices', YN, '--recommendation', 'Yes', '--default', 'Yes', ...RATE]));
+  q2 = firstId(P.sup(['ask', '--reasons', 'missing-info', '--question', 'Go on with the second?', '--choices', YN, '--recommendation', 'Yes', '--default', 'Yes', ...RATE]));
   add('web-23-hqd', 'hi', 'hqd');
   hold('web-23-hqd', q2, ['--whole', 'it all waits on the answer']);
   F.hand('supervisor', { type: 'question', op: 'set', id: q2, status: 'defaulted' }, 0);

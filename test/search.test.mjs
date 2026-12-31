@@ -185,7 +185,7 @@ test('ask refuses only a decision the owner answered: not a defaulted or open on
   try {
     // open, then defaulted: the supervisor's own status line, never the owner's answer
     const qo = ok(old, ['ask', '--reasons', 'missing-info', '--question', 'Should the nightly export include archived invoices?', '--recommendation', 'yes'], SUP).trim();
-    const qd = ok(old, ['ask', '--question', 'Should the weekly digest list every failed payment retry?', '--recommendation', 'yes', '--default', 'yes'], SUP).trim();
+    const qd = ok(old, ['ask', '--reasons', 'missing-info', '--question', 'Should the weekly digest list every failed payment retry?', '--recommendation', 'yes', '--default', 'yes'], SUP).trim();
     const log = path.join(old, 'docs/devteam/run/log');
     const sf = path.join(log, fs.readdirSync(log).find((f) => f.startsWith('supervisor-')));
     fs.appendFileSync(sf, `${JSON.stringify({ v: 1, id: qd, type: 'question', op: 'set', at: '2099-01-01T00:00:00.000Z', by: 'supervisor', status: 'defaulted' })}\n`);

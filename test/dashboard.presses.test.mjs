@@ -59,7 +59,7 @@ test('presses: the page answers before the server, and a refusal puts it back', 
   const K = dt(['knowledge', 'add', '--kind', 'fact', '--statement', 'The build uses make', '--for-owner', '--plain', 'The project is built with one standard tool, so any machine can build it.'], SUP);
   // the agents' own lesson: the supervisor's to keep, so never an Inbox card
   const KA = dt(['knowledge', 'add', '--kind', 'fact', '--statement', 'check-pr reads main\'s log'], SUP);
-  const Q3 = dt(['ask', '--question', 'Which port?', '--default', '8080'], SUP);
+  const Q3 = dt(['ask', '--reasons', 'missing-info', '--question', 'Which port?', '--default', '8080'], SUP);
   pastDeadline(root, Q3);
   dt(['answer', Q3, '--defaulted'], SUP);
   const { dash, port } = await dashboardOnFreePort(root, env);
@@ -207,7 +207,7 @@ test('an answer posts the pick and the words on the first press, with no which-c
   const LONG = `Keep the sales data for seven years in the archive bucket, ${'with each month in its own folder, the exports checked against the ledger before they are moved, and the old copies removed only once the check passes, '.repeat(3)}so the auditors find it where they expect.`;
   const D10 = dt(['ask', '--reasons', 'missing-info', '--question', 'How long do we keep the sales data?', '--choices', '[{"label":"Yes"},{"label":"No"}]', '--recommendation', LONG], SUP);
   // a defaulted question, overruled in words from its answered card
-  const Q5 = dt(['ask', '--question', 'Lights on?', '--choices', '[{"label":"Yes"},{"label":"No"}]', '--recommendation', 'Yes', '--default', 'No'], SUP);
+  const Q5 = dt(['ask', '--reasons', 'missing-info', '--question', 'Lights on?', '--choices', '[{"label":"Yes"},{"label":"No"}]', '--recommendation', 'Yes', '--default', 'No'], SUP);
   pastDeadline(root, Q5);
   dt(['answer', Q5, '--defaulted'], SUP);
   const { dash, port } = await dashboardOnFreePort(root, env);

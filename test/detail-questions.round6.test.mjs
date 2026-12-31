@@ -163,7 +163,7 @@ test('detail questions, round 6: no reading of what shipped, files, no options, 
     // rate refuses --settles on a detail question (an open one: rate takes only those), rated as one the
     // work turns on (--stake 3), which settles another open question on its ticket
     const qo = ask(['--detail', '--ticket', T, '--question', 'Should the tab read "Home"?', '--recommendation', 'Home']);
-    const qo2 = ask(['--ticket', T, '--question', 'Should the side tab ship in this release?', '--recommendation', 'Yes', '--default', 'Yes']);
+    const qo2 = ask(['--ticket', T, '--reasons', 'missing-info', '--question', 'Should the side tab ship in this release?', '--recommendation', 'Yes', '--default', 'Yes']);
     const rs = runIn(old, ['rate', qo, '--stake', '3', '--settles', qo2, '--settles-if', 'Home'], SUP);
     assert.notEqual(rs.status, 0);
     assert.match(rs.err, new RegExp(`--settles: ${qo} is a detail question, which settles nothing`), rs.err);

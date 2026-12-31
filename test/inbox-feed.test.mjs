@@ -61,10 +61,10 @@ function feedFixture(root, env) {
   const G = id(dt(['goal', 'add', '--title', 'Launch checkout', '--outcome', 'admins pay alone', '--from', origin]), /g-\S+/);
   const ans = dt(['ask', '--reasons', 'missing-info', '--question', 'Keep the receipts?', '--choices', '[{"label":"Yes"},{"label":"No"}]', '--stake', '1', '--urgency', '1']);
   own(['answer', ans, 'Yes']);
-  const dft = dt(['ask', '--question', 'Which port?', '--default', '8080']);
+  const dft = dt(['ask', '--reasons', 'missing-info', '--question', 'Which port?', '--default', '8080']);
   pastDeadline(root, dft);
   dt(['answer', dft, '--defaulted']);
-  const qA = dt(['ask', '--question', 'Which processor?', '--choices', '[{"label":"Stripe"},{"label":"Adyen"}]', '--recommendation', 'Stripe', '--confidence', '0.8', '--default', 'Stripe', '--goal', G, '--stake', '3', '--urgency', '3']);
+  const qA = dt(['ask', '--reasons', 'missing-info', '--question', 'Which processor?', '--choices', '[{"label":"Stripe"},{"label":"Adyen"}]', '--recommendation', 'Stripe', '--confidence', '0.8', '--default', 'Stripe', '--goal', G, '--stake', '3', '--urgency', '3']);
   deadlineIn(root, qA, 3600000);
   const qD = dt(['ask', '--kind', 'one-way-door', '--question', 'Drop the old API?', '--choices', '[{"label":"Keep it"},{"label":"Drop it"}]', '--recommendation', 'Keep it', '--stake', '2', '--urgency', '1']);
   const o = dt(['observe', '--subject', 'app', '--kind', 'slow-test', '--detail', 'the checkout test is slow']);

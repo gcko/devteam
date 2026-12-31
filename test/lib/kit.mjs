@@ -1584,7 +1584,7 @@ export function peekFixture(base, name = 'peek') {
   ids.qAnswered = dt(['ask', '--reasons', 'missing-info', '--question', 'Keep the receipts?', '--context', 'Receipts take space; the processor keeps a copy too.', '--choices', JSON.stringify([{ label: 'Yes', detail: 'keep them a year', effect: 'an admin can find last month\'s receipt' }, { label: 'No', effect: 'an admin asks the processor' }]),
     '--recommendation', 'Yes', '--goal', ids.goal, '--blocks', ids.ticket, ...RATE]);
   dt(['answer', ids.qAnswered, 'Yes'], null);
-  ids.qDefaulted = dt(['ask', '--question', 'Which port?', '--default', '8080']);
+  ids.qDefaulted = dt(['ask', '--reasons', 'missing-info', '--question', 'Which port?', '--default', '8080']);
   pastDeadline(root, ids.qDefaulted);
   dt(['answer', ids.qDefaulted, '--defaulted']);
   ids.qWithdrawn = dt(['ask', '--reasons', 'missing-info', '--question', 'Split the form?', '--choices', '[{"label":"Yes"},{"label":"No"}]', ...RATE]);
@@ -1690,7 +1690,7 @@ export function inboxFixture(root, env) {
   const L2 = lesson('ask before changing the receipts', 'Ask the owner before the receipts change.');
   const answered = dt(['ask', '--reasons', 'missing-info', '--question', 'Keep the receipts?', '--choices', '[{"label":"Yes"},{"label":"No"}]', ...RATE]);
   dt(['answer', answered, 'Yes'], null);
-  const defaulted = dt(['ask', '--question', 'Which port?', '--default', '8080']);
+  const defaulted = dt(['ask', '--reasons', 'missing-info', '--question', 'Which port?', '--default', '8080']);
   pastDeadline(root, defaulted);
   dt(['answer', defaulted, '--defaulted']);
   const withdrawn = dt(['ask', '--reasons', 'missing-info', '--question', 'Split the form?', '--choices', '[{"label":"Yes"},{"label":"No"}]', ...RATE]);
