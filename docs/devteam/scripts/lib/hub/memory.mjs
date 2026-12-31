@@ -1080,4 +1080,77 @@ export const sessionBounds = {
     return { held: why !== null && !off, why: off ? null : why, count: counted.filter((t) => now - t <= B.WITHIN_MS).length, of: now - cleared <= B.WITHIN_MS || counted.some((t) => t - cleared <= B.WITHIN_MS) ? 1 : B.STOPS };
   },
 };
+// session-jobs@1 (test/contracts/session-jobs.md): which of a session's processes are a job, and may be stopped.
+// Pure like sessionBounds, which says whose each process is; it names nothing outside this region.
+export const sessionJobs = {
+  v: 1,
+  // programs that never get another's orphans: only one that asks the kernel for them does, as tini -s
+  parents: ['node', 'bash', 'sh', 'dash'],
+  // { sessions, parts } for procs, sessionBounds.owner's table with each one's sid, the kernel's session id, and owners,
+  // what it returned. sessions: Map(id → { id, kind, project, name, processes, memory, agents: [pid], unproven:
+  // { processes, memory }, jobs }), the jobs largest first by `by` ('memory' or 'processes'), each { pid, processes,
+  // memory, pids: [{ pid, start }] } from its top down. parts is for the next look alone, as its before; of each process,
+  // part is 'agent', 'spared', 'job' or 'unproven'.
+  list(seen, owners, { before = new Map(), by = 'memory' } = {}) {
+    const B = sessionBounds, procs = seen.map((p) => (p.words?.length ? p : { ...p, words: null }));
+    const table = new Map(procs.map((p) => [p.pid, p])), parts = new Map(), kids = new Map();
+    const of = (p) => { const e = owners.get(p.pid); return e && e.start === p.start ? e : null; };
+    const settle = (p) => {
+      const e = of(p), parent = B.parent(table, p), up = parent && parts.get(parent.pid), had = before.get(p.pid), was = had?.start === p.start ? had : null;
+      const id = e?.id ?? null, old = was?.id === id ? was.part : null, kind = B.kinds.find((k) => k.kind === e?.kind)?.job;
+      // What a process starts has its kernel session, or leads one of its own (setsid, node's detached). An orphan keeps
+      // the one it had, and a tmux and each of its panes lead their own: so one that leads its own is the parent's only
+      // where the parent takes no orphans over.
+      const own = !!up && Number.isInteger(p.sid) && (p.sid === parent.sid || (p.sid === p.pid && (up.part === 'agent' || sessionJobs.parents.includes(B.program(parent.words)))));
+      // where nothing but a job can be: under the session's agent or a job, or a check straight under its runner; only
+      // where it was first seen, and has its session from there (led, run)
+      const straight = !!e?.run && parseInt(e.own.RECURRING, 10) === p.ppid;
+      const under = own && e?.from === p.ppid && (straight || ((e.run || e.led) && (up.part === 'job' || (up.part === 'agent' && kind === 'child'))));
+      // a tmux, a database or a server stays one, whatever it runs by now, and so what stands under it
+      const apart = !!B.apart(p.words) || !!was?.apart, below = !!up && up.id === id && up.part === 'spared';
+      const part = !id ? null : e.agent ? 'agent' : apart || below ? 'spared' : under ? 'job' : old === 'agent' || !old ? 'unproven' : old;
+      // up: its parent, as the last look had that when it is missing; the one it had when that id is a younger one's by now
+      const above = parent ?? (table.has(p.ppid) ? was?.up : before.get(p.ppid));
+      parts.set(p.pid, { pid: p.pid, start: p.start, id, part, agent: !!e?.agent, apart, up: above ? { pid: above.pid, start: above.start } : null });
+    };
+    for (const p of procs) {
+      // parents first; a table read while processes came and went can hold a circle, which open ends
+      const chain = [], open = new Set();
+      for (let q = p; q && !parts.has(q.pid) && !open.has(q.pid); q = B.parent(table, q)) { chain.push(q); open.add(q.pid); }
+      for (const q of chain.reverse()) settle(q);
+    }
+    // one that this look missed is remembered for the next; after that for as long as one below it is there
+    for (const [pid, x] of before) if (!parts.has(pid) && !x.missed) parts.set(pid, { ...x, missed: true });
+    for (const x of parts.values()) {
+      const q = x.up && !parts.has(x.up.pid) && before.get(x.up.pid);
+      if (q && q.start === x.up.start) parts.set(q.pid, { ...q, missed: true });
+    }
+    // whatever it was taken for, what an agent stands under is in no job
+    const kept = new Set(), next = (x) => { const q = x.up && parts.get(x.up.pid); return q && q.start === x.up.start ? q : null; };
+    for (const x of parts.values()) if (x.agent) for (let q = next(x); q && !kept.has(q); q = next(q)) kept.add(q);
+    // nor is what can't be read now: it may have become a tmux, a database or a server
+    const jobOf = (p) => { const x = p && parts.get(p.pid); return x?.part === 'job' && p.words && !kept.has(x) ? x.id : null; };
+    const sessions = new Map([...B.sessions(procs, owners)].map(([id, s]) => [id, { ...s, unproven: { processes: 0, memory: 0 }, jobs: [] }]));
+    const bytes = (p) => (isBytes(p.memory) ? p.memory : 0);
+    for (const p of procs) {
+      const up = B.parent(table, p), s = sessions.get(of(p)?.id);
+      if (up) { if (!kids.has(up.pid)) kids.set(up.pid, []); kids.get(up.pid).push(p); }
+      if (s && !jobOf(p) && parts.get(p.pid).part !== 'agent') { s.unproven.processes++; s.unproven.memory += bytes(p); }
+    }
+    for (const top of procs) {
+      const id = jobOf(top);
+      if (!id || jobOf(B.parent(table, top)) === id) continue;
+      const job = { pid: top.pid, processes: 0, memory: 0, pids: [] };
+      for (const stack = [top]; stack.length;) {
+        const p = stack.pop();
+        job.processes++; job.memory += bytes(p); job.pids.push({ pid: p.pid, start: p.start });
+        stack.push(...(kids.get(p.pid) ?? []).filter((k) => jobOf(k) === id));
+      }
+      sessions.get(id).jobs.push(job);
+    }
+    const other = by === 'memory' ? 'processes' : 'memory';
+    for (const s of sessions.values()) s.jobs.sort((a, b) => b[by] - a[by] || b[other] - a[other]);
+    return { sessions, parts };
+  },
+};
 /* box-memory end */
