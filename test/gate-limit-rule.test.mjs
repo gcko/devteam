@@ -12,7 +12,7 @@ import { cliRead } from './lib/cli-source.mjs';
 
 const SUP = { DEVTEAM_ROLE: 'supervisor' };
 const SETTINGS = 'docs/devteam/project/settings.md';
-const MAIN_GATES = { lint: 'true', 'dead-code': { cmd: 'true', ceiling: 252 }, duplication: { cmd: 'true', ceiling: 9 }, model_size: { cmd: 'true', ceiling: 40 } };
+const MAIN_GATES = { lint: 'true', 'dead-code': { cmd: 'true', ceiling: 252 }, duplication: { cmd: 'true', ceiling: 9 }, model_size: { cmd: 'true', ceiling: 40 }, deadCode: { cmd: 'true', floor: 80 } };
 
 const editSettings = (dir, fn) => {
   const f = path.join(dir, SETTINGS);
@@ -130,6 +130,13 @@ test("the owner's gate:<name> rule approves small moves of that gate's numbers, 
     assert.equal(act.approved_by, kd);
     assert.deepEqual(act.approved_by_also, [km]);
     assert.match(act.what, /dead-code\.ceiling 252 -> 253, model_size\.ceiling 40 -> 41, k-.*under the owner's standing rule/);
+    // a camelCase gate name: its rule, its scope as settings spell it, a floor lowered within the bound
+    chore(F, 'camel', (j) => { j.gates.deadCode.floor = 78; });
+    refused(merge(F, 'camel'), /--rule-scope gate:deadCode\b/);
+    const kc = ownerRule(F, 'gate:deadCode', 'The frontend floor bends a little');
+    const camel = merge(F, 'camel');
+    assert.equal(camel.status, 0, camel.text);
+    assert.match(camel.text, new RegExp(`deadCode\\.floor 80 -> 78; approved by the owner's standing rule ${kc} \\(gate:deadCode`));
     // a retired rule approves nothing
     const ret = F.run(F.old, ['knowledge', 'set', kdup, '--status', 'retired', '--owner']);
     assert.equal(ret.status, 0, ret.err);
