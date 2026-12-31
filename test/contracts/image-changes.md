@@ -47,7 +47,7 @@ With `--smoke` the command also runs the image's readers of a project, as of `--
 4. Each fixture is made and seeded by its **own** kit (`node docs/devteam/scripts/devteam.mjs`, cwd the fixture's root, its HOME), these commands in this order:
    1. `init`
    2. `git add -A` then `git commit -m fixture`
-   3. `ask --question 'Smoke question?' --stake 1 --urgency 1` (the one open question)
+   3. `ask --question 'Smoke question?' --reasons missing-info --stake 1 --urgency 1` (the one open question)
    4. `knowledge add --owner --kind fact --statement 'Smoke fact.'` (the one knowledge entry: the owner's is accepted when written, so no further step; `--owner` holds because `DEVTEAM_ROLE`, `TMUX` and `TMUX_PANE` are unset)
    5. then remove `docs/devteam/run/supervisor-up.json` if it exists, so `recover` doesn't take the seeding for a running supervisor.
 5. Every command runs with its own tmux socket (`TMUX` and `TMUX_PANE` unset, `TMUX_TMPDIR` a folder in the temporary folder), `DEVTEAM_HUB_PORT` a free port (never 4320), and every other `DEVTEAM_*` variable unset; stdin is `/dev/null`.

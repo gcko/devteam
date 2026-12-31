@@ -27,7 +27,7 @@ test('an open question is answered from its side peek, with the Inbox card', { s
   const git = (...a) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...a], { cwd: F.old, stdio: 'pipe' });
   git('add', 'review/page.html');
   git('commit', '-qm', 'a review page');
-  const ask = (...a) => F.sup(['ask', '--question', ...a, '--goal', F.goal, ...RATE]);
+  const ask = (...a) => F.sup(['ask', '--reasons', 'missing-info', '--question', ...a, '--goal', F.goal, ...RATE]);
   const Q = {
     card: ask('Which way for the card?', '--choices', CHOICES),
     words: ask('What should the banner say?'),
@@ -52,8 +52,8 @@ test('an open question is answered from its side peek, with the Inbox card', { s
   Q.act = F.sup(['ask', '--kind', 'owner-action', '--question', 'Tidy these two', '--context', `Retire ${K}. Let go ${G2}.`, '--goal', F.goal, ...RATE]);
   F.sup(['goal', 'impact', F.goal, '3', '--rationale', 'moves the number the strategy watches']);
   const T = F.owner(['thread', 'new', 'About the two copies', '--title', 'The two copies']).split('\n')[0];
-  const inThread = F.sup(['thread', 'ask', T, '--kind', 'owner-decision', '--question', 'Which way in the thread?', '--choices', CHOICES, '--goal', F.goal, ...RATE]);
-  const apart = F.sup(['thread', 'ask', T, '--kind', 'owner-decision', '--question', 'Which way apart?', '--choices', CHOICES, '--goal', F.goal, ...RATE, '--off-subject', 'a second question in the thread']);
+  const inThread = F.sup(['thread', 'ask', T, '--kind', 'owner-decision', '--reasons', 'missing-info', '--question', 'Which way in the thread?', '--choices', CHOICES, '--goal', F.goal, ...RATE]);
+  const apart = F.sup(['thread', 'ask', T, '--kind', 'owner-decision', '--reasons', 'missing-info', '--question', 'Which way apart?', '--choices', CHOICES, '--goal', F.goal, ...RATE, '--off-subject', 'a second question in the thread']);
 
   const { dash, port } = await dashboardOnFreePort(F.old, F.env({}));
   later(() => dash.stop());

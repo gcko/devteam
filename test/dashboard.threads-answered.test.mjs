@@ -15,7 +15,7 @@ async function openThreadsPage(t, name) {
   const later = cleanup(t);
   const F = threadsFixture(name);
   later(() => F.done());
-  const Q0 = F.sup(['ask', '--question', 'Which way?', '--choices', '[{"label":"Left"},{"label":"Right"}]', '--goal', F.goal, '--stake', '1', '--urgency', '1']);
+  const Q0 = F.sup(['ask', '--reasons', 'missing-info', '--question', 'Which way?', '--choices', '[{"label":"Left"},{"label":"Right"}]', '--goal', F.goal, '--stake', '1', '--urgency', '1']);
   // no read is answered from a build older than the log (kit-2156, kit-2224): once a build has run over 5 s, as on a loaded
   // runner, the dashboard answers at once from its last one, up to three builds old, so an answer given here could take
   // over 30 s to reach the page. Here every read waits for a build that holds what was logged before it
@@ -103,7 +103,7 @@ test("threads on the dashboard page: Shift and point, the card, the pins and the
 
   await t.test("answered in the Inbox, it shows answered in the thread; a hostile question and thread title are only text", async () => {
     const H = '<img src=x onerror="window.__xss=1">';
-    const Q = F.sup(['thread', 'ask', T, '--question', `${H} Ship it?`, '--goal', F.goal, '--stake', '1', '--urgency', '1']);
+    const Q = F.sup(['thread', 'ask', T, '--reasons', 'missing-info', '--question', `${H} Ship it?`, '--goal', F.goal, '--stake', '1', '--urgency', '1']);
     await built();
     await soon(`!!document.querySelector('#tl-c-bar #t-qa-${Q}') && !!document.getElementById('q-${Q}')`, 'both copies');
     assert.ok(await p.ev(`document.querySelector('#tl-c-bar #t-qa-${Q}').textContent.includes(${JSON.stringify(H)})`), 'the words as written');
@@ -129,7 +129,7 @@ test("threads on the dashboard page: Shift and point, the card, the pins and the
   });
 
   await t.test("a read of the threads begun before an answer, landing after the page has dropped the question, doesn't show it unanswered", async () => {
-    const Q = F.sup(['thread', 'ask', T, '--question', 'Ship to the EU first?', '--goal', F.goal, '--stake', '1', '--urgency', '1']);
+    const Q = F.sup(['thread', 'ask', T, '--reasons', 'missing-info', '--question', 'Ship to the EU first?', '--goal', F.goal, '--stake', '1', '--urgency', '1']);
     await built();
     await soon(`!!document.querySelector('#tl-c-bar #t-qa-${Q}') && !!document.getElementById('q-${Q}') && document.getElementById('tl-card').dataset.key === '${T}'`, 'both copies');
     // every read of the threads from here held back once read; any Inbox link for the question drawn in the card noted
@@ -174,7 +174,7 @@ test("threads on the dashboard page: Shift and point, the card, the pins and the
   await soon(`document.getElementById('tl-card').dataset.key === '${T}'`, 'its card');
 
   await t.test("answered elsewhere (the terminal), with the page's data newer than the card's read: its answer, never \"Answer it in the Inbox\"", async () => {
-    const Q = F.sup(['thread', 'ask', T, '--question', 'Ship to Canada too?', '--goal', F.goal, '--stake', '1', '--urgency', '1']);
+    const Q = F.sup(['thread', 'ask', T, '--reasons', 'missing-info', '--question', 'Ship to Canada too?', '--goal', F.goal, '--stake', '1', '--urgency', '1']);
     await built();
     await soon(`!!document.querySelector('#tl-c-bar #t-qa-${Q}') && !!document.getElementById('q-${Q}') && document.getElementById('tl-card').dataset.key === '${T}'`, 'both copies');
     // a read of the threads let through and held, so it says open; any Inbox link drawn noted

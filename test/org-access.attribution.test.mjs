@@ -71,7 +71,7 @@ const direct = (port, method, route, { body, headers = {} } = {}) => new Promise
 });
 // what a browser could add: another person, and the View level
 const FORGED = { 'x-devteam-person': header('p-forgedforged', 'Eve'), 'x-devteam-level': 'view' };
-const ask = (q, env = {}) => F.sup(['ask', '--question', q], env).split('\n')[0].match(/q-\S+/)[0];
+const ask = (q, env = {}) => F.sup(['ask', '--reasons', 'missing-info', '--question', q], env).split('\n')[0].match(/q-\S+/)[0];
 
 before(async () => {
   // a HOME of its own: the hub keeps its operator threads there, and a second run in one HOME (run.mjs --repeat)

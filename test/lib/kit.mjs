@@ -289,7 +289,7 @@ export function g1Outputs(F) {
   ok(old, ['knowledge', 'add', '--kind', 'fact', '--statement', 'g1 builds with make', '--scope', 'component:g1', '--owner']);
   for (const i of [1, 2]) ok(old, ['observe', '--subject', 'g1', '--kind', 'slow-test', '--key', 'slow:g1', '--detail', `slow ${i}`, '--valence', '-1'], SUP);
   ok(old, ['observe', '--subject', 'g1', '--kind', 'slow-test', '--key', 'slow:g1', '--detail', 'slow 3', '--valence', '-1', '--owner']);
-  ok(old, ['ask', '--question', 'Ship g1 behind a flag?', '--ticket', 'g1-01-a', '--recommendation', 'yes', '--choices', JSON.stringify([{ label: 'yes', detail: 'behind a flag' }, { label: 'no' }]), '--links', JSON.stringify([{ title: 'The spec', path: 'docs/devteam/project/tickets/g1-01-a/spec.md', ref: 'ticket/g1-01-a' }])], SUP);
+  ok(old, ['ask', '--reasons', 'missing-info', '--question', 'Ship g1 behind a flag?', '--ticket', 'g1-01-a', '--recommendation', 'yes', '--choices', JSON.stringify([{ label: 'yes', detail: 'behind a flag' }, { label: 'no' }]), '--links', JSON.stringify([{ title: 'The spec', path: 'docs/devteam/project/tickets/g1-01-a/spec.md', ref: 'ticket/g1-01-a' }])], SUP);
   // the log as main has it, read back through git: text beyond ASCII, and one file whose last line
   // has no newline (each must read back from main exactly as it does from the disk)
   ok(old, ['observe', '--subject', 'g1', '--kind', 'note', '--key', 'note:g1', '--detail', 'naïve — em dash ✓', '--owner']);
@@ -1580,16 +1580,16 @@ export function peekFixture(base, name = 'peek') {
   // its goal and the ticket it held up), defaulted (in the Inbox's Answered list), withdrawn, and one
   // too long for a line
   const RATE = ['--stake', '1', '--urgency', '1'];
-  ids.qOpen = dt(['ask', '--question', 'Which processor?', '--choices', '[{"label":"Stripe"},{"label":"Adyen"}]', ...RATE]);
-  ids.qAnswered = dt(['ask', '--question', 'Keep the receipts?', '--context', 'Receipts take space; the processor keeps a copy too.', '--choices', JSON.stringify([{ label: 'Yes', detail: 'keep them a year', effect: 'an admin can find last month\'s receipt' }, { label: 'No', effect: 'an admin asks the processor' }]),
+  ids.qOpen = dt(['ask', '--reasons', 'missing-info', '--question', 'Which processor?', '--choices', '[{"label":"Stripe"},{"label":"Adyen"}]', ...RATE]);
+  ids.qAnswered = dt(['ask', '--reasons', 'missing-info', '--question', 'Keep the receipts?', '--context', 'Receipts take space; the processor keeps a copy too.', '--choices', JSON.stringify([{ label: 'Yes', detail: 'keep them a year', effect: 'an admin can find last month\'s receipt' }, { label: 'No', effect: 'an admin asks the processor' }]),
     '--recommendation', 'Yes', '--goal', ids.goal, '--blocks', ids.ticket, ...RATE]);
   dt(['answer', ids.qAnswered, 'Yes'], null);
   ids.qDefaulted = dt(['ask', '--question', 'Which port?', '--default', '8080']);
   pastDeadline(root, ids.qDefaulted);
   dt(['answer', ids.qDefaulted, '--defaulted']);
-  ids.qWithdrawn = dt(['ask', '--question', 'Split the form?', '--choices', '[{"label":"Yes"},{"label":"No"}]', ...RATE]);
+  ids.qWithdrawn = dt(['ask', '--reasons', 'missing-info', '--question', 'Split the form?', '--choices', '[{"label":"Yes"},{"label":"No"}]', ...RATE]);
   dt(['withdraw', ids.qWithdrawn, '--reason', 'asked twice']);
-  ids.qLong = dt(['ask', '--question', PEEK_LONG, '--choices', '[{"label":"One page"},{"label":"Split"}]', ...RATE]);
+  ids.qLong = dt(['ask', '--reasons', 'missing-info', '--question', PEEK_LONG, '--choices', '[{"label":"One page"},{"label":"Split"}]', ...RATE]);
   dt(['answer', ids.qLong, 'One page'], null);
   // the goal: judged, read, approved by the owner, then drained by the supervisor
   dt(['goal', 'impact', ids.goal, '3', '--rationale', 'checkout moves the number the strategy watches']);
@@ -1677,7 +1677,7 @@ export function inboxFixture(root, env) {
   const goal2 = dt(['goal', 'add', '--title', 'Launch receipts', '--outcome', 'every payment has a receipt', '--from', goal]);
   // q1 carries what a decision can: a recommendation with its sureness, a choice's effect for users, a default, a kind of decision on the ladder (Next time)
   const q1 = dt(['ask', '--question', 'Which processor?', '--choices', '[{"label":"Stripe","effect":"Buyers pay with the cards they already use."},{"label":"Adyen"}]', '--recommendation', 'Stripe', '--confidence', '0.8', '--class', 'release-scope', '--reasons', 'below-rung', '--default', 'Stripe', '--goal', goal, ...RATE]);
-  const q2 = dt(['ask', '--question', 'Keep the card form on one page?', '--choices', '[{"label":"One page"},{"label":"Split it"}]', ...RATE]);
+  const q2 = dt(['ask', '--reasons', 'missing-info', '--question', 'Keep the card form on one page?', '--choices', '[{"label":"One page"},{"label":"Split it"}]', ...RATE]);
   const q3 = dt(['ask', '--kind', 'owner-action', '--question', 'Please renew the certificate', '--context', 'It expires next week.', ...RATE]);
   const secret = (n, words) => dt(['ask', '--kind', 'owner-action', '--question', words, '--secrets', JSON.stringify([{ name: `KEY_${n}`, sink: `file:.devteam-secrets/key-${n}` }]), ...RATE]);
   const q4 = secret(4, 'Post the processor key');
@@ -1688,12 +1688,12 @@ export function inboxFixture(root, env) {
   const lesson = (statement, plain) => dt(['knowledge', 'add', '--kind', 'lesson', '--scope', 'project', '--statement', statement, '--for-owner', '--plain', plain, '--evidence', o]).match(/k-\S+/)[0];
   const L1 = lesson('ask before changing the processor', 'Ask the owner before the checkout changes processor.');
   const L2 = lesson('ask before changing the receipts', 'Ask the owner before the receipts change.');
-  const answered = dt(['ask', '--question', 'Keep the receipts?', '--choices', '[{"label":"Yes"},{"label":"No"}]', ...RATE]);
+  const answered = dt(['ask', '--reasons', 'missing-info', '--question', 'Keep the receipts?', '--choices', '[{"label":"Yes"},{"label":"No"}]', ...RATE]);
   dt(['answer', answered, 'Yes'], null);
   const defaulted = dt(['ask', '--question', 'Which port?', '--default', '8080']);
   pastDeadline(root, defaulted);
   dt(['answer', defaulted, '--defaulted']);
-  const withdrawn = dt(['ask', '--question', 'Split the form?', '--choices', '[{"label":"Yes"},{"label":"No"}]', ...RATE]);
+  const withdrawn = dt(['ask', '--reasons', 'missing-info', '--question', 'Split the form?', '--choices', '[{"label":"Yes"},{"label":"No"}]', ...RATE]);
   dt(['withdraw', withdrawn, '--reason', 'asked twice']);
   // the threads, started through the owner channel (no role)
   const thread = (text, subject) => dt(['thread', 'new', text, ...(subject ? ['--subject', JSON.stringify(subject)] : [])], null);

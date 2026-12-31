@@ -152,7 +152,7 @@ nodeTest('typing in a thread while /api/data is read, with 1,500 tickets', { ski
   let Q;
   await t.test('a question asked in the thread while its field has the focus can be answered there, the words kept', async () => {
     await p.ev(`(() => { const f = ${FIELD}; f.focus(); f.value = 'half a thought'; f.dispatchEvent(new Event('input', { bubbles: true })); })()`);
-    Q = idOf(F.sup(['thread', 'ask', T, '--question', 'Tell the team?', '--choices', '[{"label":"Yes"},{"label":"No"}]', '--goal', F.goal, '--stake', '1', '--urgency', '1', '--off-subject', 'the thread settles it'])).match(/q-\S+/)[0];
+    Q = idOf(F.sup(['thread', 'ask', T, '--reasons', 'missing-info', '--question', 'Tell the team?', '--choices', '[{"label":"Yes"},{"label":"No"}]', '--goal', F.goal, '--stake', '1', '--urgency', '1', '--off-subject', 'the thread settles it'])).match(/q-\S+/)[0];
     // the padded body is the page's own, so the question comes in it as the server would send it
     // (the server may answer first with the read it had)
     const q = await until(async () => (await (await fetch(`http://127.0.0.1:${port}/api/data`)).json()).questions.find((x) => x.id === Q), 'the server lists the question');

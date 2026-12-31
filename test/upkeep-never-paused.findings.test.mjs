@@ -46,7 +46,7 @@ test('the drain class is retired on every path that writes it', () => {
     }
     assert.equal(F.lines().length, before, 'nothing written');
     // answer --read on a question an old kit asked in class drain, the owner having answered in words
-    const Q = F.ok(old, ['ask', '--question', 'Pause for the night?', '--choices', '[{"label":"Yes"},{"label":"No"}]', '--no-default', 'waits'], SUP).split('\n')[0].trim();
+    const Q = F.ok(old, ['ask', '--reasons', 'missing-info', '--question', 'Pause for the night?', '--choices', '[{"label":"Yes"},{"label":"No"}]', '--no-default', 'waits'], SUP).split('\n')[0].trim();
     const file = fs.readdirSync(F.logDir).map((f) => path.join(F.logDir, f)).find((f) => cliRead(fs.readFileSync, fs, f, 'utf8').includes(`"id":"${Q}"`));
     const qLine = JSON.parse(cliRead(fs.readFileSync, fs, file, 'utf8').split('\n').find((l) => l.includes(`"id":"${Q}"`) && l.includes('"op":"new"')));
     const D = Q.replace(/^q-(\d{8})-\d{9}/, 'q-$1-000000001');

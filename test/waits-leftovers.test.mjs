@@ -25,7 +25,7 @@ function sharedPlanner(P, f, goals) {
   g(['commit', '-qm', `plan ${f}`], old);
   g(['checkout', '-q', 'main'], old);
 }
-const askOwner = (P, G, question) => P.ask(['--goal', G, '--question', question, '--recommendation', 'yes']);
+const askOwner = (P, G, question) => P.ask(['--goal', G, '--reasons', 'missing-info', '--question', question, '--recommendation', 'yes']);
 const goalMet = (P, G) => P.ask(['--class', 'goal-met', '--goal', G, '--recommendation', 'yes']);
 const TODAY = [{ label: 'Yes', detail: 'It is met: mark the goal met, and its work stops.' }, { label: 'No', detail: 'Not yet: the goal keeps running.' }];
 // a log id's shape in plain words: letters, a dash, a digit (kit-…, q-2026…, g-…, o-…, lf-01-…)

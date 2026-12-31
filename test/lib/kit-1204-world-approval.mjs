@@ -65,7 +65,7 @@ export function setup() {
     // ask about file k's draft on chore-<slug>: self-change and exterior-change name the chore, as ask requires
     let n = 0, O = null;
     const askRun = (k, slug, { approves = k === 'strategy' ? null : `chore-${slug}`, links, cls = FILES[k].cls, more = [] } = {}) => run(old, ['ask', '--question', `Approve this draft (${++n})?`, '--recommendation', 'yes', '--stake', '3', '--urgency', '2', '--new-because', 'the test asks again',
-      ...(cls ? ['--class', cls, '--reasons', 'owner-only'] : []),
+      ...(cls ? ['--class', cls, '--reasons', 'owner-only'] : ['--reasons', 'missing-info']),
       ...(links === null ? [] : ['--links', JSON.stringify(links ?? [link(k, `chore-${slug}`)])]),
       ...(approves ? ['--approves', approves] : []), '--from', (O ??= ok(old, ['observe', '--subject', 'project', '--kind', 'note', '--detail', 'where the test asks came from'], SUP).split('\n')[0].trim()), ...more], SUP);
     const ask = (k, slug, o) => { const r = askRun(k, slug, o); assert.equal(r.status, 0, r.err); return r.out.trim(); };

@@ -88,7 +88,7 @@ test('a kind, scope or link id that names a built-in (constructor, toString, __p
     assert.doesNotMatch(p.out, /Everywhere|Protos/, 'a toString: or __proto__ scope matches no prompt');
     // an id that is a built-in name is not in the registry until someone adds it
     assert.match(run(old, ['validate']).out, /web-01-a: links "constructor" is not in settings links/);
-    assert.match(run(old, ['ask', '--question', 'x?', '--links', JSON.stringify([{ title: 'y', link: 'constructor' }])], SUP).err, /--links: link "constructor" is not in settings links/);
+    assert.match(run(old, ['ask', '--reasons', 'missing-info', '--question', 'x?', '--links', JSON.stringify([{ title: 'y', link: 'constructor' }])], SUP).err, /--links: link "constructor" is not in settings links/);
     assert.match(run(old, ['link', 'set', 'constructor', 'title', 'x'], SUP).err, /no link constructor/);
     edit((j) => { j.links = {}; j.components = { web: { owns: ['web/**'], link: 'constructor' }, rest: { owns: ['**'] } }; });
     const v2 = run(old, ['validate']);
@@ -108,11 +108,11 @@ test('a question links a registry link by id; the inbox resolves it', () => {
   const SUP = { DEVTEAM_ROLE: 'supervisor' };
   try {
     edit((j) => { j.links = { figma: { kind: 'url', title: 'Designs', url: 'https://figma.test/a' } }; });
-    const q = ok(old, ['ask', '--question', 'Which spacing?', '--links', JSON.stringify([{ title: 'The designs', link: 'figma' }, { title: 'x', url: 'https://x.test' }])], SUP);
+    const q = ok(old, ['ask', '--reasons', 'missing-info', '--question', 'Which spacing?', '--links', JSON.stringify([{ title: 'The designs', link: 'figma' }, { title: 'x', url: 'https://x.test' }])], SUP);
     const v = json(ok(old, ['questions', '--id', q, '--json']))[0];
     assert.deepEqual(v.links[0], { title: 'The designs', link: 'figma', url: 'https://figma.test/a' });
     assert.match(ok(old, ['questions', '--id', q]), /see: The designs \(https:\/\/figma\.test\/a\)/);
-    assert.match(run(old, ['ask', '--question', 'x?', '--links', JSON.stringify([{ title: 'y', link: 'nope' }])], SUP).err, /--links: link "nope" is not in settings links/);
+    assert.match(run(old, ['ask', '--reasons', 'missing-info', '--question', 'x?', '--links', JSON.stringify([{ title: 'y', link: 'nope' }])], SUP).err, /--links: link "nope" is not in settings links/);
   } finally { F.done(); }
 });
 

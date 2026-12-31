@@ -50,7 +50,7 @@ test('thread commands: the same as the whole fold, and quick on a big log', asyn
 
   const A = ok(['thread', 'new', '--subject', JSON.stringify({ kind: 'item', ref: `goal:${F.goal}`, quote: 'Launch checkout' }), '--', 'Narrow this to the EU launch']);
   ok(['thread', 'reply', A, 'On it: EU only.', '--refs', `goal:${F.goal}`, '--pending'], SUP);
-  const q = ok(['thread', 'ask', A, '--kind', 'owner-decision', '--question', 'Ship the EU launch first?', '--goal', F.goal], SUP);
+  const q = ok(['thread', 'ask', A, '--kind', 'owner-decision', '--reasons', 'missing-info', '--question', 'Ship the EU launch first?', '--goal', F.goal], SUP);
   ok(['thread', 'say', A, 'Yes, and keep the old prices']);
   const B = ok(['thread', 'new', '--', 'Why is the dashboard slow?']);
   ok(['thread', 'reply', B, 'Looking at it.', '--pending'], RESP);

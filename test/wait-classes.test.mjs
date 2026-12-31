@@ -62,7 +62,7 @@ before(() => {
   old('web-07-guess', 'hi', 'g');
   // 5. the owner
   add('web-08-asked', 'hi', 'asked');
-  q0 = firstId(P.sup(['ask', '--question', 'Ship the asked one?', '--ticket', 'web-08-asked', '--choices', YN, '--recommendation', 'Yes', ...RATE]));
+  q0 = firstId(P.sup(['ask', '--reasons', 'missing-info', '--question', 'Ship the asked one?', '--ticket', 'web-08-asked', '--choices', YN, '--recommendation', 'Yes', ...RATE]));
   // 6. order edges: inverted (5 vs 1), not (3 vs 1), the boundary (4 vs 1); same feature; mixed
   add('web-10-lodep', 'lo', 'o');
   add('web-11-order', 'hi', 'o', ['web-10-lodep']);
@@ -83,7 +83,7 @@ before(() => {
   add('web-19-missing', 'hi', 'missing');
   P.sup(['ticket', 'set', 'web-19-missing', '--json', JSON.stringify({ depends_on: ['zz-99-gone'] })]);
   // 8. the other holds, every reason "done"
-  q1 = firstId(P.sup(['ask', '--question', 'Go on with the first?', '--choices', YN, '--recommendation', 'Yes', ...RATE]));
+  q1 = firstId(P.sup(['ask', '--reasons', 'missing-info', '--question', 'Go on with the first?', '--choices', YN, '--recommendation', 'Yes', ...RATE]));
   add('web-22-hq', 'hi', 'hq');
   hold('web-22-hq', q1, ['--whole', 'it all waits on the answer']);
   F.owner(['answer', q1, 'Yes']);
@@ -119,7 +119,7 @@ before(() => {
   // 12. a question on a real dependency shows on the ticket behind it too; a detail question on nobody
   add('web-41-askeddep', 'hi', 'askeddep');
   add('web-42-onasked', 'hi', 'onasked', ['web-41-askeddep']);
-  q3 = firstId(P.sup(['ask', '--question', 'Ship the asked dependency?', '--ticket', 'web-41-askeddep', '--choices', YN, '--recommendation', 'Yes', ...RATE]));
+  q3 = firstId(P.sup(['ask', '--reasons', 'missing-info', '--question', 'Ship the asked dependency?', '--ticket', 'web-41-askeddep', '--choices', YN, '--recommendation', 'Yes', ...RATE]));
   add('web-43-detail', 'hi', 'detail');
   qd = firstId(P.sup(['ask', '--detail', '--ticket', 'web-43-detail', '--question', 'Should the button read Save?', '--recommendation', 'Save']));
   // 13. made after its dependency landed and its holder started

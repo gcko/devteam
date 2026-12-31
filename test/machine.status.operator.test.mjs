@@ -18,7 +18,7 @@ test('each read the operator may run writes nothing', () => {
   assert.ok(goal);
   const k = dtIn(r, ['knowledge', 'add', '--kind', 'fact', '--statement', 's'], sup).stdout.match(/k-\S+/)?.[0];
   assert.ok(k);
-  assert.equal(dtIn(r, ['ask', '--question', 'q?', '--kind', 'owner-decision', '--reasons', 'x'], sup).status, 0);
+  assert.equal(dtIn(r, ['ask', '--question', 'q?', '--kind', 'owner-decision', '--reasons', 'missing-info'], sup).status, 0);
   assert.equal(dtIn(r, ['send', 'supervisor', 'hello'], sup).status, 0);
   const p = dtIn(r, ['problem', 'add', '--title', 'a problem', '--severity', '2'], sup).stdout.trim();
   assert.match(p, /^p-/);

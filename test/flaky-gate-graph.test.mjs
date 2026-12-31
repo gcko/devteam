@@ -176,7 +176,7 @@ test('flaky-gate: gate, gate --all, test-proof and a gate a PR adds record the g
     moved('a story added to a feature');
     F.sup(['goal', 'set', F.goal, '--priority', '2']);
     moved('a goal changed');
-    F.sup(['ask', '--question', 'Keep the flaky gate keyed by graph?', '--recommendation', 'Yes', '--choices', JSON.stringify([{ label: 'Yes' }, { label: 'No' }]), '--stake', '1', '--urgency', '1']);
+    F.sup(['ask', '--reasons', 'missing-info', '--question', 'Keep the flaky gate keyed by graph?', '--recommendation', 'Yes', '--choices', JSON.stringify([{ label: 'Yes' }, { label: 'No' }]), '--stake', '1', '--urgency', '1']);
     const unscoped = moved('a question asked');
     const scoped = (env) => { F.run(F.old, ['gate', 'devteam', '--', 'sh', '-c', VALIDATE], { ...SUP, ...env }); return gateLines(F.old).at(-1).graph; };
     const s1 = scoped({ DEVTEAM_GATE_TICKET: 'web-01-a' });

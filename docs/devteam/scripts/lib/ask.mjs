@@ -443,6 +443,22 @@ export function askWriter(thread) {
   }
   return w;
 }
+// An owner-decision says why it is the owner's (supervisor.md §6): a class (the ladder or owner-only
+// change it approves), a reason from constitution.md's table, or a default the work goes on with.
+// With none, the owner can't tell why it is theirs, so it is refused, never filled in by the kit.
+// The kit's own wordings (goal-met, registry-attest, merge-chore: all classed), an --acks yes or no
+// (only the owner's own yes sets a finding aside), a --detail question (it holds nothing up) and one
+// carrying the owner's words asking for it (--owner-said, or a thread's lift) are left alone, as are
+// the other kinds.
+export function askWhyCheck({ kind, cls, reasons, known = [], def, ownerSaid, detail, acks, q, recommendation, goal, ticket }) {
+  if (kind !== 'owner-decision' || cls || def !== null || ownerSaid || detail || acks || KIT_WORDED(cls, kind)) return;
+  if (reasons.some((r) => !known.length || known.includes(r))) return;
+  const named = reasons.length ? `--reasons ${reasons.join(' ')} (none in constitution.md's table)` : 'no --reasons';
+  const short = (s, n) => { const t = String(s ?? '').replace(/\s+/g, ' ').trim().replace(/"/g, "'"); return t.length > n ? `${t.slice(0, n - 1)}…` : t; };
+  const about = goal ? ` --goal ${goal}` : ticket ? ` --ticket ${ticket}` : '';
+  const rec = short(recommendation, 40) || '<your recommendation>';
+  die(`an owner-decision says why it is the owner's, and this one has no --class, ${named} and no --default, so the owner can't tell why it is theirs (supervisor.md §6). Give the one that is true:\n  --reasons <${(known.length ? known : OWNERS_REASONS).join('|')}>: what makes it the owner's call (constitution.md's table)\n  --class <class>: the ladder or owner-only change their answer approves\n  --default "<choice>": what you do at the deadline if they don't answer\nFor example:\n  devteam.mjs ask --question "${short(q, 60)}"${about} --recommendation "${rec}" --reasons missing-info\n  devteam.mjs ask --question "${short(q, 60)}"${about} --recommendation "${rec}" --default "${rec}"\nIf none is true, it is yours: decide it, log it (devteam.mjs decide) and go on`);
+}
 export function askClassCheck(cls) {
   if (cls == null) return;
   const L = ladder();
@@ -1011,6 +1027,7 @@ export function askLine({ thread, about, reask, save = appendLog } = {}) {
   const wantsDefault = !detail && !silenceNeverYes && (kind === 'clarification' ? !onLadder || rungNow >= 2 : kind === 'owner-decision' && onLadder && rungNow >= 2);
   if (wantsDefault && def === null && !noDefault) die(`${kind === 'clarification' ? 'a clarification' : `${cls}${scope ? ` (${scope})` : ''} is on rung ${rungNow} (${RUNG[rungNow]}), so this question`} needs --default: the choice you would act on if the owner hasn't answered by the deadline, so the work goes on. If silence can't be a yes here, say why: --no-default "<why it can't go ahead without the owner>" (supervisor.md §6)`);
   if (noDefault && !wantsDefault) { warn('--no-default is for a question that would otherwise need a --default; this one doesn\'t, so it is left off'); noDefault = undefined; }
+  askWhyCheck({ kind, cls, reasons, known, def, ownerSaid, detail, acks: flags.acks !== undefined, q, recommendation, goal: flagStr('goal'), ticket: flagStr('ticket') });
   // Each link is one thing to look at: a repo path, a url, a registry link or an artifact. A name
   // lets the question's text point at it inline ([[name]]). An artifact is pinned to where it was
   // and what it held when asked, in this one line: the question's hash covers its links, so

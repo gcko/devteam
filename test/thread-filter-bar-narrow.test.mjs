@@ -16,7 +16,7 @@ const WIDTHS = [390, 320];
 // N open questions (one asked by the kit, its line copied for the rest), N open threads, N resolved
 function seed() {
   const F = threadsFixture('filter-bar-narrow');
-  const id = F.sup(['ask', '--question', 'Which way?', '--choices', '[{"label":"Left"},{"label":"Right"}]', '--goal', F.goal, '--stake', '1', '--urgency', '1']).split('\n')[0].trim();
+  const id = F.sup(['ask', '--reasons', 'missing-info', '--question', 'Which way?', '--choices', '[{"label":"Left"},{"label":"Right"}]', '--goal', F.goal, '--stake', '1', '--urgency', '1']).split('\n')[0].trim();
   const lines = fs.readdirSync(F.logDir).filter((f) => f.endsWith('.jsonl')).flatMap((f) => cliRead(fs.readFileSync, fs, path.join(F.logDir, f), 'utf8').split('\n').filter(Boolean)).map((l) => JSON.parse(l));
   const { id: _id, at: _at, by, ...asked } = lines.find((l) => l.id === id);
   for (let i = 1; i < N; i++) F.hand(by, { ...asked, question: `Which way at fork ${i}?` }, 60000 + i * 1000);

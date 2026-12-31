@@ -62,7 +62,7 @@ test('an open question says when its linked page moved, once per log read', { ti
   const base = await get();
   assert.deepEqual([base.reads['moved-mock'], base.reads['still-mock'], base.reads['gone-mock']], [1, 1, 1], "the Library's own read of each draft");
 
-  const ask = (slug) => /\bq-\S+/.exec(F.sup(['ask', '--question', 'Does [[mock]] read right?', '--choices', '[{"label":"Yes"},{"label":"No"}]', '--links', JSON.stringify([{ name: 'mock', title: 'The mock', artifact: slug }]), '--stake', '1', '--urgency', '1']))[0];
+  const ask = (slug) => /\bq-\S+/.exec(F.sup(['ask', '--reasons', 'missing-info', '--question', 'Does [[mock]] read right?', '--choices', '[{"label":"Yes"},{"label":"No"}]', '--links', JSON.stringify([{ name: 'mock', title: 'The mock', artifact: slug }]), '--stake', '1', '--urgency', '1']))[0];
   const qm = ask('moved-mock');
   const qs = ask('still-mock');
   const qg = ask('gone-mock');

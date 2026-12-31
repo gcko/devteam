@@ -54,7 +54,7 @@ export function fixture(root, env, parts = ALL) {
   const RATE = ['--stake', '1', '--urgency', '1'];
   const qA = want('qA') ? dt(['ask', '--question', 'Which processor?', '--context', 'Two processors were priced last week.', '--choices', JSON.stringify([{ label: 'Stripe', detail: 'The one we know.' }, { label: 'Adyen', detail: 'Cheaper at volume.' }, { label: 'Mollie', detail: 'Strong in the EU.' }]), '--recommendation', 'Stripe', '--confidence', '0.8', '--default', 'Stripe', '--evidence', o, '--approves', 'chore-receipts', 'chore-refunds', '--goal', G, '--stake', '3', '--urgency', '3']) : null;
   const qD = want('qD') ? dt(['ask', '--kind', 'one-way-door', '--question', 'Drop the old API?', '--choices', '[{"label":"Keep it"},{"label":"Drop it"}]', '--recommendation', 'Keep it', '--stake', '2', '--urgency', '1']) : null;
-  const q8 = want('q8') ? dt(['ask', '--question', 'Which of eight?', '--choices', JSON.stringify([1, 2, 3, 4, 5, 6, 7, 8].map((n) => ({ label: `Option ${n}`, detail: LONG(n) }))), '--recommendation', 'Option 3', ...RATE]) : null;
+  const q8 = want('q8') ? dt(['ask', '--reasons', 'missing-info', '--question', 'Which of eight?', '--choices', JSON.stringify([1, 2, 3, 4, 5, 6, 7, 8].map((n) => ({ label: `Option ${n}`, detail: LONG(n) }))), '--recommendation', 'Option 3', ...RATE]) : null;
   let GA = null, qG = null;
   if (want('qG')) {
     GA = goal('Admins pay alone', 5);

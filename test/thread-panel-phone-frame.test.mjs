@@ -57,7 +57,7 @@ test('a thread in the panel on a phone: a fixed header and bar, the chat scrolli
   const { F } = fixture([]);
   const N = long(F, 'A long thread, with a title that is itself too long for the one row it has'), W = long(F, 'Another long thread'), E = long(F, 'A thread to follow'), L = long(F, 'Settled at length'), M = long(F, 'Settled at length too'), O = long(F, 'The last word is mine, in a title too long for its one row', 'owner');
   for (const id of [L, M]) F.owner(['thread', 'resolve', id, '--outcome', 'All of it was settled over a long talk. The first half went in last week, the second goes in tomorrow. Nothing here is left for anyone to do.']);
-  F.sup(['ask', '--question', 'Which way?', '--context', Array.from({ length: 40 }, (_, i) => `Context line ${i + 1} of 40.`).join('\n'), '--choices', '[{"label":"Left"},{"label":"Right"}]', '--goal', F.goal, '--stake', '3', '--urgency', '3']);
+  F.sup(['ask', '--reasons', 'missing-info', '--question', 'Which way?', '--context', Array.from({ length: 40 }, (_, i) => `Context line ${i + 1} of 40.`).join('\n'), '--choices', '[{"label":"Left"},{"label":"Right"}]', '--goal', F.goal, '--stake', '3', '--urgency', '3']);
   const P = await open(t, F, { width: 390, height: 844 });
   const { p, soon, go } = P;
   // what was just written to the log: on a slow machine the server holds a data read 20 s, then gives its last build
@@ -133,7 +133,7 @@ test('a thread in the panel on a phone: a fixed header and bar, the chat scrolli
     F.handAfter('supervisor', { type: 'turn', thread: E, text: 'A reply while you type.' });
     await landed(`/A reply while you type/.test(document.getElementById('tl-c-turns').textContent) && ${ended}`, 'the reply shown');
     await p.ev(`document.activeElement?.blur()`);
-    F.sup(['thread', 'ask', E, '--question', 'Which one now?', '--choices', '[{"label":"Left"},{"label":"Right"}]', '--goal', F.goal, '--stake', '1', '--urgency', '1', '--off-subject', 'the thread settles it']);
+    F.sup(['thread', 'ask', E, '--reasons', 'missing-info', '--question', 'Which one now?', '--choices', '[{"label":"Left"},{"label":"Right"}]', '--goal', F.goal, '--stake', '1', '--urgency', '1', '--off-subject', 'the thread settles it']);
     await landed(`document.getElementById('tl-c-bar').classList.contains('asks') && ${ended}`, 'the question in the bar, the chat at its end');
   });
 

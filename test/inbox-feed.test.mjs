@@ -59,7 +59,7 @@ function feedFixture(root, env) {
   const id = (s, re) => s.match(re)?.[0] ?? s;
   const origin = dt(['observe', '--subject', 'project', '--kind', 'note', '--detail', 'where the test goal came from']);
   const G = id(dt(['goal', 'add', '--title', 'Launch checkout', '--outcome', 'admins pay alone', '--from', origin]), /g-\S+/);
-  const ans = dt(['ask', '--question', 'Keep the receipts?', '--choices', '[{"label":"Yes"},{"label":"No"}]', '--stake', '1', '--urgency', '1']);
+  const ans = dt(['ask', '--reasons', 'missing-info', '--question', 'Keep the receipts?', '--choices', '[{"label":"Yes"},{"label":"No"}]', '--stake', '1', '--urgency', '1']);
   own(['answer', ans, 'Yes']);
   const dft = dt(['ask', '--question', 'Which port?', '--default', '8080']);
   pastDeadline(root, dft);
@@ -82,7 +82,7 @@ function feedFixture(root, env) {
   dt(['thread', 'reply', Ty, 'The cart page, I think.']);
   const Tq = thread('About the processor', { kind: 'item', ref: `question:${qA}` });
   const Ta = thread('Plan the EU launch');
-  const qT = dt(['thread', 'ask', Ta, '--question', 'Narrow the launch to EU orders?', '--choices', '[{"label":"Yes"},{"label":"No"}]', '--goal', G, '--stake', '1', '--urgency', '1']);
+  const qT = dt(['thread', 'ask', Ta, '--reasons', 'missing-info', '--question', 'Narrow the launch to EU orders?', '--choices', '[{"label":"Yes"},{"label":"No"}]', '--goal', G, '--stake', '1', '--urgency', '1']);
   const Tc = thread('About the EU orders', { kind: 'item', ref: `question:${qT}` });
   const Tw = thread('Check the receipts', { kind: 'item', ref: `goal:${G}` });
   return { G, qA, qD, qT, L, Lk, Ta, Tq, Tc, Ty, Tr, Tw, Td, ans, dft, own };

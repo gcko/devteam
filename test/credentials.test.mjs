@@ -49,7 +49,7 @@ test('credentials never enter settings or the log: userinfo refused, and remotes
     fs.rmSync(path.join(old, 'docs/devteam/run/link-probes.json'), { force: true });
     ok(old, ['observe-metrics'], { ...SUP, DEVTEAM_URL_PROBE: '/usr/bin/true' });
     ok(old, ['ticket', 'add', 'web-01-leak', '--json', JSON.stringify({ title: 'x', feature: 'chores', component: 'web', kind: 'chore', size: 'S', risk: 'normal', serves: [], depends_on: [], touches: ['web/**'], done_when: ['the web suite passes'], notes: 'n' })], SUP);
-    ok(old, ['ask', '--question', 'Is the leak repo still used?', '--recommendation', 'yes', '--links', JSON.stringify([{ title: 'Leak', link: 'leak' }])], SUP);
+    ok(old, ['ask', '--reasons', 'missing-info', '--question', 'Is the leak repo still used?', '--recommendation', 'yes', '--links', JSON.stringify([{ title: 'Leak', link: 'leak' }])], SUP);
     const secret = /ghp_AB|SECRET9/;
     const log2 = fs.readdirSync(logDir).map((x) => cliRead(fs.readFileSync, fs, path.join(logDir, x), 'utf8')).join('');
     assert.match(log2, /clone https:\/\/github\.com\/me\/leak\.git/, 'the fix hint names the remote, redacted');
@@ -86,7 +86,7 @@ test('credentials in a query string, a fragment or an scp-style remote are refus
       const o = run(old, ['observe-link', '--url', u, '--title', 'D'], SUP);
       assert.match(o.err, /--url carries credentials/, `observe-link: ${u}`);
       assert.doesNotMatch(o.err, secret);
-      assert.match(run(old, ['ask', '--question', 'x?', '--links', JSON.stringify([{ title: 'y', url: u }])], SUP).err, /carries credentials/, `ask --links: ${u}`);
+      assert.match(run(old, ['ask', '--reasons', 'missing-info', '--question', 'x?', '--links', JSON.stringify([{ title: 'y', url: u }])], SUP).err, /carries credentials/, `ask --links: ${u}`);
     }
     // a parameter that only starts like one of those names is not a credential
     ok(old, ['link', 'add', 'doc', '--kind', 'url', '--url', 'https://d.test/a?keyword=x&key_id=7&tokens=3#section-2', '--title', 'D'], SUP);
@@ -132,7 +132,7 @@ test('a credentialed url never reaches a question: orient redacts it in its prop
     assert.doesNotMatch(props[0].command, /ghp_ZZSECRET|tok:/, props[0].command);
     assert.match(props[0].command, /https:\/\/other\.test\/d/, 'the url is still named, redacted');
     // pasted as printed, or with the secret put back, ask refuses a credentialed inline link
-    const r = run(old, ['ask', '--question', 'Which is the source of truth?', '--links', JSON.stringify([{ title: 'Designs', url: 'https://tok:ghp_ZZSECRET@other.test/d' }])], SUP);
+    const r = run(old, ['ask', '--reasons', 'missing-info', '--question', 'Which is the source of truth?', '--links', JSON.stringify([{ title: 'Designs', url: 'https://tok:ghp_ZZSECRET@other.test/d' }])], SUP);
     assert.notEqual(r.status, 0, r.out);
     assert.match(r.err, /--links: .*carries credentials; credentials never go in settings or the log/);
     assert.doesNotMatch(fs.readdirSync(logDir).map((x) => cliRead(fs.readFileSync, fs, path.join(logDir, x), 'utf8')).join('').split('\n').filter((l) => l.includes('"question"')).join('\n'), /ghp_ZZSECRET/, 'no question logged it');

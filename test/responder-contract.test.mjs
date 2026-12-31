@@ -139,7 +139,7 @@ test('responder-contract A2: the responder is its own writer, and is refused the
   const F = threadsFixture('responder-a2');
   try {
     // as the supervisor first: a goal (the fixture's), a question, a thread with an owner turn, a decision
-    const q = F.sup(['ask', '--question', 'Ship it?', '--goal', F.goal, '--stake', '1', '--urgency', '1', '--recommendation', 'Yes']).split('\n')[0];
+    const q = F.sup(['ask', '--reasons', 'missing-info', '--question', 'Ship it?', '--goal', F.goal, '--stake', '1', '--urgency', '1', '--recommendation', 'Yes']).split('\n')[0];
     const T = F.owner(['thread', 'new', '--title', 'Header colour', '--', 'Make the header darker.']).split('\n')[0];
     F.sup(['decide', '--class', 'rename-column', '--', 'renamed a column']);
     const wt = path.join(F.base, 'wt-r');
@@ -232,7 +232,7 @@ test('responder-contract C2: the reply guard, the responder\'s reply and refs, i
 
     await t.test("thread ask --turn naming the responder's turn is refused, naming the responder's", () => {
       assert.ok(U, 'the responder turn above');
-      assert.match(F.fails(['thread', 'ask', T, '--turn', U, '--question', 'Which?', '--goal', F.goal, '--stake', '1', '--urgency', '1'], F.SUP), /that turn is the responder's/);
+      assert.match(F.fails(['thread', 'ask', T, '--turn', U, '--reasons', 'missing-info', '--question', 'Which?', '--goal', F.goal, '--stake', '1', '--urgency', '1'], F.SUP), /that turn is the responder's/);
     });
 
     await t.test("the responder's observation is source responder; --source supervisor is refused", () => {
@@ -371,7 +371,7 @@ test('responder-contract A4 A7: a responder turn is never cited; artifact new st
   const F = threadsFixture('responder-a4');
   try {
     const R = (cwd, args, extra = {}) => F.run(cwd, args, { ...RESPONDER, ...extra });
-    const q = F.sup(['ask', '--question', 'Ship it?', '--goal', F.goal, '--stake', '1', '--urgency', '1', '--recommendation', 'Yes']).split('\n')[0];
+    const q = F.sup(['ask', '--reasons', 'missing-info', '--question', 'Ship it?', '--goal', F.goal, '--stake', '1', '--urgency', '1', '--recommendation', 'Yes']).split('\n')[0];
     const T = F.owner(['thread', 'new', '--title', 'Header colour', '--subject', JSON.stringify({ kind: 'item', ref: 'decision:d-20990101-000000000-supervisor' }), '--', 'Make the header darker.']).split('\n')[0];
     const ru = R(F.old, ['thread', 'reply', T, 'x']);
     assert.equal(ru.status, 0, ru.err);
