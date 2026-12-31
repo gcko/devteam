@@ -240,7 +240,7 @@ test('owner ack from the Inbox: ask --acks, and the owner\'s Yes sets the findin
   await t.test('ask refuses what a Yes can\'t set aside', () => {
     assert.ok(open(), 'the finding is live');
     assert.match(fails(['ask', '--acks', `${K} other.key`, '--question', 'Set it aside?', '--recommendation', 'Yes'], SUP), /no current finding/);
-    assert.match(fails(['ask', '--for-days', '7', '--question', 'Set it aside?'], SUP), /--for-days goes with --acks/);
+    assert.match(fails(['ask', '--for-days', '7', '--reasons', 'missing-info', '--question', 'Set it aside?'], SUP), /--for-days goes with --acks/);
     for (const d of ['0', '91', '2.5']) assert.match(fails(['ask', '--acks', `${K} ${S}`, '--for-days', d, '--question', 'Set it aside?', '--recommendation', 'Yes'], SUP), /--for-days is a whole number of days, 1 to 90/);
     assert.match(fails(['ask', '--acks', `${K} ${S}`, '--question', 'Set it aside?'], SUP), /--recommendation Yes or No/);
     assert.match(fails(['ask', '--acks', `${K} ${S}`, '--question', 'Set it aside?', '--recommendation', 'Yes', '--options', 'a', 'b'], SUP), /kit writes its choices/);

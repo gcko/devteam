@@ -201,7 +201,9 @@ exit 0
       "new_because": null,
       "no_default": null,
       "why_asked": {
-        "reasons": []
+        "reasons": [
+          "missing-info"
+        ]
       },
       "secrets": [],
       "secrets_posted": [],

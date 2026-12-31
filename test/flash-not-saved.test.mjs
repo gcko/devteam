@@ -125,10 +125,10 @@ test('flash saved: refusals, saves and checks on a scratch dashboard', { skip: c
   const goal = (title, priority) => dt(['goal', 'add', '--title', title, '--outcome', `${title} holds`, '--measure', 'self-serve share', '--target', '80', '--unit', '%', '--direction', 'up', '--source', 'prod', '--check', 'echo 5', '--horizon', '2027-03-31', '--non-goals', 'enterprise invoicing', '--preconditions', 'cards work', '--priority', String(priority), '--from', O]);
   const A = goal('Admins pay alone', 1), B = goal('Receipts for every payment', 2);
   for (const g of [A, B]) dt(['goal', 'decide', g, 'approve', '--force', '--notes', 'go'], null);
-  const Q1 = dt(['ask', '--question', 'Which way?', '--choices', '[{"label":"Left"},{"label":"Right"}]']);
-  const Q2 = dt(['ask', '--question', 'Ship it?', '--choices', '[{"label":"Yes"},{"label":"No"}]']);
+  const Q1 = dt(['ask', '--reasons', 'missing-info', '--question', 'Which way?', '--choices', '[{"label":"Left"},{"label":"Right"}]']);
+  const Q2 = dt(['ask', '--reasons', 'missing-info', '--question', 'Ship it?', '--choices', '[{"label":"Yes"},{"label":"No"}]']);
   // C10's own: Q1 is answered by the copies check before it
-  const Q3 = dt(['ask', '--question', 'Which port?', '--choices', '[{"label":"8080"},{"label":"9090"}]']);
+  const Q3 = dt(['ask', '--reasons', 'missing-info', '--question', 'Which port?', '--choices', '[{"label":"8080"},{"label":"9090"}]']);
   // a thread to reply in (final-1 F1): the owner's, with the supervisor's answer
   const T = /\bt-[A-Za-z0-9_-]+/.exec(dt(['thread', 'new', 'Hello there', '--title', 'A talk'], null))?.[0] ?? '';
   dt(['thread', 'reply', T, 'Hello back.']);

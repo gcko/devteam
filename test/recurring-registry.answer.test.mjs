@@ -88,7 +88,7 @@ test('A5: a recurring-edit answer is never recorded from chat, and from a turn o
     const q = T.asked({ recurring: { aa: check() } });
     refused(T.run(['answer', q, 'Yes', '--from-chat', '--said', 'No, never add it']), new RegExp(`${q} is a recurring-edit question: only the owner's own Yes approves a job change, never words recorded from chat`));
     // a chat line written some other way (an older kit, a hand edit) is not the owner's own Yes
-    const other = QID.exec(T.run(['ask', '--question', 'Tidy the branches?', '--recommendation', 'Yes']).out)[0];
+    const other = QID.exec(T.run(['ask', '--reasons', 'missing-info', '--question', 'Tidy the branches?', '--recommendation', 'Yes']).out)[0];
     T.ok(['answer', other, 'Yes'], {});
     plant(q, { channel: 'chat', said: 'No, never add it' });
     assert.equal(json(T.ok(['questions', '--id', q, '--json']))[0].matched, true, 'the view takes the line');

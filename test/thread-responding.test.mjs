@@ -144,7 +144,7 @@ test('thread working and the pickup: the record, who writes it, and what clears 
     assert.equal(rec()[T], undefined, 'reply');
     say(T, 'and this?');
     set();
-    F.sup(['thread', 'ask', T, '--question', 'Which colour?', '--goal', F.goal, '--stake', '1', '--urgency', '1']);
+    F.sup(['thread', 'ask', T, '--reasons', 'missing-info', '--question', 'Which colour?', '--goal', F.goal, '--stake', '1', '--urgency', '1']);
     assert.equal(rec()[T], undefined, 'ask');
     say(T, 'blue');
     set();

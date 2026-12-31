@@ -70,9 +70,9 @@ test('detail questions: no held_by, no planner wait, no owner-absent alert, low 
   const qh = ask(['--detail', '--ticket', TH, '--question', 'Should the held badge be grey?', '--recommendation', 'Grey']);
   const qs = ask(['--detail', '--ticket', TS, '--question', 'Should the stale badge be amber?', '--recommendation', 'Amber']);
   const detailIds = [qd, ql, qh, qs];
-  const qp = ask(['--ticket', TP, '--question', 'Charge per seat or per team?', '--recommendation', 'Per team']);
-  const qpg = ask(['--goal', G, '--ticket', TPL, '--question', 'Which users get the plan page first?', '--recommendation', 'Admins']);
-  const qsp = ask(['--ticket', TSP, '--question', 'Stripe or Paddle?', '--recommendation', 'Stripe']);
+  const qp = ask(['--ticket', TP, '--reasons', 'missing-info', '--question', 'Charge per seat or per team?', '--recommendation', 'Per team']);
+  const qpg = ask(['--goal', G, '--ticket', TPL, '--reasons', 'missing-info', '--question', 'Which users get the plan page first?', '--recommendation', 'Admins']);
+  const qsp = ask(['--ticket', TSP, '--reasons', 'missing-info', '--question', 'Stripe or Paddle?', '--recommendation', 'Stripe']);
   // one answered with other words, never read or followed up: escalates after three days
   const qe = ask(['--detail', '--ticket', T, '--question', 'Should the cancel button read "Cancel"?', '--recommendation', 'Cancel']);
   P.owner(['answer', qe, 'Back']);
@@ -156,7 +156,7 @@ test('detail questions: a worker awaiting the word with only a detail question o
     const idle = () => json(at(2 * HOUR, ['metrics', '--json'])).findings.find((x) => x.kind === 'fleet-idle');
     const qd = ok(old, ['ask', ...RATE, '--detail', '--ticket', W, '--question', 'Should the tidy report be one line?', '--recommendation', 'Yes'], SUP).trim().split(/\s/)[0];
     assert.equal(idle(), undefined, 'awaiting the word, with only a detail question open: it waits on the supervisor, alive');
-    const qp = ok(old, ['ask', ...RATE, '--ticket', W, '--question', 'Tidy weekly or daily?', '--recommendation', 'Weekly'], SUP).trim().split(/\s/)[0];
+    const qp = ok(old, ['ask', ...RATE, '--ticket', W, '--reasons', 'missing-info', '--question', 'Tidy weekly or daily?', '--recommendation', 'Weekly'], SUP).trim().split(/\s/)[0];
     const g = idle();
     assert.ok(g, 'with a plain question open it waits on the owner, and the fleet is idle');
     // its moves: give an open no-default question a default, the plain one, never the detail one
@@ -176,7 +176,7 @@ test('detail questions: an idle worker with only a detail question open waits on
       F.agent(id, IDLE);
     }
     ask(['--detail', '--ticket', 'demo-01-detail', '--question', 'Should the demo label be bold?', '--recommendation', 'No']);
-    const qp = ask(['--ticket', 'demo-02-plain', '--question', 'Ship the demo to everyone?', '--recommendation', 'Yes']);
+    const qp = ask(['--ticket', 'demo-02-plain', '--reasons', 'missing-info', '--question', 'Ship the demo to everyone?', '--recommendation', 'Yes']);
     idleOut();
     tick(F);
     const what = suspended(F).map((a) => a.what);

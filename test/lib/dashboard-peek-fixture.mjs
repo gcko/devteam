@@ -84,7 +84,7 @@ export function frameSeed({ root, dt, commit, ids }) {
   dt(['feature', 'add', 'pay', '--json', JSON.stringify({ title: 'Pay', goals: [ids.goal], stories: [{ id: 'PAY-S1', text: 'admin adds a card', release: 'v0.2.0' }] })]);
   ids.ticket = 'pay-01-card';
   dt(['ticket', 'add', ids.ticket, '--json', JSON.stringify({ title: 'card capture', feature: 'pay', component: 'pay', kind: 'build', size: 'S', risk: 'high', serves: ['PAY-S1'], depends_on: [], touches: ['pay/**'], done_when: ['the card check passes in CI'] })]);
-  ids.long = dt(['ask', '--question', LONG, '--choices', '[{"label":"One page"},{"label":"Split"}]', ...RATE]);
+  ids.long = dt(['ask', '--reasons', 'missing-info', '--question', LONG, '--choices', '[{"label":"One page"},{"label":"Split"}]', ...RATE]);
   dt(['answer', ids.long, 'One page'], null);
   ids.artifact = 'frame-mock';
 }

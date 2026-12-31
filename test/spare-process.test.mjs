@@ -415,7 +415,7 @@ async function dashboard(t, name, extra = {}, edit = () => {}) {
 test('D1: each send is served the same with a page open as with none, and leaves its times', { timeout: 200000 }, async (t) => {
   const { F, posted, kids, page, actions } = await dashboard(t, 'spare-dash');
   const T = firstId((await posted('thread-new', { title: 'From the box', text: 'Opened first' })).json.out);
-  const Q = [0, 1].map((i) => firstId(F.sup(['ask', '--question', TEXTS[i], '--choices', YN, ...RATE])));
+  const Q = [0, 1].map((i) => firstId(F.sup(['ask', '--reasons', 'missing-info', '--question', TEXTS[i], '--choices', YN, ...RATE])));
   const hash = (q) => JSON.parse(F.owner(['questions', '--id', q, '--json']))[0].hash;
   const seen = Q.map(hash);
   const sends = (i) => [

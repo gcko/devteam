@@ -52,7 +52,7 @@ test('waits A6: an open question is the owner\'s; an open ticket, chore or goal 
   readyGoal(P, 'Open causes', 'opencauses');
   await t.test('a hold on an open question: the owner\'s answer (T3), with the hold\'s wait', () => {
     addTicket(P, 'oc-01-asked', 'opencauses');
-    const Q = P.ask(['--question', 'Which carrier for oc-01?', '--recommendation', 'the first']);
+    const Q = P.ask(['--reasons', 'missing-info', '--question', 'Which carrier for oc-01?', '--recommendation', 'the first']);
     hold(P, 'oc-01-asked', Q, ['--whole', 'every part needs the carrier']);
     const m = P.raw('ticket:oc-01-asked');
     assert.equal(m.move, 'answer-question', `T3 through held_for: ${JSON.stringify(m)}`);
@@ -134,7 +134,7 @@ test('waits A7: an answered question or a merged ticket makes the move Release i
   readyGoal(P, 'Resolved causes', 'resolved');
   await t.test('a question answered before the hold\'s date: Release it (T2r)', () => {
     addTicket(P, 'rc-01-asked', 'resolved');
-    const Q = P.ask(['--question', 'Which carrier for rc-01?', '--recommendation', 'the first']);
+    const Q = P.ask(['--reasons', 'missing-info', '--question', 'Which carrier for rc-01?', '--recommendation', 'the first']);
     hold(P, 'rc-01-asked', Q, ['--whole', 'every part needs the carrier', '--until', dayFromNow(7)]);
     P.owner(['answer', Q, 'the first']);
     const m = P.raw('ticket:rc-01-asked');
@@ -171,7 +171,7 @@ test('waits A8: a superseded ticket, a dropped chore or a withdrawn question fai
     addTicket(P, 'fc-02-new', 'failed');
     addTicket(P, 'fc-03-held', 'failed');
     hold(P, 'fc-03-held', 'fc-01-old');
-    P.ask(['--question', 'Is fc-03 still wanted?', '--recommendation', 'yes', '--ticket', 'fc-03-held']);
+    P.ask(['--reasons', 'missing-info', '--question', 'Is fc-03 still wanted?', '--recommendation', 'yes', '--ticket', 'fc-03-held']);
     P.sup(['ticket', 'set', 'fc-01-old', '--json', JSON.stringify({ superseded_by: 'fc-02-new' })]);
     const m = P.raw('ticket:fc-03-held');
     assert.equal(m.move, 'wait-failed', `T2f before T3: ${JSON.stringify(m)}`);
@@ -192,7 +192,7 @@ test('waits A8: a superseded ticket, a dropped chore or a withdrawn question fai
   });
   await t.test('a withdrawn question cause: T2f', () => {
     addTicket(P, 'fc-05-asked', 'failed');
-    const Q = P.ask(['--question', 'Which carrier for fc-05?', '--recommendation', 'the first']);
+    const Q = P.ask(['--reasons', 'missing-info', '--question', 'Which carrier for fc-05?', '--recommendation', 'the first']);
     hold(P, 'fc-05-asked', Q, ['--whole', 'every part needs the carrier']);
     P.sup(['withdraw', Q, '--reason', 'decided without it']);
     assert.equal(P.raw('ticket:fc-05-asked').move, 'wait-failed');
@@ -217,7 +217,7 @@ test('waits A8: a superseded ticket, a dropped chore or a withdrawn question fai
   });
   await t.test('an open question cause past the hold\'s date: still the owner\'s answer (T3 before T2u)', () => {
     addTicket(P, 'fc-11-asked', 'failed');
-    const Q = P.ask(['--question', 'Which carrier for fc-11?', '--recommendation', 'the first']);
+    const Q = P.ask(['--reasons', 'missing-info', '--question', 'Which carrier for fc-11?', '--recommendation', 'the first']);
     const today = dayFromNow(0);
     hold(P, 'fc-11-asked', Q, ['--whole', 'every part needs the carrier', '--until', today]);
     const yesterday = new Date(Date.parse(`${today}T00:00:00Z`) - DAY).toISOString().slice(0, 10);

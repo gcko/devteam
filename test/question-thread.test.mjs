@@ -25,6 +25,9 @@ test('question view: its context open at the top, the whole answer pinned at the
   const { p, soon, fx } = P;
   await openRow(P, fx.qA);
   await t.test('A1 the context at the top: subject line, badge, risk, age, the question, its context', async () => {
+    // qA carries a reason, as every owner-decision must (supervisor.md §6), and its Why you line is one
+    // more line of context: at 900 high the pinned answer, three choices with detail, then reaches it
+    await P.size(1440, 940);
     await soon(atRest(`#q-${fx.qA} .qv-ctx`, `#q-${fx.qA} .qv-bar`), 'the view at rest');
     // both boxes from one layout (kit-1378)
     const [ctx, bar] = await p.ev(`[${part(fx.qA, '.qv-ctx')}, ${part(fx.qA, '.qv-bar')}]`);
@@ -36,6 +39,7 @@ test('question view: its context open at the top, the whole answer pinned at the
     assert.match((await p.ev(part(fx.qA, '.qv-ctx .qv-age')))?.text ?? '', /^asked (now|\d+[mhd] ago)$/);
     assert.equal((await p.ev(part(fx.qA, '.qv-ctx h4')))?.text, 'Which processor?');
     assert.equal((await p.ev(part(fx.qA, '.qv-ctx .ctx')))?.text, 'Two processors were priced last week.');
+    await P.size(1440, 900);
   });
   await t.test('A2 the choices with detail, the recommended one preselected, Recommended · N% sure, Why recommended, Something else', async () => {
     const got = await p.ev(`(() => { const b = ${card(fx.qA)}?.querySelector('.qv-bar .qv-body'); if (!b) return null; return [...b.querySelectorAll('.choice')].map((c) => ({ label: c.querySelector('b')?.textContent, checked: c.querySelector('input').checked, tag: c.querySelector('.tag')?.textContent ?? null, d: c.querySelector('.d')?.textContent ?? null, why: c.querySelector('.qv-why')?.textContent.replace(/\\s+/g, ' ').trim() ?? null })); })()`);

@@ -388,7 +388,7 @@ test('waits A25: the incidents: a drain whose question was answered, a ticket he
     const G = readyGoal(P, 'Drained for an answer', 'incdrain');
     addTicket(P, 'id-01-build', 'incdrain');
     phase(P, 'id-01-build', 'build');
-    const Q = P.ask(['--goal', G, '--question', 'Which carrier first?', '--recommendation', 'the first']);
+    const Q = P.ask(['--goal', G, '--reasons', 'missing-info', '--question', 'Which carrier first?', '--recommendation', 'the first']);
     P.sup(['goal', 'hold', G, 'drain', '--reason', 'until the carrier is chosen', '--for', Q]);
     P.owner(['answer', Q, 'the first']);
     assert.equal(P.raw(`goal:${G}`).via, 'ticket:id-01-build', 'while its ticket builds, the goal shows that work');

@@ -232,7 +232,7 @@ async function dashFixture(t) {
     assert.equal(r.status, 0, `${args.join(' ')}: ${r.stderr}`);
     return r.stdout.trim();
   };
-  const ask = (q) => dt(['ask', '--question', q, '--recommendation', 'Yes', '--choices', '[{"label":"Yes"},{"label":"No"}]', '--stake', '1', '--urgency', '1']);
+  const ask = (q) => dt(['ask', '--reasons', 'missing-info', '--question', q, '--recommendation', 'Yes', '--choices', '[{"label":"Yes"},{"label":"No"}]', '--stake', '1', '--urgency', '1']);
   ask('Ship it?');
   const { dash, port } = await dashboardOnFreePort(root, env);
   defer(t, () => dash.stop());

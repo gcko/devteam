@@ -81,7 +81,7 @@ function fixture(base) {
     assert.equal(r.status, 0, `${args.join(' ')}: ${r.stderr}`);
     return r.stdout.trim().split('\n')[0].trim();
   };
-  const ask = (q) => dt(['ask', '--question', q, '--choices', '[{"label":"Yes"},{"label":"No"}]', '--recommendation', 'Yes', '--stake', '1', '--urgency', '1'], 'supervisor');
+  const ask = (q) => dt(['ask', '--reasons', 'missing-info', '--question', q, '--choices', '[{"label":"Yes"},{"label":"No"}]', '--recommendation', 'Yes', '--stake', '1', '--urgency', '1'], 'supervisor');
   const ids = { open: ask('Should I add a job that checks the bundle stays under 300 kB?'), registering: ask('Should I add a job that closes stale issues?'), stopping: ask('Should I stop the job that sends the weekly report?') };
   dt(['answer', ids.registering, 'Yes']);
   dt(['answer', ids.stopping, 'Yes']);

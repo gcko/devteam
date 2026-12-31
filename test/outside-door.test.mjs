@@ -62,7 +62,7 @@ const probe = (call, { ghTimeoutMs, env } = {}) => {
   return JSON.parse(r.stdout);
 };
 const allowed = (system = 'acme', opts) => probe({ system }, opts);
-const ask = (question, ...more) => F.ok(old, ['ask', '--question', question, ...RATE, ...more], SUP).split('\n')[0].trim();
+const ask = (question, ...more) => F.ok(old, ['ask', '--reasons', 'missing-info', '--question', question, ...RATE, ...more], SUP).split('\n')[0].trim();
 const door = (question, ...more) => ask(question, '--kind', 'one-way-door', '--choices', YN, '--recommendation', 'Yes', ...more);
 const answer = (q, choice) => F.ok(old, ['answer', q, '--choice', choice]);
 const view = (q) => JSON.parse(F.ok(old, ['questions', '--id', q, '--json']))[0];

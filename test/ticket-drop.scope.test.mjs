@@ -45,7 +45,7 @@ test('ticket drop: approved scope (a goal the owner approved, or made from an ow
   const prio = ask(['--class', 'priority-change', '--goal', G, '--blocks', 's-01-a', '--question', 'Should the first piece go first?', '--recommendation', 'Drop it', '--default', 'Drop it', '--from', note]);
   owner(['answer', prio, 'Drop it']);
   // - no class at all
-  const none = ask(['--blocks', 's-01-a', '--question', 'Do we still want the first piece?', '--recommendation', 'Drop it']);
+  const none = ask(['--blocks', 's-01-a', '--reasons', 'missing-info', '--question', 'Do we still want the first piece?', '--recommendation', 'Drop it']);
   owner(['answer', none, 'Drop it']);
   // - final-2 F1: a recommendation to keep it that has the word drop in it, answered so
   const dont = ask(['--class', 'chore-drop', '--goal', G, '--blocks', 's-01-a', '--question', 'Should the first piece stay?', '--recommendation', "Don't drop it"]);

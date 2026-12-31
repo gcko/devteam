@@ -168,7 +168,7 @@ test('the supervisor\'s pane gets a turn\'s or an answer\'s files as a bracketed
   assert.equal(got, `${turnLine('just this')} (1 file dropped) \x1b[200~${png.path}\x1b[201~\r`);
   at += got.length;
   // an answer: its nudge line, then the same paste
-  const qid = F.sup(['ask', '--kind', 'owner-decision', '--question', 'Which one?']).split('\n')[0];
+  const qid = F.sup(['ask', '--kind', 'owner-decision', '--reasons', 'missing-info', '--question', 'Which one?']).split('\n')[0];
   F.owner(['answer', qid, 'This one', '--files', JSON.stringify([png, pdf])], S);
   got = await newBytes(pane, at, 1);
   assert.equal(got, `[devteam answer ${qid} from owner] read it with: devteam.mjs questions --id ${qid} (2 files dropped) \x1b[200~${png.path} ${pdf.path}\x1b[201~ \r`);
@@ -208,7 +208,7 @@ test('an answer with files run as the dashboard runs it (DEVTEAM_REPLY_FD) repli
   t.after(() => F.done());
   const pane = dropPane(F);
   await pane.ready();
-  const qid = F.sup(['ask', '--kind', 'owner-decision', '--question', 'Which one?']).split('\n')[0];
+  const qid = F.sup(['ask', '--kind', 'owner-decision', '--reasons', 'missing-info', '--question', 'Which one?']).split('\n')[0];
   // the dashboard's runAction: the reply on fd 3, the nudge queued and typed after it
   const r = spawnSync(process.execPath, [path.join(F.old, 'docs/devteam/scripts/devteam.mjs'), 'answer', qid, 'This one', '--files', JSON.stringify([png, pdf])], { cwd: F.old, env: { ...F.env({ ...BOX, DEVTEAM_SUPERVISOR: pane.target }), DEVTEAM_REPLY_FD: '3' }, stdio: ['ignore', 'pipe', 'pipe', 'pipe'], encoding: 'utf8', timeout: 120000 });
   assert.equal(r.status, 0, r.stderr);
@@ -221,7 +221,7 @@ test('log-check: files are on the owner\'s own turn and answer, never a supervis
   const { F, png } = dropFixture('drop-log');
   t.after(() => F.done());
   const tid = F.owner(['thread', 'new', '--title', 'Shots', '--', 'first words']).split('\n')[0];
-  const qid = F.sup(['ask', '--kind', 'owner-decision', '--question', 'Which one?']).split('\n')[0];
+  const qid = F.sup(['ask', '--kind', 'owner-decision', '--reasons', 'missing-info', '--question', 'Which one?']).split('\n')[0];
   const files = [png];
   // each line as it may be, then with files: only the files are refused
   for (const [what, by, o] of [

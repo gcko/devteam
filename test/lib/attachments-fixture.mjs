@@ -114,7 +114,7 @@ function logLineCount(L) {
 const ownerLogFile = (L) => path.join(L.root, 'docs/devteam/run/log', `owner-${new Date().toISOString().slice(0, 7)}.jsonl`);
 // A question the supervisor asks, and a thread the owner starts: what the answers and turns go on.
 function askQuestion(L, q = 'Which one?') {
-  const r = L.dt(['ask', '--kind', 'owner-decision', '--question', q], SUP);
+  const r = L.dt(['ask', '--kind', 'owner-decision', '--reasons', 'missing-info', '--question', q], SUP);
   assert.equal(r.status, 0, r.stderr);
   return r.stdout.trim().split('\n')[0];
 }

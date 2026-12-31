@@ -79,11 +79,11 @@ test('the gap-audit rows', { skip: SKIP, timeout: 300000 }, async (t) => {
 test('the panel and its button', { skip: SKIP, timeout: 300000 }, async (t) => {
   const F = threadsFixture('threads-sidebar');
   F.sup(goalArgs('Self-serve billing', 2, F.goal));
-  const Q1 = idOf(F.sup(['ask', '--question', 'Which way?', '--choices', '[{"label":"Left"},{"label":"Right"}]', '--goal', F.goal, '--stake', '1', '--urgency', '1']));
+  const Q1 = idOf(F.sup(['ask', '--reasons', 'missing-info', '--question', 'Which way?', '--choices', '[{"label":"Left"},{"label":"Right"}]', '--goal', F.goal, '--stake', '1', '--urgency', '1']));
   // A: no subject, the supervisor spoke last and asked a question in it (your move)
   const A = idOf(F.owner(['thread', 'new', 'Where do we start?']));
   F.sup(['thread', 'reply', A, 'Here, I think.']);
-  F.sup(['thread', 'ask', A, '--question', 'Which colour?', '--goal', F.goal, '--stake', '1', '--urgency', '1', '--off-subject', 'a question after the reply']);
+  F.sup(['thread', 'ask', A, '--reasons', 'missing-info', '--question', 'Which colour?', '--goal', F.goal, '--stake', '1', '--urgency', '1', '--off-subject', 'a question after the reply']);
   // B: the owner's only (waiting on the supervisor)
   const B = idOf(F.owner(['thread', 'new', 'Is the build green?']));
   // C: proposed resolved (ready to accept)

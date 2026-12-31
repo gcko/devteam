@@ -134,8 +134,8 @@ export function goalsFixture(base, name = 'overview-goals') {
     fs.appendFileSync(path.join(logDir, `${t}.jsonl`), line({ op: 'new', type: 'phase', to: 'blocked', from: 'build', id: `h-${at.toISOString().slice(0, 10).replace(/-/g, '')}-${at.toISOString().slice(11, 23).replace(/[:.]/g, '')}-${t}`, at: at.toISOString(), by: t }));
   }
   // two more open questions
-  ids.q1 = mk(['ask', '--question', 'Which processor?', '--choices', '[{"label":"Stripe"},{"label":"Adyen"}]', '--stake', '3', '--urgency', '3']);
-  ids.q2 = mk(['ask', '--question', 'Keep receipts a year?', '--choices', '[{"label":"Yes"},{"label":"No"}]', '--stake', '1', '--urgency', '1']);
+  ids.q1 = mk(['ask', '--reasons', 'missing-info', '--question', 'Which processor?', '--choices', '[{"label":"Stripe"},{"label":"Adyen"}]', '--stake', '3', '--urgency', '3']);
+  ids.q2 = mk(['ask', '--reasons', 'missing-info', '--question', 'Keep receipts a year?', '--choices', '[{"label":"Yes"},{"label":"No"}]', '--stake', '1', '--urgency', '1']);
   // g3 reaches its target
   fs.writeFileSync(reading, '90\n');
   dt(['goal', 'reading', ids.g3, '--run']);

@@ -13,7 +13,7 @@ function setup(name) {
   const F = monoFixture(`upkeep-${name}`);
   const { old, run, ok } = F;
   const first = (s) => s.split('\n')[0].trim();
-  const Q = first(ok(old, ['ask', '--question', 'Ship it?', '--choices', '[{"label":"Yes"},{"label":"No"}]'], SUP));
+  const Q = first(ok(old, ['ask', '--reasons', 'missing-info', '--question', 'Ship it?', '--choices', '[{"label":"Yes"},{"label":"No"}]'], SUP));
   const G = first(ok(old, ['goal', 'add', '--title', 'Alpha', '--priority', '1', '--from', Q], SUP));
   const logDir = path.join(old, 'docs/devteam/run/log');
   const lines = () => fs.readdirSync(logDir).filter((f) => f.endsWith('.jsonl')).flatMap((f) => cliRead(fs.readFileSync, fs, path.join(logDir, f), 'utf8').split('\n').filter(Boolean));

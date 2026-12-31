@@ -49,7 +49,7 @@ function fixture(root, env) {
   const G = dt(['goal', 'add', '--priority', '1', '--title', 'Launch checkout', '--outcome', 'Checkout is live', '--measure', 'gaps', '--target', '0', '--unit', 'gaps', '--direction', 'down', '--source', 'prod', '--check', 'echo 3', '--horizon', '2027-03-31', '--non-goals', 'none', '--preconditions', 'a', 'b', '--from', o]).match(/g-\S+/)[0];
   dt(['goal', 'reading', G, '--run']);
   dt(['goal', 'impact', G, '3', '--rationale', 'Checkout is revenue.']);
-  const qA = dt(['ask', '--question', 'Which processor?', '--choices', JSON.stringify([{ label: 'Stripe' }, { label: 'Adyen' }]), '--recommendation', 'Stripe', '--goal', G, '--stake', '3', '--urgency', '3']);
+  const qA = dt(['ask', '--reasons', 'missing-info', '--question', 'Which processor?', '--choices', JSON.stringify([{ label: 'Stripe' }, { label: 'Adyen' }]), '--recommendation', 'Stripe', '--goal', G, '--stake', '3', '--urgency', '3']);
   const Tg = own(['thread', 'new', 'Is it on track?', '--title', 'Launch checkout', '--subject', JSON.stringify({ kind: 'item', ref: `goal:${G}` })]);
   // its title, the words under the spot and its page all differ, so the card shows which it reads
   const Tp = own(['thread', 'new', 'Why are these here?', '--title', 'Why are these here?', '--subject', JSON.stringify({ kind: 'page', view: '#board', at: { x: 0.3, y: 0.1 }, quote: 'The goal cards' })]);

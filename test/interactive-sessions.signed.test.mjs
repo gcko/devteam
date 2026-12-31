@@ -115,7 +115,7 @@ test('IT-1: signed owner turns, thread ask --turn --paths and answer --from-turn
   });
 
   await t.test('thread ask --turn --paths binds a signed turn and its paths; answer --from-turn --said settles it', () => {
-    const q = F.ok(F.old, ['thread', 'ask', T, '--turn', signedU, '--paths', 'CODEOWNERS,.github/workflows/ci.yml', '--question', 'Change CODEOWNERS and the CI workflow as you asked?', '--goal', F.goal, ...RATE], SUP).split('\n')[0];
+    const q = F.ok(F.old, ['thread', 'ask', T, '--turn', signedU, '--paths', 'CODEOWNERS,.github/workflows/ci.yml', '--reasons', 'missing-info', '--question', 'Change CODEOWNERS and the CI workflow as you asked?', '--goal', F.goal, ...RATE], SUP).split('\n')[0];
     assert.deepEqual(rawLine(q).paths, ['CODEOWNERS', '.github/workflows/ci.yml'], 'one list on the question line');
     // the whole turn won't do: a --paths question is settled by clauses of its turn
     const whole = F.run(F.old, ['answer', q, 'Yes', '--from-turn', signedU], SUP);
@@ -126,16 +126,16 @@ test('IT-1: signed owner turns, thread ask --turn --paths and answer --from-turn
   });
 
   await t.test('--paths refuses a path outside the repo and an unsigned turn (one ownerWriter lets through); ask --paths alone is refused', () => {
-    const bad = F.run(F.old, ['thread', 'ask', T, '--turn', signedU, '--paths', '../etc/passwd', '--question', 'That?', '--goal', F.goal, ...RATE], SUP);
+    const bad = F.run(F.old, ['thread', 'ask', T, '--turn', signedU, '--paths', '../etc/passwd', '--reasons', 'missing-info', '--question', 'That?', '--goal', F.goal, ...RATE], SUP);
     assert.match(bad.err, /--paths \.\.\/etc\/passwd: each is a path in the repo/);
     // the owner's terminal, or anything that passes ownerWriter: a turn with no signature
     const forged = say(T, 'Also change the lint config.', null);
     assert.equal(forged.status, 0, forged.err);
     const U = forged.out.split('\n')[0];
-    const r = F.run(F.old, ['thread', 'ask', T, '--turn', U, '--paths', '.eslintrc.json', '--question', 'Change the lint config?', '--goal', F.goal, ...RATE], SUP);
+    const r = F.run(F.old, ['thread', 'ask', T, '--turn', U, '--paths', '.eslintrc.json', '--reasons', 'missing-info', '--question', 'Change the lint config?', '--goal', F.goal, ...RATE], SUP);
     assert.notEqual(r.status, 0);
     assert.match(r.err, /only a turn the box's gateway signed for the owner binds paths, and this one doesn't hold \(it carries no signature/);
-    assert.match(F.run(F.old, ['ask', '--paths', 'x', '--question', 'x?'], SUP).err, /ask --paths: the paths the owner asked for in a thread are bound in its thread/);
+    assert.match(F.run(F.old, ['ask', '--paths', 'x', '--reasons', 'missing-info', '--question', 'x?'], SUP).err, /ask --paths: the paths the owner asked for in a thread are bound in its thread/);
   });
 
   await t.test('answer --from-turn re-checks the turn: a forged, an unsigned, or an off-box turn is refused; one signed 10 minutes ago passes', () => {
@@ -143,7 +143,7 @@ test('IT-1: signed owner turns, thread ask --turn --paths and answer --from-turn
     const fresh = say(T, 'Change the deploy config too.', proofOf(JSON.stringify({ id: T, text: 'Change the deploy config too.' })));
     assert.equal(fresh.status, 0, fresh.err);
     const U0 = fresh.out.split('\n')[0];
-    const q0 = F.ok(F.old, ['thread', 'ask', T, '--turn', U0, '--paths', 'render.yaml', '--question', 'Change the deploy config?', '--goal', F.goal, ...RATE], SUP).split('\n')[0];
+    const q0 = F.ok(F.old, ['thread', 'ask', T, '--turn', U0, '--paths', 'render.yaml', '--reasons', 'missing-info', '--question', 'Change the deploy config?', '--goal', F.goal, ...RATE], SUP).split('\n')[0];
     const qLine = rawLine(q0);
     // a turn written by hand with a proof, agoMs ago, then a copy of the question about it, asked after it
     let n = 0;

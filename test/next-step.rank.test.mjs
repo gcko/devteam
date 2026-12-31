@@ -58,7 +58,7 @@ test('a question that settles others ranks above them: stake 3, same goal or fea
     const elsewhere = ask('An onboarding detail?', '--goal', Other, '--stake', '1', '--urgency', '1');
     const settle = ['--settles', ...details, onTicket, '--settles-if', "Don't build it"];
     // the checks, before anything is written
-    const refused = (opts, re, why) => { const r = run(old, ['ask', '--question', 'Should we build team billing at all?', '--goal', G, ...opts], SUP); assert.notEqual(r.status, 0, why); assert.match(r.err, re, why); };
+    const refused = (opts, re, why) => { const r = run(old, ['ask', '--reasons', 'missing-info', '--question', 'Should we build team billing at all?', '--goal', G, ...opts], SUP); assert.notEqual(r.status, 0, why); assert.match(r.err, re, why); };
     refused([...yesNo, '--stake', '1', '--urgency', '1', ...settle], /a question that settles others is one the work turns on: --stake 3/, 'a low-stake question cannot take the top by listing others');
     refused([...yesNo, '--urgency', '1', ...settle], /--stake 3/, 'nor an unrated one');
     refused([...yesNo, '--stake', '3', '--settles', ...details], /--settles needs --settles-if/, 'which answer settles them');
@@ -67,7 +67,7 @@ test('a question that settles others ranks above them: stake 3, same goal or fea
     refused([...yesNo, '--stake', '3', '--settles', 'q-20260101-000000000-supervisor', '--settles-if', "Don't build it"], /no such question/);
     refused([...yesNo, '--stake', '3', '--settles', elsewhere, '--settles-if', "Don't build it"], /it is about another goal or feature/, 'only questions about its own goal or feature');
     refused(['--kind', 'owner-action', '--stake', '3', '--settles', details[0], '--settles-if', 'done'], /a owner-action question settles no others/);
-    assert.match(run(old, ['ask', '--question', 'x', '--goal', G, '--stake', '4'], SUP).err, /--stake is 1, 2 or 3/);
+    assert.match(run(old, ['ask', '--reasons', 'missing-info', '--question', 'x', '--goal', G, '--stake', '4'], SUP).err, /--stake is 1, 2 or 3/);
     const withdrawn = ask('A detail asked and dropped?', '--goal', G, '--stake', '1', '--urgency', '1');
     ok(old, ['withdraw', withdrawn, '--reason', 'not needed'], SUP);
     refused([...yesNo, '--stake', '3', '--settles', withdrawn, '--settles-if', "Don't build it"], /it is already withdrawn/);

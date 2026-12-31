@@ -63,7 +63,7 @@ const answers = (q) => sets(q).filter((l) => l.answer !== undefined).map((l) => 
 const statuses = (q) => sets(q).filter((l) => l.status !== undefined).map((l) => l.status);
 const view = (q) => JSON.parse(F.owner(['questions', '--id', q, '--json']))[0];
 const first = (s) => s.split('\n')[0].trim();
-const ask = (more = []) => first(F.sup(['ask', '--question', WORDS[asks++], '--choices', YN, '--recommendation', 'Yes', ...RATE, ...more]));
+const ask = (more = []) => first(F.sup(['ask', '--reasons', 'missing-info', '--question', WORDS[asks++], '--choices', YN, '--recommendation', 'Yes', ...RATE, ...more]));
 const withDefault = () => { const q = ask(['--default', 'Yes']); pastDeadline(F.old, q); return q; };
 // what the owner writes in the planner's own thread, which is there from the first time
 let talk = null;
@@ -227,7 +227,7 @@ test("a withdrawal names what the owner wrote to the question while it was being
 
 test('one turn recorded as the answer to two questions at the same moment settles one', async () => {
   const t = first(F.owner(['thread', 'new', 'Two things', '--title', 'Two things']));
-  const [a, b] = [0, 1].map(() => /q-[0-9]+-[0-9]+-supervisor/.exec(F.sup(['thread', 'ask', t, '--question', WORDS[asks++], '--recommendation', 'Yes']))[0]);
+  const [a, b] = [0, 1].map(() => /q-[0-9]+-[0-9]+-supervisor/.exec(F.sup(['thread', 'ask', t, '--reasons', 'missing-info', '--question', WORDS[asks++], '--recommendation', 'Yes']))[0]);
   const u = first(F.owner(['thread', 'say', t, 'Yes']));
   const r = await between(['answer', a, 'Yes', '--from-turn', u], SUP, () => F.sup(['answer', b, 'Yes', '--from-turn', u]));
   refused(r, new RegExp(`that turn already settled ${b}`));
@@ -270,7 +270,7 @@ test("nor by the owner's own answer, which the supervisor is told of", (t) => by
 test('nor is a turn whose words corrected a call of the supervisor meanwhile', async () => {
   const act = first(F.sup(['act', '--class', 'edit-text', '--what', 'reworded the footer']));
   const t = first(F.owner(['thread', 'new', 'About the footer', '--subject', JSON.stringify({ kind: 'item', ref: `act:${act}` })]));
-  const q = /q-[0-9]+-[0-9]+-supervisor/.exec(F.sup(['thread', 'ask', t, '--question', WORDS[asks++], '--recommendation', 'Yes']))[0];
+  const q = /q-[0-9]+-[0-9]+-supervisor/.exec(F.sup(['thread', 'ask', t, '--reasons', 'missing-info', '--question', WORDS[asks++], '--recommendation', 'Yes']))[0];
   const u = first(F.owner(['thread', 'say', t, 'No, put it back']));
   const r = await between(['answer', q, 'No', '--from-turn', u], SUP, () => F.sup(['correct', act, '--from-turn', u, '--said', 'No, put it back']));
   refused(r, new RegExp(`that turn already settled ${act}`));

@@ -17,7 +17,7 @@ test('A5: once the owner has written anything after a recurring-edit Yes in its 
   const T = setup('turn-bound');
   try {
     const tAsk = (tid, name, job) => { const r = T.run(['thread', 'ask', tid, '--class', 'recurring-edit', '--question', `Add ${name}?`, '--recommendation', 'Yes', '--change', JSON.stringify({ recurring: { [name]: job } })]); passes(r); return QID.exec(r.out)[0]; };
-    const pAsk = (tid, words, extra = []) => { const r = T.run(['thread', 'ask', tid, '--question', words, '--recommendation', 'Yes', ...extra]); passes(r); return QID.exec(r.out)[0]; };
+    const pAsk = (tid, words, extra = []) => { const r = T.run(['thread', 'ask', tid, '--reasons', 'missing-info', '--question', words, '--recommendation', 'Yes', ...extra]); passes(r); return QID.exec(r.out)[0]; };
     const say = (tid, w) => T.ok(['thread', 'say', tid, w], {}).split('\n')[0];
     const newT = (title) => T.ok(['thread', 'new', title, '--title', title], {}).split('\n')[0];
     const job = (n) => check({ title: `${n} job`, run: `echo ${n}` });
@@ -84,7 +84,7 @@ test('A5: the owner\'s card answer to another question of the Yes\'s thread coun
   const T = setup('turn-later17');
   try {
     const tAsk = (tid, name, job) => { const r = T.run(['thread', 'ask', tid, '--class', 'recurring-edit', '--question', `Add ${name}?`, '--recommendation', 'Yes', '--change', JSON.stringify({ recurring: { [name]: job } })]); passes(r); return QID.exec(r.out)[0]; };
-    const pAsk = (tid, words) => { const r = T.run(['thread', 'ask', tid, '--question', words, '--recommendation', 'Yes']); passes(r); return QID.exec(r.out)[0]; };
+    const pAsk = (tid, words) => { const r = T.run(['thread', 'ask', tid, '--reasons', 'missing-info', '--question', words, '--recommendation', 'Yes']); passes(r); return QID.exec(r.out)[0]; };
     const say = (tid, w) => T.ok(['thread', 'say', tid, w], {}).split('\n')[0];
     const newT = (title) => T.ok(['thread', 'new', title, '--title', title], {}).split('\n')[0];
     const job = (n) => check({ title: `${n} job`, run: `echo ${n}` });

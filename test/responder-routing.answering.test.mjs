@@ -32,7 +32,7 @@ test('responder routing (kit-104): Y, Z', { skip: NO_TMUX, timeout: 280000 }, as
   await it('Z1 thread ask prints answering for each owed turn its question answers, as thread reply does (final-1b F1)', () => {
     const T = oldThread(30 * MIN);
     const U = F.ownerTurn(T, 4 * MIN, 'responder', 'queued');
-    const r = after(() => F.run(['thread', 'ask', T, '--question', 'Which one?', '--goal', F.goal, '--stake', '1', '--urgency', '1'], SUP));
+    const r = after(() => F.run(['thread', 'ask', T, '--reasons', 'missing-info', '--question', 'Which one?', '--goal', F.goal, '--stake', '1', '--urgency', '1'], SUP));
     assert.equal(r.status, 0, r.err);
     assert.match(r.err, new RegExp(`^answering ${U}: "an earlier turn`, 'm'), `the question answers the responder's owed turn, and says so: ${r.err}`);
   });

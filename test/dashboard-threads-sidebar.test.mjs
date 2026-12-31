@@ -218,7 +218,7 @@ test('with the viewer', { skip: SKIP, timeout: 600000 }, async (t) => {
 test('the /view/ tab', { skip: SKIP, timeout: 300000 }, async (t) => {
   const F = threadsFixture('threads-view-tab');
   landArtifact(F, 'viewer-mock', VIEWER_MOCK);
-  F.sup(['ask', '--question', 'Which way?', '--choices', '[{"label":"Left"},{"label":"Right"}]', '--goal', F.goal, '--stake', '1', '--urgency', '1']);
+  F.sup(['ask', '--reasons', 'missing-info', '--question', 'Which way?', '--choices', '[{"label":"Left"},{"label":"Right"}]', '--goal', F.goal, '--stake', '1', '--urgency', '1']);
   const A = idOf(F.owner(['thread', 'new', 'Where do we start?']));
   F.sup(['thread', 'reply', A, 'Here, I think.']);
   const G = idOf(F.owner(['thread', 'new', 'About this goal', '--subject', JSON.stringify({ kind: 'item', ref: `goal:${F.goal}` })]));

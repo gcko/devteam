@@ -6,5 +6,6 @@ q-<sha>-<sha>-supervisor  [owner-decision, open]
   - no
   see: The spec (ticket/g1-01-a:docs/devteam/project/tickets/g1-01-a/spec.md)
   recommend: yes
+  why asked: missing-info
 --- stderr
 

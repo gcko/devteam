@@ -26,8 +26,8 @@ test('kit-108 A11: an unsolicited turn naming a question or goal off the thread\
     // a thread ask whose --goal is off subject: refused, then let through
     const T2 = quietThread(F, 'EU');
     F.sup(['thread', 'reply', T2, 'Keeping to the launch goal.', '--refs', `goal:${F.goal}`, '--off-subject', 'naming the goal']);
-    assert.match(F.fails(['thread', 'ask', T2, '--question', 'Which region for the other?', '--goal', other, '--stake', '1', '--urgency', '1'], F.SUP), new RegExp(`goal:${other} is off this thread's subject`));
-    const q = F.sup(['thread', 'ask', T2, '--question', 'Which region for the other?', '--goal', other, '--stake', '1', '--urgency', '1', '--off-subject', 'the owner asked about it elsewhere']).split('\n')[0];
+    assert.match(F.fails(['thread', 'ask', T2, '--reasons', 'missing-info', '--question', 'Which region for the other?', '--goal', other, '--stake', '1', '--urgency', '1'], F.SUP), new RegExp(`goal:${other} is off this thread's subject`));
+    const q = F.sup(['thread', 'ask', T2, '--reasons', 'missing-info', '--question', 'Which region for the other?', '--goal', other, '--stake', '1', '--urgency', '1', '--off-subject', 'the owner asked about it elsewhere']).split('\n')[0];
     const turn = logLines(F).find((o) => o.type === 'turn' && o.question === q);
     assert.equal(turn.off_subject, 'the owner asked about it elsewhere');
   } finally { F.done(); }
@@ -49,7 +49,7 @@ test('kit-108 A12: an unsolicited turn whose question and goal refs are all on s
     assert.match(F.sup(['thread', 'reply', T, 'And again.', '--refs', `question:${Qn}`]).split('\n')[0], /^u-/);
     // a question asked in the thread is named
     const Ta = quietThread(F, 'Asked');
-    const Qa = F.sup(['thread', 'ask', Ta, '--question', 'Which day?', '--stake', '1', '--urgency', '1']).split('\n')[0];
+    const Qa = F.sup(['thread', 'ask', Ta, '--reasons', 'missing-info', '--question', 'Which day?', '--stake', '1', '--urgency', '1']).split('\n')[0];
     assert.match(F.sup(['thread', 'reply', Ta, 'About that.', '--refs', `question:${Qa}`]).split('\n')[0], /^u-/);
     // a ticket subject's feature's goals
     const G2 = F.sup(['goal', 'add', '--title', 'Second', '--outcome', 'o', '--measure', 'm', '--target', '1', '--unit', '%', '--direction', 'up', '--source', 'prod', '--check', 'echo 1', '--horizon', '2027-03-31', '--non-goals', 'n', '--preconditions', 'p', '--priority', '3', '--from', Qa]);
@@ -85,7 +85,7 @@ test('kit-108 A13: an open handoff for the thread makes the supervisor\'s turn s
     const r2 = F.run(F.old, ['send', 'supervisor', 'and this', '--kind', 'handoff', '--thread', T], RESPONDER);
     assert.equal(r2.status, 0, r2.err);
     const H2 = logLines(F).filter((o) => o.type === 'message' && o.kind === 'handoff').pop().id;
-    F.sup(['ask', '--question', 'Merge the other one too?', '--goal', F.goal, '--stake', '1', '--urgency', '1', '--re', H2]);
+    F.sup(['ask', '--reasons', 'missing-info', '--question', 'Merge the other one too?', '--goal', F.goal, '--stake', '1', '--urgency', '1', '--re', H2]);
     assert.match(F.fails(['thread', 'reply', T, 'And more.'], F.SUP), /is waiting on you/);
     // any open handoff solicits, whoever wrote it (cmdSend says who may send one; kit-109 widens it)
     const d = new Date(Date.now() + 2000);

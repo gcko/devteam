@@ -126,13 +126,13 @@ test('in the dashboard: #917, #955, #1334, #1226 as the page has them', CHROME, 
     assert.equal(r.status, 0, `${args.join(' ')}: ${r.stderr}`);
     return r.stdout.trim();
   };
-  const Q = dt(['ask', '--question', 'Keep receipts a year?', '--choices', '[{"label":"Yes"},{"label":"No"}]', '--stake', '1', '--urgency', '1']).match(/q-\S+/)[0];
+  const Q = dt(['ask', '--reasons', 'missing-info', '--question', 'Keep receipts a year?', '--choices', '[{"label":"Yes"},{"label":"No"}]', '--stake', '1', '--urgency', '1']).match(/q-\S+/)[0];
   const T = dt(['thread', 'new', '--', 'About the receipt wording'], null).match(/t-\S+/)[0];
-  const QT = dt(['thread', 'ask', T, '--question', 'Say receipt or invoice?', '--choices', '[{"label":"Receipt"},{"label":"Invoice"}]', '--stake', '1', '--urgency', '1']).match(/q-\S+/)[0];
+  const QT = dt(['thread', 'ask', T, '--reasons', 'missing-info', '--question', 'Say receipt or invoice?', '--choices', '[{"label":"Receipt"},{"label":"Invoice"}]', '--stake', '1', '--urgency', '1']).match(/q-\S+/)[0];
   // the longest question ask takes, and a recommendation that is long too: whole, their rule is past 600 bytes
   const LONGQ = `How long do we keep the sales data, ${'and the exports made from it each month, '.repeat(7)}`.slice(0, 299) + '?';
   const LONG = `Keep the sales data for seven years, ${'with each month in its own folder and the exports checked before they are moved, '.repeat(6)}so the auditors find it.`;
-  const QL = dt(['ask', '--question', LONGQ, '--choices', '[{"label":"Yes"},{"label":"No"}]', '--recommendation', LONG, '--stake', '1', '--urgency', '1']).match(/q-\S+/)[0];
+  const QL = dt(['ask', '--reasons', 'missing-info', '--question', LONGQ, '--choices', '[{"label":"Yes"},{"label":"No"}]', '--recommendation', LONG, '--stake', '1', '--urgency', '1']).match(/q-\S+/)[0];
   const { p, soon, go } = await openOn(later, root, env, { init: { data: {} } });
   await go('#overview');
   // one more /api/data read through the init script's patch

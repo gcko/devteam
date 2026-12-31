@@ -70,8 +70,8 @@ test('flash toast: confirmations on a scratch dashboard', { skip: canDrive ? fal
   const O = dt(['observe', '--subject', 'project', '--kind', 'note', '--detail', 'where the test goal came from']);
   const A = dt(['goal', 'add', '--title', 'Admins pay alone', '--outcome', 'Admins pay alone holds', '--measure', 'self-serve share', '--target', '80', '--unit', '%', '--direction', 'up', '--source', 'prod', '--check', 'echo 5', '--horizon', '2027-03-31', '--non-goals', 'enterprise invoicing', '--preconditions', 'cards work', '--priority', '1', '--from', O]);
   dt(['goal', 'decide', A, 'approve', '--force', '--notes', 'go'], null);
-  const Q1 = dt(['ask', '--question', 'Which way?', '--choices', '[{"label":"Left"},{"label":"Right"}]']);
-  const Q2 = dt(['ask', '--question', 'Ship it?', '--choices', '[{"label":"Yes"},{"label":"No"}]']);
+  const Q1 = dt(['ask', '--reasons', 'missing-info', '--question', 'Which way?', '--choices', '[{"label":"Left"},{"label":"Right"}]']);
+  const Q2 = dt(['ask', '--reasons', 'missing-info', '--question', 'Ship it?', '--choices', '[{"label":"Yes"},{"label":"No"}]']);
   for (const id of [A, Q1, Q2]) assert.match(id, /^[A-Za-z0-9_-]+$/, 'an id fits in a selector as is');
   const { dash, port } = await dashboardOnFreePort(root, env);
   later(() => dash.stop());
