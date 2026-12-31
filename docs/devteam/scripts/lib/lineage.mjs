@@ -1142,7 +1142,7 @@ export function peekView(kind, id) {
   } else {
     const o = logGet(id) ?? die(`no record ${id}`);
     v.history = historyOf([id]);
-    v.cited = cited([...(o.refs ?? []), ...(o.evidence ?? []), ...(o.approved_by ? [o.approved_by] : []), ...(Array.isArray(o.knowledge) ? o.knowledge : [])]);
+    v.cited = cited([...(o.refs ?? []), ...(o.evidence ?? []), ...(o.approved_by ? [o.approved_by] : []), ...(Array.isArray(o.approved_by_also) ? o.approved_by_also : []), ...(Array.isArray(o.knowledge) ? o.knowledge : [])]);
     // a week's learning record: its figures recomputed from the log as it stood at the week's end,
     // every record each counts (the line's refs are capped), and what each lesson given did since
     if (o.type === 'observation' && o.kind === 'learning' && /^\d{4}-W\d{2}$/.test(o.week ?? '')) { const r = learningFigures(o.week); v.learning = { week: r.week, from: r.from, cut: r.cut, figures: r.figures, lists: r.lists, efficacy: lessonEfficacy(r.cut) }; }
