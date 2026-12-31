@@ -2,6 +2,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { ENTRY } from './state.mjs';
+import { GATE_SCOPE_NAME } from './links.mjs';
+import { GATE_STEP_WORDS } from './settings.mjs';
 import { GITLEAKS_FILE } from './links.mjs';
 import { KIT_CLASSES } from './settings.mjs';
 import { OFF_LINE } from './reviews.mjs';
@@ -38,6 +40,9 @@ import { freedBy } from './holds.mjs';
 import { freedLines } from './holds.mjs';
 import { gateAdditions } from './settings.mjs';
 import { gateEnv } from './check-ticket.mjs';
+import { gateLimitChanges } from './settings.mjs';
+import { gateStepBound } from './settings.mjs';
+import { gateStepOk } from './settings.mjs';
 import { gentleArgv } from './check-ticket.mjs';
 import { gentleFields } from './check-ticket.mjs';
 import { gentlePlan } from './check-ticket.mjs';
@@ -73,6 +78,7 @@ import { mergeShaCache } from './repos.mjs';
 import { out } from './base.mjs';
 import { outsideProject } from './reviews.mjs';
 import { ownerAnswer } from './world-model.mjs';
+import { ownerGateRuleFor } from './log-sync.mjs';
 import { ownerLinkActFails } from './check-ticket.mjs';
 import { ownerRuleFor } from './log-sync.mjs';
 import { ownerSettingsChanged } from './settings.mjs';
@@ -399,9 +405,29 @@ export function cmdMerge() {
       // A standing rule the owner gave themselves settles a class in owner_rules (constitution.md):
       // only when every changed setting is of such a class, and only the owner's own accepted rule.
       // Never for the jobs: only an answer that showed the exact change lands one (kit-162).
-      const ruled = !approved && !classes.includes('recurring-edit') && !cleared.length && classes.every((c) => (ladder().owner_rules ?? []).includes(c)) && classes.map((c) => ownerRuleFor(c)).every(Boolean);
-      if (ruled) { const rs = classes.map((c) => ownerRuleFor(c)); standing = { rule: rs[0] }; out(`changes owner settings: ${what}; approved by the owner's standing rule${rs.length > 1 ? 's' : ''} ${rs.map((r) => `${r.id} ("${r.statement}")`).join(', ')}`); }
-      else if (!approved) fails.push(kc.length > 1 ? `changes owner settings: ${what}${gatesWhy}; the owner's answer is needed for each class: split this into one PR per class (${kc.join(', ')}), each with --approved <qid> of its class` : `changes owner settings: ${what}${gatesWhy}; the owner's answer is needed: --approved <qid> of class ${classes.join(' or ')}`);
+      // A rule the owner scoped to one gate (gate:<name>) settles a small move of that gate's numbers (its
+      // ceiling or floor) and nothing else: every change is a number in gates, each a step within
+      // gateStepBound, each changed gate has the owner's own accepted rule, and gate-change is in
+      // owner_rules. Read first, so the narrowest rules are the ones cited (every one, approved_by_also).
+      const limits = changed.every((c) => c.key === 'gates') && !cleared.length && (ladder().owner_rules ?? []).includes('gate-change') ? gateLimitChanges(checkedMain, landed) : null;
+      const steps = limits?.changed ?? [];
+      const limitGates = [...new Set(steps.map((c) => c.gate))];
+      const limitWhat = steps.map((c) => `${c.gate}.${c.field} ${c.from} -> ${c.to}`).join(', ');
+      const big = steps.filter((c) => !gateStepOk(c));
+      const gateRules = limitGates.map((g) => (GATE_SCOPE_NAME.test(g) ? ownerGateRuleFor(g) : null));
+      const gateRuled = !approved && limitGates.length > 0 && !big.length && gateRules.every(Boolean);
+      // where no rule settles it, the refusal says what would: one rule per gate (one question each), or
+      // why none can (a move over the bound, a name a scope can't hold), so the supervisor asks once
+      const asks = limitGates.filter((g, i) => !gateRules[i] && GATE_SCOPE_NAME.test(g));
+      const gateHint = !steps.length ? '' : `; ${[
+        ...big.map((c) => `${c.gate}.${c.field} moves by ${Math.abs(c.to - c.from)}, over the ${gateStepBound(c.from)} a gate rule covers (${GATE_STEP_WORDS}): only the owner's answer approves it`),
+        ...limitGates.filter((g) => !GATE_SCOPE_NAME.test(g)).map((g) => `no gate rule can name ${JSON.stringify(g)} (a scope holds letters, digits, - and _): ask for each change`),
+        ...(big.length ? [] : asks.map((g) => `a standing rule the owner scopes to gate:${g} approves this and later moves of its numbers within ${GATE_STEP_WORDS} without a question each: ask once with --rule-scope gate:${g}, or the owner answers with --rule "…" --rule-scope gate:${g}`)),
+      ].join('; ')}${!big.length && asks.length > 1 ? ' (one rule per gate, one question each)' : ''}`;
+      const ruled = !gateRuled && !approved && !classes.includes('recurring-edit') && !cleared.length && classes.every((c) => (ladder().owner_rules ?? []).includes(c)) && classes.map((c) => ownerRuleFor(c)).every(Boolean);
+      if (gateRuled) { standing = { rule: gateRules[0], also: gateRules.slice(1).map((r) => r.id), what: `${limitWhat}, ${gateRules.map((r) => r.id).join(', ')}` }; out(`changes only gate numbers: ${limitWhat}; approved by the owner's standing rule${gateRules.length > 1 ? 's' : ''} ${gateRules.map((r) => `${r.id} (${r.scope}: "${r.statement}")`).join(', ')}`); }
+      else if (ruled) { const rs = classes.map((c) => ownerRuleFor(c)); standing = { rule: rs[0], what: `${what}, ${rs.map((r) => r.id).join(', ')}` }; out(`changes owner settings: ${what}; approved by the owner's standing rule${rs.length > 1 ? 's' : ''} ${rs.map((r) => `${r.id} ("${r.statement}")`).join(', ')}`); }
+      else if (!approved) fails.push(kc.length > 1 ? `changes owner settings: ${what}${gatesWhy}; the owner's answer is needed for each class: split this into one PR per class (${kc.join(', ')}), each with --approved <qid> of its class` : `changes owner settings: ${what}${gatesWhy}; the owner's answer is needed: --approved <qid> of class ${classes.join(' or ')}${gateHint}`);
       else {
         const q = ownerAnswer(approved, 'merge --approved');
         // a landing of repo link changes only: either class of the owner's link questions (each change is bound to the line its answer showed, ownerLinkActFails)
@@ -834,7 +860,7 @@ export function cmdMerge() {
   } : null;
   const logAct = (fn) => (landedLock ? withLock(landedLock, fn) : fn());
   // A release-production decision is carried out by the release act, never by the merge act.
-  const act = logAct(() => record({ type: 'act', decision: releaseDecision ? undefined : citing(), class: cls, what: `merged ${branch} at ${sha}${rec ? `; records at ${rec.sha} in home` : ''}${relanded?.outside ? `; landed outside merge in ${relanded.tip.slice(0, 12)}, every check run after (merge --landed)` : ''}${['park', 'let-go'].includes(heldBy) ? ` while its goal is ${holdWords(heldBy)}, with --force` : jobsForced ? ` while its goal is ${jobsForced}, with --force` : ''}${standing?.tag ? ` (upstream ${standing.tag} at ${standing.tagSha}, verbatim${standing.policy ? ', under settings.upstream_sync "adopt"' : ''})` : standing ? ` (${standing.what}, under the owner's standing rule)` : ''}${coveredNotes.map((n) => `; ${n}`).join('')}${pinned?.pin ? `; pin ${pinned.pin.name}@${pinned.pin.version} ${pinned.pin.integrity}` : ''}`, refs: id ? [id] : plan ? [plan] : sessionT ? [`session-${sessionT}`] : [`chore-${chore}`], reversible: false, approved_by: approved ?? standing?.rule?.id ?? undefined, ...onR }, { rests: true, once }));
+  const act = logAct(() => record({ type: 'act', decision: releaseDecision ? undefined : citing(), class: cls, what: `merged ${branch} at ${sha}${rec ? `; records at ${rec.sha} in home` : ''}${relanded?.outside ? `; landed outside merge in ${relanded.tip.slice(0, 12)}, every check run after (merge --landed)` : ''}${['park', 'let-go'].includes(heldBy) ? ` while its goal is ${holdWords(heldBy)}, with --force` : jobsForced ? ` while its goal is ${jobsForced}, with --force` : ''}${standing?.tag ? ` (upstream ${standing.tag} at ${standing.tagSha}, verbatim${standing.policy ? ', under settings.upstream_sync "adopt"' : ''})` : standing ? ` (${standing.what}, under the owner's standing rule)` : ''}${coveredNotes.map((n) => `; ${n}`).join('')}${pinned?.pin ? `; pin ${pinned.pin.name}@${pinned.pin.version} ${pinned.pin.integrity}` : ''}`, refs: id ? [id] : plan ? [plan] : sessionT ? [`session-${sessionT}`] : [`chore-${chore}`], reversible: false, approved_by: approved ?? standing?.rule?.id ?? undefined, approved_by_also: !approved && standing?.also?.length ? standing.also : undefined, ...onR }, { rests: true, once }));
   if (!act) {
     // the way back keeps the answer's one use (log-engine@1 §5): a landing merge of the exact head is logged by merge
     // --landed, the kit's own while main ends in it by the same merge; a squash or a rebase by no command

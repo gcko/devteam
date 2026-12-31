@@ -631,6 +631,38 @@ export function gateAdditions(base, head) {
   for (const n of added) { const p = newGateProblem(n, b.gates[n]); if (p) return { problem: `new gate ${JSON.stringify(n).slice(0, 60)}: ${p}` }; }
   return { added };
 }
+// The gates' numbers a commit changes against a base, and nothing else (a ceiling or floor a project's
+// gate script reads): { changed: [{ gate, field, from, to }] }, or { problem } when it changes anything
+// else about the gates (a command, paths, a gate added, removed or reordered, a field added or removed,
+// a value that isn't a number on both sides). What an owner rule scoped gate:<name> may approve.
+export function gateLimitChanges(base, head) {
+  const a = settingsAt(base), b = settingsAt(head);
+  if (!a || !b) return { problem: 'settings.md is not readable' };
+  const text = settingsBlockAt(head);
+  const dups = text === null ? [] : jsonDuplicateKeys(text);
+  if (dups === undefined) return { problem: 'settings.md is not valid JSON' };
+  if (dups.some((k) => k[0] === 'gates')) return { problem: 'it repeats a gate key in settings.md' };
+  const was = a.gates ?? {}, now = b.gates ?? {};
+  if (!isObj(was) || !isObj(now)) return { problem: 'gates is not an object' };
+  if (JSON.stringify(Object.keys(was)) !== JSON.stringify(Object.keys(now))) return { problem: 'it adds, removes or reorders gates' };
+  const changed = [];
+  for (const g of Object.keys(was)) {
+    const x = was[g], y = now[g];
+    if (JSON.stringify(x) === JSON.stringify(y)) continue;
+    if (!isObj(x) || !isObj(y) || JSON.stringify(Object.keys(x)) !== JSON.stringify(Object.keys(y))) return { problem: `it changes more than numbers in ${g}` };
+    for (const f of Object.keys(x)) {
+      if (JSON.stringify(x[f]) === JSON.stringify(y[f])) continue;
+      if (!Number.isFinite(x[f]) || !Number.isFinite(y[f])) return { problem: `it changes ${g}.${f}, which is not a number` };
+      changed.push({ gate: g, field: f, from: x[f], to: y[f] });
+    }
+  }
+  return changed.length ? { changed } : { problem: 'it changes no gate number' };
+}
+// How far one merge may move a gate's number under a gate:<name> rule: at most 2, or 5% of the old
+// value when that is more. A bigger move (one that would in effect turn the gate off) needs an answer.
+export const gateStepBound = (from) => Math.max(2, Math.abs(from) / 20);
+export const gateStepOk = (c) => Number.isFinite(c.from) && Number.isFinite(c.to) && Math.abs(c.to - c.from) <= gateStepBound(c.from);
+export const GATE_STEP_WORDS = 'a move of at most 2, or 5% of the old value when that is more';
 export function newGateProblem(name, spec) {
   if (!GATE_ADD_NAME.test(name)) return 'a new gate is a short lowercase name, a letter first (shellcheck, lint-css)';
   if (!isObj(spec) && typeof spec !== 'string') return 'a gate is a command, or an object with cmd';
