@@ -14,7 +14,7 @@ It lists only what is proven to be a job. All else is counted, and left alone. S
 
 `list(procs, owners, { before, by })` → `{ sessions, parts }`.
 
-- `procs`: the table that `sessionBounds.owner` was given, each process with one field more: `sid`, the kernel's session id, field 6 of `/proc/<pid>/stat`. It has nothing to do with the sessions of `session-bounds@1`. With no `sid`, a process is never found to be a job. **Read every process's `stat` first, and only then the command lines and environments:** what is in the table was then there before its parent's command line was read, so a tmux, a database or a server that has started something is known for one. **Gather the agents after that; if one that is running isn't in the table, read the table once more:** a list of agents that leaves out those the table hasn't, as `agentRecord.live` does, can't show it; what started it would else be a job (W8).
+- `procs`: the table that `sessionBounds.owner` was given, each process with one field more: `sid`, the kernel's session id, field 6 of `/proc/<pid>/stat`. It has nothing to do with the sessions of `session-bounds@1`. With no `sid`, a process is never found to be a job. **Read every process's `stat` first, and only then the command lines and environments:** what is in the table was then there before its parent's command line was read, so a tmux, a database or a server that has started something is known for one. **Give each process id once:** of two readings, keep the later one's rows. Where an id is there twice, nobody can tell which row is the live process or the agent, so what has to do with it is in no job for that look, in whatever order the rows come; `session-bounds@1` may even give it to another session for that look. **Gather the agents after that; if one that is running isn't in the table, read the table once more:** a list of agents that leaves out those the table hasn't, as `agentRecord.live` does, can't show it; what started it would else be a job (W8).
 - `owners`: what `owner` returned for that table. The agents are those given to it; nothing here works out which process is one.
 - `before`: the `parts` of the last look. None at the first. Hand over the whole map as it is, and keep it as long as `owner`'s: both or neither.
 - `by`: `memory` (the default) or `processes`: what the jobs are sorted by.
@@ -28,7 +28,7 @@ What is in no session, a process known only by its folder among it, is in none o
 
 ## 3. What is a job
 
-An entry of `parts` is `{ pid, start, id, part, agent, apart, up }`, with `missed: true` for one that this look doesn't have; it is forgotten when two looks in a row don't, unless one below it is still there. `part` is the first of these that fits, null for what is in no session:
+An entry of `parts` is `{ pid, start, id, part, agent, apart, doubt, up }`, with `missed: true` for one that this look doesn't have; it is forgotten when two looks in a row don't, unless one below it is still there. `part` is the first of these that fits, null for what is in no session:
 
 1. `agent`: one that was given. It is never a job, whatever it stands under.
 2. `spared`: a tmux, a database or a devteam server (`apart` in `session-bounds@1`, §4), and all of the session that stands under one or was seen to, also when that has ended or runs something else by now; but not what a given agent there starts. Its parents are not spared.
@@ -40,12 +40,13 @@ An entry of `parts` is `{ pid, start, id, part, agent, apart, up }`, with `misse
    It stays one for as long as it lives, wherever it is moved to, unless it is one of the two above by now, or in another session.
 4. `unproven`: all the rest. It is judged again at each look.
 
-The last condition is there since a job can ask the kernel for the orphans under it, as `tini -s` does, and gets what a tmux or a database in it leaves behind: other sessions' work. What a process starts itself has its kernel session or leads one; an orphan keeps the one it had. A tmux leads one, but for one started with `-D`, and so does each of its panes. So what shares its parent's was started in the job, and what leads its own is the parent's only if that takes no orphans over. A test runner that starts each file detached is node, so its files are jobs.
+The last condition is there since a job can ask the kernel for the orphans under it, as `tini -s` does, or be process 1 of a process id namespace, as under `unshare -pf`, and gets what a tmux or a database in it leaves behind: other sessions' work. What a process starts itself has its kernel session or leads one; an orphan keeps the one it had. A tmux leads one, but for one started with `-D`, and so does each of its panes. So what shares its parent's was started in the job, and what leads its own is the parent's only if that takes no orphans over. A test runner that starts each file detached is node, so its files are jobs.
 
-A job's `pids` are a process with part `job` whose parent isn't in a job of that session, and all under it that are. Two kinds are left out of every one, whatever their part:
+A job's `pids` are a process with part `job` whose parent isn't in a job of that session, and all under it that are. Three kinds are left out of every one, whatever their part:
 
 - **a given agent and every process that it stands under.** While a process between them is missing, or a row names a younger process as its parent, what earlier looks had above that one stays so, but where W8 says that it doesn't, and a job there is left out, also those from before the agent was given; and when the agent itself is missing, for one look, or for as long as something under it is there, if each process between the two was in a look;
-- one whose command line can't be read in this look: it may have become a tmux or a database.
+- one whose command line can't be read in this look: it may have become a tmux or a database;
+- one whose process id the table has twice (§2), what any of its rows stands under, and all that is under it, for that look. The one that was there twice and all under it (`doubt`) stay the job that they were, and never become one later: where each was first seen, or whose it is, may have been lost.
 
 ## 4. For whoever stops one
 

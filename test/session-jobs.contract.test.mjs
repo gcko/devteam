@@ -659,6 +659,53 @@ test('J18 how far a wrong listing reaches: under one that isn\'t listed itself, 
   assert.deepEqual([true, false].map((v) => listed(look(B, now(v), { before: look(B, way).owners }).sessions)), [[30], []]);
 });
 
+test('J19 a process id that is there twice: neither row, what either stands under, nor what is under them is in a job, in any order', () => {
+  const B = part(), work = { env: worker('kit-9-b', C), cwd: C };
+  const others = [...top, e(30, 21, 'bash up.sh'), e(50, 21, 'node t.mjs')], agent = a(40, 30, 'claude', { ...work, start: 90000 }), under = p(41, 40, 'node t.mjs', { ...work, start: 92000 }), deep = p(42, 41, 'node u.mjs', { ...work, start: 94000 });
+  const all = (at) => [...at.sessions.values()].flatMap((s) => s.jobs.flatMap((j) => j.pids.map((x) => `${x.pid}@${x.start}`))).sort();
+  const clean = look(B, [...others, agent, under, deep]);
+  assert.deepEqual(all(clean), ['41@92000', '42@94000', '50@100000']);
+  // the other row: an earlier process, a job of kit-1-a's or of no session, there or elsewhere; the agent's own, read again; and a younger one
+  const olds = { 'a job': e(40, 30, 'node old.mjs', { start: 70000 }), 'of no session': p(40, 30, 'vim', { start: 70000 }), elsewhere: e(40, 50, 'node old.mjs', { start: 101000 }), 'its own': { ...agent, ppid: 1 }, younger: e(40, 1, 'vim', { start: 95000 }) };
+  for (const [what, old] of Object.entries(olds)) for (const order of [[old, agent, under, deep], [agent, old, under, deep], [deep, under, old, agent], [under, agent, old, deep]]) for (const before of [undefined, clean.owners]) {
+    const at = look(B, [...order, ...others], { before }), late = look(B, [...others, ...order], { before });
+    // 30 stands above the agent, 50 above the other row where that is elsewhere
+    const want = what === 'elsewhere' ? [] : ['50@100000'];
+    assert.deepEqual([all(at), all(late)], [want, want], `${what}, ${before ? 'known' : 'new'}`);
+    // the next look, right again, has what was a job before; and one that misses the agent doesn't list what it stands under,
+    // but where the other row is the younger: that id was used again (W8)
+    assert.deepEqual(all(look(B, [...others, agent, under, deep], { before: at.owners })), [...(before ? ['41@92000', '42@94000'] : []), '50@100000'], `${what}, then once`);
+    if (old.start <= agent.start) assert.ok(!all(look(B, others, { before: at.owners })).includes('30@60000'), `${what}, then missing`);
+  }
+});
+
+test('J22 a given agent, a pane\'s shell and an owner\'s process are in no job when their process id is there twice, in either order', () => {
+  const B = part(), base = [...top, e(30, 21, 'bash x.sh')], old = e(40, 30, 'node old.mjs', { start: 80000 }), at = { start: 99000 }, wrong = [];
+  for (const [what, row] of Object.entries({
+    'a given agent': e(40, 30, 'claude', { ...at, agent: true }), 'another session\'s agent': a(40, 30, 'claude', { ...k, ...at }),
+    'a pane\'s shell': p(40, 10, '-bash', at), 'an owner\'s process': p(40, 1, 'node mine.mjs', { env: { HOME: A, ROLE: 'session', THREAD: 't-1' }, cwd: A, ...at }),
+  })) for (const [order, two] of [['last', [old, row]], ['first', [row, old]]]) if (listed(look(B, [...base, ...two]).sessions).includes(40)) wrong.push(`${what}, ${order}`);
+  assert.deepEqual(wrong, []);
+});
+
+test('J21 what an earlier look had above the one that is there twice is in no job either', () => {
+  const B = part(), known = [...top, e(30, 21, 'bash up.sh'), a(40, 30, 'claude', k)], torn = { ...known.at(-1), ppid: 60 }, late = e(60, 21, 'vim'), rest = [...known.slice(0, -1), late];
+  assert.deepEqual([[torn], [torn, p(40, 60, 'vim', { start: 130000 })], [p(40, 60, 'vim', { start: 130000 }), torn]].map((rows) => listed(last(B, [known, [...rest, ...rows]]).sessions).includes(30)), [false, false, false]);
+});
+
+test('J20 one that was there twice, and what was under it, stay the job that they were, and never become one later', () => {
+  const B = part(), ids = (at) => listed(at.sessions);
+  // 32 is of kit-9-b, seen under its own agent; then its row is there twice; then a job that takes orphans over has it
+  const own = [...top, e(30, 21, 'tini -s -- npm test'), a(31, 1, 'claude', k), p(32, 31, 'node t.mjs', { ...k, env: {}, sid: 20 })], stale = p(32, 1, 'vim', { start: 63500 });
+  const left = [...own.filter((x) => x.pid < 31), { ...own.at(-1), ppid: 30 }];
+  for (const twice of [[stale, ...own], [...own, stale]]) assert.ok(!ids(last(B, [own, twice, left, left])).includes(32));
+  assert.ok(!ids(last(B, [own, left])).includes(32));
+  assert.ok(ids(last(B, [left])).includes(32), 'never seen before: W1');
+  // a job known before is one again after such a look, also when it was left behind meanwhile; one first seen in such a look isn't
+  const job = [...top, e(40, 21, 'bash a.sh'), e(41, 40, 'node t.mjs')], old = p(41, 1, 'vim', { start: 81000 }), alone = [...top, { ...job.at(-1), ppid: 1 }];
+  for (const twice of [[old, ...job], [...job, old]]) assert.deepEqual([[job, twice, job], [job, twice, alone], [twice, job, job]].map((looks) => ids(last(B, looks))), [[40, 41], [41], [40]]);
+});
+
 test('J16 jobs of one size go by the other measure, and a way up that is missing further off is remembered too', () => {
   const B = part(), two = [...top, e(30, 21, 'bash a.sh', { memory: 2 * MB }), e(31, 21, 'bash b.sh'), e(32, 31, 'node t.mjs'), e(33, 21, 'bash c.sh', { memory: 3 * MB })];
   const order = (by) => only(look(B, two, { by }).sessions, 'kit-1-a').jobs.map((j) => j.pid);
