@@ -238,7 +238,11 @@ test('P7 when bounds.jsonl can\'t be read, a hub that starts again still goes on
   const two = watch(t, { dir, clock: { t: T0 + 20000 }, table: () => session(100, 'kit-1-a') });
   await until(() => lookOf(dir).at !== '2026-12-31T10:20:00.000Z', 'its own look');
   assert.equal(lookOf(dir).peaks[0].processes, 10); assert.equal(lookOf(dir).before.at, '2026-12-31T10:20:00.000Z');
-  assert.ok(two.said.length, 'it is said');
+  assert.ok(two.said.length, 'it is said'); two.stop(); await wait(100);
+  // an hour that is over is not written then, as nobody can know if it was: not later either, when the file is well again
+  const three = watch(t, { dir, clock: { t: T0 + 2 * HOUR } });
+  await three.more(3); fs.rmdirSync(path.join(dir, 'bounds.jsonl')); await three.more(5); await wait(100);
+  assert.deepEqual(lines(dir), []);
 });
 
 test('P3 lines over 30 days old go at the start and each day after, but a held session\'s; torn ones go and spoil no other', async (t) => {
@@ -277,11 +281,12 @@ test('P4 what is written holds names, counts and sizes, and nothing of a command
 });
 
 test('P5 a file that can\'t be written is said once, and the looks go on', async (t) => {
-  const dir = path.join(folder('machine'), 'a-file');
-  fs.writeFileSync(dir, '');
-  const w = watch(t, { dir, table: () => session(100, 'kit-1-a') });
-  await w.more(4); w.clock.t += HOUR; await w.more(4);
-  await until(() => w.said.length, 'it is said');
+  const dir = folder('machine'), w = watch(t, { dir, table: () => session(100, 'kit-1-a') });
+  await until(() => lookOf(dir), 'a look on disk'); await w.more(2); assert.deepEqual(w.said, []);
+  // from here a file is where the folder was: what was read at the start was well, and only a write can fail
+  fs.renameSync(dir, `${dir}-away`); fs.writeFileSync(dir, '');
+  w.clock.t += HOUR; await w.more(4);
+  await until(() => w.said.length, 'it is said'); await wait(100);
   const n = w.said.length; w.clock.t += HOUR; await w.more(4);
   assert.equal(w.said.length, n, w.said.join('\n'));
 });
