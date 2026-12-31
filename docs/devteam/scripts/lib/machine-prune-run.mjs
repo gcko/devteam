@@ -496,12 +496,12 @@ export function pruneRestore(what) {
 // REPORT findings of one class whose processes share a living parent, or (re-parented) one session scratch, as one line
 export function pruneByParent(findings, x) {
   // a living parent's, or (re-parented) a session scratch's: what started them, or where they run
-  const by = pruneBy(findings, (f) => (f.safe || f.pid === undefined ? f : f.ppid ? `${f.class} ${f.ppid}` : f.scratch_key ? `${f.class} key ${f.scratch_key}` : f));
+  const by = pruneBy(findings, (f) => (f.safe || f.pid === undefined ? f : f.ppid ? `${f.class} ${f.ppid}` : f.scratch_key ? `${f.class} key ${f.scratch_root} ${f.scratch_key}` : f));
   return [...by.values()].map((fs2) => {
     if (fs2.length === 1) return fs2[0];
     const [f] = fs2, par = f.ppid ? x.all?.get(f.ppid) : null, names = [...new Set(fs2.map((g) => g.what.replace(/ \(pid \d+\).*$/, '')))];
     const pids = `pids ${fs2.slice(0, 10).map((g) => g.pid).join(', ')}${fs2.length > 10 ? ' …' : ''}`;
-    return { ...f, what: `${fs2.length} ${names.slice(0, 3).join(', ')} ${f.ppid ? `under ${par?.comm ?? '?'} (pid ${f.ppid})` : `in ${pruneKeyPlace(x, f.scratch_key).name}'s scratch`}`, where: f.ppid ? f.where : path.join(x.scratchRoot ?? '', f.scratch_key), pids: fs2.map((g) => g.pid), rss: fs2.reduce((n, g) => n + (g.rss ?? 0), 0), cores: fs2.reduce((n, g) => n + (g.cores ?? 0), 0), age_s: Math.max(...fs2.map((g) => g.age_s ?? 0)), why: f.ppid ? `${pids}, all started by it; the first: ${f.why}` : `${pids}, their parents gone, all under ${f.scratch_key}; the first: ${f.why}` };
+    return { ...f, what: `${fs2.length} ${names.slice(0, 3).join(', ')} ${f.ppid ? `under ${par?.comm ?? '?'} (pid ${f.ppid})` : `in ${pruneKeyPlace(x, f.scratch_key).name}'s scratch`}`, where: f.ppid ? f.where : path.join(f.scratch_root, f.scratch_key), pids: fs2.map((g) => g.pid), rss: fs2.reduce((n, g) => n + (g.rss ?? 0), 0), cores: fs2.reduce((n, g) => n + (g.cores ?? 0), 0), age_s: Math.max(...fs2.map((g) => g.age_s ?? 0)), why: f.ppid ? `${pids}, all started by it; the first: ${f.why}` : `${pids}, their parents gone, all under ${f.scratch_key}; the first: ${f.why}` };
   });
 }
 // The survey, and with apply the acts: { v, at, apply, box, quick, findings, totals }.

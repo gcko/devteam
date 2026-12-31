@@ -44,6 +44,7 @@ import { pruneShortIndex } from './machine-prune-scratch.mjs';
 import { pruneShortNamed } from './machine-prune-scratch.mjs';
 import { pruneShortSaid } from './machine-prune-scratch.mjs';
 import { pruneSubDirs } from './machine-prune.mjs';
+import { pruneThere } from './machine-prune-run.mjs';
 import { pruneTokenCache } from './machine-prune.mjs';
 import { pruneTokenWords } from './machine-prune.mjs';
 import { pruneTokens } from './machine-prune.mjs';
@@ -54,6 +55,7 @@ import { readText } from './base.mjs';
 import { realPath } from './state.mjs';
 import { repo } from './repos.mjs';
 import { safe } from './box-pins.mjs';
+import { sessionBounds } from './hub/memory.mjs';
 import { spawnSync } from 'node:child_process';
 import { tempDirs } from './recover.mjs';
 import { within } from './recover.mjs';
@@ -353,11 +355,13 @@ export function pruneTmuxFindings(x) {
     try { for (const fd of fs.readdirSync(`/proc/${p.pid}/fd`)) { const m = /^socket:\[(\d+)\]$/.exec(fs.readlinkSync(`/proc/${p.pid}/fd/${fd}`)); if (m && socks.has(m[1])) { sock = socks.get(m[1]); break; } } } catch {}
     if (!sock || sock === deflt || sock === path.join('/tmp', `tmux-${uid}`, 'default')) continue;
     const temp = temps.find((t) => within(t, sock));
-    const rel = temp ? path.relative(temp, sock).split(path.sep) : [];
-    const run = temp ? path.join(temp, rel[0]) : null;
+    const parts = temp ? path.relative(temp, sock).split(path.sep) : [];
+    // a session's tests make the same names in its own temp folder, dt/<8 hex> (session-bounds@1 §8)
+    const deep = parts[0] === 'dt' && /^[0-9a-f]{8}$/.test(parts[1] ?? '') ? 2 : 0, rel = parts.slice(deep);
+    const run = temp ? path.join(temp, ...parts.slice(0, deep + 1)) : null;
     const dtr = PRUNE_RUN.test(rel[0] ?? '');
     if (!dtr && !/^dt-tmux-/.test(rel[0] ?? '') && !p.cwd_gone) continue;
-    // the socket the kit's tests make, and only they: [dtr-XXXXXX/]dt-tmux-<words>-XXXXXX/tmux-<uid>/<name>
+    // the socket the kit's tests make, and only they: [dt/<8 hex>/][dtr-XXXXXX/]dt-tmux-<words>-XXXXXX/tmux-<uid>/<name>
     const kits = (dtr ? rel.slice(1) : rel);
     const own = kits.length === 3 && /^dt-tmux-([\w]+-)*[A-Za-z0-9]{6}$/.test(kits[0]) && kits[1] === `tmux-${uid}`;
     // a test still running names its socket, works in its run folder, or was started by that run: then it is that test's
@@ -1028,7 +1032,7 @@ export function pruneProcProtected(x, pid) {
 // as the tool that made it names it. A path that is none of these is never SAFE, whatever a rule found.
 export const PRUNE_UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 export const PRUNE_PLACES = {
-  'scratch-stale': [['temp', new RegExp(`^claude-\\d+/-[A-Za-z0-9-]+/${PRUNE_UUID}$`)], ['temp', /^claude-\d+\/s\/\d{12}$/]],
+  'scratch-stale': [['temp', new RegExp(`^(dt/[0-9a-f]{8}/)?claude-\\d+/-[A-Za-z0-9-]+/${PRUNE_UUID}$`)], ['temp', /^(dt\/[0-9a-f]{8}\/)?claude-\d+\/s\/\d{12}$/], ['temp', /^dt\/[0-9a-f]{8}$/]],
   'temp-ephemeral': [['temp', PRUNE_TEMP_EPHEMERAL]],
   'browser-profile-stale': [['temp', PRUNE_BROWSER_PROFILE], ['home', /^\.cache\/chromium-headless\/scoped_dir\w{1,20}$/]],
   'cache-gh-logs': [['home', /^\.cache\/gh\/run-log-[\w.-]+\.zip$/]],
@@ -1065,11 +1069,41 @@ export function pruneContain(where, cls) {
   }
   return { path: 'it is in no place this class may touch' };
 }
+// The worker's or planner's own temp folder where is, or is in: <temp>/dt/<8 hex> (session-bounds@1 §8), else
+// null. { hex, scratch: Claude Code's scratch in it that where is under, worktrees: of the sessions started here
+// that give this name, null when none does }. The hex can't be turned back, so it is matched forward, from the
+// prompt file every start leaves in its project's run/prompts/.
+function pruneOwnTemp(x, where) {
+  const temp = pruneTemps().find((t) => within(path.join(t, 'dt'), where));
+  const [, hex, sub] = temp ? path.relative(temp, where).split(path.sep) : [];
+  if (!/^[0-9a-f]{8}$/.test(hex ?? '')) return null;
+  if (!x.memo?.ownTemps) {
+    const by = (x.memo ??= {}).ownTemps = new Map();
+    for (const r of x.roots) for (const f of pruneLs(path.join(r, 'docs', 'devteam', 'run', 'prompts'))) {
+      const name = f.endsWith('.txt') ? f.slice(0, -4) : '';
+      for (const id of [name && sessionBounds.id('worker', realPath(r), name), name.startsWith('plan-') && sessionBounds.id('planner', realPath(r), name.slice(5))].filter(Boolean)) by.set(id, [...(by.get(id) ?? []), path.join(r, '.worktrees', name)]);
+    }
+  }
+  return { hex, scratch: sub ? path.join(temp, 'dt', hex, sub) : null, worktrees: x.memo.ownTemps.get(hex) ?? null };
+}
+// does a process name this session's temp folder, in its command or its environment, as its agent does?
+// (read only for that name, never kept or printed)
+function pruneOwnTempNamed(x, hex) {
+  if (!x.memo.ownTempNamed) {
+    const named = x.memo.ownTempNamed = new Set();
+    for (const pid of x.all?.keys() ?? []) for (const f of ['cmdline', 'environ']) for (const m of (pruneProcRead(`/proc/${pid}/${f}`) ?? '').matchAll(/\/dt\/([0-9a-f]{8})(?![0-9a-f])/g)) named.add(m[1]);
+  }
+  return x.memo.ownTempNamed.has(hex);
+}
 // a session's scratch while an agent runs that session, or works in its folder (nothing else says so: an
-// agent's own folder is its project's, not its scratch)
+// agent's own folder is its project's, not its scratch); a session's own temp folder while its worktree is
+// there or a process names it; and all of one that no session started here gives
 export function pruneSessionLive(x, where, cls) {
   if (!['scratch-stale', 'checkout-pushed'].includes(cls) || !x.scratchRoot) return false;
-  const rel = [x.scratchRoot, realPath(x.scratchRoot)].map((r) => (within(r, where) ? path.relative(r, where) : null)).find((q) => q !== null);
+  const own = pruneOwnTemp(x, where);
+  if (own && !own.worktrees) return true;
+  if (own && !own.scratch) return own.worktrees.some(pruneThere) || pruneOwnTempNamed(x, own.hex);
+  const rel = [x.scratchRoot, realPath(x.scratchRoot), ...(own ? [own.scratch] : [])].map((r) => (within(r, where) ? path.relative(r, where) : null)).find((q) => q !== null);
   if (rel === undefined || rel === null) return false;
   const [k, sess] = rel.split(path.sep);
   if (k === 's' && PRUNE_SHORT.test(sess ?? '')) {

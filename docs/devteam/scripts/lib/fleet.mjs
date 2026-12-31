@@ -170,6 +170,7 @@ import { runPath } from './state.mjs';
 import { sayRefusal } from './engine/guard.mjs';
 import { seedWorktree } from './check-ticket.mjs';
 import { sendParkRulings } from './holds.mjs';
+import { sessionBounds } from './hub/memory.mjs';
 import { sessionEndedAt } from './sessions.mjs';
 import { sessionGoals } from './holds.mjs';
 import { sessionMarkerPrefix } from './sessions.mjs';
@@ -295,9 +296,16 @@ export function cmdPruneScratch() {
   supervisorOnly('prune-scratch');
   const dry = !!flags['dry-run'];
   if (!claudeHarness()) return out('prune-scratch: the agent harness is not Claude Code, whose scratch this is; nothing to do');
-  const root = claudeScratchRoot();
-  const rs = root && fs.lstatSync(root, { throwIfNoEntry: false });
-  if (!rs?.isDirectory() || rs.isSymbolicLink()) return out(`no Claude Code scratch at ${root ?? 'claude-<uid> (no uid here)'}`);
+  const root = claudeScratchRoot(), dt = path.join(os.tmpdir(), 'dt');
+  const real = (d) => { try { return !!fs.lstatSync(d, { throwIfNoEntry: false })?.isDirectory(); } catch { return false; } }; // not a link to one
+  const ls = (d) => { try { return fs.readdirSync(d); } catch (e) { warn(`couldn't read ${d}: ${e.code ?? e.message}`); return []; } }; // another user's, or moved away meanwhile
+  // the shared one, and the one in the temp folder of each session started here: its name is known only from
+  // the prompt file every start leaves (session-bounds@1 §8)
+  let prompts = [];
+  try { prompts = fs.readdirSync(path.join(mainRoot, 'docs', 'devteam', 'run', 'prompts')).filter((f) => f.endsWith('.txt')).map((f) => f.slice(0, -4)); } catch {}
+  const own = new Set(prompts.flatMap((n) => [sessionBounds.id('worker', realPath(mainRoot), n), ...(n.startsWith('plan-') ? [sessionBounds.id('planner', realPath(mainRoot), n.slice(5))] : [])]));
+  const roots = !root ? [] : [root, ...(real(dt) ? ls(dt).filter((h) => own.has(h) && real(path.join(dt, h))).sort().map((h) => path.join(dt, h, path.basename(root))) : [])].filter(real);
+  if (!roots.length) return out(`no Claude Code scratch at ${root ?? 'claude-<uid> (no uid here)'}`);
   const prefixes = [...new Set([mainRoot, realPath(mainRoot)].map((r) => `${claudeScratchKey(path.join(r, '.worktrees'))}-`))];
   let names = [];
   try { names = fs.readdirSync(path.join(mainRoot, '.worktrees')); } catch {}
@@ -306,13 +314,13 @@ export function cmdPruneScratch() {
   if (!busy) return out("prune-scratch: tmux or the process table didn't answer, so nothing was removed; run it again");
   // a process in that path, or in a folder inside it (the main checkout's own keeps nothing)
   const busyKeys = [...busy].map(claudeScratchKey).filter(Boolean);
-  const dead = fs.readdirSync(root).sort().filter((k) => k.length <= CLAUDE_KEY_MAX && prefixes.some((p) => k.startsWith(p) && k.length > p.length)
-    && !live.some((l) => k === l || k.startsWith(`${l}-`)) && !busyKeys.some((b) => b === k || b.startsWith(`${k}-`)) && claudeScratchDir(k));
+  const dead = roots.flatMap((r) => ls(r).sort().filter((k) => k.length <= CLAUDE_KEY_MAX && prefixes.some((p) => k.startsWith(p) && k.length > p.length)
+    && !live.some((l) => k === l || k.startsWith(`${l}-`)) && !busyKeys.some((b) => b === k || b.startsWith(`${k}-`)) && /^-[A-Za-z0-9-]+$/.test(k) && real(path.join(r, k))).map((k) => path.join(r, k)));
   if (!dead.length) return out(`no scratch of removed worktrees under ${root}`);
   const gone = [];
-  for (const k of dead) {
-    if (dry) { out(`would remove ${path.join(root, k)}`); continue; }
-    try { fs.rmSync(path.join(root, k), { recursive: true, force: true }); gone.push(k); out(`removed ${path.join(root, k)}`); } catch (e) { warn(`couldn't remove ${path.join(root, k)}: ${e.code ?? e.message}`); }
+  for (const d of dead) {
+    if (dry) { out(`would remove ${d}`); continue; }
+    try { fs.rmSync(d, { recursive: true, force: true }); gone.push(d); out(`removed ${d}`); } catch (e) { warn(`couldn't remove ${d}: ${e.code ?? e.message}`); }
   }
   out(dry ? `--dry-run: ${dead.length} scratch folder(s) of removed worktrees, nothing removed` : `removed ${gone.length} scratch folder(s) of removed worktrees`);
 }
