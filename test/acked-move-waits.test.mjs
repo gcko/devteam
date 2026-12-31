@@ -378,7 +378,7 @@ test('the hub\'s cache: while the ack holds pulse.next is the goal\'s move as ca
     const line = cache.moves.find((m) => m.subject === `goal:${outer}`);
     const aside = `set aside until ${later.slice(0, 16)}Z: looked at it`;
     assert.deepEqual([line.flag, line.words], ['waiting', `Waiting behind ch-72-held (waiting behind ch-61-word (give the word, or merge; ${aside}): 1 ticket ahead): 1 ticket ahead`]);
-    // the root is a line of its own, and its entry says neither what that line waits on nor that an ack is in it
+    // the root is a line of its own: only its words say what that line waits on and that an ack is in it
     assert.deepEqual(line.chain.roots.map((r) => [r.id, r.move, 'chain' in r, 'set_aside' in r]), [['ch-72-held', 'waits-for-ticket', false, false]]);
     const p = pulse(outer, gone), now = goalMove(P, outer);
     assert.deepEqual(p.next, line, 'as cached, the ended ack still in its words');

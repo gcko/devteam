@@ -1361,8 +1361,8 @@ export function hubGoalMoves(c, goals) {
   const rank = (g) => (Number.isFinite(g.priority) ? g.priority : Infinity);
   // the cache's flag is the one read, but a move set aside by an ack is as a fresh read has it once the
   // ack ends: its flag (moveFlag) and its own words again. A line with such a root is made again from its
-  // roots (waitMove); the cached command and covers are the first root's, so they go when another leads. So
-  // is a line with a merge-held root past its until (over): that root is stuck, as moveFlag has it
+  // roots (waitMove); the cached command and covers are the first root's, so they go when another leads. A
+  // line with a merge-held root past its until (over) is made again too: that root is stuck, as moveFlag has it
   const ended = (x) => isObj(x?.set_aside) && moveFlag({ ...x, quiet: null, flag: 'waiting', set_aside: { ...x.set_aside, held: false } }).flag !== 'waiting';
   const over = (r) => r?.move === 'merge-held' && Date.now() > Date.parse(r.until ?? '');
   const again = ({ set_aside: a, ...x }) => ({ ...x, words: a.words });
