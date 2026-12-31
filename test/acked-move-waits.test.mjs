@@ -9,7 +9,7 @@
 // The move carries what it was raised as in next-move@1's set_aside { kind, words, until, since }
 // (kit-1693), and so does every copy; a line behind such a move carries it on that root. Read back from
 // the hub's cache after the ack has lapsed, a move is what a fresh read says it is, but for two known
-// limits on lines (C33 is one). Fixture fleets drive the real CLI; every move is held to next-move@1's checker.
+// limits on lines (C33 and C35). Fixture fleets drive the real CLI; every move is held to next-move@1's checker.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -308,6 +308,11 @@ test('the hub\'s cache: while the ack holds pulse.next is the goal\'s move as ca
   // a line with a root stuck already (no ack) and an older one set aside
   make('stuck', 'Stuck already', [['ch-69-stuck', []]]);
   const already = make('already', 'One stuck already', [['ch-70-behind', ['ch-61-word', 'ch-69-stuck']]]);
+  // a line behind a ticket that is itself held for a line, whose root is set aside
+  make('inner', 'The inner line', [['ch-71-inner', ['ch-61-word']]]);
+  make('between', 'Held for the inner line', [['ch-72-held', []]]);
+  const outer = make('outer', 'Behind the held one', [['ch-73-outer', ['ch-72-held']]]);
+  P.sup(['ticket', 'hold', 'ch-72-held', '--reason', 'after it', '--for', 'ch-71-inner', '--whole', 'it is one change']);
   phase(P, 'ch-69-stuck', iso(Date.now() - 2 * DAY), null, 'awaiting-word');
   phase(P, 'ch-61-word', iso(Date.now() - 3 * DAY), null, 'awaiting-word');
   phase(P, 'ch-62-owed', iso(Date.now() - 3 * H), null, 'awaiting-word');
@@ -318,11 +323,12 @@ test('the hub\'s cache: while the ack holds pulse.next is the goal\'s move as ca
   P.sup(['observe-metrics']);
   const file = path.join(P.F.old, 'docs/devteam/run/cache/next-moves.json');
   const cache = JSON.parse(cliRead(fs.readFileSync, fs, file, 'utf8'));
-  // pulse.next with only this goal in the cache, its acks' until as told
-  const next = (G, edit = (s) => s) => {
+  // hello's pulse, and its next, with only this goal in the cache, its acks' until as told
+  const pulse = (G, edit = (s) => s) => {
     fs.writeFileSync(file, edit(JSON.stringify({ ...cache, at: iso(Date.now()), moves: cache.moves.filter((m) => m.subject === `goal:${G}`) })));
-    return json(P.F.ok(P.F.old, ['hello', '--json', '--no-kit'], { DEVTEAM_ROLE: '' })).pulse.next;
+    return json(P.F.ok(P.F.old, ['hello', '--json', '--no-kit'], { DEVTEAM_ROLE: '' })).pulse;
   };
+  const next = (G, edit) => pulse(G, edit).next;
   const past = iso(Date.now() - 60000);
   const lapse = (id) => rewriteLine(P, (o) => o.kind === 'finding-ack' && o.subject.includes(`:${id} `), (o) => ({ ...o, until: past }));
   const gone = (s) => s.replaceAll(later, past);
@@ -366,6 +372,48 @@ test('the hub\'s cache: while the ack holds pulse.next is the goal\'s move as ca
     assert.equal(m.words, 'Stalled behind ch-69-stuck (give the word, or merge) and 1 more stuck: 2 tickets ahead');
     assert.deepEqual(m.chain.roots.map((r) => [r.id, r.stuck, 'set_aside' in r]), [['ch-69-stuck', true, false], ['ch-61-word', true, false]]);
     assert.match(now.words, /^Stalled behind ch-61-word /);
+  });
+
+  await t.test('C35 a known limit: behind a ticket held for a line whose root\'s ack has ended, the cached line still waits in its old words, where a fresh read is stalled', () => {
+    const line = cache.moves.find((m) => m.subject === `goal:${outer}`);
+    const aside = `set aside until ${later.slice(0, 16)}Z: looked at it`;
+    assert.deepEqual([line.flag, line.words], ['waiting', `Waiting behind ch-72-held (waiting behind ch-61-word (give the word, or merge; ${aside}): 1 ticket ahead): 1 ticket ahead`]);
+    // the root is a line of its own, and its entry says neither what that line waits on nor that an ack is in it
+    assert.deepEqual(line.chain.roots.map((r) => [r.id, r.move, 'chain' in r, 'set_aside' in r]), [['ch-72-held', 'waits-for-ticket', false, false]]);
+    const p = pulse(outer, gone), now = goalMove(P, outer);
+    assert.deepEqual(p.next, line, 'as cached, the ended ack still in its words');
+    assert.deepEqual([p.goal_moves.stalled, p.goal_moves.waiting], [0, 1], 'and counted so');
+    assert.deepEqual([now.flag, now.words], ['stalled', 'Stalled behind ch-72-held (stalled behind ch-61-word (give the word, or merge): 1 ticket ahead): 1 ticket ahead']);
+  });
+
+  await t.test('C36 a merge-held root past its until is stuck in the cached line, as goal_moves counts it: beside an owed root whose ack has ended, or with every ack holding', () => {
+    // the line behind both, its stalled root now one whose merge is held to until, second in line
+    const held = (until, owedUntil) => (s) => {
+      const o = JSON.parse(s), m = o.moves[0];
+      const [word, owedRoot] = ['ch-61-word', 'ch-62-owed'].map((id) => m.chain.roots.find((r) => r.id === id));
+      const { set_aside, ...r } = word;
+      m.chain.roots = [{ ...owedRoot, set_aside: { ...owedRoot.set_aside, until: owedUntil } }, { ...r, move: 'merge-held', words: 'Held from merging in home: frozen', ...(until ? { until } : {}) }];
+      return JSON.stringify(o);
+    };
+    const read = (...a) => { const p = pulse(mixed, held(...a)); return { m: p.next, both: [p.next.flag, p.goal_moves.stalled, p.goal_moves.waiting] }; };
+    const behindHeld = 'Stalled behind ch-61-word (held from merging in home: frozen): 2 tickets ahead';
+    const a = read(past, past);
+    assert.deepEqual(a.both, ['stalled', 1, 0], 'the owed root\'s ack ended too');
+    assert.deepEqual([a.m.rung, a.m.words, a.m.command, a.m.covered_by], [2, behindHeld, null, []]);
+    assert.deepEqual(a.m.chain.roots.map((r) => [r.id, r.stuck, r.until, 'set_aside' in r]), [['ch-61-word', true, past, false], ['ch-62-owed', false, undefined, false]]);
+    const b = read(past, later);
+    assert.deepEqual([b.both, b.m.words], [['stalled', 1, 0], behindHeld], 'every ack holding');
+    assert.deepEqual(read(later, past).both, ['waiting', 0, 1], 'the merge hold still on');
+    assert.deepEqual(read(null, past).both, ['waiting', 0, 1], 'a merge hold with no until to read');
+    // a line stalled when cached, its other root stuck then
+    const c = pulse(mixed, (s) => {
+      const o = JSON.parse(held(past, later)(s)), m = o.moves[0];
+      const { set_aside, ...first } = m.chain.roots[0];
+      m.chain.roots[0] = { ...first, words: set_aside.words, stuck: true };
+      Object.assign(m, { flag: 'stalled', rung: 2, words: 'Stalled behind ch-62-owed (give the word, or merge): 2 tickets ahead' });
+      return JSON.stringify(o);
+    }).next;
+    assert.deepEqual([c.flag, c.words, c.chain.roots.map((r) => [r.id, r.stuck])], ['stalled', 'Stalled behind ch-62-owed (give the word, or merge) and 1 more stuck: 2 tickets ahead', [['ch-62-owed', true], ['ch-61-word', true]]], 'a line stalled already');
   });
 });
 
