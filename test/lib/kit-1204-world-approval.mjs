@@ -71,7 +71,7 @@ export function setup() {
     const ask = (k, slug, o) => { const r = askRun(k, slug, o); assert.equal(r.status, 0, r.err); return r.out.trim(); };
     const answered = (k, slug, o, answer = 'yes') => { const q = ask(k, slug, o); ok(old, ['answer', q, answer]); return q; };
     // a release-scope or classless question, answered yes
-    const other = (cls) => { const q = ok(old, ['ask', '--question', `Something else (${++n})?`, '--recommendation', 'yes', '--stake', '1', '--urgency', '1', '--new-because', 'the test asks again', ...(cls ? ['--class', cls, '--reasons', 'below-rung', '--no-default', 'the test waits'] : [])], SUP).trim(); ok(old, ['answer', q, 'yes']); return q; };
+    const other = (cls) => { const q = ok(old, ['ask', '--question', `Something else (${++n})?`, '--recommendation', 'yes', '--stake', '1', '--urgency', '1', '--new-because', 'the test asks again', ...(cls ? ['--class', cls, '--reasons', 'below-rung', '--no-default', 'the test waits'] : ['--reasons', 'missing-info'])], SUP).trim(); ok(old, ['answer', q, 'yes']); return q; };
     const onMain = (rel, text) => { write(path.join(old, rel), text); g(['add', '-A'], old); g(['commit', '-qm', `main: ${rel}`], old); g(['push', '-q', 'origin', 'main'], old); };
     // a minimal valid self.md on main (the exterior track runs beside one, as a project would)
     if (selfOnMain) onMain(FILES.self.rel, draft('self', 'The approved self.', 'approved self'));
