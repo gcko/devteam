@@ -53,6 +53,9 @@ const same = (got, want, what) => { if (!isDeepStrictEqual(got, want)) assert.fa
 // an object with what its JSON and a plain compare leave out (__duplicate)
 const whole = (o) => (o === undefined ? undefined : { ...o, hidden: Object.fromEntries(Object.getOwnPropertyNames(o).filter((k) => !Object.keys(o).includes(k)).map((k) => [k, o[k]])) });
 
+// CI promises the index on Node 22.5 and later, the first with node:sqlite; an older one can't have it
+const [MAJOR, MINOR] = process.versions.node.split('.').map(Number);
+const PROMISED = !!process.env.CI && (MAJOR > 22 || (MAJOR === 22 && MINOR >= 5));
 const NO_INDEX = sqliteHasFix(process.versions.sqlite ?? '0.0.0') && loadSqlite() ? false : 'this Node has no node:sqlite with the fix the index needs';
 // Every question and thread of the log (a refused question and an id nobody wrote too), each read alone, so a
 // record whose dependencies the index missed can't be saved by another's; and every subject a thread is on.
@@ -73,7 +76,7 @@ function sameAsReplay(what) {
   return full;
 }
 
-test('CI runs the tests below, not skips them', { skip: process.env.CI ? false : 'only CI promises a Node with the index' }, () => assert.equal(NO_INDEX, false));
+test('CI runs the tests below, not skips them', { skip: PROMISED ? false : 'only CI, on Node 22.5 or later, promises the index' }, () => assert.equal(NO_INDEX, false));
 
 test('the fake log: every record is the full replay\'s, and a line saved since is in the next read', { skip: NO_INDEX }, () => {
   sameAsReplay('as made');
