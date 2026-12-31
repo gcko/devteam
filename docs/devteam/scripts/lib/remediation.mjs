@@ -1361,16 +1361,18 @@ export function hubGoalMoves(c, goals) {
   const rank = (g) => (Number.isFinite(g.priority) ? g.priority : Infinity);
   // the cache's flag is the one read, but a move set aside by an ack is as a fresh read has it once the
   // ack ends: its flag (moveFlag) and its own words again. A line with such a root is made again from its
-  // roots (waitMove); the cached command and covers are the first root's, so they go when another leads
+  // roots (waitMove); the cached command and covers are the first root's, so they go when another leads. A
+  // line with a merge-held root past its until (over) is made again too: that root is stuck, as moveFlag has it
   const ended = (x) => isObj(x?.set_aside) && moveFlag({ ...x, quiet: null, flag: 'waiting', set_aside: { ...x.set_aside, held: false } }).flag !== 'waiting';
+  const over = (r) => r?.move === 'merge-held' && Date.now() > Date.parse(r.until ?? '');
   const again = ({ set_aside: a, ...x }) => ({ ...x, words: a.words });
   const fresh = (m) => {
     if (ended(m)) return { ...again(m), ...moveFlag(m) };
     const roots = Array.isArray(m.chain?.roots) ? m.chain.roots : [];
-    if (!roots.some(ended)) return m;
+    if (!roots.some((r) => ended(r) || over(r))) return m;
     // the roots are cached stuck first, then oldest, and carry no since: their place stands in for it, so
     // one already stuck when cached leads one whose ack has ended since, even an older one
-    const now = roots.map((r) => (ended(r) ? { ...again(r), stuck: r.stuck || rootStuck({ ...r, flag: moveFlag({ ...r, flag: 'waiting' }).flag }) } : r));
+    const now = roots.map((r) => (ended(r) ? { ...again(r), stuck: r.stuck || rootStuck({ ...r, flag: moveFlag({ ...r, flag: 'waiting' }).flag }) } : over(r) ? { ...r, stuck: true } : r));
     const w = waitMove(m.subject, m.title, { ahead: { size: m.chain.ahead }, depth: m.chain.depth, roots: new Map(now.map((r, i) => [r.id, { id: r.id, stuck: r.stuck, m: { ...r, since: String(i).padStart(6, '0') } }])) }, {});
     return { ...m, flag: w.flag, rung: w.rung, words: w.words, holder: w.holder, chain: w.chain, ...(w.chain.roots[0].id === roots[0].id ? {} : { command: null, covered_by: [] }) };
   };
