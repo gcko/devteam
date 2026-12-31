@@ -286,13 +286,19 @@ export const SCOPES = Object.assign(Object.create(null), {
   chore: (v, c) => c.chore === v,
   link: (v, c) => (c.links ?? []).includes(v),
   ticket: (v, c) => c.ticket === v,
+  // an owner rule for one gate's numbers (merge reads it): wherever gate changes are the subject
+  gate: (v, c) => c.class === 'gate-change' || (c.gates ?? []).includes(v),
 });
+// A gate:<name> scope's name: what settings allow a gate to be called, but for dots, spaces and the like
+export const GATE_SCOPE_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 // artifact: an artifact's for (artifact.json), which may also name the one ticket it was drawn for
-export const SCOPE_WHERE = { for: ['all', 'project', 'component', 'feature', 'goal', 'link'], knowledge: ['all', 'project', 'component', 'feature', 'class', 'chore', 'link'], artifact: ['all', 'project', 'component', 'feature', 'goal', 'link', 'ticket'] };
+export const SCOPE_WHERE = { for: ['all', 'project', 'component', 'feature', 'goal', 'link'], knowledge: ['all', 'project', 'component', 'feature', 'class', 'chore', 'link', 'gate'], artifact: ['all', 'project', 'component', 'feature', 'goal', 'link', 'ticket'] };
 export const SCOPE_HELP = Object.fromEntries(Object.entries(SCOPE_WHERE).map(([w, ks]) => [w, ks.map((k) => (['all', 'project'].includes(k) ? k : `${k}:<id>`)).join(', ')]));
 export function scopeParts(scope) {
-  const m = /^([a-z]+)(?::([a-z0-9][a-z0-9-]*))?$/.exec(String(scope ?? ''));
-  return m && SCOPES[m[1]] && (['all', 'project'].includes(m[1]) ? !m[2] : !!m[2]) ? { kind: m[1], value: m[2] } : null;
+  const m = /^([a-z]+)(?::([A-Za-z0-9][A-Za-z0-9_-]*))?$/.exec(String(scope ?? ''));
+  // a gate keeps its name as settings spell it (dead_code, deadCode); every other id is lowercase
+  const id = (v) => (m[1] === 'gate' ? GATE_SCOPE_NAME.test(v) : /^[a-z0-9][a-z0-9-]*$/.test(v));
+  return m && SCOPES[m[1]] && (['all', 'project'].includes(m[1]) ? !m[2] : !!m[2] && id(m[2])) ? { kind: m[1], value: m[2] } : null;
 }
 export const scopeValid = (scope, where = 'for') => { const p = scopeParts(scope); return !!p && SCOPE_WHERE[where].includes(p.kind); };
 export const scopeMatches = (scope, ctx) => { const p = scopeParts(scope); return !!p && SCOPES[p.kind](p.value, ctx ?? {}); };

@@ -658,6 +658,11 @@ export function gateLimitChanges(base, head) {
   }
   return changed.length ? { changed } : { problem: 'it changes no gate number' };
 }
+// How far one merge may move a gate's number under a gate:<name> rule: at most 2, or 5% of the old
+// value when that is more. A bigger move (one that would in effect turn the gate off) needs an answer.
+export const gateStepBound = (from) => Math.max(2, Math.abs(from) / 20);
+export const gateStepOk = (c) => Number.isFinite(c.from) && Number.isFinite(c.to) && Math.abs(c.to - c.from) <= gateStepBound(c.from);
+export const GATE_STEP_WORDS = 'a move of at most 2, or 5% of the old value when that is more';
 export function newGateProblem(name, spec) {
   if (!GATE_ADD_NAME.test(name)) return 'a new gate is a short lowercase name, a letter first (shellcheck, lint-css)';
   if (!isObj(spec) && typeof spec !== 'string') return 'a gate is a command, or an object with cmd';
