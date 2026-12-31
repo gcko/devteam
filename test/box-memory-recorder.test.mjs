@@ -518,19 +518,22 @@ test('C3f: at start the file loses readings older than 8 days and torn lines; a 
 test('C3i: a stopped recorder writes no more lines; the hub\'s close stops it (final-1 F3)', async () => {
   // the region's own recorder, in this process, with the outside names it reads at run time given
   const home = newHome();
-  const logs = [];
+  const logs = [], watch = [];
   const ctx = vm.createContext({
     fs, path, Buffer, setImmediate, setTimeout, setInterval, clearInterval,
     os: { homedir: () => home, totalmem: os.totalmem, freemem: os.freemem },
     process: { env: { DEVTEAM_PROC: PROC, DEVTEAM_MEMORY_EVERY_MS: '100' }, memoryUsage: process.memoryUsage },
     machineMemory: () => ({ inUse: 1, max: 2, source: 'cgroup' }), machineRepos: () => FIXTURE_ROOTS, COMMANDS: {}, HUB_PORT: 1,
+    boundsWatch: { start: () => { watch.push('start'); return { stop: () => watch.push('stop') }; } },
   });
   const { memoryRecorder } = vm.runInContext(`${region()}\n;({ memoryRecorder })`, ctx);
   const f = memFile(home, 1);
   const rec = memoryRecorder((m) => logs.push(m), async () => []);
   rec.start();
   await until(() => linesOf(f).length >= 2, 'two ticks');
+  assert.deepEqual(watch, ['start'], 'the watch starts with it');
   rec.stop();
+  assert.deepEqual(watch, ['start', 'stop'], 'and stops with it');
   // a tick already under way may still land; none after it
   await new Promise((r) => setTimeout(r, 300));
   const n = linesOf(f).length;
