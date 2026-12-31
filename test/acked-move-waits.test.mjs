@@ -8,8 +8,8 @@
 // names it, the ack can be renewed, and a goal's copy of it raises no long-chain.
 // The move carries what it was raised as in next-move@1's set_aside { kind, words, until, since }
 // (kit-1693), and so does every copy; a line behind such a move carries it on that root. Read back from
-// the hub's cache after the ack has lapsed, a move is what a fresh read says it is. Fixture fleets drive
-// the real CLI; every move is held to next-move@1's checker.
+// the hub's cache after the ack has lapsed, a move is what a fresh read says it is, but for two known
+// limits on lines (C33 is one). Fixture fleets drive the real CLI; every move is held to next-move@1's checker.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -181,10 +181,13 @@ test('what sets a move aside, and what never does', async (t) => {
     // from run/log: landed there, as its plan's merge lands it
     const at = iso(Date.now());
     const line = { v: 1, id: `o-${idAt(at, 'plan-acks').slice(2)}`, type: 'observation', op: 'new', at, by: 'plan-acks', source: 'ack', kind: 'finding-ack', subject: `move-stalled ${own('ch-27-planner')}`, detail: 'the plan covers it', source_ref: `metrics:move-stalled:${own('ch-27-planner')}`, next: 'look again', until: later, refs: [] };
-    P.onMain('docs/devteam/project/log/plan-acks.jsonl', `${JSON.stringify(line)}\n`);
+    // beside it, the planner's ack of the ticket's cover, which does count: so the file is read
+    const cover = { ...line, id: `o-${idAt(at, 'plan-acks').slice(2)}`, subject: 'waiting-on-supervisor ch-27-planner', source_ref: 'metrics:waiting-on-supervisor:ch-27-planner' };
+    P.onMain('docs/devteam/project/log/plan-acks.jsonl', `${JSON.stringify(line)}\n${JSON.stringify(cover)}\n`);
     assert.equal(flagOf(P, 'ticket:ch-27-planner'), 'stalled');
     assert.deepEqual(setAside(P, own('ch-27-planner')), [], 'metrics acknowledges nothing on it');
     assert.deepEqual(raisedOn(P, 'ticket:ch-27-planner'), [['move-stalled', own('ch-27-planner')]]);
+    assert.ok(metrics(P).acknowledged.some((x) => x.kind === 'waiting-on-supervisor' && String(x.subject) === 'ch-27-planner'), 'its ack of the cover counts');
   });
 
   await t.test('C6 a stalled move is set aside only by a dated ack: a plain one leaves it stalled', () => {
@@ -372,6 +375,7 @@ test('moveFlag and copiedMove alone: a cached set_aside by its fields, and what 
     assert.deepEqual(flag(aside('move-owed', ago(3), ago(1))), ['owed', 1]);
     assert.deepEqual(flag(aside('move-owed', ago(25), ahead(1))), ['stalled', 2], 'owed no more: the ack was on move-owed');
     assert.deepEqual(flag(aside('move-stalled', ago(48), ago(1)), { quiet: 'hold' }), [null, 0], 'quiet wins');
+    assert.deepEqual(flag(aside('move-stalled', ago(48), 'soon')), ['waiting', 0], 'an until that can\'t be read: as cached');
   });
 
   await t.test('C29 a line is stalled by a lapsed root only if that root is stuck: never one the owner holds, nor one only owed', () => {

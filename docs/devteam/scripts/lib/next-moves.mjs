@@ -207,7 +207,9 @@ import { writerClass } from './log.mjs';
 //               every other: { "ahead": the tickets in line before it, "depth": its longest line,
 //               "roots": [ { "id", "move", "words", "holder", "stuck" } ] }: the tickets at the line's
 //               end that wait on no other, each its own move, stuck by rootStuck(); a merge-held root
-//               also carries its "until", and read back from a cache past it the wait is stalled
+//               also carries its "until", and read back from a cache past it the wait is stalled; a root
+//               set aside by an ack also carries its "set_aside", and read back once that ack has lapsed
+//               the wait is stalled if the root then is stuck
 //   chore       on a chore: move only (absent on every other): { branch: "chore-<slug>", ahead: the
 //               commits main lacks, pr: null | { number, url }, for: [ the refs from chore start --for ],
 //               goal: the first goal its --for refs name (goal:<id> or a bare goal id), else "upkeep";
@@ -220,7 +222,17 @@ import { writerClass } from './log.mjs';
 //   until       on a merge-held move only (a repo's merge hold, merge hold; a copy as another move drops it), absent on every other: the ISO
 //               time the hold ends (its until, capped at 48 h after it was set); read back from a cache
 //               past that time the move is stalled, not waiting
-// Every field but chore, wait, chain and until is always present; ref, command, quiet, via and flag carry null,
+//   set_aside   on a move owed or stalled by age whose own finding the supervisor or the owner set aside
+//               (moveAckWait), and a copy of one, absent on every other: { "kind": "move-owed" |
+//               "move-stalled", the finding acked, which says what the move was raised as (owed at rung 1,
+//               stalled at rung 2); "words": its words as raised; "until": the ISO time the ack ends;
+//               "since": the ISO time the move it was raised on began; "held": true, only on the move of a
+//               ticket held for it and on that move's copies, never false }. The move reads waiting at rung 0
+//               and its words add the until and the ack's reason; read back from a cache once the ack has
+//               lapsed it is owed or stalled again, or with held stalled only if what it waits on is stuck
+//               and waiting otherwise (moveFlag). A wait on tickets (chain) carries none of its own: its
+//               roots do
+// Every field but chore, wait, chain, until and set_aside is always present; ref, command, quiet, via and flag carry null,
 // never go missing.
 //
 // Its five places:
@@ -236,7 +248,7 @@ import { writerClass } from './log.mjs';
 // test/fixtures/next-moves/, and for the waits goal's additions (its subjects, ref kinds o, t and a, and
 // wait) test/fixtures/waits/. via gains no values: the new rows copy moves from tickets and chores.
 // The closed lists, one per line (test/next-moves.test.mjs reads them):
-// values fields: subject | move | words | holder | ref | title | since | command | covered_by | quiet | via | flag | rung | chore | wait | chain | until
+// values fields: subject | move | words | holder | ref | title | since | command | covered_by | quiet | via | flag | rung | chore | wait | chain | until | set_aside
 // values subject: goal: | ticket: | planner: | chore: | follow-up: | thread: | answer: | duty: | record:
 // values holder: owner | supervisor | planner | worker | nobody
 // values ref.kind: q | m | ticket | goal | chore | pr | o | t | a
@@ -246,6 +258,8 @@ import { writerClass } from './log.mjs';
 // values rung: 0 | 1 | 2
 // values chore: branch | ahead | pr | for | goal
 // values wait.state: open | resolved | failed
+// values set_aside: kind | words | until | since | held
+// values set_aside.kind: move-owed | move-stalled
 export function nextMoves() {
   movesReadAt();
   return memo('next-moves', () => [...goalMovesNow(), ...ticketMoves().values(), ...planners().map(plannerMove), ...dutyMoves(), ...choreMoves(), ...followUpMoves(), ...threadMoves(), ...answerMoves()]);
@@ -803,6 +817,19 @@ export const isoOf = (t) => new Date(t).toISOString();
 // supervisor does. Rung 2 from acks (moveAcked) is newMove's.
 export function moveFlag(m) {
   if (m.quiet) return { flag: null, rung: 0 };
+  // set aside by an ack (set_aside): waiting while the ack holds, to its until, and a move-owed one only
+  // until the move would have stalled; then as it was raised, so a cached move reads as a fresh one. A
+  // held ticket's copy (held) is a wait: stalled then only if what it waits on is stuck, as ticketMoves
+  // has it; so is a line (chain) once a root's ack has lapsed and left that root stuck
+  const aside = (x) => {
+    const a = x.set_aside, old = Date.now() - Date.parse(a.since) > moveSetting('next_move_stall_hours') * 3600000;
+    const owed = a.kind === 'move-owed';
+    if (!(Date.parse(a.until) <= Date.now()) && !(owed && old)) return { flag: 'waiting', rung: 0 };
+    const f = owed && !old ? { flag: 'owed', rung: 1 } : { flag: 'stalled', rung: 2 };
+    return !a.held ? f : rootStuck({ ...x, flag: f.flag }) ? { flag: 'stalled', rung: 2 } : { flag: 'waiting', rung: 0 };
+  };
+  if (m.flag === 'waiting' && m.set_aside) return aside(m);
+  if (m.flag === 'waiting' && (m.chain?.roots ?? []).some((r) => r?.set_aside && rootStuck({ ...r, flag: aside(r).flag }))) return { flag: 'stalled', rung: 2 };
   // a valid wait (a hold, a place in line behind healthy roots) is never aged into stalled
   // (a cached merge line is stopped 3 h after its clock: a supervisor that runs no metrics lands nothing)
   // (a cached merge hold likewise once past its until, else MERGE_HOLD_CAP_MS from its start; and a
@@ -832,15 +859,10 @@ export function newMove(subject, title, o) {
   // owed or stalled by age alone, and its own finding set aside with a reason since it began
   // (moveAckWait): a recorded wait, not a stuck one, while that ack lives. A move stalled at once
   // (stalledNow: a broken graph, T9b and T9c, a stopped merge line) stays stuck, and so does one acked
-  // through the budget. What it was raised as is kept off the contract (setAside, not enumerable:
-  // moves --json and the cache never carry it); the readers that judge stuck work (moveFindings,
-  // stuckMovesOf, stuckItems) read the move as raised, { ...m, ...m.setAside }
+  // through the budget. set_aside keeps what it was raised as (next-move@1); the readers that judge
+  // stuck work (moveFindings, stuckMovesOf, stuckItems) read the move so (asRaised)
   const w = !o.stalledNow && ['owed', 'stalled'].includes(m.flag) && !moveAcked(m) ? moveAckWait(m) : null;
-  if (w) {
-    const raised = { flag: m.flag, rung: m.rung, words: m.words };
-    Object.assign(m, { flag: 'waiting', rung: 0, words: `${m.words}; set aside until ${w.until.slice(0, 16)}Z: ${w.reason}` });
-    Object.defineProperty(m, 'setAside', { value: raised, enumerable: false, configurable: true });
-  }
+  if (w) Object.assign(m, { flag: 'waiting', rung: 0, words: `${m.words}; set aside until ${w.until.slice(0, 16)}Z: ${w.reason}`, set_aside: { kind: w.kind, words: m.words, until: w.until, since: m.since } });
   return m;
 }
 // The newest live ack on a move's own finding of the kind it is in now (move-owed while owed,
@@ -880,8 +902,10 @@ export function moveAcked(m) {
 // A copied move: its source's holder, since, flag and rung (and what it is, unless the row says),
 // on this subject, via the source. Never its wait: that is the held ticket's own (next-move@1).
 // A copy that changes what the move is drops until (a merge-held move's own).
-// A copy of a move set aside by an ack keeps what it was raised as (setAside), so it reads as its source does wherever stuck work is judged. A chore's copy (G16) drops its chore, as every copy drops wait.
-export const copiedMove = (subject, title, src, o = {}) => { const { wait, chore, ...rest } = src; const c = { ...rest, ...o, subject, title, via: src.subject }; if (c.move !== 'merge-held') delete c.until; if (src.setAside) Object.defineProperty(c, 'setAside', { value: src.setAside, enumerable: false, configurable: true }); return c; };
+// A copy of a move set aside by an ack carries its set_aside, so it reads as its source does wherever stuck
+// work is judged and once read back from the cache; where the copy has words of its own, set_aside's are
+// those less the ack's. A line (chain) carries none: its roots do (waitMove). A chore's copy (G16) drops its chore, as every copy drops wait.
+export const copiedMove = (subject, title, src, o = {}) => { const { wait, chore, ...rest } = src; const c = { ...rest, ...o, subject, title, via: src.subject }; if (c.move !== 'merge-held') delete c.until; if (c.chain) delete c.set_aside; else if (c.set_aside) c.set_aside = { ...c.set_aside, words: c.words.replace(src.words, () => src.set_aside.words) }; return c; };
 // Waiting or stalled (one rule, wherever a wait shows). A move that waits on tickets is resolved down
 // to its roots: the tickets in its line that wait on no other (in flight, held, asking the owner,
 // ready, or stuck). It is waiting while every root is healthy, and stalled only when one is stuck:
@@ -912,7 +936,7 @@ export function waitMove(subject, title, ch, o) {
   const ahead = `${n} ticket${n === 1 ? '' : 's'} ahead`;
   const words = stuck.length ? `Stalled behind ${one(stuck[0])}${stuck.length > 1 ? ` and ${stuck.length - 1} more stuck` : ''}: ${ahead}`
     : `Waiting behind ${one(roots[0])}${roots.length > 1 ? ` and ${roots.length - 1} more` : ''}: ${ahead}`;
-  const chain = { ahead: n, depth: ch.depth, roots: roots.map((r) => ({ id: r.id, move: r.m.move, words: r.m.words, holder: r.m.holder, stuck: r.stuck, ...(r.m.move === 'merge-held' && r.m.until ? { until: r.m.until } : {}) })) };
+  const chain = { ahead: n, depth: ch.depth, roots: roots.map((r) => ({ id: r.id, move: r.m.move, words: r.m.words, holder: r.m.holder, stuck: r.stuck, ...(r.m.move === 'merge-held' && r.m.until ? { until: r.m.until } : {}), ...(r.m.set_aside ? { set_aside: r.m.set_aside } : {}) })) };
   return { ...copiedMove(subject, title, roots[0].m, { move: 'waits-for-ticket', words, ...o, chain }), quiet: null, flag: stuck.length ? 'stalled' : 'waiting', rung: stuck.length ? 2 : 0 };
 }
 // The cycles in a dependency graph (Map id -> [ids it depends on]): every id in a strongly connected
@@ -1483,7 +1507,7 @@ export function ticketMoves() {
     const follow = (t, c) => {
       // a quiet move is copied as it is; any other is the held ticket's wait: waiting while what it waits
       // on is healthy, stalled when that is stuck (rootStuck, as a place in line is; the owner's 12-03 rule)
-      const flagged = (m) => (m.quiet ? m : { ...m, ...(rootStuck(m) ? { flag: 'stalled', rung: 2 } : { flag: 'waiting', rung: 0 }) });
+      const flagged = (m) => (m.quiet ? m : { ...m, ...(rootStuck(m) ? { flag: 'stalled', rung: 2 } : { flag: 'waiting', rung: 0 }), ...(m.set_aside ? { set_aside: { ...m.set_aside, held: true } } : {}) });
       const copy = (src) => loopMoves.get(t.id) ?? (src ? flagged(copiedMove(`ticket:${t.id}`, t.title ?? t.id, src)) : null);
       if (c.form === 'ticket') {
         const dep = ts.get(c.id);
