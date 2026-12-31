@@ -1,7 +1,7 @@
 // The watch (kit-2205, boundsWatch in lib/hub/memory.mjs): the machine's hub counts each session's processes and private
 // memory every 2 seconds, keeps each one's peak of the hour and says what would have been stopped. It stops nothing.
 //   W1 to W3    a real hub over this machine's /proc, with projects and processes of the test's own
-//   P1 to P6    the hour's peaks, their file and what goes from it
+//   P1 to P7    the hour's peaks, their file and what goes from it
 //   K1, K2      the last look on disk
 //   L1 to L7    when it looks, and how often
 //   D1 to D5    what would have been stopped
@@ -228,6 +228,17 @@ test('P2 a hub that starts again goes on with the hour, or writes the one that e
   await four.more(5);
   assert.equal(lines(dir).length, 2, 'not written twice');
   assert.deepEqual([one, two, three, four].flatMap((w) => w.said), []);
+});
+
+test('P7 when bounds.jsonl can\'t be read, a hub that starts again still goes on with the hour', async (t) => {
+  const dir = folder('machine'), one = watch(t, { dir, table: () => session(100, 'kit-1-a', [[9, 1]]) });
+  await until(() => lookOf(dir)?.peaks[0]?.processes === 10, 'the peak on disk'); one.stop(); await wait(100);
+  // a folder in its place
+  fs.mkdirSync(path.join(dir, 'bounds.jsonl'));
+  const two = watch(t, { dir, clock: { t: T0 + 20000 }, table: () => session(100, 'kit-1-a') });
+  await until(() => lookOf(dir).at !== '2026-12-31T10:20:00.000Z', 'its own look');
+  assert.equal(lookOf(dir).peaks[0].processes, 10); assert.equal(lookOf(dir).before.at, '2026-12-31T10:20:00.000Z');
+  assert.ok(two.said.length, 'it is said');
 });
 
 test('P3 lines over 30 days old go at the start and each day after, but a held session\'s; torn ones go and spoil no other', async (t) => {

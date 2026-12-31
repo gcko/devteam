@@ -1374,7 +1374,8 @@ export const boundsWatch = {
     // what a hub before this one said would have been stopped, not to say it again in the same 10 minutes; and the hour it
     // was in: gone on with, or written if it is over and that hub didn't
     const resume = async () => {
-      const lines = sessionBounds.read(await text(file)).lines;
+      // a file that can't be read is said, and costs neither the hour nor the look
+      const written = await text(file).catch((e) => { say(`the watch: ${e?.message ?? String(e)}`); return undefined; }), lines = sessionBounds.read(written ?? null).lines;
       for (const l of lines) if (l.type === 'stop' && l.dry) dry.set(`${l.session} ${l.over}`, Date.parse(l.at));
       let o = null;
       try { o = JSON.parse(await text(lookFile)); } catch {}
@@ -1382,6 +1383,7 @@ export const boundsWatch = {
       if (memoryAtOk(o.at) && Array.isArray(o.sessions)) before = { at: o.at, sessions: o.sessions.filter((s) => typeof s?.session === 'string' && Number.isFinite(s.share)).map(({ session, share }) => ({ session, share })) };
       const was = sessionBounds.read(o.peaks.map((l) => JSON.stringify(l)).join('\n')).lines.filter((l) => l.type === 'peak' && l.at === o.hour && isCount(l.processes) && isCount(l.memory));
       if (o.hour >= hourOf(now())) { hour = o.hour; peaks = new Map(was.map((l) => [l.session, l])); return; }
+      if (written === undefined) return;
       const have = new Set(lines.filter((l) => l.type === 'peak' && l.at === o.hour).map((l) => l.session));
       const left = was.filter((l) => !have.has(l.session));
       if (left.length) append(left);
