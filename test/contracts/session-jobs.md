@@ -44,7 +44,7 @@ The last condition is there since a job can ask the kernel for the orphans under
 
 A job's `pids` are a process with part `job` whose parent isn't in a job of that session, and all under it that are. Two kinds are left out of every one, whatever their part:
 
-- **a given agent and every process that it stands under.** While a process between them is missing, what earlier looks had above that one stays so, also those from before the agent was given; and when the agent itself is missing, for one look, or for as long as something under it is there;
+- **a given agent and every process that it stands under.** While a process between them is missing, or a row names a younger process as its parent, what earlier looks had above that one stays so, and a job there is left out, also those from before the agent was given; and when the agent itself is missing, for one look, or for as long as something under it is there, if each process between the two was in a look;
 - one whose command line can't be read in this look: it may have become a tmux or a database.
 
 ## 4. For whoever stops one
@@ -62,7 +62,7 @@ Where a process is wrongly taken for a job, all that stands under it is too, by 
 
 - it is a given agent itself, or read as a tmux, a database or a server;
 - a tmux, a database or a server that it stands under is read as one, with every process between the two in the table, none of them a given agent, and all of them, the two as well, in one session (`id`);
-- `session-bounds@1` gives it another session than the one it was listed in. That is how what an agent had started is put right once the agent is given; what was moved in the meantime, or stands under a tmux there, may keep the session it had.
+- `session-bounds@1` gives it another session than the one it was listed in: it is no longer listed in that one, and in the new one only by the same rules. That is how what an agent had started is put right once the agent is given; what was moved in the meantime, or stands under a tmux there, may keep the session it had.
 
 | | What could be stopped | When all of this is so |
 |---|---|---|
@@ -73,11 +73,11 @@ Where a process is wrongly taken for a job, all that stands under it is too, by 
 | W5 | the session's agent | it isn't given; a launcher that started it is given in its place |
 | W6 | a program that serves other sessions, and what it starts | it isn't known as a tmux, a database or a devteam server by its name; an agent, a job or a check started it |
 | W7 | a tmux, a database or a server | it became one after its command line was read in this look; the stopper doesn't read it again (§4). At the next look it is spared |
-| W8 | what a given agent stands under | it is a job itself; the agent, or a process between it and the agent, is missing from this look; no look of this hub had the whole way up, or two in a row have since missed the agent and all under it, or the id of the missing one, or of one that stood between, is another process's by now |
+| W8 | what a given agent stands under | it is a job itself; the agent, or a process between it and the agent, is missing from this look; no look of this hub had the whole way up, or two in a row have since missed the agent and all under it that a look could link to it, or the id of the missing one, or of one that stood between, is another process's by now |
 | W9 | any process | it has the process id of a job that has ended and the same start time, to a hundredth of a second |
 | W10 | what a tmux, a database or a server just started, for as long as it lives | the table breaks the order of §2: the parent's command line was read before it became one, and the child's row after; no later look has both in one session (`id`), with the parent's command line read |
 | W11 | the same as in W2 | a check's runner takes orphans over; it was left to the runner; no look of this hub had it before that, or two in a row have missed it since; it leads its own kernel session, or has the runner's; it has that check's marker, as from a tmux that the check started |
-| W12 | a check's shell and what it runs, as a job of the session that started the check | it was seen between its fork and its exec, when it still had its runner's command line and environment; no later look had the runner, and the shell with its environment read; such a look puts the shell right, not what it had started |
+| W12 | a check's shell and what it runs, as a job of the session that started the check | it was seen between its fork and its exec, when it still had its runner's command line and environment; no later look had the runner with its command line read, and the shell with its environment read; such a look puts the shell right, not what it had started |
 
 ## 6. What isn't stopped
 

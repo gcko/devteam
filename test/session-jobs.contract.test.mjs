@@ -622,6 +622,20 @@ test('J18 how far a wrong listing reaches: under one that isn\'t listed itself, 
   const with33 = (env) => [...runs(30, 'sh -c x', its).map((x) => (x.pid === 31 ? { ...x, env } : x)), p(33, 31, 'node slow.mjs', { env: { ...sup.env, ...its }, cwd: A, sid: 31 })], full = { ...sup.env, ...its };
   const then = last(B, [forked, with33(null), with33(full), with33(full)]);
   assert.deepEqual([its2(then, 'nightly'), its2(then, 'supervisor').includes(33)], [[31], true]);
+  // nor is the shell, while the runner's command line can't be read
+  const dumb = with33(full).slice(0, -1).map((x) => (x.pid === 30 ? { ...x, words: null } : x));
+  assert.deepEqual([its2(last(B, [forked, dumb]), 'supervisor').includes(31), its2(last(B, [forked, with33(full).slice(0, -1)]), 'nightly')], [true, [31]]);
+  // an agent under an agent that is given late: its work leaves the old session's list, and is in the new one's until it is given too
+  const deep = (one, two) => [...nested(one).slice(0, -1), { ...p(33, 32, 'claude', { env: worker('kit-7-c', C), cwd: C }), agent: two }, p(34, 33, 'node t.mjs', { env: worker('kit-7-c', C), cwd: C })];
+  const inner = [[deep(false, false)], [deep(false, false), deep(true, false)], [deep(false, false), deep(true, false), deep(true, true)]].map((looks) => last(B, looks));
+  assert.deepEqual(inner.map((at) => ['kit-1-a', 'kit-9-b', 'kit-7-c'].map((n) => its2(at, n).includes(34))), [[true, false, false], [false, true, false], [false, false, true]]);
+  // a row read while it moved names a younger process as its parent: what was above it stays so, and a job there is left out for that look
+  const torn = [...top, e(40, 21, 'bash job.sh'), e(41, 40, 'bash a.sh'), e(42, 41, 'node b.mjs'), a(43, 42, 'claude', { env })];
+  const moves = (up) => [...torn.filter((x) => x.pid !== 41).map((x) => (x.pid === 42 ? { ...x, ppid: up } : x)), e(50, 21, 'vim')];
+  assert.deepEqual([[torn], [torn, moves(50)], [torn, moves(50), moves(1)]].map((looks) => listed(last(B, looks).sessions).includes(40)), [false, false, true]);
+  // the agent is missing for good; what it started holds it in memory, but not over one between that no look had
+  const held = [...top, e(30, 21, 'node up.mjs'), a(32, 30, 'claude', { env })], none32 = held.slice(0, -1), child = (up) => e(41, up, 'node t.mjs');
+  assert.deepEqual([32, 40].map((up) => its2(last(B, [[...held, child(up)], ...Array(3).fill([...none32, child(up)])]), 'kit-1-a').includes(30)), [false, true]);
   // what an agent of no project here had started before it was given
   const none = (agent) => nested(agent).map((x) => (x.pid >= 32 ? { ...x, env: { ...x.env, HOME: '/elsewhere' }, cwd: '/elsewhere' } : x));
   assert.deepEqual(its2(last(B, [none(false), none(true), none(true)]), 'kit-1-a'), [33]);
