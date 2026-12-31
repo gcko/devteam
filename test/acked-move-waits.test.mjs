@@ -15,12 +15,13 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { goalMove, project } from './lib/kit-1202-next-moves-goal-rows.mjs';
 import { kitFns } from './lib/kit-code.mjs';
 import { json } from './lib/kit.mjs';
 import { cliRead } from './lib/cli-source.mjs';
 
-const KIT = path.join(import.meta.dirname, '..', 'docs', 'devteam');
+const KIT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'docs', 'devteam');
 const H = 3600000;
 const DAY = 24 * H;
 const iso = (ms) => new Date(ms).toISOString();
