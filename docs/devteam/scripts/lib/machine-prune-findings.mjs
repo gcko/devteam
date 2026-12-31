@@ -272,7 +272,7 @@ export const pruneTree = (x, pid) => { const kids = []; for (const p of x.all?.v
 // c: the processes the survey found: spring servers, tail -f, test runs, zombies, kit daemons,
 // a stray postgres cluster, all claimed in pruneProcFindings; the rest each read their own facts.
 // an agent of any harness, by its command: never stopped, nor anything with one under it
-export const pruneIsAgent = (p) => ['agent', 'claude-other', 'claude-tool'].includes(p.kind) || [p.comm, p.args[0] ?? '', path.basename(p.exe ?? '')].some((w) => /^(claude|codex)(\.exe)?$/.test(path.basename(w)));
+export const pruneIsAgent = (p) => ['agent', 'claude-other', 'claude-tool'].includes(p.kind) || [p.comm, p.args[0] ?? '', path.basename(p.exe ?? '')].some((w) => /^(claude|codex|opencode)(\.exe)?$/.test(path.basename(w)));
 // what a process was started with: a name in its environment (only this user's can be read), else null
 export const pruneEnv = (p, name) => { const e = (pruneProcRead(`/proc/${p.pid}/environ`) ?? '').split('\0').find((l) => l.startsWith(`${name}=`)); return e ? e.slice(name.length + 1) : null; };
 // the kit's test run a process belongs to, by its environment as test/run.mjs and lib/private-tmp.mjs
