@@ -3,7 +3,9 @@
 // until a retro is closed; an act or decision the owner corrected with no repair since is the
 // supervisor's move record:<id> (L1) from the correction, until `repair` records one; an
 // improvement-trial act no outcome observation names, older than retro_every_days, is the supervisor's
-// move record:<a-id> (L2) from the trial plus retro_every_days, until an outcome names it. Fixture
+// move record:<a-id> (L2) from the trial plus retro_every_days, until an outcome names it. A trial the
+// supervisor or the owner extended (a trial-extended observation) stays open, and its L2 is timed from
+// the newest extension (kit-2332). Fixture
 // projects drive the real CLI; lines the test needs at a time it picks are written by hand, as the
 // kit writes them.
 import { test, after } from 'node:test';
@@ -32,7 +34,7 @@ function setup(name) {
     const id = o.id ?? `${{ observation: 'o', act: 'a', decision: 'd' }[o.type]}-${stamp(at)}-${by}`;
     const dir = path.join(old, 'docs/devteam/run/log');
     fs.mkdirSync(dir, { recursive: true });
-    fs.appendFileSync(path.join(dir, by === 'supervisor' ? `supervisor-${at.slice(0, 7)}.jsonl` : `${by}.jsonl`), line({ op: 'new', ...o, id, at, by }));
+    fs.appendFileSync(path.join(dir, /^(supervisor|owner|plan-.+)$/.test(by) ? `${by}-${at.slice(0, 7)}.jsonl` : `${by}.jsonl`), line({ op: 'new', ...o, id, at, by }));
     return { id, at };
   };
   // a closed retro, as `retro close` writes it
@@ -168,4 +170,102 @@ test('waits A23: an act the owner corrected with no repair is L1 on record:<id> 
     assert.ok(line.includes(`${open.id} try a lighter plan`), `the draft lists the open trial: ${line}`);
     assert.ok(!line.includes(done.id), `the draft leaves out a trial an outcome names: ${line}`);
   });
+});
+
+// kit-2332: a trial that goes on stays open, and says so
+const TRIALS = '- **Trials without an outcome:** ';
+const trialsOf = (F) => {
+  const ls = F.sup(['retro', '--print']).split('\n');
+  const i = ls.findIndex((l) => l.startsWith(TRIALS));
+  assert.ok(i >= 0, 'the draft has its trials line');
+  return { line: ls[i], under: ls[i + 1] };
+};
+const trialAt = (F, what, ms) => F.hand({ type: 'act', class: 'improvement-trial', what, refs: [], reversible: true }, ms);
+const extendAt = (F, id, ms, by = 'supervisor') => F.hand({ type: 'observation', source: by.startsWith('kit-') ? 'worker' : by.startsWith('session-') ? 'session' : by.startsWith('plan-') ? 'planner' : by, subject: id, kind: 'trial-extended', detail: 'too few tickets yet', refs: [id], ...(by === 'owner' ? { channel: 'cli' } : {}) }, ms, by);
+const outcomeAt = (F, id, ms) => F.hand({ type: 'observation', source: 'supervisor', subject: 'process', kind: 'outcome', detail: 'no change', valence: 0, refs: [id] }, ms);
+
+test('waits A23: a trial the supervisor or the owner extended stays open until an outcome, its move timed from the newest extension; anyone else\'s extension is ignored', async (t) => {
+  const F = setup('waits-extended');
+  after(() => F.done());
+  const now = Date.now();
+  const due = (id) => { const m = F.move(`record:${id}`); return m && [m.move, m.since]; };
+  const from = (at) => ['record-outcome', iso(Date.parse(at) + 7 * DAY)];
+  await t.test('the draft lists an extended trial with its newest extension\'s day, the supervisor\'s or the owner\'s, and what ends or extends one', () => {
+    const none = trialsOf(F);
+    assert.equal(none.line, `${TRIALS}none`);
+    assert.match(none.under, /^- \*\*Problems:/, 'no trial open: nothing said under the line');
+    const sup = trialAt(F, 'try one', now - 30 * DAY), own = trialAt(F, 'try two', now - 30 * DAY), plain = trialAt(F, 'try three', now - 30 * DAY);
+    const e = extendAt(F, sup.id, now - 3 * DAY); extendAt(F, sup.id, now - 12 * DAY);
+    const o = extendAt(F, own.id, now - 4 * DAY, 'owner');
+    const { line, under } = trialsOf(F);
+    assert.equal(line, `${TRIALS}${sup.id} try one (last extended ${e.at.slice(0, 10)}); ${own.id} try two (last extended ${o.at.slice(0, 10)}); ${plain.id} try three`);
+    assert.equal(under, '  - An outcome naming a trial ends it. A trial-extended observation keeps it open, and says why: `observe --kind trial-extended --subject <trial id> --refs <trial id> --detail "<why it goes on>"`');
+  });
+  await t.test('an outcome ends an extended trial, whichever came last', () => {
+    const a = trialAt(F, 'try four', now - 30 * DAY), b = trialAt(F, 'try five', now - 30 * DAY);
+    extendAt(F, a.id, now - 9 * DAY); extendAt(F, b.id, now - 8 * DAY);
+    const before = trialsOf(F).line;
+    for (const x of [a, b]) assert.ok(before.includes(x.id), 'open until its outcome');
+    outcomeAt(F, a.id, now - 2 * DAY); outcomeAt(F, b.id, now - 10 * DAY);
+    const line = trialsOf(F).line;
+    assert.ok(!line.includes(a.id), 'the outcome came last: ended');
+    assert.ok(!line.includes(b.id), 'the extension came last: ended all the same');
+    for (const x of [a, b]) assert.equal(due(x.id), null, 'and no move');
+  });
+  await t.test('its move falls due retro_every_days after the newest extension', () => {
+    const late = trialAt(F, 'try six', now - 30 * DAY), soon = trialAt(F, 'try seven', now - 30 * DAY), plain = trialAt(F, 'try eight', now - 30 * DAY);
+    const e = extendAt(F, late.id, now - 8 * DAY); extendAt(F, late.id, now - 20 * DAY);
+    extendAt(F, soon.id, now - 6 * DAY);
+    const own = trialAt(F, 'try owned', now - 30 * DAY), o = extendAt(F, own.id, now - 8 * DAY, 'owner');
+    // one line extending two trials, about neither: the refs name them, as an outcome's do
+    const [r1, r2] = ['try ref one', 'try ref two'].map((what) => trialAt(F, what, now - 30 * DAY));
+    const both = F.hand({ type: 'observation', source: 'supervisor', subject: 'process', kind: 'trial-extended', detail: 'both go on', refs: [r1.id, r2.id] }, now - 9 * DAY);
+    assert.deepEqual(due(late.id), from(e.at), 'extended 8 days ago: due since a day ago');
+    assert.equal(due(soon.id), null, 'extended 6 days ago: not due');
+    assert.deepEqual(due(own.id), from(o.at), 'the owner\'s moves it too');
+    for (const x of [r1, r2]) assert.deepEqual(due(x.id), from(both.at), 'every trial in the refs, whatever the subject');
+    assert.deepEqual(due(plain.id), from(plain.at), 'never extended: due from its start');
+  });
+  await t.test('a worker\'s, a planner\'s, a session\'s or the responder\'s extension changes nothing', () => {
+    const tr = trialAt(F, 'try nine', now - 30 * DAY);
+    for (const by of ['kit-901-export', 'plan-export', 'session-t-20261201-101500000-owner', 'responder']) {
+      const e = extendAt(F, tr.id, now - DAY, by);
+      assert.ok(JSON.parse(F.sup(['log', '--type', 'observation', '--json'])).some((x) => x.id === e.id), `the log reads the line by ${by}`);
+      assert.deepEqual(due(tr.id), from(tr.at), `${by}: due from its start`);
+    }
+    assert.ok(trialsOf(F).line.endsWith(`${tr.id} try nine`), 'the draft gives it no extension');
+  });
+});
+
+test('waits A23: three trials extended on three days, with the draft\'s own command, are no recurring signal and owe no explanation', () => {
+  // the kit's commit is dated before the lines: signals older than the kit are set aside
+  process.env.GIT_COMMITTER_DATE = iso(Date.now() - 90 * DAY);
+  let F;
+  try { F = setup('waits-extended-signals'); } finally { delete process.env.GIT_COMMITTER_DATE; }
+  after(() => F.done());
+  const now = Date.now();
+  const ids = [1, 2, 3].map((n) => trialAt(F, `try ${n}`, now - 10 * DAY).id);
+  const cmd = /`(observe --kind trial-extended [^`]+)`/.exec(trialsOf(F).under)?.[1] ?? assert.fail('the draft gives the command');
+  const dir = path.join(F.old, 'docs/devteam/run/log');
+  ids.forEach((id, i) => {
+    const o = F.sup(cmd.replaceAll('<trial id>', id).match(/"[^"]*"|\S+/g).map((a) => a.replace(/^"|"$/g, ''))).split('\n')[0].trim();
+    // the line it wrote, moved to 4, 3 and 2 days ago
+    const moved = fs.readdirSync(dir).filter((f) => f.startsWith('supervisor-')).some((f) => {
+      const file = path.join(dir, f), ls = cliRead(fs.readFileSync, fs, file, 'utf8').split('\n').filter(Boolean), at = ls.findIndex((l) => JSON.parse(l).id === o);
+      if (at < 0) return false;
+      const { id: _i, at: _a, by: _b, op: _o, ...said } = JSON.parse(ls[at]);
+      fs.writeFileSync(file, `${ls.filter((_, k) => k !== at).join('\n')}\n`);
+      F.hand(said, now - (4 - i) * DAY);
+      return true;
+    });
+    assert.ok(moved, `the command wrote ${o}`);
+  });
+  assert.equal(trialsOf(F).line.match(/last extended/g)?.length, 3, 'all three are extended');
+  const kinds = () => JSON.parse(F.sup(['metrics', '--json'])).findings.filter((f) => f.kind === 'salient-unexplained').map((f) => f.detail);
+  const recurring = () => F.sup(['retro', '--print']).split('\n').find((l) => l.startsWith('- **Recurring, unexplained:** '));
+  assert.deepEqual([recurring(), kinds()], ['- **Recurring, unexplained:** none', []]);
+  // the same check does see one: a single trial extended on three days
+  for (const d of [4, 3, 2]) extendAt(F, ids[0], now - d * DAY);
+  assert.match(recurring(), new RegExp(`trial-extended:${ids[0]} x4`));
+  assert.match(kinds().join(), new RegExp(`trial-extended:${ids[0]}`));
 });
