@@ -186,7 +186,7 @@ test('an answer from the dashboard: the reply comes before the supervisor is typ
   const env = { ...process.env, PATH: `${fake}${path.delimiter}${process.env.PATH}`, CLAUDE_CONFIG_DIR: path.join(base, 'claude'), CODEX_HOME: path.join(base, 'codex') };
   for (const k of ['DEVTEAM_ROLE', 'DEVTEAM_TICKET', 'DEVTEAM_FEATURE', 'DEVTEAM_RUN', 'DEVTEAM_SUPERVISOR', 'TMUX', 'TMUX_PANE']) delete env[k];
   const dt = (args, role = {}) => execFileSync(process.execPath, [path.join(root, 'docs/devteam/scripts/devteam.mjs'), ...args], { cwd: root, env: { ...env, ...role }, encoding: 'utf8' }).trim();
-  const qid = dt(['ask', '--question', 'Left or right?'], { DEVTEAM_ROLE: 'supervisor' });
+  const qid = dt(['ask', '--reasons', 'missing-info', '--question', 'Left or right?'], { DEVTEAM_ROLE: 'supervisor' });
   const port = await freePort();
   dash = startDashboard(root, env, ['--port', String(port)]);
   await until(() => /dashboard on http/.test(dash.out()), 'the dashboard');
@@ -223,7 +223,7 @@ function spawnFixture(n, b, made) {
       g(['commit', '-qm', `${id}: reviews`], w);
     }
   }
-  const q = ok(old, ['ask', '--question', 'Which way?'], SUP).trim();
+  const q = ok(old, ['ask', '--reasons', 'missing-info', '--question', 'Which way?'], SUP).trim();
   F.land();
   return { F, q };
 }

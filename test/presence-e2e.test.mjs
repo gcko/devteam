@@ -88,7 +88,7 @@ before(async () => {
   F.g(['add', '-A', adir], F.old);
   F.g(['commit', '-qm', `artifact: ${SLUG}`], F.old);
   F.g(['push', '-q', 'origin', 'main'], F.old);
-  ids.q = F.sup(['ask', '--question', 'Ship the live presence?', '--goal', F.goal, '--choices', '[{"label":"Yes"},{"label":"No"}]', '--stake', '1', '--urgency', '1']).split('\n')[0].match(/q-\S+/)[0];
+  ids.q = F.sup(['ask', '--reasons', 'missing-info', '--question', 'Ship the live presence?', '--goal', F.goal, '--choices', '[{"label":"Yes"},{"label":"No"}]', '--stake', '1', '--urgency', '1']).split('\n')[0].match(/q-\S+/)[0];
   // people@1's state, claimed: the owner, and Ann, Bo and five more, each a Full member signed in
   const dir = path.join(F.base, 'gateway');
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });

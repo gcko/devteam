@@ -77,7 +77,7 @@ function fixture(root, env) {
   const G = id(dt(['goal', 'add', '--priority', '1', '--title', 'Launch checkout', '--outcome', 'checkout holds', '--measure', 'gaps', '--target', '0', '--unit', 'gaps', '--direction', 'down', '--source', 'prod', '--check', 'echo 0', '--horizon', '2027-03-31', '--non-goals', 'none', '--preconditions', 'a', 'b', '--from', o]), /g-\S+/);
   dt(['goal', 'reading', G, '--run']);
   const RATE = ['--goal', G, '--stake', '1', '--urgency', '1'];
-  const ask = (q, choices, rec) => id(dt(['ask', '--question', q, '--choices', choices, '--recommendation', rec, ...RATE]), /q-\S+/);
+  const ask = (q, choices, rec) => id(dt(['ask', '--reasons', 'missing-info', '--question', q, '--choices', choices, '--recommendation', rec, ...RATE]), /q-\S+/);
   const qA = ask('Which processor?', CH3('Stripe', 'Adyen', 'Mollie'), 'Stripe');
   const qB = ask('Which currency first?', CH3('EUR', 'USD', 'GBP'), 'EUR');
   const qX = ask('Ship on Friday?', CH3('Yes', 'No', 'Next week'), 'Yes');
@@ -93,7 +93,7 @@ function fixture(root, env) {
   dt(['thread', 'ready', Tp, '--outcome', 'Named v1']);
   const T5 = thread('Define the launch');
   dt(['thread', 'reply', T5, 'Two things to settle.', '--no-ask', 'the questions follow, each asked on its own']);
-  const tAsk = (q, choices, rec) => id(dt(['thread', 'ask', T5, '--question', q, '--choices', choices, '--recommendation', rec, ...RATE, '--off-subject', 'the thread settles it']), /q-\S+/);
+  const tAsk = (q, choices, rec) => id(dt(['thread', 'ask', T5, '--reasons', 'missing-info', '--question', q, '--choices', choices, '--recommendation', rec, ...RATE, '--off-subject', 'the thread settles it']), /q-\S+/);
   const Q1 = tAsk('Which region first?', CH3('EU', 'US', 'UK'), 'EU');
   const Q2 = tAsk('Launch on a Monday?', CH3('Yes', 'No', 'Later'), 'Yes');
   const json = (args) => JSON.parse(run(args, null));

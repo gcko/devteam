@@ -628,7 +628,7 @@ export function orientLinks() {
       continue;
     }
     const rival = Object.entries(reg).find(([id0, r]) => !!LINK_KINDS[r.kind]?.locator(r, id0).url && title(r.title).toLowerCase() === l.title.toLowerCase() && overlap(r.for, l.for));
-    if (rival) { res.push({ key: `link-proposal:${rival[0]}`, proposal: 'conflict', rival: rival[0], observation: o.id, ...mark, command: `ask --question ${shq(`Which is the source of truth for ${l.title}: ${LINK_KINDS[rival[1].kind].locator(rival[1], rival[0]).url} or ${redactUrl(l.url)}?`)} --links ${shq(JSON.stringify([{ title: title(rival[1].title), link: rival[0] }, { title: l.title, url: redactUrl(l.url) }]))} --evidence ${shq(o.id)}` }); continue; }
+    if (rival) { res.push({ key: `link-proposal:${rival[0]}`, proposal: 'conflict', rival: rival[0], observation: o.id, ...mark, command: `ask --question ${shq(`Which is the source of truth for ${l.title}: ${LINK_KINDS[rival[1].kind].locator(rival[1], rival[0]).url} or ${redactUrl(l.url)}?`)} --links ${shq(JSON.stringify([{ title: title(rival[1].title), link: rival[0] }, { title: l.title, url: redactUrl(l.url) }]))} --evidence ${shq(o.id)} --reasons missing-info` }); continue; }
     const nid = newId(l.title);
     res.push({ key: `link-proposal:${nid}`, proposal: 'add', observation: o.id, ...mark, command: `link add ${shq(nid)} --kind url --url ${shq(l.url)} ${shFlag('title', l.title)}${asList(l.for).length ? ` --for ${asList(l.for).map(shq).join(' ')}` : ''}${l.notes ? ` ${shFlag('notes', l.notes)}` : ''} --source ${shq(o.id)}` });
   }

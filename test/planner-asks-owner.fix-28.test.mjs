@@ -180,7 +180,7 @@ test("planner-asks-1 round 28 (final AF F1): /api/threads gives the page the Ans
     // the owner Shift-clicks q1's card; the supervisor names q2 there, then its own Inbox question
     const C = F.start(`question:${q1}`, 'Hmm, about this one.');
     nameIn(C, q2);
-    const qS = ok(['ask', '--question', 'Ship the pricing page this week?', '--choices', JSON.stringify([{ label: 'Yes' }, { label: 'No' }]), '--recommendation', 'Yes', '--goal', F.goal, '--stake', '1', '--urgency', '1']).split('\n')[0];
+    const qS = ok(['ask', '--reasons', 'missing-info', '--question', 'Ship the pricing page this week?', '--choices', JSON.stringify([{ label: 'Yes' }, { label: 'No' }]), '--recommendation', 'Yes', '--goal', F.goal, '--stake', '1', '--urgency', '1']).split('\n')[0];
     ok(['thread', 'reply', C, `And ${qS}: ship it this week?`, '--refs', `question:${qS}`, '--off-subject', 'my own question, on the same page']);
     const { dash, port } = await dashboardOnFreePort(F.old, F.env({}));
     try {

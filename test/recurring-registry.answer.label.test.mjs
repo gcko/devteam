@@ -57,7 +57,7 @@ test('A5: a recurring-edit answer binds only the owner\'s first turn right after
     const say1 = (w) => T.ok(['thread', 'say', t1, w], {}).split('\n')[0];
     const q1 = tAsk(t1, 'ev', ev);
     say1('No, not that one, never.');
-    const q2 = QID.exec(T.run(['thread', 'ask', t1, '--question', 'Shall I merge kit-200 now?', '--recommendation', 'Yes']).out)[0];
+    const q2 = QID.exec(T.run(['thread', 'ask', t1, '--reasons', 'missing-info', '--question', 'Shall I merge kit-200 now?', '--recommendation', 'Yes']).out)[0];
     const yes1 = say1('Yes');
     refused(T.run(['answer', q1, 'Yes', '--from-turn', yes1]), FIRST(yes1, q1));
     assert.equal(json(T.ok(['questions', '--id', q1, '--json']))[0].status, 'open', 'q1 stays open');

@@ -33,7 +33,7 @@ test('the order: work in progress first, sessions idle on a dependency last; tie
     execFileSync('git', ['init', '-q'], { cwd: wt });
     write(path.join(wt, 'half-done.txt'), 'not committed\n');
     F.planner('p6');
-    dtRun(F, ['ask', '--question', 'Which layout for p6?', '--recommendation', 'the grid', '--links', JSON.stringify([{ title: 'the p6 design', path: 'docs/p6.md', ref: 'plan/p6' }])], F.env());
+    dtRun(F, ['ask', '--reasons', 'missing-info', '--question', 'Which layout for p6?', '--recommendation', 'the grid', '--links', JSON.stringify([{ title: 'the p6 design', path: 'docs/p6.md', ref: 'plan/p6' }])], F.env());
     F.planner('p7');
     asOwner(F, ['thread', 'new', 'The header is too tall', '--subject', JSON.stringify({ kind: 'artifact', slug: 'mock', at: 'plan-p7' })]);
     F.planner('p8');
@@ -61,7 +61,7 @@ test('the order: a planner whose question is withdrawn and whose thread is resol
   const F = fixture('order2');
   try {
     F.planner('q1');
-    const q = dtRun(F, ['ask', '--question', 'Which layout for q1?', '--recommendation', 'the grid', '--links', JSON.stringify([{ title: 'the q1 design', path: 'docs/q1.md', ref: 'plan/q1' }])], F.env()).split('\n')[0];
+    const q = dtRun(F, ['ask', '--reasons', 'missing-info', '--question', 'Which layout for q1?', '--recommendation', 'the grid', '--links', JSON.stringify([{ title: 'the q1 design', path: 'docs/q1.md', ref: 'plan/q1' }])], F.env()).split('\n')[0];
     dtRun(F, ['withdraw', q], F.env());
     F.planner('q2');
     const t = asOwner(F, ['thread', 'new', 'Split this feature', '--subject', JSON.stringify({ kind: 'item', ref: 'planner:q2' })]).split('\n')[0];

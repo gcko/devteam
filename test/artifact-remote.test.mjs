@@ -90,7 +90,7 @@ test('artifact remote cli: ask --links with no at never picks a draft fetched fr
   const fp = (slug, at) => rows.find((a) => a.slug === slug && a.at === at)?.fp;
   assert.ok(fp('on-main', 'origin:ticket/far-01'), 'setup: the fetched branch is a draft the kit lists (kit-750)');
   assert.ok(fp('far-only', 'origin:ticket/far-03'), 'setup: the fetched new artifact is listed too');
-  const ask = (link) => F.run(F.old, ['ask', '--kind', 'owner-decision', '--question', 'Is [[m]] right?', '--options', 'Yes', 'No', '--recommendation', 'Yes', '--stake', '1', '--urgency', '1', '--links', JSON.stringify([{ name: 'm', title: 'Mock', ...link }])], SUP);
+  const ask = (link) => F.run(F.old, ['ask', '--kind', 'owner-decision', '--reasons', 'missing-info', '--question', 'Is [[m]] right?', '--options', 'Yes', 'No', '--recommendation', 'Yes', '--stake', '1', '--urgency', '1', '--links', JSON.stringify([{ name: 'm', title: 'Mock', ...link }])], SUP);
   const linkOf = (r, what) => { assert.equal(r.status, 0, `${what}: ask exits 0 (${r.err})`); return JSON.parse(F.ok(F.old, ['log', '--id', r.out.trim().split('\n')[0], '--json'], SUP))[0].links[0]; };
   const questions = () => JSON.parse(F.ok(F.old, ['log', '--json'], SUP)).filter((x) => x.type === 'question').length;
   // C1: on main and changed on a fetched branch, no at: main, as before kit-750

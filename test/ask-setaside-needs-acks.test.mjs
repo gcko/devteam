@@ -50,22 +50,22 @@ test('ask: a "Set aside" choice needs --acks; other choices, and --acks itself, 
   await t.test('refused without --acks: --options and --choices, each near-variant, naming ask --acks and why', () => {
     const before = asked();
     for (const s of ['Set aside', 'set it aside', 'set-aside', ' SET ASIDE. ']) {
-      const err = fails(['ask', '--kind', 'owner-decision', '--question', q(), '--options', s, 'Look into it', '--recommendation', 'Look into it', ...RATE]);
+      const err = fails(['ask', '--kind', 'owner-decision', '--reasons', 'missing-info', '--question', q(), '--options', s, 'Look into it', '--recommendation', 'Look into it', ...RATE]);
       assert.match(err, /acks no finding/, s);
       assert.match(err, /ask --acks "<kind> <subject>"/, s);
     }
-    const err = fails(['ask', '--kind', 'owner-decision', '--question', q(), '--choices', JSON.stringify([{ label: 'Look into it' }, { label: 'Set aside' }]), '--recommendation', 'Look into it', ...RATE]);
+    const err = fails(['ask', '--kind', 'owner-decision', '--reasons', 'missing-info', '--question', q(), '--choices', JSON.stringify([{ label: 'Look into it' }, { label: 'Set aside' }]), '--recommendation', 'Look into it', ...RATE]);
     assert.match(err, /a choice "Set aside" sets nothing aside/);
     // the second choice, not only the first; and a question asked without --kind
-    assert.match(fails(['ask', '--question', q(), '--options', 'Keep it', 'Set aside', ...RATE]), /acks no finding/);
+    assert.match(fails(['ask', '--reasons', 'missing-info', '--question', q(), '--options', 'Keep it', 'Set aside', ...RATE]), /acks no finding/);
     assert.equal(asked(), before, 'nothing was asked');
   });
 
   await t.test('other choices are unaffected, a longer label naming what it sets aside included', () => {
     const before = asked();
-    ok(old, ['ask', '--kind', 'owner-decision', '--question', q(), '--options', 'Look into it', 'Leave it', '--recommendation', 'Leave it', ...RATE], SUP);
-    ok(old, ['ask', '--kind', 'owner-decision', '--question', q(), '--choices', JSON.stringify([{ label: 'Set aside the old design' }, { label: 'Keep the old design' }]), '--recommendation', 'Keep the old design', ...RATE], SUP);
-    ok(old, ['ask', '--kind', 'owner-decision', '--question', q(), ...RATE], SUP);
+    ok(old, ['ask', '--kind', 'owner-decision', '--reasons', 'missing-info', '--question', q(), '--options', 'Look into it', 'Leave it', '--recommendation', 'Leave it', ...RATE], SUP);
+    ok(old, ['ask', '--kind', 'owner-decision', '--reasons', 'missing-info', '--question', q(), '--choices', JSON.stringify([{ label: 'Set aside the old design' }, { label: 'Keep the old design' }]), '--recommendation', 'Keep the old design', ...RATE], SUP);
+    ok(old, ['ask', '--kind', 'owner-decision', '--reasons', 'missing-info', '--question', q(), ...RATE], SUP);
     assert.equal(asked(), before + 3);
   });
 

@@ -39,7 +39,7 @@ test('provenance and stage are computed for every writer; observe --source keeps
     want(hand('supervisor', { type: 'observation', source: 'pane', detector: 'pane', subject: 'w-01-a', kind: 'resent-enter', detail: 'pressed Enter once', source_key: 'resent-enter x' }, 87000), 'metrics', 'pane');
     want(hand('supervisor', { type: 'observation', source: 'repo', subject: 'g-20260101-000000000-supervisor', kind: 'reading', detail: 'reading 5', measure: { value: 5 } }, 86000), 'sensor', 'goal-measure', 'measurement');
     // an owner reading counts as the owner's answer only when it names a question they answered
-    const q = ok(old, ['ask', '--question', 'Is it met?', '--recommendation', 'yes'], SUP).match(/q-\S+/)[0];
+    const q = ok(old, ['ask', '--reasons', 'missing-info', '--question', 'Is it met?', '--recommendation', 'yes'], SUP).match(/q-\S+/)[0];
     ok(old, ['answer', q, 'yes']);
     want(hand('supervisor', { type: 'observation', source: 'owner', subject: 'g-20260101-000000000-supervisor', kind: 'reading', detail: `the owner said yes to ${q}`, measure: { value: 1 }, approved: q }, 85000), 'owner-answer', q, 'measurement');
     want(hand('supervisor', { type: 'observation', source: 'owner', subject: 'g-20260101-000000000-supervisor', kind: 'reading', detail: 'the owner said yes to a question that never was', measure: { value: 1 }, approved: 'q-20260101-000000000-supervisor' }, 84500), 'supervisor', null, 'measurement');

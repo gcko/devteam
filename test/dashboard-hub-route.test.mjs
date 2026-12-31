@@ -55,9 +55,9 @@ async function linkFixture(t, name) {
   ids.goal = dt(['goal', 'add', '--title', 'Launch checkout', '--outcome', 'admins pay alone', '--from', goalFrom]);
   dt(['feature', 'add', 'pay', '--json', JSON.stringify({ title: 'Pay', goals: [ids.goal], stories: [{ id: ids.story, text: 'admin adds a card', release: ids.release }] })]);
   dt(['ticket', 'add', ids.ticket, '--json', JSON.stringify({ title: 'card capture', feature: 'pay', component: 'pay', kind: 'build', size: 'S', risk: 'normal', serves: [ids.story], depends_on: [], touches: ['pay/**'], done_when: ['the card check passes in CI'] })]);
-  ids.q = dt(['ask', '--question', 'Ship it?', '--ticket', ids.ticket, '--choices', '[{"label":"Yes"},{"label":"No"}]', ...RATE]);
+  ids.q = dt(['ask', '--reasons', 'missing-info', '--question', 'Ship it?', '--ticket', ids.ticket, '--choices', '[{"label":"Yes"},{"label":"No"}]', ...RATE]);
   dt(['answer', ids.q, 'Yes'], null);
-  ids.qOpen = dt(['ask', '--question', 'Which way?', '--ticket', ids.ticket, '--choices', '[{"label":"Left"},{"label":"Right"}]', ...RATE]);
+  ids.qOpen = dt(['ask', '--reasons', 'missing-info', '--question', 'Which way?', '--ticket', ids.ticket, '--choices', '[{"label":"Left"},{"label":"Right"}]', ...RATE]);
   ids.thread = dt(['send', ids.ticket, 'take the card form first', '--kind', 'info']);
   const { dash, port } = await dashboardOnFreePort(root, env);
   later(() => dash.stop());

@@ -36,7 +36,7 @@ test('turn authority (part 1 of 4: the docs, the fake and thread ask --turn)', a
     const show = (T) => JSON.parse(F.owner(['thread', 'show', T, '--json']));
     const thread = (title, words) => { const T = F.owner(['thread', 'new', '--title', title, '--', words]).split('\n')[0]; return { T, U: show(T).turns[0].id }; };
     const say = (T, words) => F.owner(['thread', 'say', T, '--', words]).split('\n')[0];
-    const q = (words) => ['--question', words, '--recommendation', 'Yes', '--goal', F.goal, '--stake', '1', '--urgency', '1'];
+    const q = (words) => ['--reasons', 'missing-info', '--question', words, '--recommendation', 'Yes', '--goal', F.goal, '--stake', '1', '--urgency', '1'];
     const askAbout = (T, U, words, more = []) => F.sup(['thread', 'ask', T, '--turn', U, ...q(words), ...more]);
     const answer = (Q, U, said, more = []) => ['answer', Q, 'Yes', '--from-turn', U, '--said', said, ...more];
     await t.test('the docs: supervisor.md §6 and help say how a thread instruction is acted on (A21)', () => {
@@ -185,7 +185,7 @@ test('turn authority (part 2 of 4: --owner-said and answer --from-turn)', async 
     const show = (T) => JSON.parse(F.owner(['thread', 'show', T, '--json']));
     const thread = (title, words) => { const T = F.owner(['thread', 'new', '--title', title, '--', words]).split('\n')[0]; return { T, U: show(T).turns[0].id }; };
     const say = (T, words) => F.owner(['thread', 'say', T, '--', words]).split('\n')[0];
-    const q = (words) => ['--question', words, '--recommendation', 'Yes', '--goal', F.goal, '--stake', '1', '--urgency', '1'];
+    const q = (words) => ['--reasons', 'missing-info', '--question', words, '--recommendation', 'Yes', '--goal', F.goal, '--stake', '1', '--urgency', '1'];
     const askAbout = (T, U, words, more = []) => F.sup(['thread', 'ask', T, '--turn', U, ...q(words), ...more]);
     const answer = (Q, U, said, more = []) => ['answer', Q, 'Yes', '--from-turn', U, '--said', said, ...more];
     // the held remediation A13 lifts, answered in the answers' subtest (A13, A24)
@@ -199,7 +199,7 @@ test('turn authority (part 2 of 4: --owner-said and answer --from-turn)', async 
       F.g(['push', '-q', 'origin', 'main'], F.old);
       const rem = ['--class', 'production-remediation', '--blocks', 'remediation:restart-web', '--recommendation', 'restart it'];
       const { T, U: before } = thread('Restart', 'Restart it.');
-      const Qno = F.sup(['ask', '--question', 'Restart web?', ...rem]);
+      const Qno = F.sup(['ask', '--reasons', 'missing-info', '--question', 'Restart web?', ...rem]);
       F.owner(['answer', Qno, 'no']);
       const words = 'Restart it now, the fix is in. Then tell me.';
       const U = say(T, words);
@@ -212,7 +212,7 @@ test('turn authority (part 2 of 4: --owner-said and answer --from-turn)', async 
       refused(['thread', 'ask', T, '--turn', U, ...q('Tell them?'), '--owner-said', 'Then tell me.'], /--owner-said .* production-remediation/);
       refused(['thread', 'ask', T, '--turn', U, '--kind', 'trust', '--question', 'Trust restarts?', ...rem, '--owner-said', 'Then tell me.'], /not a trust or proposal/);
       // still held without it
-      refused(['thread', 'ask', T, '--turn', U, '--question', 'Restart web again?', ...rem], /stays held/);
+      refused(['thread', 'ask', T, '--turn', U, '--reasons', 'missing-info', '--question', 'Restart web again?', ...rem], /stays held/);
       const Q = F.sup(ask(U, 'Restart it  now, the fix\nis in.'));
       const [line] = raw(Q);
       assert.deepEqual([line.owner_said, line.owner_said_turn, line.owner_said_at, line.about_turn], ['Restart it now, the fix is in.', U, [0, 30], U]);

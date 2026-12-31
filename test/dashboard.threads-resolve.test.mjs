@@ -23,7 +23,7 @@ async function openThreadsPage(t, name) {
   const later = cleanup(t);
   const F = threadsFixture(name);
   later(() => F.done());
-  const Q0 = F.sup(['ask', '--question', 'Which way?', '--choices', '[{"label":"Left"},{"label":"Right"}]', '--goal', F.goal, '--stake', '1', '--urgency', '1']);
+  const Q0 = F.sup(['ask', '--reasons', 'missing-info', '--question', 'Which way?', '--choices', '[{"label":"Left"},{"label":"Right"}]', '--goal', F.goal, '--stake', '1', '--urgency', '1']);
   // no read is answered from a build older than the log (kit-2156): once a build has run over 5 s, as on a loaded runner,
   // the dashboard answers at once from its last one, up to three builds old, and a question asked here took over 30 s to
   // reach the page. Here every read waits for a build that holds what was written before it
@@ -128,7 +128,7 @@ test("threads on the dashboard page: Shift and point, the card, the pins and the
   });
 
   await t.test('Ready to resolve: Resolve opens the proposal and warns of an open question, Back and a turn clears it, Accept takes the proposal, unpins it and moves it to Resolved', async () => {
-    const Q2 = F.sup(['thread', 'ask', T, '--question', 'Tell the US team?', '--goal', F.goal, '--stake', '1', '--urgency', '1']);
+    const Q2 = F.sup(['thread', 'ask', T, '--reasons', 'missing-info', '--question', 'Tell the US team?', '--goal', F.goal, '--stake', '1', '--urgency', '1']);
     F.sup(['thread', 'ready', T, '--outcome', 'Goal narrowed to EU orders']);
     // the proposal arriving with the card open doesn't swap its sides (kit-714): the reply side's head says so, and Resolve opens the resolve side
     await soon(`document.getElementById('tl-c-prop') && !document.getElementById('tl-c-prop').hidden`, 'an outcome is proposed');
@@ -178,7 +178,7 @@ test("threads on the dashboard page: Shift and point, the card, the pins and the
   F.sup(['thread', 'reply', T, 'That drops the measure to EU orders; want me to propose the change?', '--no-ask', 'a test of the page, not of asks']);
   // subtest 26's question, left open, and its resolve: the proposal accepted (:3745, :3759, and the
   // owner's accept, :3761's click, by the kit's command), resolved as :3762 waits for
-  const QU = F.sup(['thread', 'ask', T, '--question', 'Tell the US team?', '--goal', F.goal, '--stake', '1', '--urgency', '1']);
+  const QU = F.sup(['thread', 'ask', T, '--reasons', 'missing-info', '--question', 'Tell the US team?', '--goal', F.goal, '--stake', '1', '--urgency', '1']);
   F.sup(['thread', 'ready', T, '--outcome', 'EU only']);
   F.owner(['thread', 'resolve', T, '--accept']);
   assert.equal(threads().find((x) => x.id === T).status, 'resolved');
@@ -295,7 +295,7 @@ test("threads on the dashboard page: Shift and point, the card, the pins and the
 
   await t.test('a half-typed resolution stays when a question in the thread is answered meanwhile', async () => {
     const [R] = F.owner(['thread', 'new', 'Keep my note']).split('\n');
-    const Q = F.sup(['thread', 'ask', R, '--question', 'Ship it?', '--choices', '[{"label":"Yes"},{"label":"No"}]', '--stake', '1', '--urgency', '1']);
+    const Q = F.sup(['thread', 'ask', R, '--reasons', 'missing-info', '--question', 'Ship it?', '--choices', '[{"label":"Yes"},{"label":"No"}]', '--stake', '1', '--urgency', '1']);
     await p.ev(`location.hash = '#talk/${R}'`);
     // its own card: the card already open has a Resolve too, until the read of the new thread lands
     await soon(`document.getElementById('tl-card').dataset.key === '${R}' && !!document.querySelector('[data-tl-resolve]')`, 'its card');

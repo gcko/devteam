@@ -39,7 +39,7 @@ function setup(t, name) {
   // an open question in strategy-change with no choices, as the owner's report had it (asked as a clarification: one
   // asked as an owner-decision there now needs a recommendation)
   const askOpen = () => firstId(F.sup(['ask', '--class', 'strategy-change', '--kind', 'clarification', '--from', from, '--links', JSON.stringify([{ title: 'The strategy', path: 'docs/devteam/project/strategy.md', ref: 'main' }]), '--question', TEXTS[n++], ...RATE]));
-  const askYN = () => firstId(F.sup(['ask', '--question', TEXTS[n++], '--choices', YN, ...RATE]));
+  const askYN = () => firstId(F.sup(['ask', '--reasons', 'missing-info', '--question', TEXTS[n++], '--choices', YN, ...RATE]));
   const view = (q) => JSON.parse(F.owner(['questions', '--id', q, '--json']))[0];
   const lines = () => fs.readdirSync(F.logDir).filter((f) => f.endsWith('.jsonl')).flatMap((f) => cliRead(fs.readFileSync, fs, path.join(F.logDir, f), 'utf8').split('\n').filter(Boolean));
   return { F, later, askOpen, askYN, view, lines };

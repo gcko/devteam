@@ -506,7 +506,7 @@ export async function imageChanges(since, to, { smoke = false } = {}) {
         await own(['init'], 'init');
         must(await run('git', ['add', '-A'], { cwd: root, home }), `git add in the ${side} fixture`);
         must(await run('git', ['commit', '-q', '-m', 'fixture'], { cwd: root, home }), `git commit in the ${side} fixture`);
-        await own(['ask', '--question', 'Smoke question?', '--stake', '1', '--urgency', '1'], 'ask');
+        await own(['ask', '--question', 'Smoke question?', '--reasons', 'missing-info', '--stake', '1', '--urgency', '1'], 'ask');
         await own(['knowledge', 'add', '--owner', '--kind', 'fact', '--statement', 'Smoke fact.'], 'knowledge add');
         fs.rmSync(path.join(root, 'docs', 'devteam', 'run', 'supervisor-up.json'), { force: true });
         sides.push({ side, parent, root, home, outs: {} });

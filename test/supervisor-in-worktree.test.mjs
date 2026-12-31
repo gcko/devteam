@@ -77,7 +77,7 @@ test('a supervisor refused from a ticket\'s or plan\'s worktree is shown why and
     const line = lines().find((l) => l.type === 'problem');
     assert.deepEqual([line.by, line.title], ['supervisor', title], 'logged as the supervisor');
     // a command that writes as the owner when no role is set: pasted with none, it is still the supervisor's
-    const asked = ok(old, ['ask', '--question', 'Ship the export page?', '--recommendation', 'yes'], SUP).split('\n')[0].trim();
+    const asked = ok(old, ['ask', '--reasons', 'missing-info', '--question', 'Ship the export page?', '--recommendation', 'yes'], SUP).split('\n')[0].trim();
     const words = 'Here is where the export page stands.';
     const nt = run(wt, ['thread', 'new', '--subject', JSON.stringify({ kind: 'item', ref: `question:${asked}` }), '--title', 'The export page', '--', words], SUP);
     assert.notEqual(nt.status, 0, 'thread new is refused there');

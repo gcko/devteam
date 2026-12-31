@@ -12,7 +12,7 @@ test('the answer line records the pick beside the words, and words alone wait fo
   const run = (args, role = {}) => F.run(F.old, args, role);
   let n = 0;
   const text = () => TEXTS[n++];
-  const plain = (...more) => firstId(F.sup(['ask', '--question', text(), '--recommendation', 'Yes', '--choices', YN, ...RATE, ...more]));
+  const plain = (...more) => firstId(F.sup(['ask', '--reasons', 'missing-info', '--question', text(), '--recommendation', 'Yes', '--choices', YN, ...RATE, ...more]));
   const view = (q) => json(F.owner(['questions', '--id', q, '--json']))[0];
   try {
     // the goal is running, so the fold holds every goal set to its goal-change answer too
@@ -121,8 +121,8 @@ test('settles_if reads the pick: a pick settles, words alone settle nothing', { 
     const pane = F.standIn();
     for (const n of ['supervisor-pane', 'supervisor-pane-role']) fs.writeFileSync(path.join(F.old, 'docs/devteam/run', n), pane.target);
     const pair = (t, s) => {
-      const Qt = firstId(F.sup(['ask', '--question', t, '--goal', F.goal, '--recommendation', 'Yes', '--choices', YN, ...RATE]));
-      const Qs = firstId(F.sup(['ask', '--question', s, '--goal', F.goal, '--recommendation', 'Yes', '--choices', YN, '--settles', Qt, '--settles-if', 'Yes', '--stake', '3', '--urgency', '1']));
+      const Qt = firstId(F.sup(['ask', '--reasons', 'missing-info', '--question', t, '--goal', F.goal, '--recommendation', 'Yes', '--choices', YN, ...RATE]));
+      const Qs = firstId(F.sup(['ask', '--reasons', 'missing-info', '--question', s, '--goal', F.goal, '--recommendation', 'Yes', '--choices', YN, '--settles', Qt, '--settles-if', 'Yes', '--stake', '3', '--urgency', '1']));
       return Qs;
     };
     const Qs1 = pair(TEXTS[0], TEXTS[1]);
@@ -185,7 +185,7 @@ test("trust counts the owner's own agreement: a pick counts, words read or unrea
 test('asking again what the owner answered in their own words says to read them', () => {
   const F = threadsFixture('answer-words-reask');
   try {
-    const args = ['ask', '--question', TEXTS[3], '--recommendation', 'Yes', '--choices', YN, ...RATE];
+    const args = ['ask', '--reasons', 'missing-info', '--question', TEXTS[3], '--recommendation', 'Yes', '--choices', YN, ...RATE];
     const Q16 = firstId(F.sup(args));
     F.owner(['answer', Q16, 'sure, fine', '--in-words']);
     const r = F.run(F.old, args, SUP);

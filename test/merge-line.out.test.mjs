@@ -30,7 +30,7 @@ test('out of line, reading as today: each thing that takes a ticket out', () => 
   final(X, '1b', 2 * H);
   assert.equal(move(X).move, 'merge-line', 'two different reviewers');
   world(two);
-  sup(['ask', '--question', 'Which colour?', '--recommendation', 'Blue', '--blocks', X]);
+  sup(['ask', '--reasons', 'missing-info', '--question', 'Which colour?', '--recommendation', 'Blue', '--blocks', X]);
   let ms = movesNow();
   assert.deepEqual([move(X, ms).move, move('ch-02-b', ms).move], ['answer-question', 'merge-it'], 'an owner question');
   world(two);

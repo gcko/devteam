@@ -101,8 +101,8 @@ export function helpers(F, t) {
   // a call of the supervisor's, written as the kit would (hand mints no id for a decision or act)
   let calls = 0;
   const call = (type, more = {}) => { const id = `${type === 'decision' ? 'd' : 'a'}-20261118-0000001${String(++calls).padStart(2, '0')}-supervisor`; F.hand('supervisor', { id, type, class: 'release-scope', what: `call ${calls}`, ...(type === 'decision' ? { authority: 'rung', rung: 2 } : {}), ...more }, 3600000 - calls); return id; };
-  const ask = (T) => F.sup(['thread', 'ask', T, '--question', 'Which colour?', '--goal', F.goal, '--stake', '1', '--urgency', '1']);
-  const inboxAsk = () => F.sup(['ask', '--question', 'Ship on Friday?', '--goal', F.goal, '--stake', '1', '--urgency', '1']);
+  const ask = (T) => F.sup(['thread', 'ask', T, '--reasons', 'missing-info', '--question', 'Which colour?', '--goal', F.goal, '--stake', '1', '--urgency', '1']);
+  const inboxAsk = () => F.sup(['ask', '--reasons', 'missing-info', '--question', 'Ship on Friday?', '--goal', F.goal, '--stake', '1', '--urgency', '1']);
   const routed = (U) => F.turn(U).routed_to;
   const queue = () => F.run(['thread', 'list', '--waiting', '--responder'], RESPONDER).out;
   // a thread the owner opened agoMs ago, written by hand, so lines can be put before now in order;

@@ -73,7 +73,7 @@ test('next-moves A13: ticket rows: waits, start, the owner, merge, resume, block
   });
   await t.test('named in an open question\'s blocks: the owner\'s (T3)', () => {
     addTicket(P, 'ch-03-asked', 'rows');
-    const Q = P.ask(['--blocks', 'ch-03-asked', '--question', 'Which way for ch-03?', '--recommendation', 'left']);
+    const Q = P.ask(['--blocks', 'ch-03-asked', '--reasons', 'missing-info', '--question', 'Which way for ch-03?', '--recommendation', 'left']);
     const m = ticketMove(P, 'ch-03-asked');
     assert.equal(m.move, 'answer-question');
     assert.equal(m.holder, 'owner');
@@ -96,7 +96,7 @@ test('next-moves A13: ticket rows: waits, start, the owner, merge, resume, block
       // its wait: what it waits on, and its --until, which moveFindings reads to tell a lapsed hold
       assert.deepEqual(m.wait, { causes: [{ ref: 'external:the-vendor', words: 'the-vendor', state: 'open' }], until }, `its wait at ${at}`);
     }
-    const Q = P.ask(['--blocks', 'ch-04-held', '--question', 'Still wanted?', '--recommendation', 'yes']);
+    const Q = P.ask(['--blocks', 'ch-04-held', '--reasons', 'missing-info', '--question', 'Still wanted?', '--recommendation', 'yes']);
     const o = ticketMove(P, 'ch-04-held');
     assert.equal(o.move, 'answer-question');
     assert.equal(o.holder, 'owner');

@@ -32,7 +32,7 @@ function build() {
   const F = monoFixture('upkeep-file');
   FILE.F = F;
   const first = (s) => s.split('\n')[0].trim();
-  const Q = first(F.ok(F.old, ['ask', '--question', 'Ship it?', '--choices', '[{"label":"Yes"},{"label":"No"}]'], SUP));
+  const Q = first(F.ok(F.old, ['ask', '--reasons', 'missing-info', '--question', 'Ship it?', '--choices', '[{"label":"Yes"},{"label":"No"}]'], SUP));
   F.G = first(F.ok(F.old, ['goal', 'add', '--title', 'Alpha', '--priority', '1', '--from', Q], SUP));
   drop(F);
   fs.cpSync(path.join(F.old, RUN), path.join(F.base, 'run-as-built'), { recursive: true, preserveTimestamps: true });

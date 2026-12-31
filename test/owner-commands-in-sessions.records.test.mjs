@@ -270,10 +270,10 @@ test('the supervisor\'s records of the owner\'s words refuse in a session too, a
       const lines = added(before, snap());
       assert.ok(lines.some((x) => x.by === 'owner'), `O: ${what} writes an owner line: ${JSON.stringify(lines)}`);
     };
-    const asked = okAt(old, ['ask', '--question', 'Ship it?', '--recommendation', 'yes'], SUP);
+    const asked = okAt(old, ['ask', '--reasons', 'missing-info', '--question', 'Ship it?', '--recommendation', 'yes'], SUP);
     wrote(['answer', asked, 'yes', '--from-chat', '--said', 'yes, ship it'], PANE, 'answer --from-chat');
     const T = okAt(old, ['thread', 'new', '--title', 't', '--', 'hello'], {}).split('\n')[0];
-    const Qt = okAt(old, ['thread', 'ask', T, '--question', 'Tell the team?', '--recommendation', 'Yes', '--goal', goal, '--stake', '1', '--urgency', '1'], SUP).split('\n')[0];
+    const Qt = okAt(old, ['thread', 'ask', T, '--reasons', 'missing-info', '--question', 'Tell the team?', '--recommendation', 'Yes', '--goal', goal, '--stake', '1', '--urgency', '1'], SUP).split('\n')[0];
     const Ut = okAt(old, ['thread', 'say', T, '--', 'Yes'], {}).split('\n')[0];
     wrote(['answer', Qt, 'Yes', '--from-turn', Ut], SUP, 'answer --from-turn');
     const act = `a-${new Date().toISOString().replace(/\D/g, '').slice(0, 8)}-${new Date().toISOString().replace(/\D/g, '').slice(8, 17)}-supervisor`;

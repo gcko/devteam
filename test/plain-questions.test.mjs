@@ -24,7 +24,7 @@ test('ask: plain words, no asking about asking, credentials straight to a paste 
   const F = fleetFixture('plain-ask');
   const { old, ok, run } = F;
   try {
-    const refused = (question, re, why, ...opts) => { const r = run(old, ['ask', '--question', question, '--recommendation', 'yes', ...opts], SUP); assert.notEqual(r.status, 0, why); assert.match(r.err, re, why); };
+    const refused = (question, re, why, ...opts) => { const r = run(old, ['ask', '--reasons', 'missing-info', '--question', question, '--recommendation', 'yes', ...opts], SUP); assert.notEqual(r.status, 0, why); assert.match(r.err, re, why); };
     refused('Should I ask you for the Stripe API key?', /don't ask whether to ask/, 'a question about asking');
     refused('Do you want me to request access to the staging database?', /don't ask whether to ask/, 'the same, worded another way');
     for (const q of ['Want me to ask for the Stripe key?', 'Would it help if I asked you for the password?', 'Is it okay to ask for the staging password?', 'Do you mind if I ask for the deploy token?', 'Should I ask you to review the design first?']) refused(q, /don't ask whether to ask/, q);
@@ -34,10 +34,10 @@ test('ask: plain words, no asking about asking, credentials straight to a paste 
     refused('Should we move this release-scope call to next week?', /class name/, 'a class name in the question');
     refused('Can the worker run in its own worktree for this?', /kit's own word "worktree"/, 'kit jargon in the question');
     // the override: the question is about that very thing, so the named word stays, and only it
-    const po = run(old, ['ask', '--question', 'Can the worker run in its own git worktree for this?', '--plain-ok', 'worktree', '--recommendation', 'yes'], SUP);
+    const po = run(old, ['ask', '--reasons', 'missing-info', '--question', 'Can the worker run in its own git worktree for this?', '--plain-ok', 'worktree', '--recommendation', 'yes'], SUP);
     assert.equal(po.status, 0, po.err);
     assert.match(po.err, /--plain-ok worktree: the owner reads those words as they are/);
-    ok(old, ['ask', '--question', 'Should release-scope calls go ahead without you from now on?', '--plain-ok', 'release-scope', '--recommendation', 'yes'], SUP);
+    ok(old, ['ask', '--reasons', 'missing-info', '--question', 'Should release-scope calls go ahead without you from now on?', '--plain-ok', 'release-scope', '--recommendation', 'yes'], SUP);
     refused('Can the worktree use the trust ladder?', /kit's own word "trust ladder"/, 'a word not named stays refused', '--plain-ok', 'worktree');
     refused('Is q-20261101-120000000-supervisor still the right call?', /kit id/, 'ids never pass', '--plain-ok', 'q-20261101-120000000-supervisor');
     refused('Should I ask you for the deploy token?', /don't ask whether to ask/, 'asking about asking never passes', '--plain-ok', 'token');
@@ -46,8 +46,8 @@ test('ask: plain words, no asking about asking, credentials straight to a paste 
     // only when low confidence is the whole reason: a question asked for another reason stands on that
     ok(old, ['ask', '--question', 'Ship the billing page this week?', '--reasons', 'low-confidence', 'goals-conflict', '--confidence', '0.8', '--recommendation', 'yes'], SUP);
     // a word and its plural are one word to --plain-ok
-    ok(old, ['ask', '--question', 'Should each worker get its own git worktrees, one per repo?', '--plain-ok', 'worktree', '--recommendation', 'yes'], SUP);
-    ok(old, ['ask', '--question', 'Should the worker keep one git worktree per repo?', '--plain-ok', 'worktrees', '--recommendation', 'yes'], SUP);
+    ok(old, ['ask', '--reasons', 'missing-info', '--question', 'Should each worker get its own git worktrees, one per repo?', '--plain-ok', 'worktree', '--recommendation', 'yes'], SUP);
+    ok(old, ['ask', '--reasons', 'missing-info', '--question', 'Should the worker keep one git worktree per repo?', '--plain-ok', 'worktrees', '--recommendation', 'yes'], SUP);
     // a ticket the owner knows by what it is, never by its id
     ok(old, ['feature', 'add', 'pay', '--json', JSON.stringify({ title: 'pay', goals: [], stories: [] })], SUP);
     const plan = path.join(old, 'docs/devteam/project/log/plan-pay.jsonl');
@@ -55,20 +55,20 @@ test('ask: plain words, no asking about asking, credentials straight to a paste 
     fs.appendFileSync(plan, line({ id: 'pay-01-start', type: 'ticket', op: 'new', at: new Date().toISOString(), by: 'plan-pay', title: 'start', feature: 'pay', component: 'app', kind: 'build', size: 'S', risk: 'normal', serves: [], depends_on: [], touches: ['src/**'], done_when: ['its test passes in CI'] }));
     refused('Should pay-01-start ship before the billing page?', /names the ticket pay-01-start/, 'a ticket id in the question');
     refused('Should PAY-01-START ship first?', /names the ticket pay-01-start/, 'in any case');
-    ok(old, ['ask', '--question', 'Should the first payments ticket ship before the billing page?', '--ticket', 'pay-01-start', '--recommendation', 'yes'], SUP);
+    ok(old, ['ask', '--reasons', 'missing-info', '--question', 'Should the first payments ticket ship before the billing page?', '--ticket', 'pay-01-start', '--recommendation', 'yes'], SUP);
 
     // what still goes through: plain words, the stakes spelled out, and "should I" about the work itself
-    ok(old, ['ask', '--question', 'Should I ship the billing page this week, or wait for the design review?', '--recommendation', 'Ship it'], SUP);
-    ok(old, ['ask', '--question', 'What is at stake if we skip the migration?', '--recommendation', 'Run it'], SUP);
+    ok(old, ['ask', '--reasons', 'missing-info', '--question', 'Should I ship the billing page this week, or wait for the design review?', '--recommendation', 'Ship it'], SUP);
+    ok(old, ['ask', '--reasons', 'missing-info', '--question', 'What is at stake if we skip the migration?', '--recommendation', 'Run it'], SUP);
     // asking someone else, a product's own prompt, and the project's own paths are not the kit's business
     // a product question about other people asking, or the owner's own part in the process, is not asking whether to ask
-    for (const q of ['Should we let users request access to a workspace before they can see it?', 'Can we require users to ask for access before seeing billing?', 'Should we ask you to confirm each deploy in Slack as well?', 'Can we get a new API key from Stripe before launch?']) ok(old, ['ask', '--question', q, '--recommendation', 'yes'], SUP);
+    for (const q of ['Should we let users request access to a workspace before they can see it?', 'Can we require users to ask for access before seeing billing?', 'Should we ask you to confirm each deploy in Slack as well?', 'Can we get a new API key from Stripe before launch?']) ok(old, ['ask', '--reasons', 'missing-info', '--question', q, '--recommendation', 'yes'], SUP);
     refused('Can we get a new API key from you?', /don't ask for a credential in a decision's words/, 'a credential from the owner is still a paste box');
     refused('Should I ask you to post the deploy token as well?', /don't ask whether to ask/, 'a credential asked of the owner "as well" is still asking about asking');
-    for (const q of ['Should I ask the vendor for a refund on the unused seats?', 'Can we request a quota increase from AWS before launch?', 'Should we prompt users to log in again after the password change?', 'Should I request an API key from the vendor?', 'Should the app request access to contacts?', 'Would you give customers API keys on the free plan?', 'Should we send the API key in a header or a query param?', 'Do a dry-run/staging deploy first?']) ok(old, ['ask', '--question', q, '--recommendation', 'yes'], SUP);
+    for (const q of ['Should I ask the vendor for a refund on the unused seats?', 'Can we request a quota increase from AWS before launch?', 'Should we prompt users to log in again after the password change?', 'Should I request an API key from the vendor?', 'Should the app request access to contacts?', 'Would you give customers API keys on the free plan?', 'Should we send the API key in a header or a query param?', 'Do a dry-run/staging deploy first?']) ok(old, ['ask', '--reasons', 'missing-info', '--question', q, '--recommendation', 'yes'], SUP);
 
     // a credential named in a decision gets a nudge to the paste box; one with --secrets doesn't
-    const r = run(old, ['ask', '--question', 'Rotate the API keys after the leak?', '--recommendation', 'yes'], SUP);
+    const r = run(old, ['ask', '--reasons', 'missing-info', '--question', 'Rotate the API keys after the leak?', '--recommendation', 'yes'], SUP);
     assert.equal(r.status, 0);
     assert.match(r.err, /needs a credential. Ask for it directly: --kind owner-action with --secrets/);
     const s = run(old, ['ask', '--kind', 'owner-action', '--question', 'Post the staging Postgres password', '--context', 'Workers need it to run the import against staging.', '--secrets', JSON.stringify([{ name: 'STAGING_DB_PASSWORD', sink: 'file:.devteam-secrets/staging-db' }])], SUP);
@@ -76,15 +76,15 @@ test('ask: plain words, no asking about asking, credentials straight to a paste 
     assert.doesNotMatch(s.err, /needs a credential/);
 
     // a literal \n from a shell argument is a line break by the time it reaches the owner
-    const id = ok(old, ['ask', '--question', 'Which way should sign-in go?', '--context', 'Two ways:\\n- email links\\n- passwords', '--recommendation', 'email links'], SUP);
+    const id = ok(old, ['ask', '--reasons', 'missing-info', '--question', 'Which way should sign-in go?', '--context', 'Two ways:\\n- email links\\n- passwords', '--recommendation', 'email links'], SUP);
     assert.equal(json(ok(old, ['questions', '--id', id, '--json']))[0].context, 'Two ways:\n- email links\n- passwords');
     // only where it can be nothing else: not in code, a Windows path, an escaped backslash, or text with real breaks
-    const keep = (context) => assert.equal(json(ok(old, ['questions', '--id', ok(old, ['ask', '--question', 'Where should the build cache live?', '--context', context, '--recommendation', 'yes'], SUP), '--json']))[0].context, context);
+    const keep = (context) => assert.equal(json(ok(old, ['questions', '--id', ok(old, ['ask', '--reasons', 'missing-info', '--question', 'Where should the build cache live?', '--context', context, '--recommendation', 'yes'], SUP), '--json']))[0].context, context);
     keep('It is at C:\\new\\node_modules today.');
     keep('The check is `grep "\\n" out.txt`.');
     keep('Written \\\\n in the config.');
     keep('Line one\nand a literal \\n in line two.');
-    assert.match(run(old, ['ask', '--question', 'Ship it?', '--context', 'It is on q-20261101-120000000-supervisor.', '--recommendation', 'yes'], SUP).err, /--context names a kit id/);
+    assert.match(run(old, ['ask', '--reasons', 'missing-info', '--question', 'Ship it?', '--context', 'It is on q-20261101-120000000-supervisor.', '--recommendation', 'yes'], SUP).err, /--context names a kit id/);
   } finally { F.done(); }
 });
 
@@ -203,9 +203,9 @@ test('ask: a default where one is allowed, or --no-default with the reason', () 
     none(['--kind', 'clarification', '--class', 'release-production', '--question', 'Is version 2 meant for every customer?', '--recommendation', 'yes'], 'a clarification in a class on rung 1');
     none(['--kind', 'one-way-door', '--question', 'Switch the database to Postgres?', '--recommendation', 'yes'], 'a one-way door');
     none(['--kind', 'owner-action', '--question', 'Please renew the certificate'], 'an owner-action');
-    none(['--question', 'Should the billing page ship this week?', '--recommendation', 'yes'], 'an owner-decision in no ladder class');
+    none(['--reasons', 'missing-info', '--question', 'Should the billing page ship this week?', '--recommendation', 'yes'], 'an owner-decision in no ladder class');
     // where nothing needs one, --no-default is left off, with a warning
-    const r = run(old, ['ask', '--question', 'Should the invoices page ship this week?', '--recommendation', 'yes', '--no-default', 'because'], SUP);
+    const r = run(old, ['ask', '--reasons', 'missing-info', '--question', 'Should the invoices page ship this week?', '--recommendation', 'yes', '--no-default', 'because'], SUP);
     assert.equal(r.status, 0, r.err);
     assert.match(r.err, /--no-default is for a question that would otherwise need a --default; this one doesn't, so it is left off/);
     assert.equal(json(ok(old, ['log', '--id', r.out.trim(), '--json']))[0].no_default, undefined);

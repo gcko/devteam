@@ -33,7 +33,7 @@ test('the Inbox in the panel (part 6 of 9: /view/)', { skip: SKIP, timeout: 6000
     F.g(['add', '-A', dir], F.old);
     F.g(['commit', '-qm', 'artifact: viewer-mock'], F.old);
     F.g(['push', '-q', 'origin', 'main'], F.old);
-    F.sup(['ask', '--question', 'Which way?', '--choices', '[{"label":"Left"},{"label":"Right"}]', '--goal', F.goal, '--stake', '1', '--urgency', '1']);
+    F.sup(['ask', '--reasons', 'missing-info', '--question', 'Which way?', '--choices', '[{"label":"Left"},{"label":"Right"}]', '--goal', F.goal, '--stake', '1', '--urgency', '1']);
     const later = cleanup(t);
     later(() => F.done());
     const { dash, port } = await dashboardOnFreePort(F.old, F.env({}));

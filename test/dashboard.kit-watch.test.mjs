@@ -227,7 +227,7 @@ test('kit watch: a press whose command is still typing holds the restart', { ski
   const port = await freePort();
   const d = await loopedDashboard(F, port, { PATH: `${bin}${path.delimiter}${env.PATH}` });
   const first = d.starts()[0].pid;
-  const q = T.sup(['ask', '--question', 'Ship it?', '--choices', '[{"label":"Yes"},{"label":"No"}]']);
+  const q = T.sup(['ask', '--reasons', 'missing-info', '--question', 'Ship it?', '--choices', '[{"label":"Yes"},{"label":"No"}]']);
   const { buf, req, answered } = kwPost(port, '/api/answer', { id: q, answer: 'Yes' });
   req.end(buf);
   const r = await answered;

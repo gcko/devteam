@@ -224,7 +224,7 @@ test('a ticket/ or plan/ checkout is a session by its full branch ref, and a det
       const before = snap();
       okAt(old, PROBLEM, SUP);
       assert.ok(added(before, snap()).some((x) => x.by === 'supervisor' && x.type === 'problem'), "O: the supervisor's own write from the main checkout");
-      const asked = okAt(old, ['ask', '--question', 'Ship it?', '--recommendation', 'yes'], SUP);
+      const asked = okAt(old, ['ask', '--reasons', 'missing-info', '--question', 'Ship it?', '--recommendation', 'yes'], SUP);
       const mid = snap();
       okAt(old, ['answer', asked, 'yes', '--from-chat', '--said', 'yes, ship it'], SUP);
       assert.ok(added(mid, snap()).some((x) => x.by === 'owner'), "O: the supervisor's record of the owner's words from the main checkout");

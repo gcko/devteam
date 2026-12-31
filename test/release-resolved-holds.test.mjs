@@ -83,7 +83,7 @@ before(() => {
   // left alone
   add('rh-20-owner');
   F.hand('owner', { type: 'ticket', op: 'set', id: 'rh-20-owner', held: DONE, held_for: ['rh-01-base'] }, 0);
-  const ask = (q, more = []) => firstId(P.sup(['ask', '--question', q, '--choices', YN, '--recommendation', 'Yes', ...more, ...RATE]));
+  const ask = (q, more = []) => firstId(P.sup(['ask', '--reasons', 'missing-info', '--question', q, '--choices', YN, '--recommendation', 'Yes', ...more, ...RATE]));
   const qYes = ask('Go on with the first?');
   const qNo = ask('Go on with the second?');
   const qDef = ask('Go on with the third?', ['--default', 'Yes']);

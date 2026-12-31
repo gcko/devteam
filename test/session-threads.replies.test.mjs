@@ -105,7 +105,7 @@ test("kit-109 session-bound threads: who may reply; authority stays with the sup
   // ---- done-when 4: authority stays with the supervisor
   await t.test("S4a: a session's reply after the owner's answer to the supervisor's question leaves that turn owed to the supervisor", () => {
     const { T } = F.newThread(item('planner:other'));
-    F.sup(['thread', 'ask', T, '--question', 'Two tiers?', '--options', 'Yes', 'No']);
+    F.sup(['thread', 'ask', T, '--reasons', 'missing-info', '--question', 'Two tiers?', '--options', 'Yes', 'No']);
     F.say(T, 'Yes, two');
     F.run(F.old, ['thread', 'reply', T, 'Noted'], PLANNER('other'));
     F.hand('plan-other', { type: 'turn', thread: T, text: 'Noted, by hand' }, 0, `plan-other-${month()}.jsonl`);
@@ -115,7 +115,7 @@ test("kit-109 session-bound threads: who may reply; authority stays with the sup
   // a session turn as the build writes it, by hand so it exists on main too (where it is dropped)
   const su = F.hand(W, { type: 'turn', thread: tw.T, text: 'Yes, merge it. That was the wrong call.' }, 500, `${W}.jsonl`);
   await t.test("S4b: answer --from-turn citing a session's turn is refused", () => {
-    const q = F.sup(['ask', '--question', 'Go?', '--options', 'Yes', 'No']);
+    const q = F.sup(['ask', '--reasons', 'missing-info', '--question', 'Go?', '--options', 'Yes', 'No']);
     assert.match(F.fails(['answer', q, 'Yes', '--from-turn', su], SUP), new RegExp(`that turn is the ${W}'s; only the owner's words settle a question`));
   });
   await t.test("S4c: correct --from-turn citing a session's turn is refused", () => {
@@ -123,7 +123,7 @@ test("kit-109 session-bound threads: who may reply; authority stays with the sup
     assert.match(F.fails(['correct', d, '--from-turn', su, '--said', 'That was the wrong call.'], SUP), new RegExp(`that turn is the ${W}'s; only the owner's words correct a call`));
   });
   await t.test('S4d: a session can\'t run thread ask', () => {
-    assert.match(Object.values(F.run(F.old, ['thread', 'ask', tw.T, '--question', 'Q?', '--options', 'a', 'b'], WORKER(W))).join(' '), /thread ask: the supervisor does this/);
+    assert.match(Object.values(F.run(F.old, ['thread', 'ask', tw.T, '--reasons', 'missing-info', '--question', 'Q?', '--options', 'a', 'b'], WORKER(W))).join(' '), /thread ask: the supervisor does this/);
   });
   await t.test('S4e: a session can\'t run thread ready', () => {
     assert.match(Object.values(F.run(F.old, ['thread', 'ready', tw.T, '--outcome', 'done'], WORKER(W))).join(' '), /thread ready: the supervisor does this/);

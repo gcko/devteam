@@ -33,7 +33,7 @@ test('the order is computed: a goal judged again, a ticket merged, a goal parked
     const claimed = ask('Urgent, it says?', '--goal', G, '--stake', '1', '--urgency', '3');
     assert.deepEqual([rank(claimed).parts.urgency, rank(claimed).parts.urgency_given, rank(claimed).score], [2, 3, 8]);
     assert.match(rank(claimed).sum, /urgency 2 \(rated 3, counted as 2: it holds up no waiting ticket or open incident and has no default\)/);
-    assert.match(run(old, ['ask', '--question', 'x?', '--goal', G, '--stake', '1', '--urgency', '3'], SUP).err, /urgency 3 says work is stopped on it now: it counts as 3 only while --blocks names a ticket that is waiting/);
+    assert.match(run(old, ['ask', '--reasons', 'missing-info', '--question', 'x?', '--goal', G, '--stake', '1', '--urgency', '3'], SUP).err, /urgency 3 says work is stopped on it now: it counts as 3 only while --blocks names a ticket that is waiting/);
     // a default: the fleet goes on at the deadline, so half; and the chip says so before the goal's
     const defaulted = ask('Ship behind a flag?', '--goal', G, '--recommendation', 'yes', '--default', 'yes', '--stake', '2', '--urgency', '3');
     const d = rank(defaulted);

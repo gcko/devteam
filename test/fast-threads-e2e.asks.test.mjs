@@ -13,7 +13,7 @@ test('fast threads end to end (kit-107): E4, E5 and E6', { skip: NO_TMUX, timeou
 
   await it('E4 a turn in a thread holding the supervisor\'s open thread ask question is routed_to supervisor, and stays so after it closes', () => {
     const n = opened('Colours', `goal:${F.goal}`);
-    const Q = F.sup(['thread', 'ask', n.T, '--question', 'Which colour for the button?', '--goal', F.goal, '--stake', '1', '--urgency', '1']).split('\n')[0];
+    const Q = F.sup(['thread', 'ask', n.T, '--reasons', 'missing-info', '--question', 'Which colour for the button?', '--goal', F.goal, '--stake', '1', '--urgency', '1']).split('\n')[0];
     assert.match(Q, /^q-/);
     const before = stubLog().length;
     const s = F.say(n.T, 'Blue, I think.');
@@ -35,7 +35,7 @@ test('fast threads end to end (kit-107): E4, E5 and E6', { skip: NO_TMUX, timeou
     const s = answered(n.T, 'Merge the dashboard PR.');
     const relay = s.reply;
     assert.match(relay.text, /^Passed to the supervisor/, 'the stub relayed it');
-    const Q = F.sup(['thread', 'ask', n.T, '--turn', s.U, '--question', 'Merge the dashboard PR now?', '--recommendation', 'Yes', '--goal', F.goal, '--stake', '1', '--urgency', '1']).split('\n')[0];
+    const Q = F.sup(['thread', 'ask', n.T, '--turn', s.U, '--reasons', 'missing-info', '--question', 'Merge the dashboard PR now?', '--recommendation', 'Yes', '--goal', F.goal, '--stake', '1', '--urgency', '1']).split('\n')[0];
     assert.match(Q, /^q-/);
     const no = sup(['answer', Q, 'Yes', '--from-turn', relay.id, '--said', 'Merge the dashboard PR.']);
     assert.notEqual(no.status, 0, 'citing the stub\'s turn is refused');
@@ -49,7 +49,7 @@ test('fast threads end to end (kit-107): E4, E5 and E6', { skip: NO_TMUX, timeou
   await it('E6 thread ask --turn, then "No, hold off.": answer --from-turn --said is refused without --seen-turn; with it, answer_seen, and the answer stands', () => {
     const n = opened('Release day', `goal:${F.goal}`);
     const s = answered(n.T, 'Ship the release notes today.');
-    const Q = F.sup(['thread', 'ask', n.T, '--turn', s.U, '--question', 'Ship the notes today?', '--recommendation', 'Yes', '--goal', F.goal, '--stake', '1', '--urgency', '1']).split('\n')[0];
+    const Q = F.sup(['thread', 'ask', n.T, '--turn', s.U, '--reasons', 'missing-info', '--question', 'Ship the notes today?', '--recommendation', 'Yes', '--goal', F.goal, '--stake', '1', '--urgency', '1']).split('\n')[0];
     const later = F.say(n.T, 'No, hold off.');
     const no = sup(['answer', Q, 'Yes', '--from-turn', s.U, '--said', 'Ship the release notes today.']);
     assert.notEqual(no.status, 0, 'refused without --seen-turn');

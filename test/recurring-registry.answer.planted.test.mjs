@@ -15,7 +15,7 @@ import { QID, check, setup, refused, passes } from './fixtures/recurring-registr
 // the helpers the round-18 tests share (final-18b)
 const threadKit = (T) => ({
   tAsk: (tid, name, job) => { const r = T.run(['thread', 'ask', tid, '--class', 'recurring-edit', '--question', `Add ${name}?`, '--recommendation', 'Yes', '--change', JSON.stringify({ recurring: { [name]: job } })]); passes(r); return QID.exec(r.out)[0]; },
-  pAsk: (tid, words) => { const r = T.run(['thread', 'ask', tid, '--question', words, '--recommendation', 'Yes']); passes(r); return QID.exec(r.out)[0]; },
+  pAsk: (tid, words) => { const r = T.run(['thread', 'ask', tid, '--reasons', 'missing-info', '--question', words, '--recommendation', 'Yes']); passes(r); return QID.exec(r.out)[0]; },
   say: (tid, w) => T.ok(['thread', 'say', tid, w], {}).split('\n')[0],
   newT: (title) => T.ok(['thread', 'new', title, '--title', title], {}).split('\n')[0],
   job: (n) => check({ title: `${n} job`, run: `echo ${n}` }),
@@ -126,7 +126,7 @@ test('A5: a question shown in the Yes\'s thread by a turn (thread reply --refs q
       assert.equal(Object.hasOwn(T.mainJobs(), name), false, `${name} did not land`);
     };
     // H1: an Inbox question (no thread), shown in t1
-    const ra = T.run(['ask', '--question', 'Also restart the dashboard?', '--recommendation', 'Yes']);
+    const ra = T.run(['ask', '--reasons', 'missing-info', '--question', 'Also restart the dashboard?', '--recommendation', 'Yes']);
     passes(ra);
     shownCase('h1', QID.exec(ra.out)[0], newT('Jobs'));
     // H1b: a question asked in another thread, shown in t1

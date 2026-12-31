@@ -90,7 +90,7 @@ before(async () => {
   // A: an owner turn, then the supervisor's turn asking a question the owner has answered since (final-1 F2): the chat
   // draws that turn folded, as the You picked card
   W.A = dt(['thread', 'new', '--', 'About the receipt wording'], null).match(/t-\S+/)[0];
-  W.qA = dt(['thread', 'ask', W.A, '--question', 'Say receipt or invoice?', '--choices', '[{"label":"Receipt"},{"label":"Invoice"}]', '--stake', '1', '--urgency', '1']).match(/q-\S+/)[0];
+  W.qA = dt(['thread', 'ask', W.A, '--reasons', 'missing-info', '--question', 'Say receipt or invoice?', '--choices', '[{"label":"Receipt"},{"label":"Invoice"}]', '--stake', '1', '--urgency', '1']).match(/q-\S+/)[0];
   dt(['answer', W.qA, 'Receipt'], null);
   W.uAsk = JSON.parse(dt(['thread', 'show', W.A, '--json'])).turns.find((u) => u.question === W.qA)?.id;
   assert.ok(W.uAsk, 'A has the turn that asks');
