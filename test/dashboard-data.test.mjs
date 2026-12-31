@@ -145,9 +145,9 @@ test('each blocked item names the question holding it', { timeout: 300000 }, asy
   F.sup(['feature', 'add', 'hb-other', '--json', JSON.stringify({ title: 'HB other', goals: [g2], stories: [{ id: 'HB-S2', text: 'y', release: 'v1.0.0' }] })]);
   tk('app-05-e', 'hb-other', 'HB-S2');
 
-  const qa = firstId(F.sup(['ask', '--blocks', 'app-01-a', '--question', 'Which tax table for a?', '--recommendation', 'the new one', '--stake', '3', '--urgency', '3']));
-  const qb = firstId(F.sup(['ask', '--ticket', 'app-02-b', '--question', 'Ship b before the billing page?', '--recommendation', 'yes', '--stake', '2', '--urgency', '2']));
-  const qa2 = firstId(F.sup(['ask', '--blocks', 'app-01-a', '--question', 'Which currency does a show first?', '--recommendation', 'dollars', '--stake', '1', '--urgency', '1']));
+  const qa = firstId(F.sup(['ask', '--blocks', 'app-01-a', '--reasons', 'missing-info', '--question', 'Which tax table for a?', '--recommendation', 'the new one', '--stake', '3', '--urgency', '3']));
+  const qb = firstId(F.sup(['ask', '--ticket', 'app-02-b', '--reasons', 'missing-info', '--question', 'Ship b before the billing page?', '--recommendation', 'yes', '--stake', '2', '--urgency', '2']));
+  const qa2 = firstId(F.sup(['ask', '--blocks', 'app-01-a', '--reasons', 'missing-info', '--question', 'Which currency does a show first?', '--recommendation', 'dollars', '--stake', '1', '--urgency', '1']));
   // a planner whose goal has an open question (P1-13): its branch isn't on main
   const { goal: g3, question: qg } = F.approval();
   const wt = path.join(F.base, 'plan-hb-plan');
@@ -219,7 +219,7 @@ test('each blocked item names the question holding it', { timeout: 300000 }, asy
   F.sup(['ticket', 'release', 'app-01-a']);
   assert.deepEqual(wordA(), ['waiting-on-supervisor'], 'released: waiting on the supervisor again');
   // a question that blocks it: no finding
-  F.sup(['ask', '--blocks', 'app-03-c', '--question', 'May c drop the legacy export?', '--recommendation', 'drop it', '--stake', '2', '--urgency', '2']);
+  F.sup(['ask', '--blocks', 'app-03-c', '--reasons', 'missing-info', '--question', 'May c drop the legacy export?', '--recommendation', 'drop it', '--stake', '2', '--urgency', '2']);
   assert.deepEqual(bwq('app-03-c'), [], 'a question names app-03-c');
   // a ticket blocked on a running goal, then parked with its goal (P2-3, P1-4)
   handLine(F, 'app-05-e', { type: 'phase', to: 'blocked' }, 5 * 60000, 'app-05-e.jsonl');
@@ -229,7 +229,7 @@ test('each blocked item names the question holding it', { timeout: 300000 }, asy
   assert.ok(!all.some((f) => ['blocked-without-question', 'blocked'].includes(f.kind) && f.subject === 'app-05-e'), 'parked with its goal, it waits by choice');
   // a question on a let-go goal holds nothing (spec, edge cases)
   F.owner(['goal', 'decide', g2, 'let-go', '--owner']);
-  F.sup(['ask', '--blocks', 'app-05-e', '--question', 'Should e keep the old receipts?', '--recommendation', 'keep them', '--stake', '1', '--urgency', '2']);
+  F.sup(['ask', '--blocks', 'app-05-e', '--reasons', 'missing-info', '--question', 'Should e keep the old receipts?', '--recommendation', 'keep them', '--stake', '1', '--urgency', '2']);
   assert.equal(heldBy('app-05-e'), null, 'a question on a let-go goal holds nothing');
 
   // the planner: not blocked yet; then blocked while its goal's open question holds it: no finding (F2)
@@ -251,7 +251,7 @@ test('each blocked item names the question holding it', { timeout: 300000 }, asy
   // app-01-a, still awaiting the word: an open question on a parked goal names it, so the owner's
   // Inbox holds it (heldByMap), though it isn't one of the owner questions it reads blocked on
   assert.deepEqual(wordA(), ['waiting-on-supervisor'], 'still waiting on the supervisor');
-  const qp = firstId(F.sup(['ask', '--goal', g3, '--blocks', 'app-01-a', '--question', 'Does a wait for the plan?', '--recommendation', 'yes', '--stake', '1', '--urgency', '1']));
+  const qp = firstId(F.sup(['ask', '--goal', g3, '--blocks', 'app-01-a', '--reasons', 'missing-info', '--question', 'Does a wait for the plan?', '--recommendation', 'yes', '--stake', '1', '--urgency', '1']));
   assert.equal(heldBy('app-01-a'), qp, 'the question holds it');
   assert.deepEqual(wordA(), [], 'held by a question: nothing for the supervisor');
   F.sup(['withdraw', qp, '--reason', 'test']);

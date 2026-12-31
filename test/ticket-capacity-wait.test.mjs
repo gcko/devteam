@@ -174,7 +174,7 @@ test('W6: a hold, an open question, a dependency and a goal on hold say why it w
   refused(['ticket', 'wait', A, '--for', 'capacity', '--reason', WHY], /ch-01-a is held/);
   ok(old, ['ticket', 'release', A], SUP);
   assert.ok(about(A).includes('high capacity-wait'), 'released (the control)');
-  const q = first(ok(old, ['ask', '--blocks', A, '--question', 'May the first ticket use the new vendor?', '--kind', 'owner-decision', '--recommendation', 'Yes', '--choice', 'Yes', '--choice', 'No', '--context', 'It changes what the first ticket builds.', '--no-default', 'only the owner can say'], SUP));
+  const q = first(ok(old, ['ask', '--blocks', A, '--reasons', 'missing-info', '--question', 'May the first ticket use the new vendor?', '--kind', 'owner-decision', '--recommendation', 'Yes', '--choice', 'Yes', '--choice', 'No', '--context', 'It changes what the first ticket builds.', '--no-default', 'only the owner can say'], SUP));
   assert.equal(move(A).ref?.id, q, 'an open question that blocks it is its move');
   assert.ok(!about(A).includes('high capacity-wait'), 'the owner is asked');
   ok(old, ['withdraw', q, '--reason', 'decided another way'], SUP);

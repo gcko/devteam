@@ -93,7 +93,7 @@ function world(name) {
 }
 const refused = (r, re, what) => { assert.notEqual(r.status, 0, `${what}: not refused: ${r.out}`); assert.match(r.err, re, what); };
 const act = (cls, refs, ...f) => ['act', '--class', cls, ...(refs ? ['--refs', refs] : []), ...f, '--', 'did it'];
-const ASK = (...f) => ['ask', '--question', 'Should the form keep its one page?', '--recommendation', 'Keep one page', '--stake', '1', '--urgency', '1', ...f];
+const ASK = (...f) => ['ask', '--reasons', 'missing-info', '--question', 'Should the form keep its one page?', '--recommendation', 'Keep one page', '--stake', '1', '--urgency', '1', ...f];
 
 // the arguments a shell gives the printed command: what a paste of it would run with
 const argsOf = (out) => spawnSync('sh', ['-c', `set -- ${out.split('\n  next: ')[1]}; for a; do printf '%s\\0' "$a"; done`], { encoding: 'utf8', cwd: F.old }).stdout.split('\0').slice(0, -1);

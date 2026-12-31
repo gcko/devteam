@@ -12,7 +12,7 @@ test('fast threads end to end (kit-107): E7, E8 and E9', { skip: NO_TMUX, timeou
   await E0(c);
 
   await it('E7 the supervisor\'s thread new about a question: the owner\'s "yes" is routed_to supervisor and settles it; an unprompted supervisor turn is refused', () => {
-    const Q = F.sup(['ask', '--question', 'Ship on Friday?', '--goal', F.goal, '--stake', '1', '--urgency', '1']).split('\n')[0];
+    const Q = F.sup(['ask', '--reasons', 'missing-info', '--question', 'Ship on Friday?', '--goal', F.goal, '--stake', '1', '--urgency', '1']).split('\n')[0];
     const keys = F.P.typed();
     const before = stubLog().length;
     const T7 = F.sup(['thread', 'new', '--title', 'Friday', '--subject', JSON.stringify({ kind: 'item', ref: `question:${Q}` }), '--', 'Shall we ship on Friday?']).split('\n')[0];

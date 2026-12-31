@@ -166,9 +166,9 @@ test('waits A14: a ticket\'s from, a chore\'s --for and a question\'s --evidence
   });
 
   await t.test('ask --evidence', () => {
-    const r = P.F.run(P.F.old, ['ask', '--question', 'Ship the export button now?', '--recommendation', 'yes', '--evidence', o], SUP);
+    const r = P.F.run(P.F.old, ['ask', '--reasons', 'missing-info', '--question', 'Ship the export button now?', '--recommendation', 'yes', '--evidence', o], SUP);
     assert.equal(r.status, 0, r.err);
-    refused(P.F.run(P.F.old, ['ask', '--question', 'Ship it later?', '--recommendation', 'yes', '--evidence', ghost], SUP), new RegExp(ghost), 'ask, an o- id not in the log');
+    refused(P.F.run(P.F.old, ['ask', '--reasons', 'missing-info', '--question', 'Ship it later?', '--recommendation', 'yes', '--evidence', ghost], SUP), new RegExp(ghost), 'ask, an o- id not in the log');
   });
 });
 
@@ -229,7 +229,7 @@ test('waits A15: an uncited follow-up is the supervisor\'s (F2), never owed; cit
 
   await t.test('cited by an open question: the owner\'s answer; answered, it ends', () => {
     const o = followUp(P, 'fu-20-found', 'the dark theme was left for later');
-    const Q = P.ask(['--question', 'Build the dark theme now?', '--recommendation', 'yes', '--evidence', o]);
+    const Q = P.ask(['--reasons', 'missing-info', '--question', 'Build the dark theme now?', '--recommendation', 'yes', '--evidence', o]);
     const m = followUpMove(P, o);
     assert.equal(m?.holder, 'owner', JSON.stringify(m));
     assert.equal(m.words, 'Answer: Build the dark theme now?');

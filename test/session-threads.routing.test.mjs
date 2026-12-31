@@ -102,7 +102,7 @@ test("kit-109 session-bound threads: routing to the live session; falling throug
   });
   await t.test("S2j: a thread holding the supervisor's open thread ask question goes to the supervisor first", () => {
     const { T } = F.newThread(item(`ticket:${X}`));
-    F.sup(['thread', 'ask', T, '--question', 'Ship it?', '--options', 'Yes', 'No']);
+    F.sup(['thread', 'ask', T, '--reasons', 'missing-info', '--question', 'Ship it?', '--options', 'Yes', 'No']);
     assert.equal(F.lineOf(F.say(T, 'Yes')).routed_to, 'supervisor');
     F.owner(['thread', 'resolve', T], F.OWN);
   });

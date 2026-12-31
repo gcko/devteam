@@ -104,7 +104,7 @@ test('the dashboard measure: the Inbox in the panel at three sizes', { skip: can
   const root = lib.bareProject(base, 'measure-inbox');
   lib.inboxFixture(root, env);
   const choices = [{ label: 'Keep the link', detail: LONG_LINK }, { label: 'Drop it' }];
-  const r = spawnSync(process.execPath, [path.join(root, 'docs/devteam/scripts/devteam.mjs'), 'ask', '--question', 'Keep the long link?', '--choices', JSON.stringify(choices), '--stake', '1', '--urgency', '1'], { cwd: root, env: { ...env, DEVTEAM_ROLE: 'supervisor' }, encoding: 'utf8' });
+  const r = spawnSync(process.execPath, [path.join(root, 'docs/devteam/scripts/devteam.mjs'), 'ask', '--reasons', 'missing-info', '--question', 'Keep the long link?', '--choices', JSON.stringify(choices), '--stake', '1', '--urgency', '1'], { cwd: root, env: { ...env, DEVTEAM_ROLE: 'supervisor' }, encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr);
   const { dash, port } = await lib.dashboardOnFreePort(root, env);
   later(() => dash.stop());

@@ -32,7 +32,7 @@ function make(F, kind) {
   n++;
   if (kind === 'goal') return idOf(F.sup(goalArgs(`Shared plans ${n}`)));
   if (kind === 'ticket') { const id = `web-${String(n).padStart(2, '0')}-made`; F.sup(['ticket', 'add', id, '--json', JSON.stringify({ title: `Made ticket ${n}`, feature: 'made', component: 'web', kind: 'build', size: 'S', risk: 'normal', serves: ['MD-S1'], depends_on: [], touches: ['src/**'], done_when: ['its test passes in CI'] })]); return id; }
-  return idOf(F.sup(['ask', '--question', `Which plan, ${n}?`, '--recommendation', 'Left', '--choices', '[{"label":"Left"},{"label":"Right"}]', ...RATE]));
+  return idOf(F.sup(['ask', '--reasons', 'missing-info', '--question', `Which plan, ${n}?`, '--recommendation', 'Left', '--choices', '[{"label":"Left"},{"label":"Right"}]', ...RATE]));
 }
 const show = (F, T) => JSON.parse(F.owner(['thread', 'show', T, '--json']));
 const reply = (F, T, ref, words = 'Done: I made it.', role = {}) => F.sup(['thread', 'reply', T, words, '--made', ref], role);
@@ -229,7 +229,7 @@ test('A11: after a move, the signed first turn still binds (thread ask --turn --
     const g = make(F, 'goal');
     F.ok(F.old, ['thread', 'reply', T, 'I made a goal of it.', '--made', `goal:${g}`], { ...BOX, ...F.SUP });
     assert.deepEqual(show(F, T).subject, item(`goal:${g}`));
-    const q = F.run(F.old, ['thread', 'ask', T, '--turn', U, '--paths', 'CODEOWNERS', '--question', 'Change CODEOWNERS as you asked?', '--goal', g, ...RATE, '--recommendation', 'Yes'], { ...BOX, ...F.SUP });
+    const q = F.run(F.old, ['thread', 'ask', T, '--turn', U, '--paths', 'CODEOWNERS', '--reasons', 'missing-info', '--question', 'Change CODEOWNERS as you asked?', '--goal', g, ...RATE, '--recommendation', 'Yes'], { ...BOX, ...F.SUP });
     assert.equal(q.status, 0, `the signed first turn binds: ${q.err}`);
   } finally { F.done(); }
 });

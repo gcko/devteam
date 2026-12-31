@@ -16,7 +16,7 @@ test('a goal-change question names its goal and a whole change, so the owner\'s 
   const F = threadsFixture('ask-spendable-goal');
   const show = () => json(F.owner(['goal', 'show', F.goal, '--json']));
   const asked = () => json(F.owner(['questions', '--all', '--json'])).length;
-  const ask = (question, ...more) => F.run(F.old, ['ask', '--question', question, '--recommendation', 'Yes', ...RATE, ...more], SUP);
+  const ask = (question, ...more) => F.run(F.old, ['ask', '--reasons', 'missing-info', '--question', question, '--recommendation', 'Yes', ...RATE, ...more], SUP);
   const change = (question, c, goal = F.goal) => ask(question, '--class', 'goal-change', '--goal', goal, '--change', JSON.stringify(c));
   const refused = (r, re, why) => { assert.notEqual(r.status, 0, `${why}: asked\n${r.out}`); assert.match(r.err, re, why); };
   try {
@@ -102,7 +102,7 @@ test('a one-way door\'s answer approves the plan: it names its ticket or goal, a
     assert.equal(plainNo.status, 0, `D1 a no marked false\n${plainNo.err}`);
     // other kinds are not doors: neither rule applies
     for (const more of [['--ticket', id, '--choices', choices({})], ['--blocks', id, '--choices', YN, '--recommendation', 'Yes', '--no-default', 'x']]) {
-      const od = F.run(old, ['ask', '--kind', 'owner-decision', '--question', `Which deck layout reads better (${more[0]})?`, '--recommendation', 'Shared password', ...RATE, ...more], SUP);
+      const od = F.run(old, ['ask', '--kind', 'owner-decision', '--reasons', 'missing-info', '--question', `Which deck layout reads better (${more[0]})?`, '--recommendation', 'Shared password', ...RATE, ...more], SUP);
       assert.equal(od.status, 0, `an owner-decision ${more[0]}\n${od.err}`);
     }
     // supervisor.md's worked door, as written there, passes

@@ -36,7 +36,7 @@ test('thread reply: an ask of the owner names its Inbox question', async (t) => 
   });
 
   await t.test('asked with thread ask, the question links the thread, and a reply showing it passes', () => {
-    const Q = firstId(F.sup(['thread', 'ask', T, '--question', 'Propose narrowing the measure to EU orders?', '--choices', YN, '--recommendation', 'Yes', ...RATE]));
+    const Q = firstId(F.sup(['thread', 'ask', T, '--reasons', 'missing-info', '--question', 'Propose narrowing the measure to EU orders?', '--choices', YN, '--recommendation', 'Yes', ...RATE]));
     const q = JSON.parse(F.sup(['questions', '--all', '--json'])).find((x) => x.id === Q);
     assert.equal(q.thread, T, 'the Inbox question names its thread');
     assert.match(F.sup(['thread', 'reply', T, 'Shall I propose it?', '--refs', `question:${Q}`]), /^u-/, 'one ask, one question shown');
@@ -57,7 +57,7 @@ test('thread reply: an ask of the owner names its Inbox question', async (t) => 
   });
 
   await t.test('--refs question:<id> counts only for a question open, or asked in this thread', () => {
-    const elsewhere = firstId(F.sup(['ask', '--question', 'Should the receipts go out in French first?', '--recommendation', 'Yes', '--choices', YN, ...RATE]));
+    const elsewhere = firstId(F.sup(['ask', '--reasons', 'missing-info', '--question', 'Should the receipts go out in French first?', '--recommendation', 'Yes', '--choices', YN, ...RATE]));
     F.sup(['withdraw', elsewhere, '--reason', 'moot']);
     const said = F.fails(['thread', 'reply', T, 'Ship the banner?', '--refs', `question:${elsewhere}`], { DEVTEAM_ROLE: 'supervisor' });
     assert.match(said, /- Ship the banner\?/, 'a closed question from elsewhere shows nothing asked');
@@ -93,7 +93,7 @@ test("stop-ok: the supervisor's window sends an unfiled ask back once", async (t
     const r = runNode(DT, ['stop-ok', ...args], { cwd, env, input: JSON.stringify(input) });
     return { status: r.status, err: r.stderr };
   };
-  const Q = firstId(F.sup(['ask', '--question', 'Is the Identity machine goal met?', '--recommendation', 'Yes', '--choices', YN, ...RATE]));
+  const Q = firstId(F.sup(['ask', '--reasons', 'missing-info', '--question', 'Is the Identity machine goal met?', '--recommendation', 'Yes', '--choices', YN, ...RATE]));
   const asks = `Merged both.\n\nOpen questions for you:\n- SOPS copy: go for the updated draft?\n- Fourthwall: what should I do first?\n- ${Q}: is the Identity machine goal met?`;
 
   await t.test('sent back once, naming each ask; a line with its question\'s id is filed', () => {

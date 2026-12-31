@@ -916,9 +916,9 @@ test('org-access A14: a dashboard served at View shows View only and sends no wr
   const root = bareProject(base, 'alpha');
   const env = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('DEVTEAM_') || k === 'DEVTEAM_HUB_PORT' || k === 'DEVTEAM_PORT_BASE')), HOME: base };
   const dt = (args) => { const r = spawnSync(process.execPath, [path.join(root, 'docs/devteam/scripts/devteam.mjs'), ...args], { cwd: root, env: { ...env, DEVTEAM_ROLE: 'supervisor' }, encoding: 'utf8', timeout: 60000 }); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
-  const Q = dt(['ask', '--question', 'Ship it?', '--choices', '[{"label":"Yes"},{"label":"No"}]']);
+  const Q = dt(['ask', '--reasons', 'missing-info', '--question', 'Ship it?', '--choices', '[{"label":"Yes"},{"label":"No"}]']);
   // a second, answered by the page moved to Full (the first stays open for the Full page)
-  const Q2 = dt(['ask', '--question', 'Ship that too?', '--choices', '[{"label":"Yes"},{"label":"No"}]']);
+  const Q2 = dt(['ask', '--reasons', 'missing-info', '--question', 'Ship that too?', '--choices', '[{"label":"Yes"},{"label":"No"}]']);
   // an artifact landed on main, for the viewer tab
   const art = path.join(root, 'docs/devteam/project/artifacts/view-mock');
   fs.mkdirSync(art, { recursive: true });

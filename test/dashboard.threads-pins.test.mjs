@@ -15,7 +15,7 @@ async function openThreadsPage(t, name) {
   const later = cleanup(t);
   const F = threadsFixture(name);
   later(() => F.done());
-  const Q0 = F.sup(['ask', '--question', 'Which way?', '--choices', '[{"label":"Left"},{"label":"Right"}]', '--goal', F.goal, '--stake', '1', '--urgency', '1']);
+  const Q0 = F.sup(['ask', '--reasons', 'missing-info', '--question', 'Which way?', '--choices', '[{"label":"Left"},{"label":"Right"}]', '--goal', F.goal, '--stake', '1', '--urgency', '1']);
   const { dash, port } = await dashboardOnFreePort(F.old, F.env({}));
   later(() => dash.stop());
   const chrome = await openChrome();

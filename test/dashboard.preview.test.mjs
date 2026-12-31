@@ -386,7 +386,7 @@ test("the Library's preview card opens the stage here and the viewer in a tab; a
   const app = await fakeApp();
   later(() => app.close());
   const name = /preview (\S+) /.exec(F.sup(['preview', String(app.port), '--label', 'Checkout']))[1];
-  F.sup(['ask', '--question', 'Does [[flow]] feel right?', '--choices', '[{"label":"Yes"},{"label":"No"}]', '--links', JSON.stringify([{ name: 'flow', title: 'The flow', preview: name }]), '--stake', '1', '--urgency', '1']);
+  F.sup(['ask', '--reasons', 'missing-info', '--question', 'Does [[flow]] feel right?', '--choices', '[{"label":"Yes"},{"label":"No"}]', '--links', JSON.stringify([{ name: 'flow', title: 'The flow', preview: name }]), '--stake', '1', '--urgency', '1']);
   const { dash, port } = await dashboardOnFreePort(F.old, F.env({}));
   later(() => dash.stop());
   const chrome = await openChrome();

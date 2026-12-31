@@ -443,6 +443,26 @@ export function askWriter(thread) {
   }
   return w;
 }
+// An owner-decision says why it is the owner's (supervisor.md §6): a class (the ladder or owner-only
+// change its answer approves, which the rung checks hold it to), or a reason that makes the call the
+// owner's (OWNERS_REASONS, as constitution.md's table has them). With neither, the owner can't tell
+// why it is theirs, so it is refused, never filled in by the kit. A --default alone doesn't count: with
+// no class no rung check runs, so silence could approve anything. Nor do low-confidence, below-rung or
+// trust-evidence alone (the reasons --detail allows or that need a class), nor a reason when the
+// table reads empty. The kit's own wordings (goal-met, registry-attest, merge-chore) carry a class; an
+// --acks yes or no (only the owner's own yes sets a finding aside), a --detail question (it holds
+// nothing up) and one carrying the owner's words asking for it (--owner-said) are left alone, as are
+// the other kinds.
+export function askWhyCheck({ kind, cls, reasons, known = [], def, ownerSaid, detail, acks }) {
+  if (kind !== 'owner-decision' || cls || ownerSaid || detail || acks) return;
+  const owners = OWNERS_REASONS.filter((r) => known.includes(r));
+  if (reasons.some((r) => owners.includes(r))) return;
+  const has = [
+    reasons.length ? `--reasons ${reasons.join(' ')} (${known.length ? 'none of them makes the call the owner\'s' : 'constitution.md\'s table of reasons reads empty, so no reason can be checked'})` : 'no --reasons',
+    def !== null ? `a --default with no --class (${String(def).trim() ? 'with no class no rung check runs, so silence could approve anything' : 'and it is blank'})` : null,
+  ].filter(Boolean);
+  die(`an owner-decision says why it is the owner's, and this one has no --class and ${has.join(', and ')}, so the owner can't tell why it is theirs (supervisor.md §6). Add to your command the one that is true:\n  --class <class>: the ladder or owner-only change their answer approves\n${owners.length ? `  --reasons <one that is true, from: ${owners.join(', ')}>\n` : ''}  --class <class> --default "<what you'll do on silence>"\nIf none is true, it is yours: decide it, log it (devteam.mjs decide) and go on`);
+}
 export function askClassCheck(cls) {
   if (cls == null) return;
   const L = ladder();
@@ -1087,6 +1107,8 @@ export function askLine({ thread, about, reask, save = appendLog } = {}) {
   if (rating.stake === undefined || rating.urgency === undefined) warn('rate it: --stake 1-3 --urgency 1-3, so the Inbox can put the most valuable question first (supervisor.md §6)');
   ratingWarnings({ ...rating, blocks, def });
   askPlainChecks({ q, context, kind, cls, secrets, reasons, confidence: flagNum('confidence'), recommendation, L });
+  // after the plain checks, so a reason refused for itself (low-confidence at 0.7 or more) says so first
+  askWhyCheck({ kind, cls, reasons, known, def, ownerSaid, detail, acks: flags.acks !== undefined });
   batchWarning({ kind, by, goal: flagStr('goal') ?? null });
   // the findings a Yes sets aside, live now; the owner reads each, and for how long, in the kit's words
   const acksAsked = askAcks();

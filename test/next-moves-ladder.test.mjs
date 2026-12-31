@@ -139,7 +139,7 @@ test('next-moves A20: an owed supervisor move raises its covering finding at hig
   // one whose cover the owner sets aside from the Inbox before its move is owed
   P.phase('ch-06-ruled', 'awaiting-word');
   // the owner holds this one: an open question blocks it (T3), covered by blocked-on-owner
-  P.sup(['ask', '--blocks', 'ch-02-asked', '--question', 'Which way for ch-02?', '--recommendation', 'left']);
+  P.sup(['ask', '--blocks', 'ch-02-asked', '--reasons', 'missing-info', '--question', 'Which way for ch-02?', '--recommendation', 'left']);
   P.phase('ch-02-asked', 'awaiting-word');
   // a quiet one: its goal is parked (T2), its worker awaiting the word all the same
   const G2 = P.goal('Parked work', 'parked', 2);
@@ -276,7 +276,7 @@ test('next-moves A21: a stuck move\'s finding is set aside only with the next st
     // held on an open question until tomorrow (a past --until is refused), then that date moved 13 days
     // back in the log: the hold's date has gone by, so it is the supervisor's move (T2b's review-hold),
     // owed at once and stalled for 12 days
-    const Q = first(P.sup(['ask', '--question', 'When does the vendor ship?', '--recommendation', 'next week']));
+    const Q = first(P.sup(['ask', '--reasons', 'missing-info', '--question', 'When does the vendor ship?', '--recommendation', 'next week']));
     P.sup(['ticket', 'hold', 'ch-12-held', '--reason', 'waiting on the vendor', '--for', 'external:the vendor', '--whole', 'all of it ships with the vendor', '--until', dateFromNow(DAY)]);
     heldUntil(P.old, 'ch-12-held', dateFromNow(-13 * DAY));
     const m = P.move('ticket:ch-12-held');

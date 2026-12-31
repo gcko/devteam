@@ -119,7 +119,7 @@ test('flash load: the dashboard\'s load, draw, stale, updated and held messages 
   for (const k of ['TMUX', 'TMUX_PANE']) delete env[k];
   const root = bareProject(base, 'flash-load');
   // one open Yes/No question (the owner's shape, its note shown), for R1-R4's Inbox note
-  const asked = spawnSync(process.execPath, [path.join(root, 'docs/devteam/scripts/devteam.mjs'), 'ask', '--question', 'Ship the reload?', '--choices', JSON.stringify([{ label: 'Yes' }, { label: 'No' }])], { cwd: root, env: { ...env, DEVTEAM_ROLE: 'supervisor' }, encoding: 'utf8', timeout: 120000 });
+  const asked = spawnSync(process.execPath, [path.join(root, 'docs/devteam/scripts/devteam.mjs'), 'ask', '--reasons', 'missing-info', '--question', 'Ship the reload?', '--choices', JSON.stringify([{ label: 'Yes' }, { label: 'No' }])], { cwd: root, env: { ...env, DEVTEAM_ROLE: 'supervisor' }, encoding: 'utf8', timeout: 120000 });
   assert.equal(asked.status, 0, asked.stderr);
   const Q = asked.stdout.trim().split('\n')[0];
   const { dash, port } = await dashboardOnFreePort(root, env);

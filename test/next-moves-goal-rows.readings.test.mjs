@@ -136,23 +136,23 @@ test('next-moves: a question on a shared goal about another feature\'s ticket is
   P.feature('other', G);
   P.ticket('ch-91-other', 'other');
   P.planner('pmine', G);
-  P.ask(['--goal', G, '--blocks', 'ch-91-other', '--question', 'Which vendor for the other ticket?', '--recommendation', 'the first']);
+  P.ask(['--goal', G, '--blocks', 'ch-91-other', '--reasons', 'missing-info', '--question', 'Which vendor for the other ticket?', '--recommendation', 'the first']);
   const pl = json(P.F.ok(P.F.old, ['dashboard-data'])).planners.find((x) => x.feature === 'pmine');
   assert.deepEqual(pl.waiting_on_owner, []);
   assert.equal(P.need('planner:pmine').move, 'planning');
   // linking another plan branch, or approving only another feature's tickets: other work's too
   P.planner('pother', G);
-  P.ask(['--goal', G, '--question', 'Is the other design right?', '--recommendation', 'yes', '--links', JSON.stringify([{ title: 'the other design', path: 'docs/devteam/project/log/plan-pother.jsonl', ref: 'plan/pother' }])]);
+  P.ask(['--goal', G, '--reasons', 'missing-info', '--question', 'Is the other design right?', '--recommendation', 'yes', '--links', JSON.stringify([{ title: 'the other design', path: 'docs/devteam/project/log/plan-pother.jsonl', ref: 'plan/pother' }])]);
   P.ticket('ch-92-other', 'other');
-  P.ask(['--kind', 'owner-decision', '--goal', G, '--question', 'Ship both other tickets?', '--recommendation', 'yes', '--approves', 'ch-91-other,ch-92-other']);
+  P.ask(['--kind', 'owner-decision', '--goal', G, '--reasons', 'missing-info', '--question', 'Ship both other tickets?', '--recommendation', 'yes', '--approves', 'ch-91-other,ch-92-other']);
   assert.deepEqual(json(P.F.ok(P.F.old, ['dashboard-data'])).planners.find((x) => x.feature === 'pmine').waiting_on_owner, [], 'a linked plan branch and approved tickets of other work');
   // naming one of its own feature's tickets beside another's: its wait
   P.feature('pmine', G);
   P.ticket('ch-93-mine', 'pmine');
-  const M = P.ask(['--goal', G, '--blocks', 'ch-93-mine', 'ch-91-other', '--question', 'Which order for the two?', '--recommendation', 'mine first']);
+  const M = P.ask(['--goal', G, '--blocks', 'ch-93-mine', 'ch-91-other', '--reasons', 'missing-info', '--question', 'Which order for the two?', '--recommendation', 'mine first']);
   assert.deepEqual(json(P.F.ok(P.F.old, ['dashboard-data'])).planners.find((x) => x.feature === 'pmine').waiting_on_owner, [M], 'one of its own tickets makes it its wait');
   P.owner(['answer', M, 'mine first']);
-  const Q = P.ask(['--goal', G, '--question', 'Which users first?', '--recommendation', 'admins']);
+  const Q = P.ask(['--goal', G, '--reasons', 'missing-info', '--question', 'Which users first?', '--recommendation', 'admins']);
   assert.deepEqual(json(P.F.ok(P.F.old, ['dashboard-data'])).planners.find((x) => x.feature === 'pmine').waiting_on_owner, [Q], 'a question on the goal alone is still its wait');
   assert.equal(P.need('planner:pmine').move, 'answer-question');
 });

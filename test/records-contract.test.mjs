@@ -325,7 +325,7 @@ test('C16-C19 seriesAllowed: revenue false is allowed; otherwise only a private 
   fake.visibility('PUBLIC');
   const q = F.ok(old, ['ask', '--question', 'May this instance record revenue (order counts from the shop sensor) in its log, in git for good and public on a public repo?', '--class', 'one-way-door', '--scope', 'revenue', '--kind', 'one-way-door', '--choices', YN, '--recommendation', 'Yes', '--stake', '1', '--urgency', '1'], SUP).split('\n')[0].trim();
   const asked = F.ok(old, ['ask', '--question', 'May this instance write order counts to its log for the stock sensor?', '--kind', 'one-way-door', '--choices', YN, '--recommendation', 'Yes', '--stake', '1', '--urgency', '1'], SUP).split('\n')[0].trim();
-  const plain = F.ok(old, ['ask', '--question', 'Should the shop sensor\'s order counts be shown weekly?', '--choices', YN, '--recommendation', 'Yes', '--stake', '1', '--urgency', '1'], SUP).split('\n')[0].trim();
+  const plain = F.ok(old, ['ask', '--reasons', 'missing-info', '--question', 'Should the shop sensor\'s order counts be shown weekly?', '--choices', YN, '--recommendation', 'Yes', '--stake', '1', '--urgency', '1'], SUP).split('\n')[0].trim();
   F.ok(old, ['answer', plain, '--choice', 'Yes']);
   F.ok(old, ['answer', asked, '--choice', 'Yes']);
   const scoped = F.ok(old, ['ask', '--question', 'May this instance delete the old release branch for good?', '--class', 'one-way-door', '--scope', 'release', '--kind', 'one-way-door', '--choices', YN, '--recommendation', 'Yes', '--stake', '1', '--urgency', '1'], SUP).split('\n')[0].trim();

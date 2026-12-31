@@ -94,8 +94,8 @@ test('answers: a refusal stays on its card, and a moved link disables Answer', {
   const root = bareProject(base, 'answers');
   const dt = (args, role = {}) => { const r = spawnSync(process.execPath, [path.join(root, 'docs/devteam/scripts/devteam.mjs'), ...args], { cwd: root, env: { ...env, ...role }, encoding: 'utf8' }); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
   const SUP = { DEVTEAM_ROLE: 'supervisor' };
-  const Q1 = dt(['ask', '--question', 'Ship it?', '--choices', '[{"label":"Yes"},{"label":"No"}]'], SUP);
-  const Q2 = dt(['ask', '--question', 'Which colour?', '--choices', '[{"label":"Red"},{"label":"Blue"}]'], SUP);
+  const Q1 = dt(['ask', '--reasons', 'missing-info', '--question', 'Ship it?', '--choices', '[{"label":"Yes"},{"label":"No"}]'], SUP);
+  const Q2 = dt(['ask', '--reasons', 'missing-info', '--question', 'Which colour?', '--choices', '[{"label":"Red"},{"label":"Blue"}]'], SUP);
   const { dash, port } = await dashboardOnFreePort(root, env);
   later(() => dash.stop());
   const chrome = await openChrome();

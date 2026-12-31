@@ -168,7 +168,7 @@ test('hello carries a pulse: idle, moving, fully and partly blocked, building', 
     assert.ok(p.last_activity && Date.now() - Date.parse(p.last_activity) < 60000);
 
     // a question with no default holding up the only ticket: fully blocked
-    ok(old, ['ask', '--question', 'Charge per seat or per team?', '--blocks', 'app-01-bill', '--recommendation', 'Per team'], SUP);
+    ok(old, ['ask', '--reasons', 'missing-info', '--question', 'Charge per seat or per team?', '--blocks', 'app-01-bill', '--recommendation', 'Per team'], SUP);
     p = pulse();
     assert.equal(p.state, 'blocked');
     assert.equal(p.blocking, 'full');
@@ -251,7 +251,7 @@ test('the pulse: an approved goal with nothing planned is not idle; a goal the o
     assert.deepEqual(p.attention, ['1 open ticket is on hold with its goal']);
     assert.equal(p.goal.mode, 'park');
     // a question on it blocks nothing that could move
-    ok(old, ['ask', '--question', 'Charge per seat or per team?', '--blocks', 'app-01-bill', '--recommendation', 'Per team'], SUP);
+    ok(old, ['ask', '--reasons', 'missing-info', '--question', 'Charge per seat or per team?', '--blocks', 'app-01-bill', '--recommendation', 'Per team'], SUP);
     p = pulse();
     assert.equal(p.blocking, null);
     assert.notEqual(p.state, 'blocked');

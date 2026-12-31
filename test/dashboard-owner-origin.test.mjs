@@ -30,8 +30,8 @@ async function fixture(t, name, offset) {
   const root = bareProject(base, name);
   const dt = (args, role = {}) => { const r = spawnSync(process.execPath, [path.join(root, 'docs/devteam/scripts/devteam.mjs'), ...args], { cwd: root, env: { ...env, ...role }, encoding: 'utf8' }); assert.equal(r.status, 0, `${args.join(' ')}: ${r.stderr}`); return r.stdout.trim(); };
   const first = (s) => s.split('\n')[0].trim();
-  const Q = first(dt(['ask', '--question', 'Ship it?', '--choices', '[{"label":"Yes"},{"label":"No"}]'], SUP));
-  const Q2 = first(dt(['ask', '--question', 'And the docs?', '--choices', '[{"label":"Yes"},{"label":"No"}]'], SUP));
+  const Q = first(dt(['ask', '--reasons', 'missing-info', '--question', 'Ship it?', '--choices', '[{"label":"Yes"},{"label":"No"}]'], SUP));
+  const Q2 = first(dt(['ask', '--reasons', 'missing-info', '--question', 'And the docs?', '--choices', '[{"label":"Yes"},{"label":"No"}]'], SUP));
   const G = first(dt(['goal', 'add', '--title', 'Alpha', '--priority', '1', '--from', Q], SUP));
   const T = (dt(['thread', 'new', '--title', 'A thread', '--', 'first words']).match(/\bt-\d{8}-\d{9}-[a-z0-9-]+/) ?? [])[0];
   assert.ok(T, 'a thread to act on');

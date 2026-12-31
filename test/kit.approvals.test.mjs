@@ -83,7 +83,7 @@ test('ask refuses a goal approval asked as another kind, so goal decide can use 
     const refused = (args, g = F.goal) => assert.match(F.fails([...args, ...R], F.SUP), cmd(g), args.join(' '));
     const asked = (args) => { const id = F.sup([...args, ...R]).split('\n')[0]; assert.match(id, /^q-/, args.join(' ')); return id; };
     const openFor = (g) => JSON.parse(F.owner(['questions', '--json'])).filter((q) => q.goal === g && q.status === 'open').map((q) => q.id).sort();
-    const on = (...a) => ['ask', '--goal', F.goal, ...a];
+    const on = (...a) => ['ask', '--goal', F.goal, '--reasons', 'missing-info', ...a];
     const before = openFor(F.goal);
     // DW1: an approval of the draft goal asked as another kind is refused, naming the command
     refused(on('--kind', 'owner-decision', '--question', 'Ready to build the goal as the design says?', '--choices', JSON.stringify([{ label: 'Approve' }, { label: 'Refine' }]))); // A1a
@@ -94,7 +94,7 @@ test('ask refuses a goal approval asked as another kind, so goal decide can use 
     refused(on('--question', 'Is the goal ready to build?', '--default', 'Approve'));
     refused(on('--kind', 'clarification', '--question', 'Approve the goal?')); // A1e
     const T = F.owner(['thread', 'new', 'About checkout', '--title', 'Checkout']).split('\n')[0];
-    refused(['thread', 'ask', T, '--goal', F.goal, '--question', 'Approve the goal?']); // A1f
+    refused(['thread', 'ask', T, '--goal', F.goal, '--reasons', 'missing-info', '--question', 'Approve the goal?']); // A1f
     for (const q of ['Sign off on the plan?', 'Can we get approval of the approach?', 'Green-light launch checkout?']) refused(on('--question', q)); // A1g
     assert.deepEqual(openFor(F.goal), before, 'A1h: no refused call recorded a question');
     // DW2: questions that legitimately name a draft goal are asked
@@ -112,7 +112,7 @@ test('ask refuses a goal approval asked as another kind, so goal decide can use 
     assert.match(A.question, /^q-/);
     F.owner(['goal', 'decide', A.goal, 'approve']);
     assert.equal(JSON.parse(F.owner(['goal', 'show', A.goal, '--json'])).status, 'ready');
-    asked(['ask', '--goal', A.goal, '--question', 'Approve self-serve billing?']);
+    asked(['ask', '--goal', A.goal, '--reasons', 'missing-info', '--question', 'Approve self-serve billing?']);
     // DW3: goal decide still takes only a goal-approval answer
     F.owner(['answer', QD, 'Stripe']);
     assert.match(F.fails(['goal', 'decide', F.goal, 'approve', '--question', QD]), /is not a goal-approval question for/); // A3a

@@ -154,7 +154,7 @@ test('stuck work: listed on the dashboard, never asked about; an older kit\'s qu
     assert.equal(P.q(qd.id).status, 'open');
     assert.equal(m.owner_questions.open, 1, 'the definition question is the one open');
     assert.ok(m.findings.some((f) => f.kind === 'owner-question-waiting' && f.subject === qd.id), 'the definition question still raises owner-question-waiting');
-    const r = P.raw(['ask', '--question', 'Which carrier prints the labels?', '--recommendation', 'Yes', '--choices', JSON.stringify([{ label: 'Yes' }, { label: 'No' }]), '--stake', '1', '--urgency', '1'], { hours: 50 });
+    const r = P.raw(['ask', '--reasons', 'missing-info', '--question', 'Which carrier prints the labels?', '--recommendation', 'Yes', '--choices', JSON.stringify([{ label: 'Yes' }, { label: 'No' }]), '--stake', '1', '--urgency', '1'], { hours: 50 });
     assert.equal(r.status, 0, r.err);
     P.metrics(50);
     assert.equal(json(P.F.ok(P.F.old, ['questions', '--json'])).find((x) => x.question === 'Which carrier prints the labels?')?.status, 'open');
