@@ -52,7 +52,7 @@ const watch = (t, { table = () => [], clock = { t: T0 }, dir = folder('machine')
   const said = [], looks = [];
   if (bounds) fs.writeFileSync(path.join(dir, 'bounds.json'), JSON.stringify({ v: 1, ...bounds }));
   const read = async () => { looks.push(performance.now()); return structuredClone(await table(looks.length)); };
-  const w = W().start((m) => { if (!said.includes(m)) said.push(m); }, scan, { dir, now: () => clock.t, read, every: 20, ...more });
+  const w = W().start((m) => { if (!said.includes(m)) said.push(m); }, scan, { dir, now: () => clock.t, read, every: 20, temp: path.join(scratch, 'no-temp'), tmp: path.join(scratch, 'no-tmp'), ...more });
   t.after(() => w.stop());
   const more1 = async (n = 2) => { const at = looks.length; await until(() => looks.length >= at + n, `${n} looks more`); };
   return { dir, clock, said, looks, more: more1, stop: w.stop };
