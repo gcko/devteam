@@ -40,7 +40,7 @@ const envOf = (m, env) => { const e = { ...process.env, HOME: m.home, DEVTEAM_HU
 const ENTRY = path.join(kit, 'scripts', 'devteam.mjs');
 const run = (m, args, { env = {}, cwd = m.home } = {}) => {
   C();
-  const r = spawnSync(process.execPath, [ENTRY, 'machine', 'memory', '--bounds', ...args], { cwd, env: envOf(m, env), encoding: 'utf8', timeout: 60000 });
+  const r = spawnSync(process.execPath, [ENTRY, 'machine', 'memory', ...(args[0]?.startsWith('--bounds=') ? [] : ['--bounds']), ...args], { cwd, env: envOf(m, env), encoding: 'utf8', timeout: 60000 });
   return { code: r.status, out: r.stdout, err: r.stderr, lines: r.stdout.split('\n') };
 };
 // the same, for commands that run at once
@@ -62,6 +62,7 @@ test('V1 each bound is shown, with whether it is the default', () => {
   assert.deepEqual(under(ok(run(m, [])), 'what one session may use:'), ['processes 900 (set here; the default is 600)', 'memory 16 GB (the default)', 'temp 10 GB (the default)', 'tmp 256 MB (set here; the default is 512 MB)']);
   const j = JSON.parse(ok(run(m, ['--json'])).out);
   assert.deepEqual([j.bounds, j.set, j.defaults.processes], [{ processes: 900, memory: 16 * GB, temp: 10 * GB, tmp: 256 * MB }, ['processes', 'tmp'], 600]);
+  assert.deepEqual(JSON.parse(ok(run(m, ['tmp=default', '--json'])).out).set, ['processes'], 'a change gives the same with --json');
 });
 
 test('V2 the last day\'s stops are shown, one that only would have been said so, and none that is older', () => {
@@ -76,9 +77,11 @@ test('V2 the last day\'s stops are shown, one that only would have been said so,
 });
 
 test('V3 a session held by three stops in 6 hours is shown, and one with two, a dry third or a supervisor is not', () => {
-  const now = Date.now(), three = (name, more = [{}, {}, {}], kind) => more.map((x, i) => line('stop', now - (3 - i) * HOUR, name, { over: 'processes', used: 700, bound: 600, processes: 9, ...x }, kind));
-  const m = machine({ 'bounds.jsonl': jsonl([...three('kit-1-held'), ...three('kit-2-two', [{}, {}]), ...three('kit-3-dry', [{}, {}, { dry: true }]), ...three('supervisor', undefined, 'supervisor')]) });
-  assert.deepEqual(under(ok(run(m, [])), 'held sessions:'), ['worker kit-1-held of alpha: 3 stops within 6 hours']);
+  const now = Date.now(), three = (name, more = [{}, {}, {}], kind, ago = 0) => more.map((x, i) => line('stop', now - ago - (3 - i) * HOUR, name, { over: 'processes', used: 700, bound: 600, processes: 9, ...x }, kind));
+  const m = machine({ 'bounds.jsonl': jsonl([...three('kit-4-days', undefined, 'worker', 48 * HOUR), ...three('kit-1-held'), ...three('kit-2-two', [{}, {}]), ...three('kit-3-dry', [{}, {}, { dry: true }]), ...three('supervisor', undefined, 'supervisor')]) });
+  const r = ok(run(m, []));
+  assert.deepEqual(under(r, 'held sessions:'), ['worker kit-4-days of alpha: 3 stops within 6 hours', 'worker kit-1-held of alpha: 3 stops within 6 hours'], 'held until it is cleared, days later too');
+  assert.ok(r.lines.includes("each session's highest peak in the last 30 days: none"), 'a stop is no peak');
 });
 
 test('V4 each session\'s highest peak is shown, the hour that isn\'t over included, and when the watch last looked', () => {
@@ -161,7 +164,7 @@ test('R10 the operator\'s role lets in neither the supervisor\'s pane nor a sess
   await refused({ DEVTEAM_ROLE: 'operator', TMUX: '/none,1,0', TMUX_PANE: '%7', DEVTEAM_SUPERVISOR: '%7' }, /this is the supervisor's session/);
 });
 test('A1 the operator may, in its own pane', () => { const m = machine(); ok(run(m, ['processes=700'], { env: { DEVTEAM_ROLE: 'operator', TMUX: '/none,1,0', TMUX_PANE: '%0' } })); assert.deepEqual(JSON.parse(text(m.file)), { v: 1, processes: 700 }); });
-test('A2 a plain shell may, in tmux too', () => { const m = machine(); ok(run(m, ['processes=700'])); ok(run(m, ['memory=1.5gb'], { env: { TMUX: '/none,1,0', TMUX_PANE: '%8' } })); assert.deepEqual(JSON.parse(text(m.file)), { v: 1, processes: 700, memory: 1.5 * GB }); });
+test('A2 a plain shell may, in tmux too', () => { const m = machine(); ok(run(m, ['processes=700'])); ok(run(m, ['memory=1.5gb'], { env: { TMUX: '/none,1,0', TMUX_PANE: '%8' } })); ok(run(m, ['--bounds=temp=5GB'])); assert.deepEqual(JSON.parse(text(m.file)), { v: 1, processes: 700, memory: 1.5 * GB, temp: 5 * GB }); });
 
 test('F1 a bound of 0, a negative one, a word and an unknown name are refused with the accepted form, and nothing is written', () => {
   const was = JSON.stringify({ v: 1, processes: 500 }), m = machine({ 'bounds.json': was });
