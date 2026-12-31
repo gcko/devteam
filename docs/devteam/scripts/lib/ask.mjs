@@ -461,7 +461,7 @@ export function askWhyCheck({ kind, cls, reasons, known = [], def, ownerSaid, de
     reasons.length ? `--reasons ${reasons.join(' ')} (${known.length ? 'none of them makes the call the owner\'s' : 'constitution.md\'s table of reasons reads empty, so no reason can be checked'})` : 'no --reasons',
     def !== null ? `a --default with no --class (${String(def).trim() ? 'with no class no rung check runs, so silence could approve anything' : 'and it is blank'})` : null,
   ].filter(Boolean);
-  die(`an owner-decision says why it is the owner's, and this one has no --class and ${has.join(', and ')}, so the owner can't tell why it is theirs (supervisor.md §6). Add to your command the one that is true:\n  --class <class>: the ladder or owner-only change their answer approves\n  --reasons <one that is true, from: ${OWNERS_REASONS.join(', ')}>\n  --class <class> --default "<what you'll do on silence>"\nIf none is true, it is yours: decide it, log it (devteam.mjs decide) and go on`);
+  die(`an owner-decision says why it is the owner's, and this one has no --class and ${has.join(', and ')}, so the owner can't tell why it is theirs (supervisor.md §6). Add to your command the one that is true:\n  --class <class>: the ladder or owner-only change their answer approves\n${owners.length ? `  --reasons <one that is true, from: ${owners.join(', ')}>\n` : ''}  --class <class> --default "<what you'll do on silence>"\nIf none is true, it is yours: decide it, log it (devteam.mjs decide) and go on`);
 }
 export function askClassCheck(cls) {
   if (cls == null) return;

@@ -217,3 +217,26 @@ test('observe-link records a resource; orient proposes adds, edits and source-of
     assert.ok(!json(ok(old, ['orient', '--json'])).some((x) => x.observation === o3), 'a dismissed proposal stays dismissed');
   } finally { F.done(); }
 });
+
+test('gate:<name> scopes: a gate keeps its settings spelling, reach where gate changes are the subject, and only there', () => {
+  const F = monoFixture('gate-scopes');
+  const { old, ok, run, lines } = F;
+  const SUP = { DEVTEAM_ROLE: 'supervisor' };
+  try {
+    lines(F.STD);
+    ok(old, ['ticket', 'add', 'web-01-a', '--json', JSON.stringify({ title: 'a', feature: 'chores', component: 'web', kind: 'chore', size: 'S', risk: 'normal', serves: [], depends_on: [], touches: ['web/**'], done_when: ['the web suite passes'], notes: 'n' })], SUP);
+    const K = (scope, statement) => ok(old, ['knowledge', 'add', '--kind', 'fact', '--statement', statement, '--scope', scope, '--owner']);
+    // the matcher: hyphen, underscore and camelCase names alike
+    K('gate:dead-code', 'g-hyphen'); K('gate:model_size', 'g-under'); K('gate:deadCode', 'g-camel');
+    const forGates = ok(old, ['knowledge', '--for', 'gate-change']);
+    for (const s of ['g-hyphen', 'g-under', 'g-camel']) assert.match(forGates, new RegExp(s));
+    const forTicket = ok(old, ['knowledge', '--for', 'web-01-a']);
+    for (const s of ['g-hyphen', 'g-under', 'g-camel']) assert.doesNotMatch(forTicket, new RegExp(s), 'a gate rule is no lesson for a ticket');
+    assert.doesNotMatch(ok(old, ['knowledge', '--for', 'merge-word']), /g-hyphen/, 'nor for another class');
+    // mixed case is a gate's alone; a name a scope can't hold is refused
+    for (const bad of ['component:Web', 'class:Gate-change', 'gate:dead.code', 'gate:-x', 'gate:', 'gate:dead code']) {
+      const r = run(old, ['knowledge', 'add', '--kind', 'fact', '--statement', `bad ${bad}`, '--scope', bad, '--owner']);
+      assert.notEqual(r.status, 0, `${bad} is refused`);
+    }
+  } finally { F.done(); }
+});

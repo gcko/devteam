@@ -93,6 +93,8 @@ test('askWhyCheck: which questions it refuses and which it leaves alone', () => 
     for (const r of ['low-confidence', 'below-rung', 'trust-evidence']) no({ reasons: [r] }, `only ${r}`);
     for (const def of ['Yes', '', '  ']) no({ def }, `a default ${JSON.stringify(def)} with no class`);
     for (const r of owners) no({ reasons: [r], known: [] }, `${r} when the table reads empty`, /table of reasons reads empty/);
+    assert.throws(() => askWhyCheck({ ...base, known: [] }), (e) => !/--reasons </.test(e.message) && /--class <class>/.test(e.message), 'an empty table offers no --reasons');
+    assert.throws(() => askWhyCheck(base), /--reasons <one that is true, from: owner-only, one-way-door, missing-info, goals-conflict, goal-ambiguity, escalated, serves-no-goal>/, 'the table offers the owner\'s reasons');
     for (const r of owners) yes({ reasons: [r] }, `reason ${r}`);
     yes({ cls: 'new-dependency' }, 'a class');
     yes({ cls: 'new-dependency', def: 'Yes' }, 'a class and a default');

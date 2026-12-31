@@ -53,9 +53,9 @@ import { writeJsonAtomic } from './probes.mjs';
 // (their chain's stuck roots, or a goal copying the root's own move): one finding for them all,
 // keyed on the root, since the goals' copies (via) raise none.
 export function moveFindings(moves, raised, now = Date.now()) {
-  // a move set aside by an ack as it was raised (newMove's setAside): its finding is raised, and
+  // a move set aside by an ack as it was raised (asRaised): its finding is raised, and
   // metrics lists it as acknowledged with that ack
-  moves = moves.map((m) => (m.setAside ? { ...m, ...m.setAside } : m));
+  moves = moves.map((m) => (m.set_aside ? asRaised(m) : m));
   const covers = (m, c, f) => f.kind === c.kind && (c.subject === '*' ? m.flag !== 'stalled' : f.severity === 'high' && String(f.subject) === c.subject);
   const covered = (m) => (m.covered_by ?? []).some((c) => raised.some((f) => covers(m, c, f)));
   const ageOf = (since) => { const t = Date.parse(since); if (Number.isNaN(t)) return 'since ?'; const min = Math.max(0, Math.floor((now - t) / 60000)); return min < 120 ? `${min} min` : min < 2880 ? `${Math.floor(min / 60)} h` : `${Math.floor(min / 1440)} d`; };
@@ -104,11 +104,13 @@ export const ACK_BY_MAX_DAYS = 7;
 // move-stalled ("<subject> <move>:<ref id>"), or a cover its covered_by names on its own subject (never
 // a * count). cmdAck sets such a finding aside only with --next and --by.
 export const stuckMoveOf = (kind, subject, moves) => stuckMovesOf(kind, subject, moves)[0] ?? null;
+// A move set aside by an ack (next-move@1's set_aside) as it was raised: its words, flag and rung then.
+export const asRaised = (m) => ({ ...m, words: m.set_aside.words, ...(m.set_aside.kind === 'move-owed' ? { flag: 'owed', rung: 1 } : { flag: 'stalled', rung: 2 }) });
 // Every one it belongs to: a cover may speak for several moves (a repo's unowned-files for each of its
 // tickets that can't start).
 export function stuckMovesOf(kind, subject, moves) {
-  // a move set aside by an ack as it was raised (newMove's setAside)
-  return moves.map((m) => (m.setAside ? { ...m, ...m.setAside } : m)).filter((m) => m.flag === 'stalled' && m.rung === 2 && !m.quiet && !m.via
+  // a move set aside by an ack as it was raised
+  return moves.map((m) => (m.set_aside ? asRaised(m) : m)).filter((m) => m.flag === 'stalled' && m.rung === 2 && !m.quiet && !m.via
     && ((kind === 'move-stalled' && subject === `${m.subject} ${m.move}:${m.ref?.id ?? ''}`)
       || (m.covered_by ?? []).some((c) => c.subject !== '*' && c.kind === kind && c.subject === subject)));
 }
@@ -133,8 +135,8 @@ export function longChainFindings(moves, now = Date.now(), why = () => null) {
   for (const m of moves) {
     if (!m.subject.startsWith('goal:') || m.flag !== 'waiting') continue;
     // a goal's own copy of a move set aside by an ack is a recorded wait, not a line (a line behind a
-    // set-aside root, chain, still is one); copiedMove carries setAside to the copy
-    if (!m.chain && m.setAside) continue;
+    // set-aside root, chain, still is one); copiedMove carries set_aside to the copy
+    if (!m.chain && m.set_aside) continue;
     // waiting on the owner (its own move, or a root's): the question names it, no cut can help
     if (m.holder === 'owner' || (m.chain?.roots ?? []).some((r) => r.holder === 'owner')) continue;
     const days = (now - Date.parse(m.since)) / 86400000;
@@ -217,8 +219,8 @@ export const ARTIFICIAL_STUCK_DAYS = 3;
 // ticket with a real wait or none. heldBack, a Set when given, gets the key (moveKeyOf) of each move
 // left out for its artificial waits alone, so unattendedHigh can count it as listed.
 export function stuckItems(moves, now = Date.now(), heldBack = null) {
-  // a move set aside by the supervisor's ack still counts: as raised (newMove's setAside)
-  moves = moves.map((m) => (m.setAside ? { ...m, ...m.setAside } : m));
+  // a move set aside by the supervisor's ack still counts: as raised
+  moves = moves.map((m) => (m.set_aside ? asRaised(m) : m));
   const over = 2 * moveSetting('next_move_stall_hours') * 3600000;
   const yes = logObjects('observation').map((o) => [o, ownerRuling(o, now)]).filter(([, r]) => r);
   const raised = yes.length ? new Map(moveFindings(moves, [], now).map((f) => [f.subject, f])) : null;

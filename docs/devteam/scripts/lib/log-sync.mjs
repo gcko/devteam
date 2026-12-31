@@ -1859,6 +1859,9 @@ export function applyGoalOrder(named, by, approved = null) {
 // The owner's own standing rule for a class (scope class:<cls>, accepted, written by the owner):
 // the latest one, from the Inbox, a terminal or chat alike (answer --from-chat --rule).
 export const ownerRuleFor = (cls) => logObjects('knowledge').filter((k) => writerClass(k.created_by) === 'owner' && k.scope === `class:${cls}` && k.status === 'accepted').sort(byTime).pop() ?? null;
+// The owner's own standing rule for one gate (scope gate:<name>): it approves changes to that gate's
+// numbers only (gateLimitChanges), never its command, and never another gate. A supervisor's entry never counts.
+export const ownerGateRuleFor = (gate) => logObjects('knowledge').filter((k) => writerClass(k.created_by) === 'owner' && k.scope === `gate:${gate}` && k.status === 'accepted').sort(byTime).pop() ?? null;
 // The correction on an act, with who made it and when.
 // The supervisor's calls: its decisions, and the acts that are their own decision (no decision
 // field: mechanical acts, and acts logged before decisions existed). Trust is earned and lost on
