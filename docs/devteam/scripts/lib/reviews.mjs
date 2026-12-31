@@ -106,15 +106,17 @@ export const tableCells = (row) => row.trim().replace(/^\|/, '').replace(/(?<!\\
 // When a review was made, from its first "- Date:" line, as ms in UTC; null when the line can't be read
 // for certain. It reads a day, or a day and time ("2026-11-20", "2026-11-20T19:40Z", with seconds, a
 // space for the T), alone or followed by UTC or a note in brackets; and what "date -u" prints
-// ("Wed Dec  2 17:45:49 UTC 2026"). A bracket that is only another zone, "(PST)" or "(UTC+2)", is no note.
+// ("Wed Dec  2 17:45:49 UTC 2026"). A bracket that is only another zone, "(PST)" or "(UTC+2)", is no note,
+// and a time with no Z takes only UTC: whatever else follows it, "(Berlin)", may be its zone.
 function reviewDate(text) {
   const line = text.match(/^-[ \t]*Date:(.*)/m)?.[1].trim() ?? '';
-  const iso = line.match(/^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)Z?)?(?:[ \t]+(?:UTC|\(([^()]*)\)))?$/);
+  const iso = line.match(/^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)(Z?))?(?:[ \t]+(?:UTC|\(([^()]*)\)))?$/);
   const unix = line.match(/^(Sun|Mon|Tue|Wed|Thu|Fri|Sat) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) {1,2}(\d{1,2}) (\d{2}:\d{2}:\d{2}) UTC (\d{4})$/);
   if (!iso && !unix) return null;
   // a short word, an offset, Area/City, PST8PDT, "Pacific" or "... time": a zone, or too like one to ignore
   const zone = /^(?:[a-z]{2,5}|(?:[a-z]{2,5})?[ \t]*[+\u2212-]\d{1,2}(?::?\d{2})?|[a-z]{3,4}\d{1,2}[a-z]{0,4}|[a-z][\w+-]*(?:\/[\w+-]+)+|pacific|mountain|central|eastern|.*\btime)$/i;
-  const note = iso?.[5]?.trim() ?? '';
+  const note = iso?.[6]?.trim() ?? '';
+  if (iso?.[6] !== undefined && iso[4] && !iso[5] && !/^utc$/i.test(note)) return null;
   if (!/^utc$/i.test(note) && note.split(',').every((part) => zone.test(part.trim()))) return null;
   const month = unix ? 'JanFebMarAprMayJunJulAugSepOctNovDec'.indexOf(unix[2]) / 3 : Number(iso[2]) - 1;
   const date = Number(unix ? unix[3] : iso[3]);

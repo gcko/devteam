@@ -28,6 +28,7 @@ test('a Date line is read in every form reviewers write, and never guessed', () 
     '2026-11-20T19:40Z UTC': '2026-11-20T19:40:00.000Z',
     '2026-11-20T19:40 (UTC)': '2026-11-20T19:40:00.000Z',
     '2026-11-20T19:40Z (date -u)': '2026-11-20T19:40:00.000Z',
+    '2026-11-20T19:40Z (Berlin)': '2026-11-20T19:40:00.000Z',
     '2026-11-20T19:40:05Z': '2026-11-20T19:40:05.000Z',
     '2026-11-20T19:40:05.250Z': '2026-11-20T19:40:05.250Z',
     '2026-11-20T19:40:05 UTC': '2026-11-20T19:40:05.000Z',
@@ -43,7 +44,9 @@ test('a Date line is read in every form reviewers write, and never guessed', () 
   };
   const NOT_READ = [
     // another zone, bare and in brackets
-    '2026-11-20T19:40 PST', '2026-11-20T19:40+02:00', '2026-11-20T19:40Z (PST)', '2026-11-20 (cest)', '2026-11-20T19:40 (UTC+2)', '2026-11-20T19:40 (+02:00)', '2026-11-20T19:40 (Europe/Paris)', '2026-11-20T19:40 (Pacific time)', '2026-11-20T19:40 (America/Port-au-Prince)', '2026-11-20T19:40 (Etc/GMT+5)', '2026-11-20T19:40 (Pacific)', '2026-11-20T19:40 (Mountain)', '2026-11-20T19:40 (Central)', '2026-11-20T19:40 (Eastern)', '2026-11-20T19:40 (PST8PDT)', '2026-11-20T19:40 (PST, UTC-8)', '2026-11-20T19:40 (UTC\u22122)', 'Wed Dec  2 17:45:49 PST 2026',
+    '2026-11-20T19:40 PST', '2026-11-20T19:40+02:00', '2026-11-20T19:40Z (PST)', '2026-11-20 (cest)', '2026-11-20T19:40Z (UTC+2)', '2026-11-20T19:40Z (+02:00)', '2026-11-20T19:40Z (Europe/Paris)', '2026-11-20T19:40Z (Pacific time)', '2026-11-20T19:40Z (America/Port-au-Prince)', '2026-11-20T19:40Z (Etc/GMT+5)', '2026-11-20T19:40Z (Pacific)', '2026-11-20T19:40Z (Mountain)', '2026-11-20T19:40Z (Central)', '2026-11-20T19:40Z (Eastern)', '2026-11-20T19:40Z (PST8PDT)', '2026-11-20T19:40Z (PST, UTC-8)', '2026-11-20T19:40Z (UTC\u22122)', 'Wed Dec  2 17:45:49 PST 2026',
+    // a time with no Z and a note that may name its zone, in words no list of zones has
+    '2026-11-20T19:40 (Berlin)', '2026-11-20T19:40 (New York)', '2026-11-20T19:40 (PST, approx)', '2026-11-20 19:40:05 (from the clock)',
     // a day or a time that doesn't exist, and a weekday that isn't its date's
     '2026-02-30', '2026-02-30T10:00Z', '2026-13-01', 'Mon Feb 30 10:00:00 UTC 2026', '2026-11-20T25:00Z', 'Wed Dec  2 17:61:49 UTC 2026', 'Tue Dec  2 17:45:49 UTC 2026',
     // a short word in brackets can't be told from a zone; one suffix only, and none after date -u's form;
