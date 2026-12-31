@@ -135,6 +135,7 @@ test('retro: each number has what it leaves out right after it, and the review r
     const then = iso(P.T0 - 3 * DAY);
     spawnSync('git', ['commit', '-qm', 'sb-10-before: done', '--allow-empty'], { cwd: P.old, env: { ...process.env, GIT_COMMITTER_DATE: then, GIT_AUTHOR_DATE: then } });
     P.review('sb-10-before', 'spec-1.md', 'CHANGES', iso(P.T0 - 3 * DAY).slice(0, 16) + 'Z');
+    P.review('sb-10-before', 'plan-1.md', 'APPROVE', iso(P.T0 - 3 * DAY).slice(0, 16) + 'Z');
     P.review('sb-10-before', 'final-1.md', 'CHANGES', null);
     P.review('sb-11-after', 'spec-1.md', 'APPROVE', iso(P.T0 - DAY).slice(0, 16) + 'Z');
     P.review('sb-11-after', 'final-1.md', 'APPROVE', 'some time on Tuesday');
@@ -176,12 +177,12 @@ test('retro: each number has what it leaves out right after it, and the review r
     assert.deepEqual(row('all usd per merge'), ['8', '-']);
     assert.deepEqual(row('all usd'), ['16', '-']);
     assert.deepEqual(row('merged with no spend recorded'), ['1', '-']);
-    assert.deepEqual(row('incidents recorded'), [`2: ${inc} Checkout \\| card form down; ${seen} the box ran out of memory \\| ${'x'.repeat(51)}…`, '-']);
+    assert.deepEqual(row('incidents recorded'), [`2: ${inc} Checkout \\| card form down; ${seen} the box ran out of memory \\| ${'x'.repeat(52)}…`, '-']);
     assert.deepEqual(row('flaky tests'), ['0', '2']);
     assert.deepEqual(row('flaky gates'), ['ci at 1 commit, lint at 2 commits', '-']);
-    // all time: spec 1 of 2 rejected, final 2 of 3. Since the retro: the one approved spec
+    // all time: spec 1 of 2 rejected, final 2 of 3. Since the retro: the one approved spec, and no plan, so no word of plans
     const rates = (s) => s.split(/, (?=[a-z]+ )/).sort();
-    assert.deepEqual(rates(row('first pass rejection, all time')[0]), ['design 0', 'final 0.67', 'graph 1', 'spec 0.5']);
+    assert.deepEqual(rates(row('first pass rejection, all time')[0]), ['design 0', 'final 0.67', 'graph 1', 'plan 0', 'spec 0.5']);
     assert.deepEqual(rates(row('first pass rejection since the last retro')[0]), ['design 0 of 1', 'final - of 0 (1 undated on merged tickets)', 'graph 1 of 1', 'spec 0 of 1 (0 undated on merged tickets)']);
 
     // the JSON block: every key it had, as metrics still says it, then the new ones
@@ -199,5 +200,11 @@ test('retro: each number has what it leaves out right after it, and the review r
     for (const k of ['median_cycle_hours', 'owner_answer_rate_14d', 'median_answer_hours']) assert.equal(typeof nums[k], 'number', `${k} has a value to compare`);
     assert.ok(Object.keys(nums.phase_hours).length, 'and so have the hours');
     assert.deepEqual(NEW_KEYS.map((k) => nums[k]), [16, 8, 1, { count: 2, ids: [inc, seen] }, { ci: 1, lint: 2 }]);
+
+    // a previous retro that has the new numbers: its column reads as this one's does, an incident gone from the log by its id
+    write(path.join(P.old, 'docs/devteam/project/retros/2026-01-01.md'), `\`\`\`json devteam-retro\n${JSON.stringify({ usd_all_per_merged: 9, incidents: { count: 2, ids: [inc, 'p-20260101-000000000-supervisor'] }, flaky_gates: {}, first_pass_rejection_since_last_retro: { spec: { rate: 0.25, of: 4, undated: 1 } } })}\n\`\`\`\n`);
+    const before = Object.fromEntries(table(P.retro()).map(([k, , prev]) => [k, prev]));
+    assert.deepEqual([before['all usd per merge'], before['incidents recorded'], before['flaky gates'], before['first pass rejection since the last retro']],
+      ['9', `2: ${inc} Checkout \\| card form down; p-20260101-000000000-supervisor`, '0', 'spec 0.25 of 4 (1 undated on merged tickets)']);
   } finally { P.done(); }
 });

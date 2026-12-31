@@ -436,7 +436,7 @@ export function retroDraft() {
   const readingDue = goals.filter((g) => !goalReadings(g.id).some((r) => after(r.created_at)));
   const today = dateOnly(nowIso());
   // an incident's title, or the start of an observation's detail (it has no title), on one line of a table cell
-  const named = (id) => { const x = logGet(id); const said = String(x?.title ?? x?.detail ?? '').replace(/\s+/g, ' ').trim(); return `${id} ${x?.title || said.length <= 80 ? said : `${said.slice(0, 79)}…`}`.trim().replace(/\\?\|/g, '\\|'); };
+  const named = (id) => { const x = logGet(id); const said = String(x?.title ?? x?.detail ?? '').replace(/\s+/g, ' ').trim(); return `${id} ${x?.title || said.length <= 80 ? said : `${said.slice(0, 80)}…`}`.trim().replace(/\\?\|/g, '\\|'); };
   const incidents = (v) => (v ? [v.count, ...(v.ids?.length ? [v.ids.map(named).join('; ')] : [])].join(': ') : '-');
   const flips = (v) => (v ? Object.entries(v).map(([g, n]) => `${g} at ${n} commit${n === 1 ? '' : 's'}`).join(', ') || '0' : '-');
   const rates = (v) => Object.entries(v ?? {}).map(([k, x]) => `${k} ${x.rate ?? '-'} of ${x.of}${x.undated === undefined ? '' : ` (${x.undated} undated on merged tickets)`}`).join(', ') || '-';
