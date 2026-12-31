@@ -79,7 +79,7 @@ test('a leaked tmux server with an opencode under it is not offered for stopping
     const { found, offered, check } = pruned(F, {
       plain: server('Plain1', `exec ${process.execPath} ${IDLE_SH}`),
       opencode: server('Agent1', `exec ${F.opencode} ${IDLE_SH}`),
-      // its program file alone says what it is
+      // its first argument says node; its program file says what it is (before Node 24 its command does too)
       exe: server('Agent2', `exec bash -c 'exec -a node ${F.exe} ${IDLE_SH.replace(/'/g, '"')}'`),
     }, 'tmux-leak');
     assert.deepEqual(offered, ['plain']);
