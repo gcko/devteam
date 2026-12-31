@@ -855,6 +855,8 @@ export function linkIndex() {
       else edge(t, o.id, k !== 'knowledge' ? why : o.type === 'act' ? 'given' : restsOnHolds(logGet(t)) ? why : 'cites');
     }
     if (known(o.approved_by)) edge(o.approved_by, o.id, approvalHolds(o) ? 'approved' : 'cites');
+    // the rules it rests on besides that one, each judged by itself: never on the first, nor on a decision the act carries out
+    for (const t of Array.isArray(o.approved_by_also) ? o.approved_by_also : []) if (known(t)) edge(t, o.id, approvalHolds({ ...o, decision: undefined, approved_by: t }) ? 'approved' : 'cites');
     if (known(o.decision)) edge(o.decision, o.id, 'carried out');
   }
   // An incident holds what its fingerprints raise while it is open, not only what it cited when it
