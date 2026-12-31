@@ -263,8 +263,15 @@ export function pruneContext({ fresh = false, quick = false, deep = false, asked
     const rel = path.relative(within(root, p) ? root : realPath(root), p).split(path.sep);
     return rel[0] === '.worktrees' && rel[1] ? { root, project: path.basename(root), worktree: rel[1], dir: path.join(root, '.worktrees', rel[1]) } : { root, project: path.basename(root) };
   };
-  // a path inside Claude Code's scratch: the folder key it is under, else null
-  const scratchKeyOf = (p) => { if (!scratchRoot || !p || !within(scratchRoot, p)) return null; const k = path.relative(scratchRoot, p).split(path.sep)[0]; return k && k !== '..' ? k : null; };
+  // Claude Code's scratch a path is inside: the shared one, or the one in a session's own temp folder
+  // (<temp>/dt/<8 hex>, session-bounds@1 §8), else null; and the folder key it is under there, else null
+  const scratchRootOf = (p) => {
+    if (!scratchRoot || !p) return null;
+    if (within(scratchRoot, p)) return scratchRoot;
+    const temp = pruneTemps().find((t) => within(path.join(t, 'dt'), p)), [, hex, top] = temp ? path.relative(temp, p).split(path.sep) : [];
+    return /^[0-9a-f]{8}$/.test(hex ?? '') && top === path.basename(scratchRoot) ? path.join(temp, 'dt', hex, top) : null;
+  };
+  const scratchKeyOf = (p) => { const r = scratchRootOf(p); if (!r) return null; const k = path.relative(r, p).split(path.sep)[0]; return k && k !== '..' ? k : null; };
   const supervisorOf = (place) => (place?.project ? `${place.project}'s supervisor` : 'the operator');
   // sizes: du (within its budget) for what the cache doesn't know from the last day, the cache alone
   // in a quick run or a fresh look; every size read is cached for the next run (pruneSizesSave)
@@ -294,7 +301,7 @@ export function pruneContext({ fresh = false, quick = false, deep = false, asked
   }
   let prev = null;
   try { prev = readJson(pruneStateFile()); } catch {}
-  return { deep, asked: asked && new Set(asked), rootsFrom, du, sizes: cache, s, roots, scratchRoot, procs, all, panes, paneRows, tmuxServer, mine, inPane, reparented, liveKeys, busy, knob, placeOf, scratchKeyOf, supervisorOf, ancestors, live, sessions, prev: isObj(prev) ? prev : {}, track: { logs: {}, transcripts: {} }, scoped: !!scope, budgetMin: pruneUnattendedMinutes(s), now: Date.now() };
+  return { deep, asked: asked && new Set(asked), rootsFrom, du, sizes: cache, s, roots, scratchRoot, procs, all, panes, paneRows, tmuxServer, mine, inPane, reparented, liveKeys, busy, knob, placeOf, scratchRootOf, scratchKeyOf, supervisorOf, ancestors, live, sessions, prev: isObj(prev) ? prev : {}, track: { logs: {}, transcripts: {} }, scoped: !!scope, budgetMin: pruneUnattendedMinutes(s), now: Date.now() };
 }
 // Is this transcript line a parent's word to the agent? A prompt; or a message sent while it worked, which
 // Claude Code writes as a meta user line or a queued command from the coordinator. Not a tool result, a
@@ -478,7 +485,7 @@ export const PRUNE_RULES = [
       .map((w) => pruneFinding(pruneRule('worktree-unrecorded'), { what: `worktree ${w.name}`, where: w.wt, project: path.basename(root), root, age_s: w.age_s, why: !w.isWorktree ? 'not a git worktree: a folder left in .worktrees/' : `no ticket ${w.name} in the log`, supervisor: `${path.basename(root)}'s supervisor` })),
     ]) },
   { id: 'process-orphan', group: 'c', safe: false,
-    rule: 'a process of this user, not an agent, tmux or devteam\'s own, in no pane\'s tree, re-parented to pid 1 or a reaper, at least 10 minutes old, whose working folder, executable or a path in its command is under a .worktrees/ entry that is gone, or under a Claude Code session\'s scratch (<tmp>/claude-<uid>/<folder key>/<session>/…) whose folder no live agent works in and whose session no live agent runs; never s/<n> or a loose entry, which name no session',
+    rule: 'a process of this user, not an agent, tmux or devteam\'s own, in no pane\'s tree, re-parented to pid 1 or a reaper, at least 10 minutes old, whose working folder, executable or a path in its command is under a .worktrees/ entry that is gone, or under a Claude Code session\'s scratch (<tmp>/claude-<uid>/<folder key>/<session>/…, or the same in a session\'s own <tmp>/dt/<8 hex>/) whose folder no live agent works in and whose session no live agent runs; never s/<n> or a loose entry, which name no session',
     match: (x) => pruneProcFindings(x).filter((f) => f.class === 'process-orphan') },
   { id: 'kit-test-leak', group: 'c', safe: true, does: 'stop it: SIGTERM, then SIGKILL after the grace',
     rule: 'a process the kit\'s own test run started and left: its environment names that run (DEVTEAM_TEST_SHARED_TMP, and TMPDIR=<tmp>/dtr-XXXXXX), the run\'s folder is gone, it works in it or its command names it, it is re-parented to pid 1 or a reaper, in no pane, at least 10 minutes old; a hub, dashboard or other devteam.mjs that test started is one too, as the run it served is over; never an agent, a tmux server, one with an agent under it, or a daemon others share (watchman)',
@@ -506,9 +513,9 @@ export const PRUNE_RULES = [
     rule: 'a transcript under ~/.claude/projects written within the last 10 minutes whose folder no live claude process works in, and that no root or worktree on the machine owns: something is spending with no supervisor, worker or planner record',
     match: (x) => pruneTranscriptFindings(x) },
   { id: 'scratch-stale', group: 'e', safe: true, does: 'set it aside for 48 hours (machine prune --restore puts it back), then remove it',
-    rule: 'a whole session folder, <tmp>/claude-<uid>/<folder key>/<session id>, of a folder no live agent or process works in, whose session no live agent runs and whose transcript and files are all untouched for 3 days (1 day for a .worktrees/ entry that is gone); nothing inside a live session\'s folder, ever. Or a whole <tmp>/claude-<uid>/s/<12 digits> folder untouched for 3 days that no process is in or names (its command or environment), when a transcript here gives that number (it is made from the session id), and every such session is over for good: not running, silent for 3 days, every folder it worked in gone, and its ticket\'s or plan\'s branch merged, its last commit made after the session began. One that could still be resumed is only reported (scratch-session)',
-    match: (x) => pruneGrouped(pruneRule('scratch-stale'), pruneScratchFindings(x), (f) => (f.short ? 'short' : f.why.startsWith('a session of a worktree') ? 'gone' : 'stale'), ({ short, ...f }) => f,
-      (k, es) => (k === 'short' ? { what: `${plural(es.length, 'session scratch folder')} of merged work`, where: path.join(x.scratchRoot, 's'), quiet_s: es[0].quiet_s, why: `${PRUNE_SHORT_OVER}; no process is in them or names them` } : { what: `${es.length} session scratch folders ${k === 'gone' ? 'of worktrees that are gone' : `untouched ${PRUNE_SCRATCH_DAYS} days or more`}`, where: x.scratchRoot, quiet_s: es[0].quiet_s, why: k === 'gone' ? 'sessions of worktrees that are gone; no agent or process is in them' : 'no live agent works in them and no process is in them' })),
+    rule: 'a whole session folder, <tmp>/claude-<uid>/<folder key>/<session id>, of a folder no live agent or process works in, whose session no live agent runs and whose transcript and files are all untouched for 3 days (1 day for a .worktrees/ entry that is gone); nothing inside a live session\'s folder, ever. Or a whole <tmp>/claude-<uid>/s/<12 digits> folder untouched for 3 days that no process is in or names (its command or environment), when a transcript here gives that number (it is made from the session id), and every such session is over for good: not running, silent for 3 days, every folder it worked in gone, and its ticket\'s or plan\'s branch merged, its last commit made after the session began. One that could still be resumed is only reported (scratch-session). Or the whole temp folder of a worker or planner, <tmp>/dt/<8 hex>, untouched for a day, whose worktree is gone, that no process is in or names (its command or environment), when a prompt in a project\'s run/prompts/ gives that name; in one with such a prompt that stays, and wasn\'t put back by hand, Claude Code\'s scratch is judged as above',
+    match: (x) => pruneGrouped(pruneRule('scratch-stale'), pruneScratchFindings(x), (f) => `${f.temp ? 'temp' : f.short ? 'short' : f.why.startsWith('a session of a worktree') ? 'gone' : 'stale'}:${x.scratchRootOf(f.where) ?? ''}`, ({ short, temp, ...f }) => f,
+      (key, es, [k] = key.split(':'), root = x.scratchRootOf(es[0].where)) => (k === 'temp' ? { what: `${es.length} session temp folders of worktrees that are gone`, where: es[0].parent, quiet_s: es[0].quiet_s, why: 'temp folders of workers and planners whose worktrees are gone; no process is in them or names them' } : k === 'short' ? { what: `${plural(es.length, 'session scratch folder')} of merged work`, where: path.join(root, 's'), quiet_s: es[0].quiet_s, why: `${PRUNE_SHORT_OVER}; no process is in them or names them` } : { what: `${es.length} session scratch folders ${k === 'gone' ? 'of worktrees that are gone' : `untouched ${PRUNE_SCRATCH_DAYS} days or more`}`, where: root, quiet_s: es[0].quiet_s, why: k === 'gone' ? 'sessions of worktrees that are gone; no agent or process is in them' : 'no live agent works in them and no process is in them' })),
     recheck: (f, x) => pruneRecheckPaths(pruneScratchFindings(x)) },
   { id: 'checkout-pushed', group: 'e', safe: false,
     rule: 'a git clone in Claude Code\'s scratch (not a live session\'s) or in a repo\'s run/scratchkit-* folder, untouched for 3 days, nobody in it, that git calls clean, with no stash and every commit on a remote-tracking branch. Report only: git\'s answer leaves out ignored files (.env), edits hidden by assume-unchanged, a deinited submodule\'s commits, a stale tracking branch and a repository that borrows this one\'s objects',
@@ -556,7 +563,7 @@ export const PRUNE_RULES = [
     rule: 'a tail -f (or -F, --follow) re-parented to pid 1, in no pane\'s tree, older than an hour, whose output goes nowhere anyone reads (/dev/null, a deleted file, or a pipe no other process holds)',
     match: (x) => pruneProcFindings(x).filter((f) => f.class === 'follower-orphan') },
   { id: 'tmux-leak', group: 'c', safe: true, does: 'kill that tmux server (tmux -S <socket> kill-server), then SIGTERM if it stays',
-    rule: 'a tmux server of the kit\'s own tests: its socket is where only they make one (<tmp>/dtr-XXXXXX/dt-tmux-*/tmux-<uid>/, or <tmp>/dt-tmux-*/…), re-parented to pid 1, older than 2 hours, with no client attached, no agent under it, every process under it working in that run\'s folder, and no other process naming it, working there or started by that run; any other server like it is only reported',
+    rule: 'a tmux server of the kit\'s own tests: its socket is where only they make one (<tmp>/dtr-XXXXXX/dt-tmux-*/tmux-<uid>/, or <tmp>/dt-tmux-*/…, or either in a session\'s own <tmp>/dt/<8 hex>/), re-parented to pid 1, older than 2 hours, with no client attached, no agent under it, every process under it working in that run\'s folder, and no other process naming it, working there or started by that run; any other server like it is only reported',
     match: (x) => pruneTmuxFindings(x),
     recheck: (f, x) => pruneTmuxFindings(x).some((g) => g.safe && g.pid === f.pid && g.start === f.start) },
   { id: 'port-orphan', group: 'c', safe: false,
@@ -773,9 +780,9 @@ export function pruneProcFindings(x) {
     // in that folder or runs that session. s/<n> and loose entries name no session: never owned, so
     // never an orphan (only reported)
     const sp = paths.find((q) => x.scratchKeyOf(q));
-    const key = sp ? x.scratchKeyOf(sp) : null;
+    const key = sp ? x.scratchKeyOf(sp) : null, sroot = sp ? x.scratchRootOf(sp) : null;
     const owned = !!key && key.startsWith('-');
-    const sess = owned ? path.relative(path.join(x.scratchRoot, key), sp).split(path.sep)[0] : null;
+    const sess = owned ? path.relative(path.join(sroot, key), sp).split(path.sep)[0] : null;
     const keyLive = !!key && (!owned || x.liveKeys.has(key) || (!!sess && x.sessions.has(sess)));
     // spring daemonizes per checkout and outlives the worktree
     if (/^spring (server|app)\b/.test(p.args[0] ?? '')) {
@@ -784,11 +791,11 @@ export function pruneProcFindings(x) {
     }
     if (p.kind === 'claude-tool' && re && !pane) { found.push(pruneFinding(rule('tool-orphan'), { ...base, why: `Claude Code's bundled ${base.what.split(' ')[0]} run as ${pruneShort(path.basename(p.args[0] ?? '?'))}, left running ${pruneAge(p.age_s)} after the session that started it ended`, supervisor: x.supervisorOf(place) })); continue; }
     if (re && !pane && goneWt) { found.push(pruneFinding(rule('process-orphan'), { ...base, why: `its parent ended and it runs from ${goneWt}, a worktree that is gone`, supervisor: x.supervisorOf(x.placeOf(goneWt)) })); continue; }
-    if (re && !pane && owned && !keyLive) { found.push(pruneFinding(rule('process-orphan'), { ...base, why: `its parent ended and it runs under the session scratch ${path.join(x.scratchRoot, key)}, whose agent is gone`, supervisor: x.supervisorOf(place) })); continue; }
+    if (re && !pane && owned && !keyLive) { found.push(pruneFinding(rule('process-orphan'), { ...base, why: `its parent ended and it runs under the session scratch ${path.join(sroot, key)}, whose agent is gone`, supervisor: x.supervisorOf(place) })); continue; }
     if (p.comm === 'tail' && p.args.some((a) => /^(-[a-zA-Z]*[fF]|--follow)/.test(a)) && re && !pane && p.age_s > pruneK('FOLLOW_S', 3600) && pruneNoReader(x, p)) { found.push(pruneFinding(rule('follower-orphan'), { ...base, why: `${pruneShort(p.args.join(' '))}: following for ${pruneAge(p.age_s)} after its parent ended, its output read by nobody`, supervisor: x.supervisorOf(place) })); continue; }
     // the test itself, not a shell that wraps it (whose words name it too)
     if (PRUNE_TEST_RE.test(p.args.join(' ')) && ![...(x.all?.values() ?? [])].some((q) => q.ppid === p.pid && PRUNE_TEST_RE.test(q.args.join(' '))) && (p.age_s > pruneK('TEST_S', 3600) || p.cpu_s > pruneK('TEST_CPU_S', 1800))) { found.push(pruneFinding(rule('test-long'), { ...base, why: `${pruneTestName(p.args)}: running ${pruneAge(p.age_s)}, ${Math.round(p.cpu_s / 60)} CPU minutes, ${pruneGb(p.rss)} resident${pane ? '' : ', in no pane'}: ask its worker whether it is stuck`, supervisor: x.supervisorOf(place) })); continue; }
-    if (re && !pane && key && keyLive) { const kp = pruneKeyPlace(x, key); found.push(pruneFinding(rule('process-scratch-live'), { ...base, project: kp.project ?? base.project, root: kp.root ?? base.root, scratch_key: key, why: `its parent ended; it runs under ${path.join(x.scratchRoot, key)}, ${!owned ? 'scratch no session can be matched to (s/<n> or a loose entry), so it may be a live session\'s' : x.liveKeys.has(key) ? `the scratch of a live agent (${x.liveKeys.get(key).map((a) => `pid ${a.pid}`).join(', ')})` : `the scratch of session ${sess}, still running`}, for ${pruneAge(p.age_s)}: stop it if that session no longer needs it`, supervisor: kp.supervisor })); continue; }
+    if (re && !pane && key && keyLive) { const kp = pruneKeyPlace(x, key); found.push(pruneFinding(rule('process-scratch-live'), { ...base, project: kp.project ?? base.project, root: kp.root ?? base.root, scratch_key: key, scratch_root: sroot, why: `its parent ended; it runs under ${path.join(sroot, key)}, ${!owned ? 'scratch no session can be matched to (s/<n> or a loose entry), so it may be a live session\'s' : x.liveKeys.has(key) ? `the scratch of a live agent (${x.liveKeys.get(key).map((a) => `pid ${a.pid}`).join(', ')})` : `the scratch of session ${sess}, still running`}, for ${pruneAge(p.age_s)}: stop it if that session no longer needs it`, supervisor: kp.supervisor })); continue; }
     if (pane && (p.cwd_gone || goneWt) && p.age_s > pruneK('GONE_PANE_S', 3600)) { found.push(pruneFinding(rule('pane-gone-folder'), { ...base, why: `in a pane's tree, working in ${goneWt ?? p.cwd}, which is gone, for ${pruneAge(p.age_s)}: a loop left from a removed worktree?`, supervisor: x.supervisorOf(x.placeOf(goneWt ?? p.cwd)) })); continue; }
     if (goneWt && !re && !pane) { found.push(pruneFinding(rule('process-gone-folder'), { ...base, why: `it works in ${goneWt}, a worktree that is gone; its parent ${x.all.get(p.ppid)?.comm ?? '?'} (pid ${p.ppid}) is alive`, supervisor: x.supervisorOf(x.placeOf(goneWt)) })); continue; }
     if (p.rss >= PRUNE_HEAVY_RSS || p.cores >= PRUNE_HEAVY_CORES) {
