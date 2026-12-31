@@ -180,7 +180,7 @@ const USES = {
   cmdAct: ['act'], draftedAct: ['act'], cmdDecide: ['decide'], cmdMerge: ['merge', 'x'], linkByOwner: ['link', 'set'], graphEdit: ['ticket', 'set', 'x'],
   cmdMachine: ['machine', 'accounts'], cmdGoal: ['goal', 'set'], applyGoalOrder: ['goal', 'order'], cmdChore: ['chore', 'drop', 'x'], cmdRemediate: ['remediate', 'x'],
   citing: [], dispatch: [], cmdCheckPr: [], checkPr: [],
-  goalMetApply: [], goalView: [], collectOoda: [], decisionRecords: [], // the owner's own yes as it is given, and three views
+  goalMetApply: [], goalView: [], collectOoda: [], decisionRecords: [], linkIndex: [], // the owner's own yes as it is given, and four views
 };
 // who may name COMMANDS: only dispatch may run one
 const NAMES = { 'dispatch.mjs: dispatch': 1, 'state.mjs: init': 0, 'state.mjs: CHORES': 0, 'engine/guard.mjs: commandWords': 0, 'hub/memory.mjs: recordMemory': 0, 'observe.mjs: plainLessonProblem': 0 };
