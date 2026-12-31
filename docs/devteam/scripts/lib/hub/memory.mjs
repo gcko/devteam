@@ -1161,15 +1161,200 @@ export const sessionJobs = {
     return { sessions, parts };
   },
 };
-// The watch: every 2 seconds the machine's hub counts each session's processes and private memory (session-bounds@1,
-// session-jobs@1), keeps each one's peak of the hour, and says what would have been stopped. It stops nothing.
+// The temp files of each session, for the watch: what is in its own folder (session-bounds@1, 8) and its share of /tmp.
+// Two ways, added up. Files that are open for writing are found at the look after 1 MB was written, by the writer's
+// descriptors, and from 16 MB on each is followed at every look, as are the large ones that a walk found. Whole folders
+// are walked in turn by a thread of the lowest priority, one at a time, which no look waits for. An entry of /tmp is the
+// session's that was first seen with a file in it open for writing, or working in it, until the entry is gone or the
+// session has ended. Names of files are kept in memory alone. It only reads, but for the time of the folder that holds the sessions' folders (touch).
+export const boundsTemp = {
+  WALK_MS: 20000, WALK_MAX_MS: 600000, BUSY_MS: 60000, EVERY_MS: 900000, REST_MS: 10000, LATE_MS: 60000, GONE_MS: 60000, TOUCH_MS: 3600000,
+  SEEN: 2 ** 20, MOST: 2 ** 26, BIG: 2 ** 24, FILES: 200, FDS: 1000, SCANS: 50, AGAIN: 15, HELD: 2000,
+  // The walk, run in its thread: the blocks of all that is under paths, as du counts them, a file with several names once.
+  // It ends after limit ms with what it has by then (cut). big has each file from 1 MB on, so that one that grows or
+  // goes later is known for what it was here; whole is false when anything was left out.
+  walker: `const { workerData: d, parentPort } = require('node:worker_threads'), fs = require('node:fs'), os = require('node:os');
+let tid = 0; try { tid = Number(fs.readlinkSync('/proc/thread-self').split('/').pop()); os.setPriority(tid, 19); } catch {}
+parentPort.postMessage({ tid });
+const from = performance.now(), dirs = [], twice = new Set(), big = [];
+let bytes = 0, n = 0, whole = true, cut = false;
+const add = (p) => {
+  let s; try { s = fs.lstatSync(p); } catch (e) { if (e.code !== 'ENOENT') whole = false; return; }
+  if (s.isDirectory()) dirs.push(p);
+  else if (s.nlink > 1) { const k = s.dev + ':' + s.ino; if (twice.has(k)) return; twice.add(k); }
+  bytes += s.blocks * 512;
+  if (s.isFile() && s.blocks * 512 >= d.big) big.push([s.dev + ':' + s.ino, s.blocks * 512, p]);
+};
+for (const p of d.paths) add(p);
+while (dirs.length && !cut) {
+  const p = dirs.pop(); let h;
+  try { h = fs.opendirSync(p); } catch (e) { if (e.code !== 'ENOENT') whole = false; continue; }
+  try { for (let e; !cut && (e = h.readSync());) { if (e.name.includes('\\ufffd')) whole = false; add(p + '/' + e.name); if (++n % 64 === 0) cut = performance.now() - from >= d.limit; } } catch { whole = false; }
+  h.closeSync();
+}
+let used = 0; try { used = Number(fs.readFileSync('/proc/thread-self/schedstat', 'utf8').split(' ')[0]) / 1e6; } catch {}
+parentPort.postMessage({ bytes, big, whole: whole && !cut, cut, used });`,
+  // { done, stop, used }: done gives the walk's result, or fails; used is the processor time of its thread so far, in ms,
+  // and after the thread has ended what it was when last asked.
+  walk(paths, limit) {
+    let thread = null, ended = false, tid = 0, last = 0;
+    const done = import('node:worker_threads').then(({ Worker }) => new Promise((give, fail) => {
+      if (ended) return fail(new Error('stopped'));
+      thread = new Worker(boundsTemp.walker, { eval: true, env: {}, execArgv: [], workerData: { paths, limit, big: boundsTemp.SEEN }, resourceLimits: { maxOldGenerationSizeMb: 256 } });
+      thread.unref();
+      thread.on('message', (m) => { if (m.tid === undefined) give(m); else tid = m.tid; }); thread.once('error', fail); thread.once('exit', () => fail(new Error('its thread ended')));
+    }));
+    return { done, stop() { ended = true; thread?.terminate(); }, used() { try { if (tid) last = Number(fs.readFileSync(`/proc/self/task/${tid}/schedstat`, 'utf8').split(' ')[0]) / 1e6; } catch {} return last; } };
+  },
+  // { look, stop, walked }. walked() is the processor time all walks have taken, in ms, which is no part of a look's.
+  // look(procs, owners, sessions, roots, used) gives Map(session id → { temp, tmp, part }): bytes, absent while nothing is
+  // known, and in part those that are only a lower bound. used(pid) is the processor time a process has
+  // used in all: while that is what it was when it was last asked, it can't have written. Without it all are asked.
+  start(say, { proc = '/proc', temp = os.tmpdir(), tmp = '/tmp', walk = boundsTemp.walk, clock = () => performance.now() } = {}) {
+    const T = boundsTemp, real = (p) => { try { return fs.realpathSync(p); } catch { return p.replace(/\/+$/, ''); } };
+    const dt = `${real(temp)}/dt`, top = real(tmp), wrote = new Map(), files = new Map(), jobs = new Map(), seen = new Map();
+    let claims = new Map(), walking = null, free = -Infinity, touched = -Infinity, looks = 0, past = 0, stopped = false, apart = [];
+    const stat = (f, how = fs.lstatSync) => { try { return how(f); } catch { return null; } };
+    // a session that hasn't been in a look for a minute has ended; one that a look missed hasn't
+    const alive = (id) => clock() - seen.get(id) <= T.GONE_MS;
+    // no message of these has a path in it
+    const why = (e) => e?.code ?? e?.name ?? 'Error';
+    const key = (s) => `${s.dev}:${s.ino}`, born = (s) => `${key(s)}:${s.birthtimeMs}`;
+    const job = (id, place) => { const k = `${id} ${place}`; if (!jobs.has(k)) jobs.set(k, { id, place, at: -Infinity, limit: T.WALK_MS, busy: false, fresh: false, got: null }); return jobs.get(k); };
+    // Whose the entry of /tmp is that file is in, id's when it is no one's yet or its session has ended. undefined: not one
+    // that is counted, as it holds the sessions' own folders or a project; null: it isn't there any more.
+    const claim = (file, id) => {
+      const name = file.slice(top.length + 1).split('/')[0], entry = `${top}/${name}`;
+      if (apart.some((x) => x === entry || x.startsWith(`${entry}/`))) return undefined;
+      const s = stat(entry), had = claims.get(name);
+      if (!s) { claims.delete(name); return null; }
+      if (had?.born === born(s) && alive(had.id)) return had.id;
+      claims.set(name, { id, born: born(s) }); job(id, 'tmp').fresh = true;
+      return id;
+    };
+    // What a process has written so far. Its file stays open between looks, which halves the cost; one of a process that
+    // has ended reads no more, also when its id is another's by now.
+    const small = Buffer.allocUnsafe(1024), open = new Map(), drop = (pid) => { fs.closeSync(open.get(pid)); open.delete(pid); };
+    const from = (fd) => small.toString('latin1', 0, fs.readSync(fd, small, 0, small.length, 0));
+    const io = (pid) => {
+      if (open.has(pid)) { try { return from(open.get(pid)); } catch { drop(pid); } }
+      const fd = fs.openSync(`${proc}/${pid}/io`, 'r');
+      try { return from(fd); } finally { if (open.size < T.HELD) open.set(pid, fd); else fs.closeSync(fd); }
+    };
+    const written = (pid) => { try { const t = io(pid); return Math.max(Number(/^wchar: (\d+)/m.exec(t)[1]), Number(/^write_bytes: (\d+)/m.exec(t)[1])); } catch { return null; } };
+    // the files that p has open for writing, in either place. w.other is the session whose they are
+    // when that isn't p's own: once that has ended, p is asked anew.
+    const scan = (p, id, w) => {
+      const of = `${proc}/${p.pid}`; let fds = [];
+      // the id may be another process's by now
+      try { if (boundsWatch.stat(p.pid, fs.readFileSync(`${of}/stat`, 'utf8'))?.start === p.start) fds = fs.readdirSync(`${of}/fd`).slice(0, T.FDS); } catch {}
+      for (const n of fds) {
+        try {
+          const fd = `${of}/fd/${n}`, link = fs.readlinkSync(fd), own = link.startsWith(`${dt}/`);
+          if (!own && !link.startsWith(`${top}/`)) continue;
+          if (!(parseInt(/^flags:\s+(\d+)/m.exec(fs.readFileSync(`${of}/fdinfo/${n}`, 'utf8'))[1], 8) & 3)) continue;
+          const s = fs.statSync(fd), file = link.replace(/ \(deleted\)$/, ''), whose = own ? file.slice(dt.length + 1).split('/')[0] : claim(file, id);
+          if (!s.isFile() || whose === undefined) continue;
+          if (whose && whose !== id) w.other = whose;
+          const to = { id: whose ?? id, place: own ? 'temp' : 'tmp', file, fd, bytes: s.blocks * 512 };
+          job(to.id, to.place).busy = true;
+          if (to.bytes >= T.BIG && (files.has(key(s)) || files.size < T.FILES)) files.set(key(s), to);
+        } catch {}
+      }
+    };
+    // Each file that is followed, as big as it is now. One that is gone is taken off what the walk had, and as it may only
+    // have another name now, its folder is walked again soon and is not fully measured until then.
+    const follow = () => {
+      for (const [k, f] of files) {
+        const at = f.fd && stat(f.fd, fs.statSync), s = at && key(at) === k ? at : stat(f.file), got = jobs.get(`${f.id} ${f.place}`)?.got, had = got?.big.get(k);
+        if (!alive(f.id)) files.delete(k);
+        else if (!s || key(s) !== k) { files.delete(k); if (had !== undefined) { got.bytes -= had; got.big.delete(k); } job(f.id, f.place).fresh = true; }
+        else { const b = s.blocks * 512; if (b !== f.bytes) job(f.id, f.place).busy = true; f.bytes = b; }
+      }
+    };
+    // The walk whose turn it is: those with an open file or a new entry after a minute, the rest after 15, the one that is
+    // latest by that measure first. After each the thread rests for as long as
+    // that took, and 10 seconds at least: to start a walk costs the hub's own thread some 10 ms.
+    const next = (sessions) => {
+      const t = clock(), entries = new Map();
+      for (const [name, c] of claims) if (alive(c.id)) entries.set(c.id, [...(entries.get(c.id) ?? []), `${top}/${name}`]);
+      // one whose entries are gone, or another's by now, has nothing there any more
+      for (const [k, j] of jobs) if (j.place === 'tmp' && !entries.has(j.id)) jobs.delete(k);
+      if (walking) { if (t - walking.from > walking.limit + T.LATE_MS) say('the watch: a walk of a temp folder does not end, so none is measured again until it does'); return; }
+      if (t < free) return;
+      const late = (j) => (t - j.at) / (j.busy || j.fresh ? T.BUSY_MS : T.EVERY_MS);
+      const due = [];
+      for (const id of sessions.keys()) {
+        if (sessionBounds.tempFolder(temp, id)) due.push([job(id, 'temp'), [`${dt}/${id}`]]);
+        if (entries.has(id)) due.push([job(id, 'tmp'), entries.get(id)]);
+      }
+      const first = due.filter(([j]) => late(j) >= 1).sort(([a], [b]) => (late(a) === late(b) ? b.busy - a.busy : late(b) - late(a)));
+      for (const [j, paths] of first) {
+        if (!paths.some((p) => stat(p))) { Object.assign(j, { at: t, got: null, busy: false }); continue; }
+        const was = { busy: j.busy, fresh: j.fresh }, w = walk(paths, j.limit), end = (r) => { walking = null; past += Math.max(w.used?.() ?? 0, r?.used ?? 0); j.at = clock(); free = j.at + Math.max(j.at - t, T.REST_MS); };
+        walking = { from: t, limit: j.limit, stop: w.stop, used: w.used };
+        Object.assign(j, { busy: false, fresh: false });
+        w.done.then((r) => { end(r); j.got = { bytes: r.bytes, big: new Map(r.big), whole: r.whole }; for (const [k, bytes, file] of r.big.sort((a, b) => b[1] - a[1])) if (bytes >= T.BIG && !files.has(k) && files.size < T.FILES / 2) files.set(k, { id: j.id, place: j.place, file, fd: null, bytes }); if (r.cut) j.limit = Math.min(2 * j.limit, T.WALK_MAX_MS); },
+          (e) => { end(); Object.assign(j, { busy: j.busy || was.busy, fresh: j.fresh || was.fresh }); if (!stopped) say(`the watch: a temp folder could not be measured: ${why(e)}`); });
+        return;
+      }
+    };
+    // The box's boot takes what is old at the top of the temp folder: this one, all sessions' folders in it, stays new.
+    const touch = () => { if (clock() - touched < T.TOUCH_MS) return; touched = clock(); const d = new Date(); fs.promises.lutimes(dt, d, d).catch((e) => { if (e.code !== 'ENOENT') say(`the watch: the temp folder's time could not be set: ${why(e)}`); }); };
+    const look = (procs, owners, sessions, roots, used) => {
+      const sums = new Map(), out = new Map(), more = [], t = clock();
+      looks++; touch();
+      apart = [dt, ...roots.map((r) => r.root)];
+      for (const id of sessions.keys()) seen.set(id, t);
+      for (const id of seen.keys()) if (!alive(id)) { seen.delete(id); for (const w of wrote.values()) if (w.other === id) Object.assign(w, { used: null, bytes: 0, need: T.SEEN, other: null }); }
+      let i = 0;
+      for (const [name, c] of claims) if ((looks + i++) % T.AGAIN === 0) { const s = stat(`${top}/${name}`); if (!s || born(s) !== c.born) claims.delete(name); }
+      for (const p of procs) {
+        const e = owners.get(p.pid), id = e?.start === p.start ? e.id : null;
+        if (!id) continue;
+        if (p.cwd?.startsWith(`${top}/`)) claim(p.cwd, id);
+        let w = wrote.get(p.pid);
+        if (w?.start !== p.start) wrote.set(p.pid, w = { start: p.start, used: null, bytes: 0, need: T.SEEN, other: null });
+        w.look = looks;
+        const now = used ? used(p.pid) : looks;
+        if (now === w.used) continue;
+        const bytes = written(p.pid);
+        if (bytes - w.bytes >= w.need) more.push({ w, p, id, now, bytes }); else w.used = now;
+      }
+      for (const [pid, w] of wrote) if (w.look !== looks) { wrote.delete(pid); if (open.has(pid)) drop(pid); }
+      // Those that wrote most come first; one that is left out is asked again at the next look. Each is asked
+      // again after four times as much, 64 MB at most: to list the descriptors of all that write, at every look, is what
+      // costs most, and a large file that was found is followed without it.
+      more.sort((a, b) => (b.bytes - b.w.bytes) - (a.bytes - a.w.bytes));
+      for (const { w, p, id, now, bytes } of more.slice(0, T.SCANS)) { w.used = now; w.bytes = bytes; w.need = Math.min(4 * w.need, T.MOST); scan(p, id, w); }
+      follow(); next(sessions);
+      for (const [k, f] of files) { const j = `${f.id} ${f.place}`; sums.set(j, (sums.get(j) ?? 0) + f.bytes - (jobs.get(j)?.got?.big.get(k) ?? 0)); }
+      for (const [k, j] of jobs) if (!alive(j.id)) jobs.delete(k);
+      for (const id of sessions.keys()) {
+        const o = { part: [] };
+        for (const place of ['temp', 'tmp']) {
+          const j = jobs.get(`${id} ${place}`), open = sums.get(`${id} ${place}`);
+          if (!j?.got && open === undefined) continue;
+          o[place] = Math.max(0, (j?.got?.bytes ?? 0) + (open ?? 0));
+          if (!j?.got?.whole || j.fresh) o.part.push(place);
+        }
+        out.set(id, o);
+      }
+      return out;
+    };
+    return { look, stop() { stopped = true; walking?.stop(); for (const pid of open.keys()) drop(pid); }, walked: () => past + (walking?.used?.() ?? 0) };
+  },
+};
+// The watch: every 2 seconds the machine's hub counts each session's processes, private memory and temp files (session-bounds@1,
+// session-jobs@1, boundsTemp), keeps each one's peak of the hour, and says what would have been stopped. It stops nothing.
 // Beside memory.jsonl it writes, and nothing else does:
 //   bounds.jsonl      session-bounds@1's lines: at each hour's end a `peak` a session, its `at` the hour's start; and a
 //                     `stop` with `dry` for a session over its bound, at most one per bound in 10 minutes. 30 days, but
 //                     for a held session's.
 //   bounds-look.json  the last look, at most 10 seconds old, replaced whole: { v: 1, at, every (ms between looks), off?,
 //                     sessions: [{ session, kind, project?, name?, processes, memory, unproven: { processes, memory },
-//                     share }], hour, peaks, before? }. share is the most it used of one of its bounds, 1 being all of it. hour and
+//                     temp?, tmp?, unmeasured?, share }], hour, peaks, before? }. temp and tmp are bytes, absent while
+//                     nothing is known; unmeasured names those that are only a lower bound, and under their bound. share is the most it used of one of its bounds, 1 being all of it. hour and
 //                     peaks are the running hour's, so a hub that starts again goes on with them. before is the last
 //                     look of the hub before this one, { at, sessions: [{ session, share }] }.
 // Names of projects and sessions, counts and sizes: no command line, environment or path is written or logged.
@@ -1181,7 +1366,7 @@ export const boundsWatch = {
     const end = text?.lastIndexOf(')') ?? -1;
     if (end < 0) return null;
     const f = text.slice(end + 2).split(' ');
-    return { pid, ppid: Number(f[1]), sid: Number(f[3]), start: Number(f[19]), pages: Number(f[21]), ended: f[0] === 'Z' || f[0] === 'X', mark: `${f[19]} ${f[25]} ${f[45]} ${f[47]} ${text.slice(0, end)}` };
+    return { pid, ppid: Number(f[1]), sid: Number(f[3]), start: Number(f[19]), pages: Number(f[21]), used: Number(f[11]) + Number(f[12]), ended: f[0] === 'Z' || f[0] === 'X', mark: `${f[19]} ${f[25]} ${f[45]} ${f[47]} ${text.slice(0, end)}` };
   },
   // Gives read(), a table of processes as sessionBounds.owner and sessionJobs.list take it, or null where there is no
   // /proc. Every stat is read first and only then a command line or an environment, as session-jobs@1 asks. What a
@@ -1190,7 +1375,8 @@ export const boundsWatch = {
   // memory is locked) are read async, two at most, in the hub's budget of file threads: what doesn't answer in a second is
   // unread at this look, or as it was. spent(f) runs f, which may give a promise, and counts the processor time it took.
   // Each stat stays open between looks, 4,000 at most, which halves its cost: one of a process that has ended reads no more,
-  // also when its id is another's by now. read.end() closes them.
+  // also when its id is another's by now. read.end() closes them. read.used(pid) is the processor time a process has used in
+  // all, in ticks, as this last had it.
   reader(proc, { io = fs, share = boxHealthIo, full = boxHealthIoFull } = {}) {
     const W = boundsWatch, out = new Set(), spare = [], open = new Map(), small = Buffer.allocUnsafe(4096);
     let known = new Map(), looks = 0, size = null;
@@ -1285,6 +1471,7 @@ export const boundsWatch = {
       clearTimeout(late);
       return procs.map(({ pid, ppid, sid, start }) => { const { words, env, cwd, memory } = next.get(pid); return { pid, ppid, sid, start, words, env, cwd, memory }; });
     };
+    read.used = (pid) => known.get(pid)?.row.used;
     read.end = () => { for (const n of [...open.keys()]) drop(n); };
     return read;
   },
@@ -1343,17 +1530,18 @@ export const boundsWatch = {
   // Starts it: { stop }, which is for good. say logs a line once. One look at a time, each a pace after the last one began,
   // or at once when that took longer; what is written never holds up a look. A minute of looks that take over 50 ms of
   // processor time on average makes the pace 5 seconds, and one that doesn't makes it 2 again.
-  start(say, scan, { proc = process.env.DEVTEAM_PROC ?? '/proc', dir = path.dirname(memoryFile()), now = Date.now, read = boundsWatch.reader(proc), every = boundsWatch.EVERY_MS, slowEvery = boundsWatch.SLOW_EVERY_MS, machine = machineMemory, paceMs = boundsWatch.PACE_MS } = {}) {
+  start(say, scan, { proc = process.env.DEVTEAM_PROC ?? '/proc', dir = path.dirname(memoryFile()), now = Date.now, read = boundsWatch.reader(proc), every = boundsWatch.EVERY_MS, slowEvery = boundsWatch.SLOW_EVERY_MS, machine = machineMemory, paceMs = boundsWatch.PACE_MS, temp, tmp, walk } = {}) {
     const W = boundsWatch, file = path.join(dir, 'bounds.jsonl'), lookFile = path.join(dir, 'bounds-look.json');
     const hourOf = (t) => `${new Date(t).toISOString().slice(0, 13)}:00:00Z`;
     let stopped = false, looking = false, timer = null, pace = every, told = false, roots = [], limit = null, rootsAt = -Infinity, asking = null;
     let last = { owners: new Map(), parts: new Map() }, hour = null, peaks = new Map(), saved = -Infinity, saving = false, trimmed = null, before = null, owed = [];
     let disk = Promise.resolve(), cost = 0, minute = { from: performance.now(), sum: 0, n: 0 };
-    const dry = new Map();
+    const dry = new Map(), files = boundsTemp.start(say, { proc, temp, tmp, walk });
     const onDisk = (job) => (disk = disk.then(() => (stopped ? undefined : job())).catch((e) => say(`the watch: ${e?.message ?? String(e)}`)));
-    // what else the hub does while a look waits for its reads counts too: a look never seems cheaper than it is
+    // what else the hub does while a look waits for its reads counts too: a look never seems cheaper than it is.
+    // A walk's thread has its own time, which holds up nothing: that is taken off.
     const spent = (f) => {
-      const c = process.cpuUsage(), add = () => { const u = process.cpuUsage(c); cost += (u.user + u.system) / 1000; };
+      const c = process.cpuUsage(), w = files.walked(), add = () => { const u = process.cpuUsage(c); cost += Math.max(0, (u.user + u.system) / 1000 - (files.walked() - w)); };
       let r;
       try { r = f(); } finally { if (typeof r?.then !== 'function') add(); }
       return typeof r?.then === 'function' ? r.finally(add) : r;
@@ -1398,7 +1586,7 @@ export const boundsWatch = {
           if (missing && !n) return null;
           try {
             const owners = sessionBounds.owner(procs, { roots, before: last.owners, agents: given });
-            return { owners, ...sessionJobs.list(procs, owners, { before: last.parts }) };
+            return { procs, owners, ...sessionJobs.list(procs, owners, { before: last.parts }) };
           } catch (e) { if (n) say(`the watch: a look is left out: ${e.message}`); return null; }
         });
         if (got) return got;
@@ -1423,6 +1611,7 @@ export const boundsWatch = {
       last = { owners: got.owners, parts: got.parts, at: t };
       const b = sessionBounds.bounds(await text(path.join(dir, 'bounds.json')).catch(() => ''), { memory: limit });
       if (stopped) return;
+      const held = spent(() => { try { return files.look(got.procs, got.owners, got.sessions, roots, read.used); } catch (e) { say(`the watch: the temp files are left out of a look: ${e?.code ?? e?.name ?? 'Error'}`); return new Map(); } });
       const iso = new Date(t).toISOString();
       const lines = [];
       // a clock set back goes on with the hour it was in: no hour is written twice
@@ -1431,6 +1620,8 @@ export const boundsWatch = {
         let p = peaks.get(s.id);
         if (!p) peaks.set(s.id, p = sessionBounds.line({ type: 'peak', at: hour, session: s.id, kind: s.kind, name: s.name, processes: 0, memory: 0 }, { roots }));
         p.processes = Math.max(p.processes, s.processes); p.memory = Math.max(p.memory, s.memory);
+        const { part = [], ...disk } = held.get(s.id) ?? {}, unmeasured = part.filter((k) => disk[k] <= b[k]);
+        for (const [k, v] of Object.entries(disk)) p[k] = Math.max(p[k] ?? 0, v);
         for (const o of W.over(s, b)) {
           const key = `${s.id} ${o.over}`;
           if (Math.abs(t - (dry.get(key) ?? -Infinity)) < sessionBounds.ONE_STOP_MS) continue;
@@ -1438,7 +1629,7 @@ export const boundsWatch = {
           lines.push(sessionBounds.line({ type: 'stop', at: iso, session: s.id, kind: s.kind, name: s.name, ...o, dry: true }, { roots }));
         }
         const { session, kind, project, name } = p;
-        return { session, kind, project, name, processes: s.processes, memory: s.memory, unproven: s.unproven, share: Math.max(s.processes / b.processes, s.memory / b.memory) };
+        return { session, kind, project, name, processes: s.processes, memory: s.memory, unproven: s.unproven, ...disk, ...(unmeasured.length ? { unmeasured } : {}), share: Math.max(s.processes / b.processes, s.memory / b.memory, ...Object.entries(disk).map(([k, v]) => v / b[k])) };
       }));
       for (const [k, x] of dry) if (Math.abs(t - x) >= sessionBounds.ONE_STOP_MS) dry.delete(k);
       if (lines.length || owed.length) append(lines);
@@ -1466,7 +1657,7 @@ export const boundsWatch = {
       else { timer = setTimeout(go, Math.max(0, began + pace - performance.now())); timer.unref?.(); }
     };
     resume().catch((e) => say(`the watch: ${e?.message ?? String(e)}`)).then(() => { if (!stopped) return go(); });
-    return { stop() { stopped = true; clearTimeout(timer); if (!looking) read.end?.(); } };
+    return { stop() { stopped = true; files.stop(); clearTimeout(timer); if (!looking) read.end?.(); } };
   },
 };
 /* box-memory end */
