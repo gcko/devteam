@@ -1093,20 +1093,15 @@ export const sessionJobs = {
   // memory, pids: [{ pid, start }] } from its top down. parts is for the next look alone, as its before; of each process,
   // part is 'agent', 'spared', 'job' or 'unproven'.
   list(seen, owners, { before = new Map(), by = 'memory' } = {}) {
-    // A process id that seen has twice: which row is the live one, or a given agent, can't be told, nor whose the work
-    // under it is. For this look neither is in a job, nor what either stands under, nor what is under them.
-    const B = sessionBounds, one = new Map(seen.map((p) => [p.pid, p])), rows = new Map(), unsure = new Set();
-    if (one.size < seen.length) for (const p of seen) if (one.get(p.pid) !== p) rows.set(p.pid, [...(rows.get(p.pid) ?? [one.get(p.pid)]), p]);
-    const twice = (pid) => rows.has(pid);
-    for (const [pid, r] of rows) one.set(pid, { ...r.reduce((a, b) => ((b.start - a.start || b.ppid - a.ppid) > 0 ? b : a)), words: null });
-    const procs = [...one.values()].map((p) => (p.words?.length ? p : { ...p, words: null }));
+    const B = sessionBounds, procs = seen.map((p) => (p.words?.length ? p : { ...p, words: null }));
     const table = new Map(procs.map((p) => [p.pid, p])), parts = new Map(), kids = new Map();
+    // With an id there twice, which row is the live process, or a given agent, can't be told, and owners may have it wrong
+    // too: nothing is made of such a table, nor of owners.
+    if (table.size < procs.length) throw new Error(`session-jobs: process id ${procs.find((p) => table.get(p.pid) !== p).pid} is in the table twice: read it again`);
     const of = (p) => { const e = owners.get(p.pid); return e && e.start === p.start ? e : null; };
     const settle = (p) => {
       const e = of(p), parent = B.parent(table, p), up = parent && parts.get(parent.pid), had = before.get(p.pid), was = had?.start === p.start ? had : null;
-      if (twice(p.pid) || twice(p.ppid) || (parent && unsure.has(parent.pid))) unsure.add(p.pid);
-      // owners can have lost where one was first seen, or whose it is: it stays what it was, and never becomes a job after that
-      const doubt = unsure.has(p.pid) || !!was?.doubt, id = (unsure.has(p.pid) && was ? was.id : e?.id) ?? null, old = was?.id === id ? was.part : null, kind = B.kinds.find((k) => k.kind === e?.kind)?.job;
+      const id = e?.id ?? null, old = was?.id === id ? was.part : null, kind = B.kinds.find((k) => k.kind === e?.kind)?.job;
       // What a process starts has its kernel session, or leads one of its own (setsid, node's detached). An orphan keeps
       // the one it had, and a tmux and each of its panes lead their own: so one that leads its own is the parent's only
       // where the parent takes no orphans over.
@@ -1114,13 +1109,13 @@ export const sessionJobs = {
       // where nothing but a job can be: under the session's agent or a job, or a check straight under its runner; only
       // where it was first seen, and has its session from there (led, run)
       const straight = !!e?.run && parseInt(e.own.RECURRING, 10) === p.ppid;
-      const under = own && !doubt && e?.from === p.ppid && (straight || ((e.run || e.led) && (up.part === 'job' || (up.part === 'agent' && kind === 'child'))));
+      const under = own && e?.from === p.ppid && (straight || ((e.run || e.led) && (up.part === 'job' || (up.part === 'agent' && kind === 'child'))));
       // a tmux, a database or a server stays one, whatever it runs by now, and so what stands under it
       const apart = !!B.apart(p.words) || !!was?.apart, below = !!up && up.id === id && up.part === 'spared';
-      const part = !id ? null : e?.agent ? 'agent' : apart || below ? 'spared' : under ? 'job' : old === 'agent' || !old ? 'unproven' : old;
+      const part = !id ? null : e.agent ? 'agent' : apart || below ? 'spared' : under ? 'job' : old === 'agent' || !old ? 'unproven' : old;
       // up: its parent, as the last look had that when it is missing; the one it had when that id is a younger one's by now
       const above = parent ?? (table.has(p.ppid) ? was?.up : before.get(p.ppid));
-      parts.set(p.pid, { pid: p.pid, start: p.start, id, part, agent: !!e?.agent || twice(p.pid), apart, doubt, up: above ? { pid: above.pid, start: above.start } : null });
+      parts.set(p.pid, { pid: p.pid, start: p.start, id, part, agent: !!e?.agent, apart, up: above ? { pid: above.pid, start: above.start } : null });
     };
     for (const p of procs) {
       // parents first; a table read while processes came and went can hold a circle, which open ends
@@ -1137,9 +1132,8 @@ export const sessionJobs = {
     // whatever it was taken for, what an agent stands under is in no job
     const kept = new Set(), next = (x) => { const q = x.up && parts.get(x.up.pid); return q && q.start === x.up.start ? q : null; };
     for (const x of parts.values()) if (x.agent) for (let q = next(x); q && !kept.has(q); q = next(q)) kept.add(q);
-    for (const [pid, r] of rows) for (const up of [...r.map((p) => p.ppid), before.get(pid)?.up?.pid]) for (let q = parts.get(up); q && !kept.has(q); q = next(q)) kept.add(q);
     // nor is what can't be read now: it may have become a tmux, a database or a server
-    const jobOf = (p) => { const x = p && parts.get(p.pid); return x?.part === 'job' && p.words && !unsure.has(p.pid) && !kept.has(x) ? x.id : null; };
+    const jobOf = (p) => { const x = p && parts.get(p.pid); return x?.part === 'job' && p.words && !kept.has(x) ? x.id : null; };
     const sessions = new Map([...B.sessions(procs, owners)].map(([id, s]) => [id, { ...s, unproven: { processes: 0, memory: 0 }, jobs: [] }]));
     const bytes = (p) => (isBytes(p.memory) ? p.memory : 0);
     for (const p of procs) {
