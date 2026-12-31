@@ -1173,27 +1173,28 @@ export const boundsTemp = {
   // The walk, run in its thread: the blocks of all that is under paths, as du counts them, a file with several names once.
   // It ends after limit ms with what it has by then (cut). big has each file from 1 MB on, so that one that grows or
   // goes later is known for what it was here; whole is false when anything was left out.
+  // Its lines are indented, as a line that begins a declaration at column 0 is taken for one of this module's.
   walker: `const { workerData: d, parentPort } = require('node:worker_threads'), fs = require('node:fs'), os = require('node:os');
-let tid = 0; try { tid = Number(fs.readlinkSync('/proc/thread-self').split('/').pop()); os.setPriority(tid, 19); } catch {}
-parentPort.postMessage({ tid });
-const from = performance.now(), dirs = [], twice = new Set(), big = [];
-let bytes = 0, n = 0, whole = true, cut = false;
-const add = (p) => {
-  let s; try { s = fs.lstatSync(p); } catch (e) { if (e.code !== 'ENOENT') whole = false; return; }
-  if (s.isDirectory()) dirs.push(p);
-  else if (s.nlink > 1) { const k = s.dev + ':' + s.ino; if (twice.has(k)) return; twice.add(k); }
-  bytes += s.blocks * 512;
-  if (s.isFile() && s.blocks * 512 >= d.big) big.push([s.dev + ':' + s.ino, s.blocks * 512, p]);
-};
-for (const p of d.paths) add(p);
-while (dirs.length && !cut) {
-  const p = dirs.pop(); let h;
-  try { h = fs.opendirSync(p); } catch (e) { if (e.code !== 'ENOENT') whole = false; continue; }
-  try { for (let e; !cut && (e = h.readSync());) { if (e.name.includes('\\ufffd')) whole = false; add(p + '/' + e.name); if (++n % 64 === 0) cut = performance.now() - from >= d.limit; } } catch { whole = false; }
-  h.closeSync();
-}
-let used = 0; try { used = Number(fs.readFileSync('/proc/thread-self/schedstat', 'utf8').split(' ')[0]) / 1e6; } catch {}
-parentPort.postMessage({ bytes, big, whole: whole && !cut, cut, used });`,
+    let tid = 0; try { tid = Number(fs.readlinkSync('/proc/thread-self').split('/').pop()); os.setPriority(tid, 19); } catch {}
+    parentPort.postMessage({ tid });
+    const from = performance.now(), dirs = [], twice = new Set(), big = [];
+    let bytes = 0, n = 0, whole = true, cut = false;
+    const add = (p) => {
+      let s; try { s = fs.lstatSync(p); } catch (e) { if (e.code !== 'ENOENT') whole = false; return; }
+      if (s.isDirectory()) dirs.push(p);
+      else if (s.nlink > 1) { const k = s.dev + ':' + s.ino; if (twice.has(k)) return; twice.add(k); }
+      bytes += s.blocks * 512;
+      if (s.isFile() && s.blocks * 512 >= d.big) big.push([s.dev + ':' + s.ino, s.blocks * 512, p]);
+    };
+    for (const p of d.paths) add(p);
+    while (dirs.length && !cut) {
+      const p = dirs.pop(); let h;
+      try { h = fs.opendirSync(p); } catch (e) { if (e.code !== 'ENOENT') whole = false; continue; }
+      try { for (let e; !cut && (e = h.readSync());) { if (e.name.includes('\\ufffd')) whole = false; add(p + '/' + e.name); if (++n % 64 === 0) cut = performance.now() - from >= d.limit; } } catch { whole = false; }
+      h.closeSync();
+    }
+    let used = 0; try { used = Number(fs.readFileSync('/proc/thread-self/schedstat', 'utf8').split(' ')[0]) / 1e6; } catch {}
+    parentPort.postMessage({ bytes, big, whole: whole && !cut, cut, used });`,
   // { done, stop, used }: done gives the walk's result, or fails; used is the processor time of its thread so far, in ms,
   // and after the thread has ended what it was when last asked.
   walk(paths, limit) {
