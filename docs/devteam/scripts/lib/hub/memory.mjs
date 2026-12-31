@@ -1097,7 +1097,7 @@ export const sessionJobs = {
     const table = new Map(procs.map((p) => [p.pid, p])), parts = new Map(), kids = new Map();
     // With an id there twice, which row is the live process, or a given agent, can't be told, and owners may have it wrong
     // too: nothing is made of such a table, nor of owners.
-    if (table.size < procs.length) throw new Error(`session-jobs: process id ${procs.find((p) => table.get(p.pid) !== p).pid} is in the table twice: read it again`);
+    if (table.size < procs.length) throw new Error(`session-jobs: process id ${procs.find((p, i) => procs.findIndex((q) => q.pid === p.pid) < i).pid} is in the table twice: read it again`);
     const of = (p) => { const e = owners.get(p.pid); return e && e.start === p.start ? e : null; };
     const settle = (p) => {
       const e = of(p), parent = B.parent(table, p), up = parent && parts.get(parent.pid), had = before.get(p.pid), was = had?.start === p.start ? had : null;

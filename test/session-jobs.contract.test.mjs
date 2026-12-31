@@ -1,6 +1,6 @@
 // session-jobs@1 (test/contracts/session-jobs.md): the document and the code (sessionJobs, in lib/hub/memory.mjs) say the
 // same. The tables of processes are made up but in R1 and R2, which start their own; nothing else is signalled.
-//   J1 to J18  what is a job, and what never is
+//   J1 to J19  what is a job, and what never is
 //   W          the ways to a wrong stop that the document names
 //   N          what isn't stopped, and is counted
 //   R1, R2     the kernel's part, on real processes
@@ -671,6 +671,9 @@ test('J19 a table with a process id in two rows is refused, whatever the two are
     if (listed40) wrong.push(`${what}, ${order}: ${listed40}`);
   }
   assert.deepEqual(wrong, []);
+  // also when it is one object in two places, which look would have copied
+  const same = [...base, old, old].map((x) => ({ sid: 20, ...x })), one = [...same.slice(0, -1), same.at(-2)];
+  assert.throws(() => B.list(one, B.owner(one, { roots, agents: [] })), /process id 40 is in the table twice/);
   // the refused look leaves the last good one as it was: what had an agent under it stays out of the lists while the agent's row is missing
   const good = look(B, [...base, a(40, 30, 'claude', { ...k, ...at })]), was = JSON.stringify([...good.owners, ...good.parts]);
   assert.throws(() => look(B, [...base, old, a(40, 30, 'claude', { ...k, ...at })], { before: good.owners }));
