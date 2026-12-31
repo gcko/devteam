@@ -14,9 +14,12 @@ import { flags } from '../state.mjs';
 import { gb } from './operator.mjs';
 import { machineMemory } from './operator.mjs';
 import { machineRepos } from '../recover.mjs';
+import { machineSpeaker } from '../recover.mjs';
 import { median } from '../base.mjs';
 import { out } from '../base.mjs';
+import { ownerWriter } from '../log.mjs';
 import { timedOut } from '../box-pins.mjs';
+import { withLock } from '../log.mjs';
 /* imports end */
 /* box-memory start */
 // The memory reading's names, here so its check reads nothing outside this region (a test runs it
@@ -688,6 +691,7 @@ export function memoryFromHub(port, since, unthinned, tally) {
 // machine memory [--since <n>h|<n>d] [--per-ticket] [--json]: the machine's memory by process from
 // the hub's readings (machine-memory@1): the file for DEVTEAM_HUB_PORT, else that hub's /memory.json.
 export async function cmdMachineMemory() {
+  if (flags.bounds !== undefined) return boundsCommand.run();
   const s = memorySince(flags.since === undefined ? '24h' : flags.since);
   if (s.error) die(s.error, 2);
   const perTicket = Boolean(flags['per-ticket']);
@@ -1660,6 +1664,131 @@ export const boundsWatch = {
     };
     resume().catch((e) => say(`the watch: ${e?.message ?? String(e)}`)).then(() => { if (!stopped) return go(); });
     return { stop() { stopped = true; files.stop(); clearTimeout(timer); if (!looking) read.end?.(); } };
+  },
+};
+// machine memory --bounds [<name>=<value> | <name>=default | off | on …] [--json]: what one session may use on this
+// machine (session-bounds@1), what the watch wrote beside it, and the one way to change it. A change is the operator's
+// or the owner's, from a shell of their own, and no session's; the watch reads the file again at each look. The holds
+// are worked out from the stops alone: nothing writes a clear or a start yet.
+export const boundsCommand = {
+  NAMES: ['processes', 'memory', 'temp', 'tmp'], LATE_MS: 30000,
+  FORM: '--bounds takes processes=<a whole number above 0>, memory=<size>, temp=<size> or tmp=<size> (a size is 1MB or more, as 512MB or 16GB), <name>=default, off or on',
+  // what the words of a change ask for: { set: Map(key → value, or null for the default) }, or { error }
+  parse(words) {
+    const set = new Map();
+    for (const w of words) {
+      const wrong = (why) => ({ error: `${boundsCommand.FORM}; ${why} ${JSON.stringify(w)}` });
+      const at = w.indexOf('='), name = at < 0 ? w : w.slice(0, at), value = at < 0 ? null : w.slice(at + 1);
+      let key = name, v = null;
+      if (value === null && ['off', 'on'].includes(name)) { key = 'off'; v = name === 'off' ? true : null; }
+      else if (value === null || !boundsCommand.NAMES.includes(name)) return wrong('not');
+      else if (value !== 'default') {
+        const size = /^(\d+(?:\.\d+)?)(MB|GB)$/i.exec(value);
+        v = name === 'processes' ? (/^\d+$/.test(value) ? Number(value) : 0) : size ? Math.floor(Number(size[1]) * (size[2].toUpperCase() === 'GB' ? MEMORY_GIB : 2 ** 20)) : 0;
+        if (!isBytes(v) || v < (name === 'processes' ? 1 : 2 ** 20)) return wrong('not');
+      }
+      if (set.has(key)) return wrong(`${key === 'off' ? 'off or on' : key} is there twice, the second time as`);
+      set.set(key, v);
+    }
+    return { set };
+  },
+  // refuses a change from any session: by its role, its other markers, its worktree, or the supervisor's pane
+  mayChange() {
+    const what = 'memory --bounds', marker = ['DEVTEAM_THREAD', 'DEVTEAM_RECURRING'].find((k) => process.env[k] !== undefined);
+    machineSpeaker(what);
+    if (marker) die(`machine ${what}: the operator's or the owner's, not from a session (${marker} is set)`);
+    // ownerWriter refuses every role, so the operator's is off while it asks: the folder and the pane count for it too
+    const role = process.env.DEVTEAM_ROLE;
+    if (role === 'operator') delete process.env.DEVTEAM_ROLE;
+    ownerWriter('the bounds are changed by the operator, or by the owner in their own terminal');
+    if (role === 'operator') process.env.DEVTEAM_ROLE = role;
+  },
+  // the file with the change made, whole or not at all: null, or why nothing was changed. What the change doesn't name stays.
+  write(file, set) {
+    if (!fs.existsSync(path.dirname(file))) return `no ${path.dirname(file)}: the hub on ${HUB_PORT} makes it when it first runs here, and until then nothing reads a bound`;
+    const locked = () => withLock(file, () => {
+      const { text, problem } = boundsCommand.text(file);
+      if (problem) return `${file} ${problem}`;
+      let o;
+      try { o = JSON.parse(text); } catch {}
+      if (memoryIsMap(o) && o.v > sessionBounds.v) return `${file} is a newer kit's (v ${o.v}): change it with that one`;
+      if (!memoryIsMap(o) || o.v !== sessionBounds.v) o = { v: sessionBounds.v };
+      for (const [k, v] of set) if (v === null) delete o[k]; else o[k] = v;
+      const tmp = `${file}.${process.pid}.tmp`;
+      try { fs.writeFileSync(tmp, `${JSON.stringify(o)}\n`); fs.renameSync(tmp, file); } catch (e) { fs.rmSync(tmp, { force: true }); return `${file} can't be written (${e.code})`; }
+      return null;
+    });
+    try { return locked(); } catch (e) { return `${file} can't be locked (${e.code})`; }
+  },
+  // a file's text, null when there is none; problem says why it can't be read
+  text(file) {
+    try { return { text: fs.readFileSync(file, 'utf8'), problem: null }; } catch (e) { return { text: null, problem: e.code === 'ENOENT' ? null : `can't be read (${e.code})` }; }
+  },
+  // all that the command shows, as --json gives it
+  view(dir, now) {
+    const B = sessionBounds, C = boundsCommand, own = C.text(path.join(dir, 'bounds.json')), past = C.text(path.join(dir, 'bounds.jsonl')), seen = C.text(path.join(dir, 'bounds-look.json'));
+    const machine = { memory: machineMemory()?.max ?? null }, only = (b) => Object.fromEntries(C.NAMES.map((k) => [k, b[k]]));
+    const b = B.bounds(own.text, machine), { lines, skipped } = B.read(past.text), stops = lines.filter((l) => l.type === 'stop');
+    let look = null;
+    try { look = JSON.parse(seen.text); } catch {}
+    if (!memoryIsMap(look) || look.v !== 1 || !memoryAtOk(look.at)) { look = null; if (seen.text !== null) seen.problem = 'is damaged, or another kit\'s'; }
+    const who = ({ session, kind, project, name }) => ({ session, kind, project, name });
+    // the hour that isn't over yet is in the last look alone
+    const hour = B.read((Array.isArray(look?.peaks) ? look.peaks : []).map((l) => JSON.stringify(l)).join('\n')).lines, peaks = new Map();
+    for (const l of [...lines, ...hour]) {
+      // a held session's lines are kept for longer
+      if (l.type !== 'peak' || now - Date.parse(l.at) > boundsWatch.LINES_MS) continue;
+      const p = peaks.get(l.session) ?? who(l);
+      for (const k of C.NAMES) if (isBytes(l[k])) p[k] = Math.max(p[k] ?? 0, l[k]);
+      peaks.set(l.session, p);
+    }
+    const share = (p) => Math.max(...C.NAMES.map((k) => (p[k] ?? 0) / b[k]));
+    return {
+      v: 1, off: b.off, bounds: only(b), defaults: only(B.bounds(null, machine)), set: b.set.filter((k) => C.NAMES.includes(k)),
+      problems: [own.problem ? `the bounds file ${own.problem}: the defaults apply` : b.problem, past.problem && `the stops file ${past.problem}`, seen.problem && `the watch's last look ${seen.problem}`, skipped ? `${memoryPlural(skipped, 'line')} of the stops file skipped` : null].filter(Boolean),
+      stops: past.problem ? null : stops.filter((l) => now - Date.parse(l.at) <= MEMORY_DAY),
+      held: past.problem ? null : [...new Map(stops.map((l) => [l.session, l])).values()].map((l) => ({ ...who(l), ...B.held({ id: l.session, kind: l.kind }, { stops, now, off: b.off }) })).filter((h) => h.held),
+      peaks: past.problem ? null : [...peaks.values()].sort((x, y) => share(y) - share(x)),
+      watch: look ? { at: look.at, every: look.every, looking: Math.abs(now - Date.parse(look.at)) <= C.LATE_MS } : seen.problem ? { at: null } : null,
+    };
+  },
+  size: (b) => (b < MEMORY_GIB ? `${Number((b / 2 ** 20).toFixed(1))} MB` : `${Number((b / MEMORY_GIB).toFixed(2))} GB`),
+  lines(v, now) {
+    const { NAMES, size } = boundsCommand, as = (k, n) => (k === 'processes' ? String(n) : size(n)), count = (n) => (n === 1 ? '1 process' : `${n} processes`);
+    const what = { processes: 'processes', memory: 'memory', temp: 'temp files', tmp: 'files in /tmp' }, who = (l) => `${l.kind} ${l.name ?? l.session}${l.project ? ` of ${l.project}` : ''}`;
+    const list = (title, rows, row) => (rows?.length ? [`${title}:`, ...rows.map((r) => `  ${row(r)}`)] : [`${title}: ${rows ? 'none' : 'not known'}`]);
+    const stop = (l) => {
+      const k = l.over ?? l.mark, over = l.over ? 'its bound' : "the machine's mark";
+      return `${memoryWhen(l.at)} ${who(l)}: ${what[k] ?? k}${l.used === undefined ? '' : ` ${as(k, l.used)}`}, over ${over}${l.bound === undefined ? '' : ` of ${as(k, l.bound)}`}; ${l.dry ? 'a job would have been stopped, and nothing was' : 'a job was stopped'}${l.processes === undefined ? '' : ` (${count(l.processes)})`}`;
+    };
+    const ago = v.watch && Math.round(Math.abs(now - Date.parse(v.watch.at)) / 1000);
+    return [
+      ...(v.off ? ['BOUNDS ARE OFF: no job is stopped and no session is held, until machine memory --bounds on'] : []),
+      ...v.problems,
+      'what one session may use:',
+      ...NAMES.map((k) => `  ${k} ${as(k, v.bounds[k])} (${v.set.includes(k) ? `set here; the default is ${as(k, v.defaults[k])}` : 'the default'})`),
+      ...list('stops in the last day', v.stops, stop),
+      ...list('held sessions', v.held, (h) => `${who(h)}: ${sessionBounds.STOPS} stops within 6 hours`),
+      ...list(`each session's highest peak in the last 30 days${v.peaks && v.watch && !v.watch.at ? ", this hour's not known" : ''}`, v.peaks, (p) => `${who(p)}: ${NAMES.filter((k) => p[k] !== undefined).map((k) => (k === 'processes' ? count(p[k]) : `${what[k]} ${size(p[k])}`)).join(', ')}`),
+      !v.watch ? `the watch has not looked here: no hub on ${HUB_PORT} has run on this machine with a kit that has it, or it can't read processes`
+        : !v.watch.at ? 'when the watch last looked is not known'
+        : v.watch.looking ? `the watch last looked at ${memoryWhen(v.watch.at)}, ${memoryPlural(ago, 'second')} ago`
+          : `the watch is not looking: its last look was at ${memoryWhen(v.watch.at)}; no bound counts until the hub on ${HUB_PORT} runs`,
+    ];
+  },
+  run() {
+    const C = boundsCommand, dir = path.dirname(memoryFile()), words = argv.slice(1).filter((a) => a !== '--bounds' && a !== '--json').map((a) => a.replace(/^--bounds=/, ''));
+    if (words.length) {
+      C.mayChange();
+      const { set, error } = C.parse(words);
+      if (error) die(`${error}; nothing was changed`, 2);
+      const why = C.write(path.join(dir, 'bounds.json'), set);
+      if (why) die(`${why}; nothing was changed`);
+    }
+    const now = Date.now(), v = C.view(dir, now);
+    if (flags.json) return out(JSON.stringify(v, null, 2));
+    if (words.length) out('changed; the watch goes by it from its next look');
+    out(C.lines(v, now).join('\n'));
   },
 };
 /* box-memory end */
