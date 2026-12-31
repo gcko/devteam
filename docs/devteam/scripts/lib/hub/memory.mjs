@@ -1371,15 +1371,18 @@ export const boundsWatch = {
       roots = (await memoryRoots(scanned)).roots;
       limit = machine()?.max ?? null;
     };
-    // the hour that a hub before this one was in: gone on with, or written if it is over and that hub didn't
+    // what a hub before this one said would have been stopped, not to say it again in the same 10 minutes; and the hour it
+    // was in: gone on with, or written if it is over and that hub didn't
     const resume = async () => {
+      const lines = sessionBounds.read(await text(file)).lines;
+      for (const l of lines) if (l.type === 'stop' && l.dry) dry.set(`${l.session} ${l.over}`, Date.parse(l.at));
       let o = null;
       try { o = JSON.parse(await text(lookFile)); } catch {}
       if (!memoryIsMap(o) || o.v !== 1 || !memoryAtOk(o.hour) || !Array.isArray(o.peaks)) return;
       if (memoryAtOk(o.at) && Array.isArray(o.sessions)) before = { at: o.at, sessions: o.sessions.filter((s) => typeof s?.session === 'string' && Number.isFinite(s.share)).map(({ session, share }) => ({ session, share })) };
       const was = sessionBounds.read(o.peaks.map((l) => JSON.stringify(l)).join('\n')).lines.filter((l) => l.type === 'peak' && l.at === o.hour && isCount(l.processes) && isCount(l.memory));
       if (o.hour >= hourOf(now())) { hour = o.hour; peaks = new Map(was.map((l) => [l.session, l])); return; }
-      const have = new Set(sessionBounds.read(await text(file)).lines.filter((l) => l.type === 'peak' && l.at === o.hour).map((l) => l.session));
+      const have = new Set(lines.filter((l) => l.type === 'peak' && l.at === o.hour).map((l) => l.session));
       const left = was.filter((l) => !have.has(l.session));
       if (left.length) append(left);
     };
@@ -1411,8 +1414,8 @@ export const boundsWatch = {
       cost = 0;
       const got = await judge();
       if (stopped || got === undefined) return;
-      // one listing that failed (no file handle left) is no machine without /proc
-      if (got === null && last.at) return say('the watch: the processes could not be read at one look');
+      // one listing that failed (no file handle left) is no machine without /proc, also when it is the first
+      if (got === null && (last.at || fs.existsSync(path.join(proc, 'self')))) return say('the watch: the processes could not be read at one look');
       if (got === null) { say('the watch: no process can be read here (no /proc), so no session is counted and no bound is enforced'); stopped = true; return; }
       const gap = Math.max(0, t - (last.at ?? t));
       last = { owners: got.owners, parts: got.parts, at: t };

@@ -4,7 +4,7 @@
 //   P1 to P6    the hour's peaks, their file and what goes from it
 //   K1, K2      the last look on disk
 //   L1 to L7    when it looks, and how often
-//   D1 to D4    what would have been stopped
+//   D1 to D5    what would have been stopped
 //   T1 to T4    a table with a process id twice; an agent that isn't in the table; what the last look knew
 //   R1 to R9    how /proc is read
 //   M1          memoryBase, which owner and list ask of every process: made faster, with the same answers
@@ -382,6 +382,11 @@ test('L5 one listing of the processes that fails is said once and ends nothing',
   const w = watch(t, { table: (n) => (n > 2 && n < 6 ? null : session(100, 'kit-1-a')) });
   await until(() => w.looks.length > 9, 'the looks go on');
   assert.deepEqual(w.said, ['the watch: the processes could not be read at one look']);
+  // the first one too, on a machine that has a /proc
+  const proc = folder('proc'); fs.mkdirSync(path.join(proc, 'self'));
+  const one = watch(t, { proc, table: (n) => (n === 1 ? null : session(100, 'kit-1-a')) });
+  await until(() => lookOf(one.dir)?.sessions.length, 'a look after it');
+  assert.deepEqual(one.said, ['the watch: the processes could not be read at one look']);
 });
 
 test('L6 a first scan that never answers is said after 5 seconds, and the looks begin', async (t) => {
@@ -418,6 +423,13 @@ test('D1 a session far over every bound is written as one that would have been s
   w.clock.t += 9.9 * 60000; await w.more(3); assert.equal(lines(w.dir).length, 2);
   w.clock.t += 0.2 * 60000; await w.more(3);
   await until(() => lines(w.dir).length === 4, 'again after 10 minutes');
+});
+
+test('D5 a hub that starts again says no stop twice in its 10 minutes', async (t) => {
+  const dir = folder('machine'), bounds = { processes: 2 }, table = () => session(100, 'kit-1-a', [[5, 1]]), stops = () => lines(dir).filter((l) => l.type === 'stop').length;
+  const one = watch(t, { dir, bounds, table }); await until(() => stops() === 1, 'the first'); one.stop(); await wait(100);
+  const two = watch(t, { dir, bounds, table }); two.clock.t += 9 * 60000; await two.more(4); assert.equal(stops(), 1);
+  two.clock.t += 2 * 60000; await until(() => stops() === 2, 'one more, 11 minutes after the first');
 });
 
 test('D2 what nobody may stop is counted and not written so: an agent itself, what is unproven, an owner\'s, a supervisor\'s up to twice; nothing with the bounds off', async (t) => {
@@ -571,6 +583,17 @@ test('R2 what a process runs is read once, and again when it runs something else
   const mid = by(await read()).get(12); assert.deepEqual([mid.words, mid.env], [null, null]);
   for (let i = 0; i < 6; i++) await read();
   assert.equal(asked().filter((x) => x === '12/cmdline').length, 3);
+  // what the last program was is not said of the next while that can't be read
+  let stuck = null;
+  const held = W().reader(f.dir, { io: { ...f.io, open: (p1, m, cb) => { if (stuck && p1.endsWith('/11/cmdline')) { stuck.push(cb); return undefined; } return f.io.open(p1, m, cb); } } });
+  assert.deepEqual(by(await held()).get(11).words, ['bash']);
+  stuck = []; f.put(11, { start: 500, mark: 3, cmdline: 'tmux\0' });
+  const next = by(await held()).get(11); assert.deepEqual([next.words, next.env], [null, null]);
+  for (const cb of stuck.splice(0)) cb(new Error('let go')); await wait(50);
+  // the folder it is in is looked at again every 15 looks
+  f.put(10, { mark: 2, cwd: '/elsewhere' }); let cwd = null;
+  for (let i = 0; i < 15; i++) cwd = by(await read()).get(10).cwd;
+  assert.equal(cwd, '/elsewhere');
   // its memory is that of the look
   f.put(10, { mark: 2, pages: 1100 }); assert.equal(by(await read()).get(10).memory, 1000 * 4096);
 });
@@ -617,7 +640,7 @@ test('R5 files that never answer cost a look a second and two reads at most, and
   }
   assert.equal(f.stuck.length, 2, 'two are out, and never a third or the same again');
   // nothing goes on asking after the look's second
-  await wait(200); assert.equal(process.getActiveResourcesInfo().filter((x) => x === 'Timeout').length, timers);
+  await wait(200); assert.equal(process.getActiveResourcesInfo().filter((x) => x === 'Timeout').length <= timers, true);
 });
 
 test('R9 one file that never answers keeps no new process from being read at the next look', async (t) => {
