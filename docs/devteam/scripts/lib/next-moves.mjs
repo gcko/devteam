@@ -225,10 +225,11 @@ import { writerClass } from './log.mjs';
 //   set_aside   on a move owed or stalled by age whose own finding the supervisor or the owner set aside
 //               (moveAckWait), and a copy of one, absent on every other: { "kind": "move-owed" |
 //               "move-stalled", the finding acked, which says what the move was raised as (owed at rung 1,
-//               stalled at rung 2); "words": its words as raised; "until": the ISO time the ack ends;
+//               stalled at rung 2); "words": its words as raised; "until": the ISO time the ack ends
+//               (a move-owed one also ends once the move is old enough to be stalled, if that is sooner);
 //               "since": the ISO time the move it was raised on began; "held": true, only on the move of a
 //               ticket held for it and on that move's copies, never false }. The move reads waiting at rung 0
-//               and its words add the until and the ack's reason; read back from a cache once the ack has
+//               and its words add the until and the ack's reason (a copy with words of its own has those); read back from a cache once the ack has
 //               lapsed it is owed or stalled again, or with held stalled only if what it waits on is stuck
 //               and waiting otherwise (moveFlag). A wait on tickets (chain) carries none of its own: its
 //               roots do
