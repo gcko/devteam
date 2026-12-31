@@ -103,6 +103,33 @@ import { warnLeftInRepo } from './repos.mjs';
 // A cell may hold an escaped pipe (\|), as GitHub tables allow; only an unescaped | separates cells.
 export const tableCells = (row) => row.trim().replace(/^\|/, '').replace(/(?<!\\)\|$/, '').split(/(?<!\\)\|/).map((c) => c.trim().replace(/\\\|/g, '|'));
 
+// When a review was made, from its first "- Date:" line, as ms in UTC; null when the line can't be read
+// for certain. It reads a day, or a day and time ("2026-11-20", "2026-11-20T19:40Z", with seconds, a
+// space for the T), alone or followed by UTC or a note in brackets; and what "date -u" prints
+// ("Wed Dec  2 17:45:49 UTC 2026"). A bracket that is only another zone, "(PST)" or "(UTC+2)", is no note,
+// and a time with no Z takes only UTC: whatever else follows it, "(Berlin)", may be its zone.
+function reviewDate(text) {
+  const line = text.match(/^-[ \t]*Date:(.*)/m)?.[1].trim() ?? '';
+  const iso = line.match(/^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)(Z?))?(?:[ \t]+(?:UTC|\(([^()]*)\)))?$/);
+  const unix = line.match(/^(Sun|Mon|Tue|Wed|Thu|Fri|Sat) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) {1,2}(\d{1,2}) (\d{2}:\d{2}:\d{2}) UTC (\d{4})$/);
+  if (!iso && !unix) return null;
+  // a short word, an offset, Area/City, PST8PDT, "Pacific" or "... time": a zone, or too like one to ignore
+  const zone = /^(?:[a-z]{2,5}|(?:[a-z]{2,5})?[ \t]*[+\u2212-]\d{1,2}(?::?\d{2})?|[a-z]{3,4}\d{1,2}[a-z]{0,4}|[a-z][\w+-]*(?:\/[\w+-]+)+|pacific|mountain|central|eastern|.*\btime)$/i;
+  const note = iso?.[6]?.trim() ?? '';
+  if (iso?.[6] !== undefined && iso[4] && !iso[5] && !/^utc$/i.test(note)) return null;
+  if (!/^utc$/i.test(note) && note.split(',').every((part) => zone.test(part.trim()))) return null;
+  const month = unix ? 'JanFebMarAprMayJunJulAugSepOctNovDec'.indexOf(unix[2]) / 3 : Number(iso[2]) - 1;
+  const date = Number(unix ? unix[3] : iso[3]);
+  const time = unix ? unix[4] : iso[4];
+  const day = new Date(Date.UTC(Number(unix ? unix[5] : iso[1]), month, date));
+  // Date rolls 30 February over to March: a day that doesn't exist is no date
+  if (day.getUTCMonth() !== month || day.getUTCDate() !== date) return null;
+  if (unix && 'SunMonTueWedThuFriSat'.indexOf(unix[1]) / 3 !== day.getUTCDay()) return null;
+  const ms = time ? Date.parse(`${day.toISOString().slice(0, 10)}T${time}Z`) : day.getTime();
+  // a date after now is author-asserted and would sit in last_7d forever: undated
+  return Number.isFinite(ms) && ms <= Date.now() + 5 * 60000 ? ms : null;
+}
+
 // A record is <stage>-<pass>[<track>].md with "- Reviewer: <name>" and a last line
 // "Verdict: APPROVE|CHANGES <full sha>"; findings are table rows whose id is a capital prefix and a
 // number (F1, R2, CR3) under a header with a Disposition column.
@@ -114,10 +141,6 @@ export function parseReview(file, text) {
   // the last such line counts, as the last verdict line does
   const recordsRaw = [...text.matchAll(/^-[ \t]*Records:[ \t]*(\S+)[ \t]*$/gm)].pop()?.[1] ?? null;
   // A plan review that relies on a goal-level one-way-door answer says so: "- Goal-level door: <qid> covers this plan".
-  // When the review was made ("- Date: 2026-11-20T19:40Z", or a bare day): what lets metrics read
-  // first passes since a date, and the last 7 days apart from all time. A record without one is undated.
-  const dateRaw = text.match(/^-[ \t]*Date:[ \t]*(\d{4}-\d{2}-\d{2}(?:[T ][\d:.]+Z?)?)[ \t]*$/m)?.[1] ?? null;
-  const dateMs = dateRaw ? Date.parse(dateRaw.length === 10 ? `${dateRaw}T00:00:00Z` : dateRaw.replace(' ', 'T').replace(/(\d)$/, '$1Z')) : NaN;
   const doors = [...text.matchAll(/^-[ \t]*Goal-level door:[ \t]*(q-\S+)[ \t]+covers this plan\.?[ \t]*$/gm)].map((d) => d[1]);
   // and one built on the owner's pick of a door's marked alternative names it, as the plan does: "- One-way door <qid>: <choice>"
   const doorPicks = [...text.matchAll(DOOR_PICK_LINE)].map((d) => ({ id: d[1], pick: d[2].trim() }));
@@ -158,8 +181,9 @@ export function parseReview(file, text) {
     // fix it (fillInOnly adds the line only where the record had none), so check-ticket says so
     recordsMalformed: /^-[ \t]*Records:/m.test(text) && !(recordsRaw && /^[0-9a-f]{40}$/.test(recordsRaw)),
     proofCites, proofCitesBad: citeLines.length - proofCites.length,
-    // a date after now is author-asserted and would sit in last_7d forever: undated
-    date: Number.isFinite(dateMs) && dateMs <= Date.now() + 5 * 60000 ? dateMs : null,
+    // when it was made: what lets metrics read first passes since a date, and the last 7 days apart
+    // from all time. A record whose date can't be read is undated.
+    date: reviewDate(text),
     // a fast task that had to be redone on strong (worker.md §3): "- Model miss: fast"
     model_miss: /^-[ \t]*Model miss:[ \t]*fast\b/im.test(text),
   };

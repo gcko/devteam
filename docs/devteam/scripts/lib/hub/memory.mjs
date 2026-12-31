@@ -5,7 +5,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { COMMANDS } from '../state.mjs';
 import { HUB_PORT } from '../dashboard/data.mjs';
+import { agentRecord } from '../sessions.mjs';
 import { argv } from '../state.mjs';
+import { boxHealthIo } from './health.mjs';
+import { boxHealthIoFull } from './health.mjs';
 import { die } from '../base.mjs';
 import { flags } from '../state.mjs';
 import { gb } from './operator.mjs';
@@ -162,7 +165,7 @@ export const MEMORY_INSTALLER_SCRIPTS = ['npm-cli.js', 'pnpm.cjs', 'pnpm.js', 'y
 export const MEMORY_INSTALLS = ['install', 'i', 'ci', 'add', 'sync'];
 export const MEMORY_CMDLINE_MAX = 65536;
 export const MEMORY_HOUR = 3600000, MEMORY_DAY = 86400000;
-export const memoryBase = (p) => p.split('/').pop();
+export const memoryBase = (p) => p.slice(p.lastIndexOf('/') + 1);
 // A command line's word naming the kit's own program: devteam.mjs wherever it is (the single file, or
 // the package's launcher), or the package's cli.mjs where the kit keeps it: in a docs/devteam/scripts
 // folder (a checkout's, or an install's under .kit), or in the box image, its link /opt/devteam/cli.mjs
@@ -745,7 +748,7 @@ export function memoryRecorder(log, scan) {
   const say = (m) => { if (!said.has(m)) { said.add(m); log(`hub: memory: ${m}`); } };
   if (process.env.DEVTEAM_MEMORY_RECORD === 'off') return { start() {}, stop() {}, say };
   const seam = (k, d) => { const v = process.env[k]; const n = Number(v); return v?.trim() && Number.isFinite(n) && n >= 0 ? n : d; };
-  let started = false, stopped = false, ticking = false, trimming = false, slowMs = 0;
+  let started = false, stopped = false, ticking = false, trimming = false, slowMs = 0, bounds = null;
   let chain = Promise.resolve();
   const timers = [];
   const run = (job) => { chain = chain.then(() => (stopped ? undefined : job())).catch((e) => say(e?.message ?? String(e))); };
@@ -770,8 +773,9 @@ export function memoryRecorder(log, scan) {
       tick();
       timers.push(setInterval(tick, every), setInterval(trim, trimEvery));
       for (const t of timers) t.unref();
+      bounds = boundsWatch.start(say, scan);
     },
-    stop() { stopped = true; for (const t of timers) clearInterval(t); timers.length = 0; },
+    stop() { stopped = true; for (const t of timers) clearInterval(t); timers.length = 0; bounds?.stop(); },
     say,
   };
 }
@@ -1155,6 +1159,314 @@ export const sessionJobs = {
     const other = by === 'memory' ? 'processes' : 'memory';
     for (const s of sessions.values()) s.jobs.sort((a, b) => b[by] - a[by] || b[other] - a[other]);
     return { sessions, parts };
+  },
+};
+// The watch: every 2 seconds the machine's hub counts each session's processes and private memory (session-bounds@1,
+// session-jobs@1), keeps each one's peak of the hour, and says what would have been stopped. It stops nothing.
+// Beside memory.jsonl it writes, and nothing else does:
+//   bounds.jsonl      session-bounds@1's lines: at each hour's end a `peak` a session, its `at` the hour's start; and a
+//                     `stop` with `dry` for a session over its bound, at most one per bound in 10 minutes. 30 days, but
+//                     for a held session's.
+//   bounds-look.json  the last look, at most 10 seconds old, replaced whole: { v: 1, at, every (ms between looks), off?,
+//                     sessions: [{ session, kind, project?, name?, processes, memory, unproven: { processes, memory },
+//                     share }], hour, peaks, before? }. share is the most it used of one of its bounds, 1 being all of it. hour and
+//                     peaks are the running hour's, so a hub that starts again goes on with them. before is the last
+//                     look of the hub before this one, { at, sessions: [{ session, share }] }.
+// Names of projects and sessions, counts and sizes: no command line, environment or path is written or logged.
+export const boundsWatch = {
+  EVERY_MS: 2000, SLOW_EVERY_MS: 5000, SLOW_MS: 50, PACE_MS: 60000, ROOTS_MS: 60000, SAVED_MS: 10000, LINES_MS: 30 * 86400000,
+  READ_MS: 1000, READS: 2, STATS: 100, AGAIN: 15, TEXT_MAX: 262144, FIRST_MS: 5000, HELD: 4000, OWED: 10000,
+  // /proc/<pid>/stat's text, or null. mark changes when the process runs another program.
+  stat(pid, text) {
+    const end = text?.lastIndexOf(')') ?? -1;
+    if (end < 0) return null;
+    const f = text.slice(end + 2).split(' ');
+    return { pid, ppid: Number(f[1]), sid: Number(f[3]), start: Number(f[19]), pages: Number(f[21]), ended: f[0] === 'Z' || f[0] === 'X', mark: `${f[19]} ${f[25]} ${f[45]} ${f[47]} ${text.slice(0, end)}` };
+  },
+  // Gives read(), a table of processes as sessionBounds.owner and sessionJobs.list take it, or null where there is no
+  // /proc. Every stat is read first and only then a command line or an environment, as session-jobs@1 asks. What a
+  // process runs is remembered until its mark changes; its folder and its shared memory are read again every 15 looks. So is
+  // one that has ended, or at once when a new process names it as its parent. The files that can hang (of a process whose
+  // memory is locked) are read async, two at most, in the hub's budget of file threads: what doesn't answer in a second is
+  // unread at this look, or as it was. spent(f) runs f, which may give a promise, and counts the processor time it took.
+  // Each stat stays open between looks, 4,000 at most, which halves its cost: one of a process that has ended reads no more,
+  // also when its id is another's by now. read.end() closes them.
+  reader(proc, { io = fs, share = boxHealthIo, full = boxHealthIoFull } = {}) {
+    const W = boundsWatch, out = new Set(), spare = [], open = new Map(), small = Buffer.allocUnsafe(4096);
+    let known = new Map(), looks = 0, size = null;
+    const from = (fd) => small.toString('utf8', 0, io.readSync(fd, small, 0, small.length, 0));
+    const text = (pid, name, keep = false) => {
+      let fd = null, got = null;
+      try { fd = io.openSync(`${proc}/${pid}/${name}`, 'r'); got = from(fd); } catch {}
+      if (keep && got !== null && open.size < W.HELD) open.set(String(pid), fd); else if (fd !== null) io.closeSync(fd);
+      return got;
+    };
+    const drop = (n) => { io.closeSync(open.get(n)); open.delete(n); };
+    const stat = (pid) => {
+      const n = String(pid);
+      if (open.has(n)) { try { return from(open.get(n)); } catch { drop(n); } }
+      return text(n, 'stat', true);
+    };
+    // a row as it was while its text is the same, as most are
+    const row = (pid, n = pid) => { const t = stat(n), had = known.get(pid)?.row; if (t !== null && had?.text === t) return had; const p = W.stat(pid, t); if (p) p.text = t; return p; };
+    const folder = (pid) => { try { return io.readlinkSync(`${proc}/${pid}/cwd`); } catch { return null; } };
+    const slow = (pid, name) => new Promise((done) => {
+      io.open(`${proc}/${pid}/${name}`, 'r', (e, fd) => {
+        if (e) return done(null);
+        const b = spare.pop() ?? Buffer.allocUnsafe(W.TEXT_MAX);
+        io.read(fd, b, 0, name === 'cmdline' ? MEMORY_CMDLINE_MAX : b.length, 0, (e2, n) => { const got = e2 ? null : b.toString('utf8', 0, n); spare.push(b); try { io.closeSync(fd); } catch {} done(got); });
+      });
+    });
+    const learn = async (p, x) => {
+      const words = await slow(p.pid, 'cmdline'), env = await slow(p.pid, 'environ');
+      x.words = words ? memoryWords(words) : null;
+      x.env = env === null ? null : sessionBounds.env(env);
+      x.cwd = folder(p.pid);
+      x.unread = x.words?.length && x.env ? 0 : x.unread + 1;
+    };
+    const read = async (spent = (f) => f()) => {
+      const procs = [], next = new Map(), ask = [];
+      let names = null;
+      try { names = io.readdirSync(proc).filter((n) => /^\d+$/.test(n)); } catch { return null; }
+      looks++;
+      if (open.size) { const there = new Set(names); for (const n of [...open.keys()]) if (!there.has(n)) drop(n); }
+      size ??= memoryPageSize(Number(text('self', 'statm')?.split(' ')[1]), process.memoryUsage.rss());
+      for (let i = 0; i < names.length; i += W.STATS) {
+        if (i) await new Promise((r) => setImmediate(r));
+        spent(() => { for (const n of names.slice(i, i + W.STATS)) { const pid = Number(n), had = known.get(pid); const p = had?.ended && (looks + pid) % W.AGAIN ? had.ended : row(pid, n); if (p) procs.push(p); } });
+      }
+      if (!procs.length) return null;
+      spent(() => {
+        // The parent of one first seen, as it is by now: it may have become a tmux after its stat was read, or have ended
+        // looks ago and its id be another's.
+        const at = new Map(procs.map((p, i) => [p.pid, i])), isNew = (p) => known.get(p.pid)?.start !== p.start;
+        const parents = new Set(procs.filter(isNew).map((p) => p.ppid));
+        for (const pid of parents) {
+          const i = at.get(pid), now = i === undefined ? null : row(pid);
+          if (!now) continue;
+          if (isNew(now)) parents.add(now.ppid);
+          procs[i] = now;
+        }
+        for (const p of procs) {
+          const had = known.get(p.pid), old = had?.start === p.start ? had : null, turn = (looks + p.pid) % W.AGAIN === 0;
+          const x = old ?? { start: p.start, mark: null, words: null, env: null, cwd: null, memory: null, pages: null, unread: 0 };
+          x.row = p;
+          next.set(p.pid, x);
+          if (p.ended) { Object.assign(x, { words: null, memory: 0, ended: p }); continue; }
+          if (x.pages !== p.pages || turn) {
+            const [, all, common] = (text(p.pid, 'statm') ?? '').split(' ').map(Number);
+            x.memory = Number.isFinite(all - common) ? Math.max(0, all - common) * size : null;
+            x.pages = p.pages;
+          }
+          if (turn) x.cwd = folder(p.pid);
+          if (x.mark !== p.mark || (x.unread > 0 && x.unread < 3)) ask.push(p);
+          // another program since: what was known is the last one's
+          if (x.mark !== null && x.mark !== p.mark) Object.assign(x, { words: null, env: null, unread: 0 });
+        }
+        // those never read come first
+        ask.sort((a, b) => (next.get(a.pid).mark === null ? 0 : 1) - (next.get(b.pid).mark === null ? 0 : 1));
+      });
+      known = next;
+      const until = performance.now() + W.READ_MS;
+      const reads = async () => {
+        while (ask.length && performance.now() < until) {
+          const p = ask[0], x = next.get(p.pid), key = `${proc}/${p.pid}/cmdline`;
+          if (out.has(key)) { ask.shift(); continue; }
+          const got = out.size < W.READS ? share(key, () => learn(p, x)) : null;
+          // the reads that may be out are, the watch's or the hub's, for now; or another reader of the hub has this very
+          // file, which is then left for the next look, or one that never answers would keep all the rest from being read
+          if (!got) { if (out.size >= W.READS || full()) await new Promise((r) => setTimeout(r, 20)); else ask.shift(); continue; }
+          ask.shift(); out.add(key);
+          try { await got; x.mark = p.mark; } finally { out.delete(key); }
+        }
+      };
+      let late;
+      await spent(() => Promise.race([Promise.all([reads(), reads()]), new Promise((r) => { late = setTimeout(r, W.READ_MS); })]));
+      clearTimeout(late);
+      return procs.map(({ pid, ppid, sid, start }) => { const { words, env, cwd, memory } = next.get(pid); return { pid, ppid, sid, start, words, env, cwd, memory }; });
+    };
+    read.end = () => { for (const n of [...open.keys()]) drop(n); };
+    return read;
+  },
+  // The agents of the projects' sessions in procs, and whether one that runs isn't in it: the table is then read again.
+  // agentRecord.live is asked with what is under a project's recorded agents alone, all that it can answer from: it goes
+  // through all it is given for each of them.
+  agents(roots, procs, start) {
+    const at = new Map(procs.map((p) => [p.pid, p])), given = [];
+    let missing = false, under = null;
+    for (const { root } of roots) {
+      const run = path.join(root, 'docs', 'devteam', 'run');
+      let files = [];
+      try { files = fs.readdirSync(agentRecord.dir(run)); } catch { continue; }
+      if (!files.length) continue;
+      const own = new Set();
+      for (const f of files) {
+        const [, , pid, t] = agentRecord.name.exec(f) ?? [], p = at.get(Number(pid));
+        if (p && String(p.start) === t) own.add(p);
+        else if (pid && !p && !missing) missing = start(pid) === Number(t);
+      }
+      if (!own.size) continue;
+      if (!under) { under = new Map(); for (const p of procs) { const u = under.get(p.ppid); if (u) u.push(p); else under.set(p.ppid, [p]); } }
+      for (const p of own) for (const c of under.get(p.pid) ?? []) own.add(c);
+      given.push(...agentRecord.live(run, [...own]));
+    }
+    return { given, missing };
+  },
+  // What would have been stopped of session s under bounds b: [{ over, used, bound, processes, bytes }]. What is unproven
+  // is taken off first (session-jobs@1, 4), and with no job there is nothing to stop.
+  over(s, b) {
+    const { stopAt } = sessionBounds.kinds.find((k) => k.kind === s.kind);
+    if (stopAt === null || b.off) return [];
+    return ['processes', 'memory'].flatMap((over) => {
+      const used = s[over] - s.unproven[over], bound = b[over];
+      if (used <= stopAt * bound) return [];
+      const row = { over, used, bound, processes: 0, bytes: 0 };
+      let left = used;
+      for (const j of [...s.jobs].sort((x, y) => y[over] - x[over])) { if (left <= bound) break; left -= j[over]; row.processes += j.processes; row.bytes += j.memory; }
+      return row.processes ? [row] : [];
+    });
+  },
+  // bounds.jsonl's text without what is over 30 days old, but for a session's that is held. Bounds turned off hold no one
+  // for now, and end no hold: its lines stay.
+  trim(text, now) {
+    const rows = text.split('\n').flatMap((l) => { let o = null; try { o = JSON.parse(l); } catch {} return memoryIsMap(o) && memoryAtOk(o.at) ? [{ l, o, old: Date.parse(o.at) < now - boundsWatch.LINES_MS }] : []; });
+    const stops = new Map();
+    for (const l of sessionBounds.read(text).lines) if (l.type === 'stop') stops.set(l.session, [...(stops.get(l.session) ?? []), l]);
+    const held = new Set([...stops].filter(([id, own]) => sessionBounds.held({ id, kind: own[0].kind }, { stops: own, now }).held).map(([id]) => id));
+    return rows.filter(({ o, old }) => !old || held.has(o.session)).map(({ l }) => `${l}\n`).join('');
+  },
+  // A file replaced whole: a kill at any moment leaves the old one or the new one.
+  async replace(file, text) {
+    await fs.promises.mkdir(path.dirname(file), { recursive: true });
+    try { await fs.promises.writeFile(`${file}.tmp`, text); await fs.promises.rename(`${file}.tmp`, file); } catch (e) { await fs.promises.unlink(`${file}.tmp`).catch(() => {}); throw e; }
+  },
+  // Starts it: { stop }, which is for good. say logs a line once. One look at a time, each a pace after the last one began,
+  // or at once when that took longer; what is written never holds up a look. A minute of looks that take over 50 ms of
+  // processor time on average makes the pace 5 seconds, and one that doesn't makes it 2 again.
+  start(say, scan, { proc = process.env.DEVTEAM_PROC ?? '/proc', dir = path.dirname(memoryFile()), now = Date.now, read = boundsWatch.reader(proc), every = boundsWatch.EVERY_MS, slowEvery = boundsWatch.SLOW_EVERY_MS, machine = machineMemory, paceMs = boundsWatch.PACE_MS } = {}) {
+    const W = boundsWatch, file = path.join(dir, 'bounds.jsonl'), lookFile = path.join(dir, 'bounds-look.json');
+    const hourOf = (t) => `${new Date(t).toISOString().slice(0, 13)}:00:00Z`;
+    let stopped = false, looking = false, timer = null, pace = every, told = false, roots = [], limit = null, rootsAt = -Infinity, asking = null;
+    let last = { owners: new Map(), parts: new Map() }, hour = null, peaks = new Map(), saved = -Infinity, saving = false, trimmed = null, before = null, owed = [];
+    let disk = Promise.resolve(), cost = 0, minute = { from: performance.now(), sum: 0, n: 0 };
+    const dry = new Map();
+    const onDisk = (job) => (disk = disk.then(() => (stopped ? undefined : job())).catch((e) => say(`the watch: ${e?.message ?? String(e)}`)));
+    // what else the hub does while a look waits for its reads counts too: a look never seems cheaper than it is
+    const spent = (f) => {
+      const c = process.cpuUsage(), add = () => { const u = process.cpuUsage(c); cost += (u.user + u.system) / 1000; };
+      let r;
+      try { r = f(); } finally { if (typeof r?.then !== 'function') add(); }
+      return typeof r?.then === 'function' ? r.finally(add) : r;
+    };
+    const text = async (f) => { try { return await fs.promises.readFile(f, 'utf8'); } catch (e) { if (e.code === 'ENOENT') return null; throw e; } };
+    // lines that could not be written are tried again at the next look, the last 10,000 of them
+    const append = (lines) => {
+      owed = [...owed, ...lines].slice(-W.OWED);
+      onDisk(async () => { const now1 = owed; if (now1.length) { await memoryAppend(file, now1.map((l) => JSON.stringify(l)).join('\n')); owed = owed.filter((l) => !now1.includes(l)); } });
+    };
+    const trim = (t) => { trimmed = t; onDisk(async () => { const was = await text(file); if (was === null) return; const kept = W.trim(was, t); if (kept !== was) await W.replace(file, kept); }); };
+    const know = async () => {
+      let scanned = [];
+      try { scanned = await scan(); } catch {}
+      roots = (await memoryRoots(scanned)).roots;
+      limit = machine()?.max ?? null;
+    };
+    // what a hub before this one said would have been stopped, not to say it again in the same 10 minutes; and the hour it
+    // was in: gone on with, or written if it is over and that hub didn't
+    const resume = async () => {
+      // a file that can't be read is said, and costs neither the hour nor the look
+      const written = await text(file).catch((e) => { say(`the watch: ${e?.message ?? String(e)}`); return undefined; }), lines = sessionBounds.read(written ?? null).lines;
+      for (const l of lines) if (l.type === 'stop' && l.dry) dry.set(`${l.session} ${l.over}`, Date.parse(l.at));
+      let o = null;
+      try { o = JSON.parse(await text(lookFile)); } catch {}
+      if (!memoryIsMap(o) || o.v !== 1 || !memoryAtOk(o.hour) || !Array.isArray(o.peaks)) return;
+      if (memoryAtOk(o.at) && Array.isArray(o.sessions)) before = { at: o.at, sessions: o.sessions.filter((s) => typeof s?.session === 'string' && Number.isFinite(s.share)).map(({ session, share }) => ({ session, share })) };
+      const was = sessionBounds.read(o.peaks.map((l) => JSON.stringify(l)).join('\n')).lines.filter((l) => l.type === 'peak' && l.at === o.hour && isCount(l.processes) && isCount(l.memory));
+      if (o.hour >= hourOf(now())) { hour = o.hour; peaks = new Map(was.map((l) => [l.session, l])); return; }
+      if (written === undefined) return;
+      const have = new Set(lines.filter((l) => l.type === 'peak' && l.at === o.hour).map((l) => l.session));
+      const left = was.filter((l) => !have.has(l.session));
+      if (left.length) append(left);
+    };
+    // sessions of one whole look, or null: a table with a process id twice says nothing, its owners neither
+    const judge = async () => {
+      for (let n = 0; n < 2; n++) {
+        const procs = await read(spent);
+        if (!procs) return null;
+        const got = spent(() => {
+          const { given, missing } = W.agents(roots, procs, (pid) => { try { return W.stat(pid, fs.readFileSync(`${proc}/${pid}/stat`, 'utf8'))?.start; } catch { return null; } });
+          if (missing && !n) return null;
+          try {
+            const owners = sessionBounds.owner(procs, { roots, before: last.owners, agents: given });
+            return { owners, ...sessionJobs.list(procs, owners, { before: last.parts }) };
+          } catch (e) { if (n) say(`the watch: a look is left out: ${e.message}`); return null; }
+        });
+        if (got) return got;
+      }
+      return undefined;
+    };
+    const look = async (t) => {
+      if (performance.now() - rootsAt >= W.ROOTS_MS && !asking) { rootsAt = performance.now(); asking = know().catch((e) => say(`the watch: ${e?.message ?? String(e)}`)).finally(() => { asking = null; }); }
+      if (!last.at && asking) {
+        let late;
+        const known = await Promise.race([asking.then(() => true), new Promise((r) => { late = setTimeout(r, W.FIRST_MS, false); })]);
+        clearTimeout(late);
+        if (!known) say('the watch: the projects are not known yet, so no session of theirs is counted until they are');
+      }
+      cost = 0;
+      const got = await judge();
+      if (stopped || got === undefined) return;
+      // one listing that failed (no file handle left) is no machine without /proc, also when it is the first
+      if (got === null && (last.at || fs.existsSync(path.join(proc, 'self')))) return say('the watch: the processes could not be read at one look');
+      if (got === null) { say('the watch: no process can be read here (no /proc), so no session is counted and no bound is enforced'); stopped = true; return; }
+      const gap = Math.max(0, t - (last.at ?? t));
+      last = { owners: got.owners, parts: got.parts, at: t };
+      const b = sessionBounds.bounds(await text(path.join(dir, 'bounds.json')).catch(() => ''), { memory: limit });
+      if (stopped) return;
+      const iso = new Date(t).toISOString();
+      const lines = [];
+      // a clock set back goes on with the hour it was in: no hour is written twice
+      if (hour === null || hourOf(t) > hour) { lines.push(...peaks.values()); peaks = new Map(); hour = hourOf(t); }
+      const sessions = spent(() => [...got.sessions.values()].map((s) => {
+        let p = peaks.get(s.id);
+        if (!p) peaks.set(s.id, p = sessionBounds.line({ type: 'peak', at: hour, session: s.id, kind: s.kind, name: s.name, processes: 0, memory: 0 }, { roots }));
+        p.processes = Math.max(p.processes, s.processes); p.memory = Math.max(p.memory, s.memory);
+        for (const o of W.over(s, b)) {
+          const key = `${s.id} ${o.over}`;
+          if (Math.abs(t - (dry.get(key) ?? -Infinity)) < sessionBounds.ONE_STOP_MS) continue;
+          dry.set(key, t);
+          lines.push(sessionBounds.line({ type: 'stop', at: iso, session: s.id, kind: s.kind, name: s.name, ...o, dry: true }, { roots }));
+        }
+        const { session, kind, project, name } = p;
+        return { session, kind, project, name, processes: s.processes, memory: s.memory, unproven: s.unproven, share: Math.max(s.processes / b.processes, s.memory / b.memory) };
+      }));
+      for (const [k, x] of dry) if (Math.abs(t - x) >= sessionBounds.ONE_STOP_MS) dry.delete(k);
+      if (lines.length || owed.length) append(lines);
+      if (trimmed === null || t - trimmed >= MEMORY_DAY) trim(t);
+      // kept on disk when the next look, 3 seconds late, would be too late for it
+      if (!saving && (lines.length || t - saved + Math.max(gap, pace) + 3000 > W.SAVED_MS || t < saved)) {
+        saving = true;
+        const body = JSON.stringify({ v: 1, at: iso, every: pace, ...(b.off ? { off: true } : {}), sessions, hour, peaks: [...peaks.values()], ...(before ? { before } : {}) });
+        onDisk(async () => { await W.replace(lookFile, body); saved = t; }).finally(() => { saving = false; });
+      }
+      minute.sum += cost; minute.n++;
+      if (performance.now() - minute.from >= paceMs) {
+        const ms = minute.sum / minute.n;
+        pace = ms > W.SLOW_MS ? slowEvery : every;
+        if (ms > W.SLOW_MS && !told) { told = true; say(`the watch: a look takes ${Math.round(ms)} ms of processor time, over ${W.SLOW_MS}: it looks every ${slowEvery / 1000} seconds while that is so`); }
+        minute = { from: performance.now(), sum: 0, n: 0 };
+      }
+    };
+    const go = async () => {
+      const began = performance.now();
+      looking = true;
+      try { await look(now()); } catch (e) { say(`the watch: ${e?.message ?? String(e)}`); }
+      looking = false;
+      if (stopped) read.end?.();
+      else { timer = setTimeout(go, Math.max(0, began + pace - performance.now())); timer.unref?.(); }
+    };
+    resume().catch((e) => say(`the watch: ${e?.message ?? String(e)}`)).then(() => { if (!stopped) return go(); });
+    return { stop() { stopped = true; clearTimeout(timer); if (!looking) read.end?.(); } };
   },
 };
 /* box-memory end */
