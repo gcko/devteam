@@ -393,9 +393,16 @@ export function retroNumbers(m) {
 }
 // The trials still open: improvement-trial acts no outcome observation names in its refs. The retro
 // lists them; past retro_every_days each is the supervisor's move (L2, dutyMoves).
+// A trial-extended observation of the supervisor's or the owner's, the trial in its refs, says the trial
+// goes on: it stays open, extended_at its newest one, and its created_at here is that time too, so the
+// move is timed from there. Anyone else's is ignored: each one puts the supervisor's duty off.
 export const openTrialsOf = () => {
-  const named = new Set(logObjects('observation').filter((o) => o.kind === 'outcome').flatMap((o) => o.refs ?? []));
-  return logObjects('act').filter((a) => a.class === 'improvement-trial' && !named.has(a.id));
+  const seen = logObjects('observation');
+  const named = new Set(seen.filter((o) => o.kind === 'outcome').flatMap((o) => o.refs ?? []));
+  const extended = new Map();
+  for (const o of seen) if (o.kind === 'trial-extended' && ['supervisor', 'owner'].includes(o.created_by)) for (const id of o.refs ?? []) if (!(extended.get(id) >= o.created_at)) extended.set(id, o.created_at);
+  return logObjects('act').filter((a) => a.class === 'improvement-trial' && !named.has(a.id))
+    .map((a) => (extended.has(a.id) ? { ...a, created_at: extended.get(a.id), extended_at: extended.get(a.id) } : a));
 };
 // Read at one sha (readsAtOneSha), as metrics reads: which merge landed each ticket comes from one
 // walk of main's history (mainLandings), not an ancestor check per ticket and merge, which on a big
@@ -459,7 +466,9 @@ export function retroDraft() {
     `- **Rejected at first review:** ${rejected.join('; ') || 'none'}`,
     `- **Corrections:** ${corrections.map(({ a, c }) => `${a.id} (${a.class}): ${c.reason}`).join('; ') || 'none'}`,
     `- **Trials started:** ${trials.map((a) => `${a.id} ${a.what}`).join('; ') || 'none'}`,
-    `- **Trials without an outcome:** ${openTrials.map((a) => `${a.id} ${a.what}`).join('; ') || 'none'}`,
+    `- **Trials without an outcome:** ${openTrials.map((a) => `${a.id} ${a.what}${a.extended_at ? ` (last extended ${dateOnly(a.extended_at)})` : ''}`).join('; ') || 'none'}`,
+    // the trial is the subject too: a signal's key is kind and subject, so extending several trials is no recurring signal
+    ...(openTrials.length ? ['  - An outcome naming a trial ends it. A trial-extended observation keeps it open, and says why: `observe --kind trial-extended --subject <trial id> --refs <trial id> --detail "<why it goes on>"`'] : []),
     `- **Problems:** ${problems.filter((p) => after(p.created_at)).length} opened, ${problems.filter((p) => p.status === 'resolved' && p.updates.some((u) => u.status === 'resolved' && after(u.at))).length} resolved, ${problems.filter((p) => p.status !== 'resolved').length} open`,
     `- **Production:** ${(() => { const inc = incidentList(); const ob = logObjects('observation').filter((o) => o.detector === 'sensor' && after(o.created_at)); return `${inc.filter((p) => after(p.created_at)).length} incident(s) opened, ${ob.filter((o) => o.kind === 'outcome' && o.valence > 0).length} fix(es) verified, ${ob.filter((o) => o.kind === 'outcome' && o.valence === 0).length} resolved unverified, ${ob.filter((o) => o.kind === 'fix-regressed').length} regressed, ${ob.filter((o) => o.kind === 'suspected-escaped-defect').length} suspected escape(s); spend: checks and probes cost nothing, triage is a supervisor turn per tick that found something, fixes are tickets`; })()}`,
     `- **Goal readings due:** ${readingDue.map((g) => `${g.id} (${g.title})`).join(', ') || 'none'}`,
