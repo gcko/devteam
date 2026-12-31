@@ -388,7 +388,7 @@ test('org-access A2: a claim link in a thread turn, answer or pane answer has it
     assert.equal(show.title, 'Bea joins with https://box.example.com/auth/claim#… today', 'and the title made of it');
   });
   await t.test('an answer in the log', () => {
-    const q = F.sup(['ask', '--question', 'Who joins?']).split('\n')[0];
+    const q = F.sup(['ask', '--reasons', 'missing-info', '--question', 'Who joins?']).split('\n')[0];
     F.owner(['answer', q, `Bea, at ${link}`]);
     const line = logText().split('\n').find((l) => l.includes(q) && l.includes('Bea, at'));
     assert.ok(line, 'the answer is logged');

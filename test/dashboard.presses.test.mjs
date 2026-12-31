@@ -54,12 +54,12 @@ test('presses: the page answers before the server, and a refusal puts it back', 
   const root = bareProject(base, 'press');
   const dt = (args, role = {}) => { const r = spawnSync(process.execPath, [path.join(root, 'docs/devteam/scripts/devteam.mjs'), ...args], { cwd: root, env: { ...env, ...role }, encoding: 'utf8' }); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
   const SUP = { DEVTEAM_ROLE: 'supervisor' };
-  const Q1 = dt(['ask', '--question', 'Which way?', '--choices', '[{"label":"Left"},{"label":"Right"}]'], SUP);
-  const Q2 = dt(['ask', '--question', 'Ship it?', '--choices', '[{"label":"Yes"},{"label":"No"}]'], SUP);
+  const Q1 = dt(['ask', '--reasons', 'missing-info', '--question', 'Which way?', '--choices', '[{"label":"Left"},{"label":"Right"}]'], SUP);
+  const Q2 = dt(['ask', '--reasons', 'missing-info', '--question', 'Ship it?', '--choices', '[{"label":"Yes"},{"label":"No"}]'], SUP);
   const K = dt(['knowledge', 'add', '--kind', 'fact', '--statement', 'The build uses make', '--for-owner', '--plain', 'The project is built with one standard tool, so any machine can build it.'], SUP);
   // the agents' own lesson: the supervisor's to keep, so never an Inbox card
   const KA = dt(['knowledge', 'add', '--kind', 'fact', '--statement', 'check-pr reads main\'s log'], SUP);
-  const Q3 = dt(['ask', '--question', 'Which port?', '--default', '8080'], SUP);
+  const Q3 = dt(['ask', '--reasons', 'missing-info', '--question', 'Which port?', '--default', '8080'], SUP);
   pastDeadline(root, Q3);
   dt(['answer', Q3, '--defaulted'], SUP);
   const { dash, port } = await dashboardOnFreePort(root, env);
@@ -202,12 +202,12 @@ test('an answer posts the pick and the words on the first press, with no which-c
   const D7 = door('Sweep the floor?');
   const D8 = door('Water the plants?');
   const D11 = door('Close the gate?');
-  const D9 = dt(['ask', '--question', 'Which flag?', '--choices', '[{"label":"--all"},{"label":"none"}]', '--recommendation', 'none'], SUP);
+  const D9 = dt(['ask', '--reasons', 'missing-info', '--question', 'Which flag?', '--choices', '[{"label":"--all"},{"label":"none"}]', '--recommendation', 'none'], SUP);
   // a recommendation no choice spells, far longer than a label: the card draws it as a choice of its own
   const LONG = `Keep the sales data for seven years in the archive bucket, ${'with each month in its own folder, the exports checked against the ledger before they are moved, and the old copies removed only once the check passes, '.repeat(3)}so the auditors find it where they expect.`;
-  const D10 = dt(['ask', '--question', 'How long do we keep the sales data?', '--choices', '[{"label":"Yes"},{"label":"No"}]', '--recommendation', LONG], SUP);
+  const D10 = dt(['ask', '--reasons', 'missing-info', '--question', 'How long do we keep the sales data?', '--choices', '[{"label":"Yes"},{"label":"No"}]', '--recommendation', LONG], SUP);
   // a defaulted question, overruled in words from its answered card
-  const Q5 = dt(['ask', '--question', 'Lights on?', '--choices', '[{"label":"Yes"},{"label":"No"}]', '--recommendation', 'Yes', '--default', 'No'], SUP);
+  const Q5 = dt(['ask', '--reasons', 'missing-info', '--question', 'Lights on?', '--choices', '[{"label":"Yes"},{"label":"No"}]', '--recommendation', 'Yes', '--default', 'No'], SUP);
   pastDeadline(root, Q5);
   dt(['answer', Q5, '--defaulted'], SUP);
   const { dash, port } = await dashboardOnFreePort(root, env);
@@ -372,7 +372,7 @@ test('an answer posts the pick and the words on the first press, with no which-c
   // kit-268 (option D): an answer posted here leaves its view with no peek (ANSWERED_HERE); a refusal puts the card back
   // and takes the question out of that set, so once it is answered elsewhere its view's i becomes its p=q/<id> peek
   await t.test('refused, then answered elsewhere: the view becomes its peek', async () => {
-    const D12 = dt(['ask', '--question', 'Ring the bell?', '--choices', '[{"label":"Yes"},{"label":"No"}]'], SUP);
+    const D12 = dt(['ask', '--reasons', 'missing-info', '--question', 'Ring the bell?', '--choices', '[{"label":"Yes"},{"label":"No"}]'], SUP);
     await polls(2);
     await showCard(p, soon, `q:${D12}`, `q-${D12}`, 'inbox');
     await soon(`location.hash.includes('i=${D12}')`, "D12's view in the head");
@@ -390,7 +390,7 @@ test('an answer posts the pick and the words on the first press, with no which-c
 
   // task-7 F1: an answer posted here drops its view's i with no peek once; a head with that i later is an old link
   await t.test('answered here, then its i again: no peek at the answer, its peek after', async () => {
-    const D13 = dt(['ask', '--question', 'Ring it twice?', '--choices', '[{"label":"Yes"},{"label":"No"}]'], SUP);
+    const D13 = dt(['ask', '--reasons', 'missing-info', '--question', 'Ring it twice?', '--choices', '[{"label":"Yes"},{"label":"No"}]'], SUP);
     await p.ev(`location.hash = '#overview?th=inbox'; void 0`);
     await soon(`!peekIsOpen()`, 'no peek open');
     await polls(2);

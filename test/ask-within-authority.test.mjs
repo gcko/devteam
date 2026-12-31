@@ -188,7 +188,7 @@ test('ask: a question kind given as --class is refused; an unknown class is refu
     assert.equal(right.status, 0, right.err);
     assert.doesNotMatch(right.err, /no class the constitution/);
     // a kit class (not in the constitution) and no class: no warning
-    for (const args of [['--class', 'improvement-trial', '--reasons', 'owner-only', '--question', 'Try a lighter review on the next ten small tickets?'], ['--question', 'Rename the export button?']]) {
+    for (const args of [['--class', 'improvement-trial', '--reasons', 'owner-only', '--question', 'Try a lighter review on the next ten small tickets?'], ['--reasons', 'missing-info', '--question', 'Rename the export button?']]) {
       const r = ask([...args, '--recommendation', 'yes']);
       assert.equal(r.status, 0, r.err);
       assert.doesNotMatch(r.err, /no class the constitution/, args.join(' '));

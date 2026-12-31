@@ -30,10 +30,10 @@ test('a blocking question with no default, past owner_absence_days, is on the al
     add('app-02-invoices');
     add('app-03-receipts');
     const ASKED = 'Charge per seat or per team? Seats scale with headcount, teams with how the buyer thinks about the product';
-    const QA = ok(old, ['ask', '--question', ASKED, '--ticket', 'app-01-bill', '--blocks', 'app-02-invoices', '--recommendation', 'Per team'], SUP);
+    const QA = ok(old, ['ask', '--reasons', 'missing-info', '--question', ASKED, '--ticket', 'app-01-bill', '--blocks', 'app-02-invoices', '--recommendation', 'Per team'], SUP);
     // one with a default, and one with none that blocks nothing: never on the alert
     const QD = ok(old, ['ask', '--kind', 'clarification', '--question', 'Show prices with tax?', '--blocks', 'app-03-receipts', '--recommendation', 'Yes', '--default', 'Yes'], SUP);
-    ok(old, ['ask', '--question', 'Which logo do you prefer?', '--recommendation', 'The blue one'], SUP);
+    ok(old, ['ask', '--reasons', 'missing-info', '--question', 'Which logo do you prefer?', '--recommendation', 'The blue one'], SUP);
     assert.equal(alert(), null, 'fresh: under the default of 2 days');
 
     age(3 * DAY);
@@ -50,7 +50,7 @@ test('a blocking question with no default, past owner_absence_days, is on the al
     assert.match(alert(), /^A question has waited on you 3 days and blocks 2 tickets: /);
 
     // a second, newer one: the oldest is named, with a count
-    const QB = ok(old, ['ask', '--question', 'Stripe or Paddle?', '--blocks', 'app-03-receipts', '--recommendation', 'Stripe'], SUP);
+    const QB = ok(old, ['ask', '--reasons', 'missing-info', '--question', 'Stripe or Paddle?', '--blocks', 'app-03-receipts', '--recommendation', 'Stripe'], SUP);
     age(3600000);
     const two = alert();
     assert.match(two, new RegExp(`\\(${QA}, and 1 more\\)$`));

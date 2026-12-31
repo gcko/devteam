@@ -281,7 +281,7 @@ test('ask takes --from, checks it, and refuses a rung (c) question with none', a
     const dir = project('q3');
     const g = idOf(ok(dir, ['goal', 'add', '--title', 'First', '--from', note(dir)]));
     assert.doesNotMatch(ok(dir, ['ask', '--class', 'goal-change', '--goal', g, '--change', '{"priority":2}', '--question', 'Make First priority 2?', '--recommendation', 'yes', '--no-default', 'the owner sets it', ...RATE]).err, NO_FROM, 'Q3 goal-change --goal');
-    assert.doesNotMatch(ok(dir, ['ask', '--goal', g, '--question', 'Ship the beta on Monday?', '--recommendation', 'yes', ...RATE]).err, NO_FROM, 'Q3 a classless decision');
+    assert.doesNotMatch(ok(dir, ['ask', '--goal', g, '--reasons', 'missing-info', '--question', 'Ship the beta on Monday?', '--recommendation', 'yes', ...RATE]).err, NO_FROM, 'Q3 a classless decision');
   });
   await t.test('Q5: a rung (c) ask refused for another reason says only that', () => {
     const dir = project('q5');
@@ -312,10 +312,10 @@ test('ask takes --from, checks it, and refuses a rung (c) question with none', a
   await t.test('Q4: thread ask --turn carries the owner turn as from, unless --from names another', () => {
     const dir = project('q4');
     const { t: tid, u } = ownerThread(dir);
-    const q = idOf(ok(dir, ['thread', 'ask', tid, '--turn', u, '--question', 'Faster imports before the beta?', '--recommendation', 'yes', ...RATE]));
+    const q = idOf(ok(dir, ['thread', 'ask', tid, '--turn', u, '--reasons', 'missing-info', '--question', 'Faster imports before the beta?', '--recommendation', 'yes', ...RATE]));
     assert.equal(record(dir, q).from, u, 'Q4 from is the turn');
     const o = note(dir);
-    const q2 = idOf(ok(dir, ['thread', 'ask', tid, '--turn', u, '--question', 'And the importer rewrite too?', '--recommendation', 'yes', '--from', o, ...RATE]));
+    const q2 = idOf(ok(dir, ['thread', 'ask', tid, '--turn', u, '--reasons', 'missing-info', '--question', 'And the importer rewrite too?', '--recommendation', 'yes', '--from', o, ...RATE]));
     assert.equal(record(dir, q2).from, o, 'Q4 --from wins');
   });
 });

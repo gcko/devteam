@@ -287,7 +287,7 @@ test('E1 SB-S4: devteam login completes through the consent page in Chrome with 
 test('E2 SB-S4: a turn posted with the stored sign-in is the owner\'s words from that computer, never a ruling', E2E, async (t) => {
   const { F } = R;
   const token = stored().tokens['/'].access_token;
-  const q = F.sup(['ask', '--question', 'Ship the pricing page this week?', '--choices', JSON.stringify([{ label: 'Yes' }, { label: 'No' }]), '--recommendation', 'Yes', '--stake', '1', '--urgency', '1']).match(/q-\d{8}-\d{9}-[a-z0-9-]+/)[0];
+  const q = F.sup(['ask', '--reasons', 'missing-info', '--question', 'Ship the pricing page this week?', '--choices', JSON.stringify([{ label: 'Yes' }, { label: 'No' }]), '--recommendation', 'Yes', '--stake', '1', '--urgency', '1']).match(/q-\d{8}-\d{9}-[a-z0-9-]+/)[0];
   const T = story.thread = F.owner(['thread', 'new', 'About the pricing page', '--subject', JSON.stringify({ kind: 'item', ref: `question:${q}` })]).split('\n')[0].trim();
   const r = await send(R.projectHost, 'POST', '/api/thread-say', { token, body: { id: T, text: 'Yes, ship it' } });
   assert.equal(r.status, 200, r.body);

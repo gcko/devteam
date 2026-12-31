@@ -29,7 +29,7 @@ test('ticket drop: a ticket whose hold lifted with the answer is closed for good
   const { old } = F;
   try {
     F.ticket('ch-01-stub');
-    const q = first(F.sup(['ask', '--blocks', 'ch-01-stub', '--question', 'Should we build the stub?', '--recommendation', 'yes', '--stake', '3', '--urgency', '3']));
+    const q = first(F.sup(['ask', '--blocks', 'ch-01-stub', '--reasons', 'missing-info', '--question', 'Should we build the stub?', '--recommendation', 'yes', '--stake', '3', '--urgency', '3']));
     F.sup(['ticket', 'hold', 'ch-01-stub', '--reason', 'waits on the answer', '--for', q, '--whole', 'all of it turns on the answer']);
     F.owner(['answer', q, 'No']);
     // the case reported: its cause answered, its move asks to release it

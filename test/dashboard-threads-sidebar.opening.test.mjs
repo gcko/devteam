@@ -17,7 +17,7 @@ test('opening threads', { skip: SKIP, timeout: 600000 }, async (t) => {
   // A: no subject, with a question asked in it (in the panel)
   const A = idOf(F.owner(['thread', 'new', 'Where do we start?']));
   F.sup(['thread', 'reply', A, 'Here, I think.']);
-  const QA = F.sup(['thread', 'ask', A, '--question', 'Which colour?', '--goal', F.goal, '--stake', '1', '--urgency', '1', '--off-subject', 'a question after the reply']).split('\n')[0].trim();
+  const QA = F.sup(['thread', 'ask', A, '--reasons', 'missing-info', '--question', 'Which colour?', '--goal', F.goal, '--stake', '1', '--urgency', '1', '--off-subject', 'a question after the reply']).split('\n')[0].trim();
   // G: on the first goal (floating, beside its pin on Goals)
   const G = idOf(F.owner(['thread', 'new', 'About this goal', '--subject', JSON.stringify({ kind: 'item', ref: `goal:${F.goal}` })]));
   F.sup(['thread', 'reply', G, 'On it.']);

@@ -394,7 +394,7 @@ const step = (name, fn) => { steps.push({ name, fn }); };
         assert.ok(!fs_.some((f) => f.kind === 'stale-worker' && f.subject === 'bill-01-card'), 'one finding, not two');
       } finally { spawnSync('tmux', ['kill-session', '-t', `=${S()}`]); }
     }
-    const Qb = must(['ask', '--question', 'Store card fingerprints?', '--blocks', 'bill-01-card', '--recommendation', 'no'], { role: 'sup' });
+    const Qb = must(['ask', '--reasons', 'missing-info', '--question', 'Store card fingerprints?', '--blocks', 'bill-01-card', '--recommendation', 'no'], { role: 'sup' });
     assert.ok(!staleW(), 'a question blocking it means it waits on the owner');
     must(['withdraw', Qb, '--reason', 'test'], { role: 'sup' });
     fs.writeFileSync(sfile, sbefore);
@@ -1751,11 +1751,11 @@ http.createServer((req, res) => {
   step('questions carry choices, links and owner actions; a ticket has a timeline', () => {
     const choices = [{ label: 'Publish now', detail: 'Freeze the format as 1.0.', effect: 'Mobile sign-in ships next week.' }, { label: 'Wait a release', detail: 'Keep it internal.' }];
     const links = [{ title: 'The spec', path: 'docs/devteam/project/tickets/bill-01-card/spec.md', ref: 'ticket/bill-01-card' }];
-    const Qc = must(['ask', '--question', 'Let other apps rely on the token format?', '--choices', JSON.stringify(choices), '--links', JSON.stringify(links), '--recommendation', 'Publish now', '--confidence', '0.8', '--ticket', 'bill-01-card'], { role: 'sup' });
+    const Qc = must(['ask', '--reasons', 'missing-info', '--question', 'Let other apps rely on the token format?', '--choices', JSON.stringify(choices), '--links', JSON.stringify(links), '--recommendation', 'Publish now', '--confidence', '0.8', '--ticket', 'bill-01-card'], { role: 'sup' });
     const q = json(must(['questions', '--id', Qc, '--json']))[0];
     assert.deepEqual(q.choices, choices);
     assert.deepEqual(q.links, links);
-    assert.notEqual(dt(['ask', '--question', 'x', '--links', '[{"title":"bad","path":"../etc/passwd"}]'], { role: 'sup' }).status, 0, 'a link never leaves the repo');
+    assert.notEqual(dt(['ask', '--reasons', 'missing-info', '--question', 'x', '--links', '[{"title":"bad","path":"../etc/passwd"}]'], { role: 'sup' }).status, 0, 'a link never leaves the repo');
     must(['answer', Qc, 'Publish now — after the security review']);
     assert.equal(json(must(['questions', '--id', Qc, '--json']))[0].matched, true, 'a choice with a note still agrees with the recommendation');
     const Qa = must(['ask', '--kind', 'owner-action', '--question', 'Log in to Heroku in the main checkout', '--context', 'Run heroku login; the deploy check needs it.'], { role: 'sup' });
@@ -2292,7 +2292,7 @@ http.createServer((req, res) => {
     git(['push', '-q', 'origin', 'HEAD:main']);
     assert.match(refused(withLeaks('leaks-again', `${leaksStub}# a comment\n`)), /extra \.gitleaks\.toml|\.gitleaks\.toml \(outside the kit\)/, "where main has one, it is the project's");
     // an answer outside the kit classes doesn't get in the way of a sync "adopt" covers
-    const Qsync = must(['ask', '--question', 'Adopt v0.3.0?', '--recommendation', 'yes'], { role: 'sup' });
+    const Qsync = must(['ask', '--reasons', 'missing-info', '--question', 'Adopt v0.3.0?', '--recommendation', 'yes'], { role: 'sup' });
     must(['answer', Qsync, 'yes']);
     assert.match(must([...syncPr('answered', 'v0.3.0', whole, 'v0.3.0'), '--approved', Qsync], { role: 'sup' }), /approved by settings\.upstream_sync "adopt"/, 'the sync path, whatever was answered');
     // a downgrade: the review's repro, an older tag's script and nothing else
@@ -2359,7 +2359,7 @@ http.createServer((req, res) => {
     assert.match(dt(args, { role: 'sup' }).out, /outside project\//, 'with "ask" and no standing rule: the owner answers each sync');
     // with "ask" and no standing rule, the answer that approves a sync's kit files is a kit-class one
     // the same words again on purpose, past ask's re-ask refusal
-    const QaskSync = must(['ask', '--question', 'Adopt v0.3.0?', '--recommendation', 'yes', '--new-because', 'the sync now changes kit files'], { role: 'sup' });
+    const QaskSync = must(['ask', '--reasons', 'missing-info', '--question', 'Adopt v0.3.0?', '--recommendation', 'yes', '--new-because', 'the sync now changes kit files'], { role: 'sup' });
     must(['answer', QaskSync, 'yes']);
     assert.match(dt([...args, '--approved', QaskSync], { role: 'sup' }).out, /changes kit files .*that needs the owner's answer in a governance-edit, process-edit, gate-change question, and .* is classless/, 'a classless answer is not a kit-class one');
     const QkitSync = must(['ask', '--question', 'Adopt v0.3.0?', '--class', 'governance-edit', '--reasons', 'owner-only', '--recommendation', 'yes'], { role: 'sup' });
@@ -2449,7 +2449,7 @@ http.createServer((req, res) => {
       const past = new Date(Date.now() - 2 * 3600000);
       fs.utimesSync(path.join(wt('plan-quiet'), 'docs/devteam/project/designs/quiet.md'), past, past);
       spawnSync('tmux', ['new-session', '-d', '-s', S(), '-n', 'plan-quiet', 'sleep 600']);
-      const Qq = must(['ask', '--question', 'Which reports first?', '--goal', G, '--recommendation', 'monthly', '--links', JSON.stringify([{ title: 'design', path: 'docs/devteam/project/designs/quiet.md', ref: 'plan/quiet' }])], { role: 'sup' });
+      const Qq = must(['ask', '--reasons', 'missing-info', '--question', 'Which reports first?', '--goal', G, '--recommendation', 'monthly', '--links', JSON.stringify([{ title: 'design', path: 'docs/devteam/project/designs/quiet.md', ref: 'plan/quiet' }])], { role: 'sup' });
       const stale = () => json(must(['metrics', '--json'])).findings.some((f) => f.kind === 'stale-planner' && f.subject === 'plan-quiet');
       assert.ok(!stale(), 'waiting on the owner is not stale');
       const pq = json(must(['dashboard-data'])).planners.find((x) => x.feature === 'quiet');
@@ -2513,7 +2513,7 @@ http.createServer((req, res) => {
     must(['goal', 'reading', Gi, '--run'], { role: 'sup' });
     const idle = () => json(must(['metrics', '--json'])).findings.find((f) => f.kind === 'idle-planning');
     assert.match(idle()?.suggestion ?? '', new RegExp(Gi), 'nobody is designing it');
-    const Qd = must(['ask', '--question', 'Which checkout first?', '--goal', Gi, '--recommendation', 'cards'], { role: 'sup' });
+    const Qd = must(['ask', '--reasons', 'missing-info', '--question', 'Which checkout first?', '--goal', Gi, '--recommendation', 'cards'], { role: 'sup' });
     assert.ok(!(idle()?.suggestion ?? '').includes(Gi), 'design questions open: someone is designing it');
     must(['withdraw', Qd, '--reason', 'test'], { role: 'sup' });
     // the one reason to hold it back: its design depends on another goal's, recorded with why
@@ -2606,7 +2606,7 @@ http.createServer((req, res) => {
     assert.equal(json(must(['goal', 'show', G, '--json'])).status, 'ready');
     assert.match(dt(['goal', 'set', G, '--non-goals', 'x'], { role: 'sup' }).err, /only the owner changes it now \(class goal-change\)/, 'refused without --approved');
     // the same words in each case on purpose, past ask's re-ask refusal
-    const ask = (extra) => must(['ask', '--kind', 'owner-decision', '--question', 'Add refunds to the non-goals?', '--recommendation', 'Set it', '--options', 'Set it', 'Leave it', '--new-because', 'the test asks it again', ...extra], { role: 'sup' });
+    const ask = (extra) => must(['ask', '--kind', 'owner-decision', '--reasons', 'missing-info', '--question', 'Add refunds to the non-goals?', '--recommendation', 'Set it', '--options', 'Set it', 'Leave it', '--new-because', 'the test asks it again', ...extra], { role: 'sup' });
     assert.match(dt(['ask', '--question', 'Change it?', '--class', 'goal-change', '--goal', G, '--recommendation', 'Set it'], { role: 'sup' }).err, /says the exact change/, 'a goal-change question names its change');
     assert.match(dt(['ask', '--question', 'Change it?', '--class', 'goal-change', '--goal', G, '--change', '{"status":"met"}'], { role: 'sup' }).err, /not status/, 'only goal fields the supervisor may propose');
     const Qwrong = ask(['--class', 'release-scope']);
@@ -2690,7 +2690,7 @@ http.createServer((req, res) => {
     assert.match(must(['roadmap']), /Self-serve billing \[ready, parked\] -> no date while parked/);
     assert.equal(json(must(['goal', 'show', G, '--json'])).track, null);
     // its questions stay open and labelled; they don't count as the owner falling behind
-    const Qh = must(['ask', '--question', 'Monthly or yearly plans?', '--goal', G, '--recommendation', 'monthly'], { role: 'sup' });
+    const Qh = must(['ask', '--reasons', 'missing-info', '--question', 'Monthly or yearly plans?', '--goal', G, '--recommendation', 'monthly'], { role: 'sup' });
     assert.match(must(['questions']), new RegExp(`${Qh}  \\[owner-decision, open, its goal parked\\]`));
     // let go: abandoned, its questions leave the inbox; restore brings both back, parked
     must(['goal', 'decide', G, 'let-go', '--notes', 'not this quarter']);
@@ -2745,7 +2745,7 @@ http.createServer((req, res) => {
     git(['commit', '-qam', 'ignore keys']);
     const slots = [{ name: 'STRIPE_TEST_KEY', sink: stdinSink }, { name: 'APNS_CERT', kind: 'file', sink: 'file:config/apns.key' }];
     // only an owner-action question declares secrets, with known sinks and names, and no default
-    assert.match(dt(['ask', '--question', 'Key?', '--secrets', JSON.stringify(slots)], { role: 'sup' }).err, /owner-action/);
+    assert.match(dt(['ask', '--reasons', 'missing-info', '--question', 'Key?', '--secrets', JSON.stringify(slots)], { role: 'sup' }).err, /owner-action/);
     assert.match(dt(['ask', '--kind', 'owner-action', '--question', 'Key?', '--secrets', JSON.stringify([{ name: 'k', sink: stdinSink }])], { role: 'sup' }).err, /UPPER_SNAKE_CASE/);
     assert.match(dt(['ask', '--kind', 'owner-action', '--question', 'Key?', '--secrets', JSON.stringify([{ name: 'K', sink: 'ftp:x' }])], { role: 'sup' }).err, /sink "ftp:x"/);
     assert.match(dt(['ask', '--kind', 'owner-action', '--question', 'Key?', '--secrets', JSON.stringify([{ name: 'K', sink: 'file:docs/devteam/run/k' }])], { role: 'sup' }).err, /not under devteam's run/);
@@ -3321,7 +3321,7 @@ http.createServer((req, res) => {
     assert.match(ap('--approved', Du).err, /not its recommendation \("yes"\) nor a choice it marked "approves" that the owner picked themselves/, 'an unmarked alternative approves nothing');
     // ask: "approves" goes only on a door's choices other than the recommendation, and only as true
     const ch = (c) => JSON.stringify([{ label: 'yes' }, c, { label: 'no' }]);
-    assert.match(dt(['ask', '--kind', 'owner-decision', '--question', 'Rename the gate package?', '--recommendation', 'yes', '--choices', ch({ label: 'Rename later', approves: true })], sup).err, /"approves" goes on a one-way door's choices/);
+    assert.match(dt(['ask', '--kind', 'owner-decision', '--reasons', 'missing-info', '--question', 'Rename the gate package?', '--recommendation', 'yes', '--choices', ch({ label: 'Rename later', approves: true })], sup).err, /"approves" goes on a one-way door's choices/);
     assert.match(dt(['ask', '--kind', 'one-way-door', '--goal', G, '--question', 'Delete the gate audit rows?', '--recommendation', 'yes', '--choices', ch({ label: 'Archive them' })], sup).err, /"Archive them" approves nothing and they are asked again/, 'an alternative says what the pick of it does');
     assert.match(dt(['ask', '--kind', 'one-way-door', '--goal', G, '--question', 'Delete the gate audit rows?', '--recommendation', 'yes', '--choices', JSON.stringify([{ label: 'yes', approves: true }, { label: 'no' }])], sup).err, /is the recommendation, which approves already/);
     assert.match(dt(['ask', '--kind', 'one-way-door', '--goal', G, '--question', 'Delete the gate audit rows?', '--recommendation', 'yes', '--choices', ch({ label: 'Not now', approves: true })], sup).err, /reads as a no/, 'a declining choice is never marked');
@@ -3403,7 +3403,7 @@ http.createServer((req, res) => {
       // routed to the owner as a question that cites it (ask --re), it waits on the owner, not the supervisor
       const openIds = () => json(must(['messages', '--to', 'supervisor', '--open', '--json'])).map((m) => m.id);
       assert.ok(openIds().includes(Mw));
-      const Qr = must(['ask', '--ticket', 'bill-03-a', '--re', Mw, '--question', 'Which name should the shared billing module have?', '--recommendation', 'billing-shared'], sup);
+      const Qr = must(['ask', '--ticket', 'bill-03-a', '--re', Mw, '--reasons', 'missing-info', '--question', 'Which name should the shared billing module have?', '--recommendation', 'billing-shared'], sup);
       assert.ok(!openIds().includes(Mw), 'a question that cites the message handles it');
       must(['withdraw', Qr, '--reason', 'test'], sup);
     }
@@ -3416,7 +3416,7 @@ http.createServer((req, res) => {
       assert.match(must(['wait', '--minutes', '0.05'], sup), new RegExp(`^something needs you:\\n  message ${Me} \\[review-request\\] from bill-03-a`), 'a message from during the tick is not taken for an old one');
       assert.match(must(['wait', '--minutes', '0.05'], sup), /^nothing new in 0\.05 min/, 'left open, it wakes the supervisor once');
     }
-    const Qo = must(['ask', '--ticket', 'bill-03-a', '--question', 'Which shared module name?', '--recommendation', 'billing-shared'], sup);
+    const Qo = must(['ask', '--ticket', 'bill-03-a', '--reasons', 'missing-info', '--question', 'Which shared module name?', '--recommendation', 'billing-shared'], sup);
     assert.deepEqual(kinds().filter((k) => k.startsWith('blocked')), ['blocked-on-owner'], "waiting on the owner's answer: say which question, don't tell the supervisor to act");
     assert.match(json(must(['metrics', '--json'])).findings.find((f) => f.kind === 'blocked-on-owner').detail, new RegExp(Qo));
     must(['withdraw', Qo, '--reason', 'test'], sup);
@@ -3425,7 +3425,7 @@ http.createServer((req, res) => {
     const stamp2 = at2.toISOString().replace(/[-:T]/g, '').replace('.', '').slice(0, 17);
     fs.appendFileSync(path.join(repo, 'docs/devteam/run/log/bill-03-a.jsonl'), line({ id: `h-${stamp2.slice(0, 8)}-${stamp2.slice(8)}-bill-03-a`, type: 'phase', op: 'new', at: at2.toISOString(), by: 'bill-03-a', to: 'awaiting-word' }));
     assert.ok(kinds().includes('waiting-on-supervisor'), 'awaiting the word with nothing else in the way');
-    const Qw2 = must(['ask', '--question', 'Ship it?', '--blocks', 'bill-03-a', '--recommendation', 'yes'], sup);
+    const Qw2 = must(['ask', '--reasons', 'missing-info', '--question', 'Ship it?', '--blocks', 'bill-03-a', '--recommendation', 'yes'], sup);
     assert.ok(!kinds().includes('waiting-on-supervisor') && kinds().includes('blocked-on-owner'), "an owner question blocking it moves the wait to the owner");
     must(['withdraw', Qw2, '--reason', 'test'], sup);
     const at3 = new Date(Date.now() - 2 * 3600000 + 2000);
@@ -3566,7 +3566,7 @@ http.createServer((req, res) => {
     assert.match(dt(['ask', '--kind', 'review', '--question', 'x', '--ref', 'review-demo', '--page', '../etc/passwd'], { role: 'sup' }).err, /without "\.\."/, 'a page never leaves the repo');
     assert.match(dt(['ask', '--kind', 'review', '--question', 'x', '--ref', 'review-demo', '--page', `${rel}/nope.html`], { role: 'sup' }).err, /not a file at review-demo/);
     assert.match(dt(['ask', '--kind', 'review', '--question', 'x', '--ref', 'review-demo', '--page', `${rel}/bad.html`], { role: 'sup' }).err, /does not pass its checks[\s\S]*<form> is not allowed/);
-    assert.match(dt(['ask', '--question', 'x', '--page', `${rel}/page.html`], { role: 'sup' }).err, /--page belongs on a review question/);
+    assert.match(dt(['ask', '--reasons', 'missing-info', '--question', 'x', '--page', `${rel}/page.html`], { role: 'sup' }).err, /--page belongs on a review question/);
     assert.match(dt([...base], { role: 'worker' }).err, /the supervisor does this/, 'a worker never asks');
     const Q1 = must([...base, '--result-schema', `${rel}/result.schema.json`], { role: 'sup' });
     const supLog = fs.readdirSync(path.join(repo, 'docs/devteam/run/log')).filter((f) => f.startsWith('supervisor-')).map((f) => cliRead(fs.readFileSync, fs, path.join(repo, 'docs/devteam/run/log', f), 'utf8')).join('');
@@ -3671,7 +3671,7 @@ http.createServer((req, res) => {
     must(['log-check']);
     // sent back: the owner says why; there is no result
     assert.match(dt(['answer', Q5, '--decline']).err, /say why it goes back/);
-    const Qo = must(['ask', '--question', 'Rename the items list?', '--recommendation', 'no'], { role: 'sup' });
+    const Qo = must(['ask', '--reasons', 'missing-info', '--question', 'Rename the items list?', '--recommendation', 'no'], { role: 'sup' });
     assert.match(dt(['answer', Qo, 'no', '--decline']).err, /--decline answer a review question/);
     assert.match(dt(['answer', Qo, '--review-result', '-'], { input: '{}' }).err, /--review-result and --decline answer a review question/);
     must(['withdraw', Qo, '--reason', 'test'], { role: 'sup' });
@@ -3713,7 +3713,7 @@ http.createServer((req, res) => {
 
   step('hello: who this instance is, light enough for the hub; /api/hello answers from the last run; every route checks Host', async () => {
     // the inbox it counts holds at least this question (the steps that left others open run in forks)
-    must(['ask', '--question', 'Is this question counted in the inbox?', '--recommendation', 'yes'], { role: 'sup' });
+    must(['ask', '--reasons', 'missing-info', '--question', 'Is this question counted in the inbox?', '--recommendation', 'yes'], { role: 'sup' });
     const h = json(must(['hello', '--json']));
     assert.equal(h.devteam, 1);
     assert.equal(h.root, fs.realpathSync(repo));
@@ -4292,7 +4292,7 @@ http.createServer((req, res) => {
 
   step('artifacts: a question links one by name, inline, pinned to where it was and what it held', () => {
     const A = path.join(wt('bill-01-card'), 'docs/devteam/project/artifacts');
-    const ask = (links, q = 'Which layout? See [[flow]].', more = []) => dt(['ask', '--question', q, '--links', JSON.stringify(links), ...more], { role: 'sup' });
+    const ask = (links, q = 'Which layout? See [[flow]].', more = []) => dt(['ask', '--reasons', 'missing-info', '--question', q, '--links', JSON.stringify(links), ...more], { role: 'sup' });
     assert.match(ask([{ title: 'x', url: 'https://example.com', path: 'a.md' }]).err, /exactly one of path, url, link, artifact, preview \(it has path, url\)/);
     assert.match(ask([{ title: 'x' }]).err, /it has none/);
     assert.match(ask([{ name: 'flow', title: 'a', url: 'https://example.com' }, { name: 'flow', title: 'b', url: 'https://example.org' }]).err, /"flow" is used twice/);
@@ -4370,7 +4370,7 @@ http.createServer((req, res) => {
       'landed-other/artifact.json': JSON.stringify({ v: 1, title: 'Other mock', summary: 'Not billing', by: 'supervisor', for: ['feature:other'] }),
     };
     for (const [f, txt] of Object.entries(files)) if (f.startsWith('landed-mock/')) write(path.join(dw, 'docs/devteam/project/artifacts', f), txt);
-    const QL = must(['ask', '--question', 'This card form? [[form]]', '--links', JSON.stringify([{ name: 'form', title: 'The form', artifact: 'landed-mock' }])], { role: 'sup' });
+    const QL = must(['ask', '--reasons', 'missing-info', '--question', 'This card form? [[form]]', '--links', JSON.stringify([{ name: 'form', title: 'The form', artifact: 'landed-mock' }])], { role: 'sup' });
     // landed: committed on main (through a scratch checkout, which is never read as a draft)
     const lw = path.join(repo, '.worktrees', 'tmp-land-art');
     git(['worktree', 'add', '-q', '--detach', lw, 'origin/main']);
@@ -5019,7 +5019,7 @@ http.createServer((req, res) => {
     const P = pvPort(lst);
     pvMake(name, { port: P });
     const links = (over) => JSON.stringify([{ name: 'demo', title: 'The new flow', ...over }]);
-    const ask = (l) => pv(['ask', '--question', 'Look at [[demo]]', '--links', l]);
+    const ask = (l) => pv(['ask', '--reasons', 'missing-info', '--question', 'Look at [[demo]]', '--links', l]);
     const r = ask(links({ preview: name }));
     assert.equal(r.status, 0, r.err);
     const id = r.out.trim();

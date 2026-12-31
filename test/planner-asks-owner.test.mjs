@@ -35,7 +35,7 @@ test('planner-asks-1: who may ask, and what', async (t) => {
   // the same refusal a planner's ask always had
   const SAME = /^devteam: ask: the supervisor does this$/m;
   for (const [label, args] of [
-    ['an owner-decision (the default kind)', ['ask', '--question', 'Ship the left design?', '--options', 'Left', 'Right', '--recommendation', 'Left']],
+    ['an owner-decision (the default kind)', ['ask', '--reasons', 'missing-info', '--question', 'Ship the left design?', '--options', 'Left', 'Right', '--recommendation', 'Left']],
     ['a one-way door', ['ask', '--kind', 'one-way-door', '--question', 'Publish the price API format now?', '--recommendation', 'yes']],
     ['a clarification with a class', CLARIFY('Which plan names?', ['--class', 'new-feature'])],
     ['a clarification with an owner-only reason', CLARIFY('Which plan names?', ['--reasons', 'owner-only'])],

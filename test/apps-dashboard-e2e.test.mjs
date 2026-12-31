@@ -127,7 +127,7 @@ async function e2eFixture(t) {
   const rate = ['--stake', '1', '--urgency', '1'];
   const ids = { goal: F.goal, ticket: 'ch-01-small', artifact: 'e2e-mock' };
   F.sup(['ticket', 'add', ids.ticket, '--json', JSON.stringify({ title: 'small', feature: 'chores', component: 'ch', kind: 'chore', size: 'S', risk: 'normal', serves: [], depends_on: [], touches: ['small/**'], done_when: ['the small check passes'], notes: 'turns on small' })]);
-  ids.q = F.sup(['ask', '--question', 'Which way?', '--goal', F.goal, '--choices', '[{"label":"Left"},{"label":"Right"}]', ...rate]);
+  ids.q = F.sup(['ask', '--reasons', 'missing-info', '--question', 'Which way?', '--goal', F.goal, '--choices', '[{"label":"Left"},{"label":"Right"}]', ...rate]);
   ids.review = F.sup(['ask', '--kind', 'review', '--question', 'Does it look right?', '--ref', 'main', '--page', 'review/page.html', ...rate]);
   // as test/dashboard.viewer.test.mjs lands its mock: the tree id, and the slug its viewer route takes
   ids.artifactTree = landArtifact(F, ids.artifact, VIEWER_MOCK);

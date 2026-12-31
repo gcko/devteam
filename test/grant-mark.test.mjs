@@ -198,7 +198,7 @@ test('G2: answer, goal decide, correct and thread ask refuse a grant turn and it
   const F = threadsFixture('grant-mark-paths');
   t.after(() => F.done());
   const fails = (args) => F.fails(args, F.SUP);
-  const ask = (words) => qOf(F.sup(['ask', '--question', words, '--choices', JSON.stringify([{ label: 'Yes' }, { label: 'No' }]), '--recommendation', 'Yes', ...RATE]));
+  const ask = (words) => qOf(F.sup(['ask', '--reasons', 'missing-info', '--question', words, '--choices', JSON.stringify([{ label: 'Yes' }, { label: 'No' }]), '--recommendation', 'Yes', ...RATE]));
   const about = (q) => idOf(F.owner(['thread', 'new', 'Tell me more about this', '--subject', JSON.stringify({ kind: 'item', ref: `question:${q}` })]));
   const say = (T, words, env) => idOf(F.owner(['thread', 'say', T, '--', words], env));
   const status = (q) => JSON.parse(F.owner(['questions', '--id', q, '--json']))[0].status;
@@ -269,7 +269,7 @@ test('G2: answer, goal decide, correct and thread ask refuse a grant turn and it
   F.g(['push', '-q', 'origin', 'main'], F.old);
   const rem = ['--class', 'production-remediation', '--blocks', 'remediation:restart-web', '--recommendation', 'restart it'];
   const Tr = idOf(F.owner(['thread', 'new', '--title', 'Restart', '--', 'Restart it.']));
-  F.owner(['answer', qOf(F.sup(['ask', '--question', 'Restart web?', ...rem])), 'no']);
+  F.owner(['answer', qOf(F.sup(['ask', '--reasons', 'missing-info', '--question', 'Restart web?', ...rem])), 'no']);
   const lift = (u, said) => ['thread', 'ask', Tr, '--turn', u, '--question', 'Restart web again?', ...rem, '--owner-said', said];
   await t.test('G2d thread ask --turn <it> --owner-said refuses a grant turn', () => {
     const ur = say(Tr, 'Restart it now, the fix is in.', grantEnv(false));

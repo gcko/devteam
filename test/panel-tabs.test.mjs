@@ -32,11 +32,11 @@ const soonIn = (p, ms = 30000) => async (expr, what) => {
 // a thread on an open question; threads waiting on the supervisor, ready to accept and your move; one resolved.
 function seed(name) {
   const F = threadsFixture(name);
-  const Q1 = idOf(F.sup(['ask', '--question', 'Which way?', '--choices', '[{"label":"Left"},{"label":"Right"}]', '--goal', F.goal, '--stake', '1', '--urgency', '1']));
+  const Q1 = idOf(F.sup(['ask', '--reasons', 'missing-info', '--question', 'Which way?', '--choices', '[{"label":"Left"},{"label":"Right"}]', '--goal', F.goal, '--stake', '1', '--urgency', '1']));
   const QD = idOf(F.sup(['ask', '--kind', 'one-way-door', '--question', 'Drop the old API?', '--choices', '[{"label":"Yes"},{"label":"No"}]', '--recommendation', 'Yes']));
   const A = idOf(F.owner(['thread', 'new', 'Where do we start?']));
   F.sup(['thread', 'reply', A, 'Here, I think.']);
-  F.sup(['thread', 'ask', A, '--question', 'Which colour?', '--goal', F.goal, '--stake', '1', '--urgency', '1', '--off-subject', 'a question after the reply']);
+  F.sup(['thread', 'ask', A, '--reasons', 'missing-info', '--question', 'Which colour?', '--goal', F.goal, '--stake', '1', '--urgency', '1', '--off-subject', 'a question after the reply']);
   const S = idOf(F.owner(['thread', 'new', 'About that question', '--subject', J({ kind: 'item', ref: `question:${Q1}` })]));
   F.sup(['thread', 'reply', S, 'Ask away.']);
   const B = idOf(F.owner(['thread', 'new', 'Is the build green?']));

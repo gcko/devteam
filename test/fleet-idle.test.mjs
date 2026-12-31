@@ -41,9 +41,9 @@ test('fleet-idle: an unparked fleet with no session for half an hour says what t
     ticket('ch-08-behind-old', { depends_on: ['ch-07-old'] });
     ok(old, ['ticket', 'set', 'ch-07-old', '--json', JSON.stringify({ superseded_by: 'ch-01-ready' })], SUP);
     ok(old, ['ticket', 'hold', 'ch-02-held', '--for', 'external:pricing', '--until', new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10), '--reason', 'waits on the pricing answer'], SUP);
-    const q = ok(old, ['ask', '--question', 'Which plan names?', '--choices', '[{"label":"Basic/Pro"},{"label":"Free/Team"}]', '--blocks', 'ch-03-asked', '--stake', '1', '--urgency', '2'], SUP).trim().split(/\s/)[0];
+    const q = ok(old, ['ask', '--reasons', 'missing-info', '--question', 'Which plan names?', '--choices', '[{"label":"Basic/Pro"},{"label":"Free/Team"}]', '--blocks', 'ch-03-asked', '--stake', '1', '--urgency', '2'], SUP).trim().split(/\s/)[0];
     ok(old, ['ticket', 'hold', 'ch-03-asked', '--for', q, '--reason', 'waits on the plan names', '--whole', 'every part names the plans'], SUP);
-    ok(old, ['ask', '--question', 'Which copy for the next step?', '--choices', '[{"label":"Short"},{"label":"Long"}]', '--blocks', 'ch-06-asked-next', '--stake', '1', '--urgency', '2'], SUP);
+    ok(old, ['ask', '--reasons', 'missing-info', '--question', 'Which copy for the next step?', '--choices', '[{"label":"Short"},{"label":"Long"}]', '--blocks', 'ch-06-asked-next', '--stake', '1', '--urgency', '2'], SUP);
     // the last worker parked two hours ago
     by('ch-05-parked', { to: 'parked', note: 'parked' }, 2 * 3600000);
     const findings = () => json(ok(old, ['metrics', '--json'])).findings;
@@ -105,7 +105,7 @@ test('fleet-idle: an unparked fleet with no session for half an hour says what t
         assert.equal(idle(), undefined, 'a planner with its window open that wrote a minute ago is running');
         // but one whose design waits on the owner's answer is the stuck fleet
         planAt('plan/left', 3 * 3600000);
-        ok(old, ['ask', '--question', 'Ship the left design?', '--choices', '[{"label":"Yes"},{"label":"No"}]', '--links', JSON.stringify([{ title: 'The draft design', path: 'docs/devteam/project/designs/left.md', ref: 'plan/left' }]), '--stake', '1', '--urgency', '2'], SUP);
+        ok(old, ['ask', '--reasons', 'missing-info', '--question', 'Ship the left design?', '--choices', '[{"label":"Yes"},{"label":"No"}]', '--links', JSON.stringify([{ title: 'The draft design', path: 'docs/devteam/project/designs/left.md', ref: 'plan/left' }]), '--stake', '1', '--urgency', '2'], SUP);
         assert.ok(idle(), 'a planner waiting on the owner does not count as running');
       } finally { tmux(['kill-server']); }
     }

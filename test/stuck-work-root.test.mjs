@@ -65,7 +65,7 @@ test('each item names whose move is next and what it waits on, by title', async 
   P.ticket('ch-42-sec', 'secrets', 'Post the new secret');
   P.ticket('ch-43-sec', 'secrets', 'Retire the old key');
   // a question the owner has answered: a closed cause, never listed
-  const asked = P.raw(['ask', '--question', 'Which vault holds the new key?', '--recommendation', 'Yes', '--choices', JSON.stringify([{ label: 'Yes' }, { label: 'No' }]), '--goal', G, '--stake', '1', '--urgency', '1']);
+  const asked = P.raw(['ask', '--reasons', 'missing-info', '--question', 'Which vault holds the new key?', '--recommendation', 'Yes', '--choices', JSON.stringify([{ label: 'Yes' }, { label: 'No' }]), '--goal', G, '--stake', '1', '--urgency', '1']);
   assert.equal(asked.status, 0, asked.err);
   const qv = json(P.F.ok(P.F.old, ['questions', '--json'])).find((x) => /vault/.test(x.question))?.id;
   assert.ok(qv, asked.out);

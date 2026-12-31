@@ -18,7 +18,7 @@ test('F1: three waits over a 20,000-line log with a retro due: each event ends i
   assert.ok(X.lines >= FILLER, `the log holds ${X.lines} lines`);
   assert.equal(X.kit(['retro', '--due']).status, 0, 'a retro is due');
   const T = X.F.owner(['thread', 'new', 'About the fold fixture', '--title', 'fold']).split('\n')[0];
-  const Q = X.F.sup(['ask', '--question', 'Ship the fold fixture?', '--choices', YN, '--recommendation', 'Yes', '--stake', '1', '--urgency', '1']).split('\n')[0].trim();
+  const Q = X.F.sup(['ask', '--reasons', 'missing-info', '--question', 'Ship the fold fixture?', '--choices', YN, '--recommendation', 'Yes', '--stake', '1', '--urgency', '1']).split('\n')[0].trim();
   const ft = path.join(X.F.base, 'folds.jsonl');
   const events = [
     ['a worker\'s message', () => X.F.run(X.F.old, ['send', 'supervisor', 'a worker message mid-wait', '--kind', 'blocked'], { DEVTEAM_TICKET: TICKET, DEVTEAM_ROLE: 'worker' }).out,

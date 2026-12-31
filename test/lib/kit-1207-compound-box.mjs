@@ -68,7 +68,7 @@ function fixture(t, later) {
   const git = (...a) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...a], { cwd: F.old, stdio: 'pipe' });
   git('add', 'review/page.html');
   git('commit', '-qm', 'a review page');
-  const ask = (...a) => F.sup(['ask', '--question', ...a, '--goal', F.goal, ...RATE]).split('\n')[0];
+  const ask = (...a) => F.sup(['ask', '--reasons', 'missing-info', '--question', ...a, '--goal', F.goal, ...RATE]).split('\n')[0];
   const Q = {
     card: ask('Which way for the card?', '--choices', CHOICES),
     keys: ask('Which way for the keys?', '--choices', CHOICES),

@@ -759,7 +759,7 @@ test('B16: a grant\'s thread-new and thread-say through the gateway are written 
     marked(lines().find((l) => l.type === 'thread' && l.id === T && l.op === 'new'), false);
     marked(lines().find((l) => l.type === 'turn' && l.thread === T && l.op === 'new'), false);
     // thread-say on a thread about a question: the turn is marked, and answer --from-turn refuses it
-    const q = F.sup(['ask', '--question', 'Ship the pricing page this week?', '--choices', JSON.stringify([{ label: 'Yes' }, { label: 'No' }]), '--recommendation', 'Yes', '--stake', '1', '--urgency', '1']).match(/q-\d{8}-\d{9}-[a-z0-9-]+/)[0];
+    const q = F.sup(['ask', '--reasons', 'missing-info', '--question', 'Ship the pricing page this week?', '--choices', JSON.stringify([{ label: 'Yes' }, { label: 'No' }]), '--recommendation', 'Yes', '--stake', '1', '--urgency', '1']).match(/q-\d{8}-\d{9}-[a-z0-9-]+/)[0];
     const Tq = F.owner(['thread', 'new', 'Tell me more about this', '--subject', JSON.stringify({ kind: 'item', ref: `question:${q}` })]).split('\n')[0].trim();
     const ua = await post('/api/thread-say', o.write, { id: Tq, text: 'Yes, ship it' });
     const turn = lines().find((l) => l.type === 'turn' && l.id === ua);

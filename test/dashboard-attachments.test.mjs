@@ -96,7 +96,7 @@ async function laptop(t, later) {
   fs.writeFileSync(path.join(art, 'index.html'), '<!doctype html><html><head><meta charset="utf-8"><title>Art one</title></head><body><p>Art one</p></body></html>');
   for (const a of [['add', '-A', 'docs/devteam/project/artifacts'], ['-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qm', 'art-one']]) { const r = spawnSync('git', a, { cwd: root, encoding: 'utf8' }); assert.equal(r.status, 0, r.stderr); }
   const dt = (args, role = {}) => { const r = spawnSync(process.execPath, [path.join(root, 'docs/devteam/scripts/devteam.mjs'), ...args], { cwd: root, env: { ...env, ...role }, encoding: 'utf8', timeout: 120000 }); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
-  const ask = (q, choices = null) => dt(['ask', '--question', q, ...(choices ? ['--choices', JSON.stringify(choices.map((label) => ({ label })))] : ['--kind', 'owner-decision'])], SUP).split('\n')[0];
+  const ask = (q, choices = null) => dt(['ask', '--reasons', 'missing-info', '--question', q, ...(choices ? ['--choices', JSON.stringify(choices.map((label) => ({ label })))] : ['--kind', 'owner-decision'])], SUP).split('\n')[0];
   const thread = (words) => dt(['thread', 'new', '--title', words, '--', words]).split('\n')[0];
   const { dash, port } = await dashboardOnFreePort(root, env);
   later(() => dash.stop());

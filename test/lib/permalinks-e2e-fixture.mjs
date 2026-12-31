@@ -137,9 +137,9 @@ function alphaRecords(alpha, env) {
   ids.goal2 = dt(['goal', 'add', '--title', 'Launch receipts', '--outcome', 'every payment has a receipt', '--from', ids.goal]);
   dt(['feature', 'add', ids.feature, '--json', J({ title: 'Pay', goals: [ids.goal], stories: [{ id: ids.story, text: 'admin adds a card', release: ids.release }] })]);
   for (const [id, title] of [[ids.ticket, 'card capture'], [ids.ticket2, 'receipt mail']]) dt(['ticket', 'add', id, '--json', J({ title, feature: ids.feature, component: 'pay', kind: 'build', size: 'S', risk: 'normal', serves: [ids.story], depends_on: [], touches: ['pay/**'], done_when: ['the card check passes in CI'] })]);
-  ids.q1 = dt(['ask', '--question', 'Which processor?', '--choices', '[{"label":"Stripe"},{"label":"Adyen"}]', '--links', J([{ artifact: ids.artifact, at: 'main', title: 'The mock' }]), '--goal', ids.goal, ...RATE]);
+  ids.q1 = dt(['ask', '--reasons', 'missing-info', '--question', 'Which processor?', '--choices', '[{"label":"Stripe"},{"label":"Adyen"}]', '--links', J([{ artifact: ids.artifact, at: 'main', title: 'The mock' }]), '--goal', ids.goal, ...RATE]);
   ids.r = dt(['ask', '--kind', 'review', '--question', 'Which items belong to each group?', '--ref', 'main', '--page', 'review/page.html', '--data', 'review/data.json', ...RATE]);
-  ids.answered = dt(['ask', '--question', 'Keep the receipts?', '--choices', '[{"label":"Yes"},{"label":"No"}]', ...RATE]);
+  ids.answered = dt(['ask', '--reasons', 'missing-info', '--question', 'Keep the receipts?', '--choices', '[{"label":"Yes"},{"label":"No"}]', ...RATE]);
   dt(['answer', ids.answered, 'Yes'], null);
   const slow = dt(['observe', '--subject', 'app', '--kind', 'slow-test', '--detail', 'the checkout test is slow']);
   ids.k = dt(['knowledge', 'add', '--kind', 'lesson', '--scope', 'project', '--statement', 'ask before changing the processor', '--for-owner', '--plain', 'Ask the owner before the checkout changes processor.', '--evidence', slow]).match(/k-\S+/)?.[0];

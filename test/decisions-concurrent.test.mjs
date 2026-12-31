@@ -279,7 +279,7 @@ test('one turn recorded as a new answer to two detail questions at the same mome
 });
 
 test('a rating of a question answered meanwhile is refused; so is a second reading of one answer', async () => {
-  const ask = (w) => first(F.sup(['ask', '--question', w, '--choices', JSON.stringify([{ label: 'Yes' }, { label: 'No' }]), '--recommendation', 'Yes', '--stake', '1', '--urgency', '1']));
+  const ask = (w) => first(F.sup(['ask', '--reasons', 'missing-info', '--question', w, '--choices', JSON.stringify([{ label: 'Yes' }, { label: 'No' }]), '--recommendation', 'Yes', '--stake', '1', '--urgency', '1']));
   const q = ask('Do we show the yearly price first on the page?');
   refused(await between(['rate', q, '--stake', '2'], SUP, () => F.owner(['answer', q, 'yes please', '--in-words'])), new RegExp(`${q} is already answered`));
   assert.equal(sets(q, 'stake').length, 0);
@@ -422,7 +422,7 @@ test("the owner's no that lands while a lift of an earlier one is asked stops it
   write(settings, cliRead(fs.readFileSync, fs, settings, 'utf8').replace('"resume_command":', `"remediations": { "restart-web": { "kind": "restart", "script": "project/remediations/restart.mjs", "sha": "${'a'.repeat(40)}" } }, "resume_command":`));
   F.g(['commit', '-qam', 'a remediation'], F.old); F.g(['push', '-q', 'origin', 'main'], F.old);
   const rem = ['--class', 'production-remediation', '--blocks', 'remediation:restart-web', '--recommendation', 'restart it'], t = thread('Restart it');
-  const [q, later] = ['Restart web?', 'Restart web tonight?'].map((x) => first(F.sup(['ask', '--question', x, ...rem])));
+  const [q, later] = ['Restart web?', 'Restart web tonight?'].map((x) => first(F.sup(['ask', '--reasons', 'missing-info', '--question', x, ...rem])));
   F.owner(['answer', q, 'no']);
   const words = 'Restart it now, the fix is in.', u = F.say(t, words);
   refused(await between(['thread', 'ask', t, '--turn', u, '--question', 'Restart web again?', ...rem, '--owner-said', words], SUP, () => F.owner(['answer', later, 'no'])), new RegExp(`the turn is older than the owner's no \\(${later}`));
@@ -459,7 +459,7 @@ test('a goal restored twice is restored once', async () => {
 });
 
 test('a question asked in a thread: it and its turn in one hold, and none in a thread the owner resolved meanwhile', async () => {
-  const ask = (t) => ['thread', 'ask', t, '--question', 'Shall the header stay on every page?', '--choices', JSON.stringify([{ label: 'Yes' }, { label: 'No' }]), '--recommendation', 'Yes', '--stake', '1', '--urgency', '1'];
+  const ask = (t) => ['thread', 'ask', t, '--reasons', 'missing-info', '--question', 'Shall the header stay on every page?', '--choices', JSON.stringify([{ label: 'Yes' }, { label: 'No' }]), '--recommendation', 'Yes', '--stake', '1', '--urgency', '1'];
   const t = thread('Which header?');
   refused(await between(ask(t), SUP, () => F.owner(['thread', 'resolve', t, '--outcome', 'never mind'])), new RegExp(`${t} is resolved`));
   assert.equal(lines().filter((l) => l.type === 'question' && l.thread === t).length, 0);
@@ -495,7 +495,7 @@ test("a streamed reply's parts are taken under the guard: no process and no read
 
 test("the owner's newer words stop a question about the turn before them, and a reply written in parts for it", async () => {
   const t = thread('Which menu?'), u = lines().find((l) => l.type === 'turn' && l.thread === t).id;
-  const about = ['thread', 'ask', t, '--turn', u, '--question', 'Shall the menu stay?', '--choices', JSON.stringify([{ label: 'Yes' }, { label: 'No' }]), '--recommendation', 'Yes', '--stake', '1', '--urgency', '1'];
+  const about = ['thread', 'ask', t, '--turn', u, '--reasons', 'missing-info', '--question', 'Shall the menu stay?', '--choices', JSON.stringify([{ label: 'Yes' }, { label: 'No' }]), '--recommendation', 'Yes', '--stake', '1', '--urgency', '1'];
   refused(await between(about, SUP, () => F.owner(['thread', 'say', t, 'No wait, forget that'])), new RegExp(`the owner wrote in ${t} after ${u}`));
   F.sup(['thread', 'reply', t, '--part', '1', 'One.']);
   refused(await between(['thread', 'reply', t, '--after-parts', 'Two.', '--no-ask', 'x'], SUP, () => F.owner(['thread', 'say', t, 'Something new: please stop'])), new RegExp(`no parts of yours in ${t} for the owner's newest turn`));
@@ -511,7 +511,7 @@ test("two decisions asked about one turn of the owner's at the same moment: one 
   refused(no, new RegExp(`${u} is already the source of ${first(r.out)}, and one owner turn is the source of at most one decision record`));
 });
 test("a supervisor's thread whose question the owner answers meanwhile is not started, when its words ask it again", async () => {
-  const q = first(F.sup(['ask', '--goal', F.goal, '--question', 'Round icons?', '--choices', JSON.stringify([{ label: 'Yes' }, { label: 'No' }]), '--recommendation', 'Yes', '--stake', '1', '--urgency', '1']));
+  const q = first(F.sup(['ask', '--goal', F.goal, '--reasons', 'missing-info', '--question', 'Round icons?', '--choices', JSON.stringify([{ label: 'Yes' }, { label: 'No' }]), '--recommendation', 'Yes', '--stake', '1', '--urgency', '1']));
   const args = ['thread', 'new', '--subject', item(`question:${q}`), '--title', 'Icons', '--', 'Which one do you prefer, round or square?'];
   refused(await between(args, SUP, () => F.owner(['answer', q, 'Yes'])), /these first words ask the owner something no Inbox question holds/);
   assert.equal(lines().filter((l) => l.type === 'thread' && l.subject?.ref === `question:${q}`).length, 0);
@@ -524,7 +524,7 @@ test("a worker's reply to a thread moved off its ticket meanwhile is refused", a
 });
 test("words a computer posts meanwhile are not recorded as the owner's from chat, on a question open or answered", async () => {
   const GRANT = { DEVTEAM_GRANT: JSON.stringify({ id: 'g-x', label: "Alex's laptop", owner_act: false }) };
-  const open = first(F.sup(['ask', '--goal', F.goal, '--question', 'Keep the price light?', '--choices', JSON.stringify([{ label: 'Yes' }, { label: 'No' }]), '--recommendation', 'Yes', '--stake', '1', '--urgency', '1'])), answered = first(F.sup(['ask', '--detail', '--ticket', 'web-01-price', '--question', 'Is the price light on the plan card?', '--choices', JSON.stringify([{ label: 'Yes' }, { label: 'No' }]), '--recommendation', 'Yes']));
+  const open = first(F.sup(['ask', '--goal', F.goal, '--reasons', 'missing-info', '--question', 'Keep the price light?', '--choices', JSON.stringify([{ label: 'Yes' }, { label: 'No' }]), '--recommendation', 'Yes', '--stake', '1', '--urgency', '1'])), answered = first(F.sup(['ask', '--detail', '--ticket', 'web-01-price', '--question', 'Is the price light on the plan card?', '--choices', JSON.stringify([{ label: 'Yes' }, { label: 'No' }]), '--recommendation', 'Yes']));
   F.owner(['answer', answered, 'Yes']);
   // the last is stopped at the new answer's own save, which follows the look that finds the question answered
   for (const [q, words, skip] of [[open, 'No, keep the price dark on every plan card', 0], [answered, 'No, keep the price light on every plan card', 0], [answered, 'No, make the price larger on every plan card', 1]]) {
