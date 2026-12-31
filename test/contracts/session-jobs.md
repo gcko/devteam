@@ -44,7 +44,7 @@ The last condition is there since a job can ask the kernel for the orphans under
 
 A job's `pids` are a process with part `job` whose parent isn't in a job of that session, and all under it that are. Two kinds are left out of every one, whatever their part:
 
-- **a given agent and every process that it stands under.** While a process between them is missing, or a row names a younger process as its parent, what earlier looks had above that one stays so, and a job there is left out, also those from before the agent was given; and when the agent itself is missing, for one look, or for as long as something under it is there, if each process between the two was in a look;
+- **a given agent and every process that it stands under.** While a process between them is missing, or a row names as its parent a younger process that hasn't the id of the one it had (W8), what earlier looks had above that one stays so, and a job there is left out, also those from before the agent was given; and when the agent itself is missing, for one look, or for as long as something under it is there, if each process between the two was in a look;
 - one whose command line can't be read in this look: it may have become a tmux or a database.
 
 ## 4. For whoever stops one
