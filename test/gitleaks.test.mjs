@@ -152,7 +152,7 @@ test('gitleaks itself: the kit log passes, a secret on a log line still fails', 
 // Evidence a worker commits (worker.md §6, No secrets in evidence): a test proof's whole output and
 // any output a review record quotes are scanned like every other file. The kit's config allowlists
 // no path, so a secret a run printed into one fails the project's secrets gate.
-test('gitleaks itself: a secret in committed evidence (a proof\'s output, a quoted run) still fails', { skip: !hasGitleaks && 'gitleaks is not on PATH (the first test checks the config allowlists no path)' }, () => {
+test('gitleaks itself: a secret in committed evidence (a proof\'s output or command, a red run, a quoted run) still fails', { skip: !hasGitleaks && 'gitleaks is not on PATH (the first test checks the config allowlists no path)' }, () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dt-gitleaks-evidence-'));
   try {
     const proofs = 'docs/devteam/project/tickets/app-7-login/reviews/proofs';
@@ -163,6 +163,8 @@ test('gitleaks itself: a secret in committed evidence (a proof\'s output, a quot
       proof: [`${proofs}/20261111-161636-0123456789ab.tap`, tap(genericKey)],
       pat: [`${proofs}/20261111-161636-0123456789ac.tap`, `ok 1 - clones\n# token ${githubPat}\n`],
       quoted: ['docs/devteam/project/tickets/app-7-login/reviews/final-1.md', `- Output:\n\n    secret=${genericKey}\n`],
+      proofJson: [`${proofs}/20261111-161636-0123456789ad.json`, `${JSON.stringify({ gate: null, cmd: `env API_KEY=${genericKey} node --test`, exit: 0 })}\n`],
+      red: ['docs/devteam/project/tickets/app-7-login/evidence/red-1.txt', `## Mutation\n\nnone: new behaviour\n\n## Command\n\nnode --test test/login.test.mjs\n\n## Output\n\nnot ok 1 - rejects a bad token\n# token=${genericKey}\n`],
     };
     for (const [name, [file, text]] of Object.entries(cases)) {
       const found = scan(repoWith(root, `leak-${name}`, kitLines, { files: { [file]: text } }));
