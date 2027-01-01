@@ -293,7 +293,10 @@ test('A9 a reader that knows one component has the first, and the log never gets
   try {
     await t.test('a set of another field writes no component, and log-check passes', () => {
       P.sup(['ticket', 'set', MULTI, '--json', '{"notes":"said again"}']);
-      const lines = cliRead(fs.readFileSync, fs, path.join(P.old, 'docs/devteam/run/log/supervisor-2026-12.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((l) => l.type === 'ticket' && l.id === MULTI);
+      // the command writes to the month it runs in, so every month's part is read, not a named one
+      const dir = path.join(P.old, 'docs/devteam/run/log');
+      const parts = fs.readdirSync(dir).filter((f) => /^supervisor-\d{4}-\d{2}\.jsonl$/.test(f)).sort();
+      const lines = parts.flatMap((f) => cliRead(fs.readFileSync, fs, path.join(dir, f), 'utf8').split('\n')).filter(Boolean).map((l) => JSON.parse(l)).filter((l) => l.type === 'ticket' && l.id === MULTI);
       assert.equal(lines.length, 2);
       assert.ok(lines.every((l) => !('component' in l)));
       assert.equal(P.run(P.old, ['log-check']).status, 0);
