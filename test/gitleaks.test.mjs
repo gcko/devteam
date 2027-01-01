@@ -108,7 +108,7 @@ const scan = (dir, args = []) => {
   assert.ok(r.status === 0 || r.status === 1, `gitleaks failed: ${r.stderr}`);
   return JSON.parse(cliRead(fs.readFileSync, fs, report, 'utf8'));
 };
-const repoWith = (root, name, lines, { extend = true } = {}) => {
+const repoWith = (root, name, lines, { extend = true, files = {} } = {}) => {
   const dir = path.join(root, name);
   const git = (...a) => execFileSync('git', a, { cwd: dir, stdio: 'pipe' });
   fs.mkdirSync(path.join(dir, 'docs/devteam/project/log'), { recursive: true });
@@ -122,6 +122,7 @@ const repoWith = (root, name, lines, { extend = true } = {}) => {
   git('add', '-A');
   git('commit', '-qm', 'kit');
   fs.writeFileSync(path.join(dir, 'docs/devteam/project/log/supervisor-2026-11.jsonl'), lines.join(''));
+  for (const [f, text] of Object.entries(files)) { fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true }); fs.writeFileSync(path.join(dir, f), text); }
   git('add', '-A');
   git('commit', '-qm', 'log');
   return dir;
@@ -142,6 +143,30 @@ test('gitleaks itself: the kit log passes, a secret on a log line still fails', 
       assert.ok(found.length, `${name}: the secret is still found`);
       assert.ok(found.every((f) => f.StartLine === kitLines.length + 1), `${name}: only the leaking line, never the kit's (${JSON.stringify(found.map((f) => [f.StartLine, f.RuleID]))})`);
       if (name === 'pat') assert.ok(found.some((f) => f.RuleID === 'github-pat'), 'a specific rule still sees a source_key value');
+    }
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// Evidence a worker commits (worker.md §6, No secrets in evidence): a test proof's whole output and
+// any output a review record quotes are scanned like every other file. The kit's config allowlists
+// no path, so a secret a run printed into one fails the project's secrets gate.
+test('gitleaks itself: a secret in committed evidence (a proof\'s output, a quoted run) still fails', { skip: !hasGitleaks && 'gitleaks is not on PATH (the first test checks the config allowlists no path)' }, () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dt-gitleaks-evidence-'));
+  try {
+    const proofs = 'docs/devteam/project/tickets/app-7-login/reviews/proofs';
+    const tap = (leak) => `TAP version 13\nok 1 - boots\n# config loaded: api_key=${leak}\n1..1\n# tests 1\n# pass 1\n`;
+    const clean = scan(repoWith(root, 'clean', kitLines, { files: { [`${proofs}/20261111-161636-0123456789ab.tap`]: tap('<redacted>') } }));
+    assert.deepEqual(clean.map((f) => `${f.File} ${f.RuleID}`), [], 'a proof with no secret in it passes');
+    const cases = {
+      proof: [`${proofs}/20261111-161636-0123456789ab.tap`, tap(genericKey)],
+      pat: [`${proofs}/20261111-161636-0123456789ac.tap`, `ok 1 - clones\n# token ${githubPat}\n`],
+      quoted: ['docs/devteam/project/tickets/app-7-login/reviews/final-1.md', `- Output:\n\n    secret=${genericKey}\n`],
+    };
+    for (const [name, [file, text]] of Object.entries(cases)) {
+      const found = scan(repoWith(root, `leak-${name}`, kitLines, { files: { [file]: text } }));
+      assert.ok(found.length && found.every((f) => f.File === file), `${name}: the secret in ${file} is found, and only there (${JSON.stringify(found.map((f) => [f.File, f.RuleID]))})`);
     }
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
