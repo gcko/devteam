@@ -163,7 +163,7 @@ test('gitleaks itself: a secret in committed evidence (a proof\'s output or comm
       proof: [`${proofs}/20261111-161636-0123456789ab.tap`, tap(genericKey)],
       pat: [`${proofs}/20261111-161636-0123456789ac.tap`, `ok 1 - clones\n# token ${githubPat}\n`],
       quoted: ['docs/devteam/project/tickets/app-7-login/reviews/final-1.md', `- Output:\n\n    secret=${genericKey}\n`],
-      proofJson: [`${proofs}/20261111-161636-0123456789ad.json`, `${JSON.stringify({ gate: null, cmd: `env API_KEY=${genericKey} node --test`, exit: 0 })}\n`],
+      proofJson: [`${proofs}/20261111-161636-0123456789ad.json`, `${JSON.stringify({ v: 1, gate: null, command: ['env', `API_KEY=${genericKey}`, 'node', '--test'], exit: 0 })}\n`],
       red: ['docs/devteam/project/tickets/app-7-login/evidence/red-1.txt', `## Mutation\n\nnone: new behaviour\n\n## Command\n\nnode --test test/login.test.mjs\n\n## Output\n\nnot ok 1 - rejects a bad token\n# token=${genericKey}\n`],
     };
     for (const [name, [file, text]] of Object.entries(cases)) {
