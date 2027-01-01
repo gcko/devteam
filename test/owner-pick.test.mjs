@@ -90,7 +90,7 @@ test('ownerPick on the kit\'s own views: picks, readings, composed answers, word
   const text = () => [...TEXTS, ...OWN][n++];
   // every question's view at once (one command per read, so the file stays well inside its time)
   const views = () => new Map(json(F.owner(['questions', '--all', '--json'])).map((v) => [v.id, v]));
-  const rec = (...more) => firstId(F.sup(['ask', '--question', text(), '--recommendation', 'Yes', '--choices', YN, ...RATE, ...more]));
+  const rec = (...more) => firstId(F.sup(['ask', '--reasons', 'missing-info', '--question', text(), '--recommendation', 'Yes', '--choices', YN, ...RATE, ...more]));
   const recNoDefault = () => rec('--no-default', 'the test waits for the owner');
   const oa = (...more) => firstId(F.sup(['ask', '--kind', 'owner-action', '--class', 'new-feature', '--question', text(), ...RATE, ...more]));
   const lineOf = (q) => fs.readdirSync(F.logDir).flatMap((f) => cliRead(fs.readFileSync, fs, path.join(F.logDir, f), 'utf8').split('\n')).filter((l) => l.includes(`"id":"${q}"`) && l.includes('"op":"set"') && l.includes('"answer"')).map((l) => JSON.parse(l)).pop();

@@ -22,9 +22,9 @@ test('the owner presses a recommendation of 400+ characters on the dashboard, an
 
   const rec = `Define the goal as the checkout funnel converting at least four percent of visitors, measured weekly from the analytics export, ${'with the pricing page, the cart and the payment step all counted as one funnel, and refunds within a week taken out of the count, '.repeat(3)}so the number the goal reads is the one the team already reports.`;
   assert.ok(rec.length > 400 && rec.length <= 4000, `the recommendation is ${rec.length} characters`);
-  const Q = firstId(F.sup(['ask', '--question', TEXTS[0], '--choices', YN, '--recommendation', rec, ...RATE]));
+  const Q = firstId(F.sup(['ask', '--reasons', 'missing-info', '--question', TEXTS[0], '--choices', YN, '--recommendation', rec, ...RATE]));
   assert.equal(view(Q).labels[0], rec, 'the recommendation is a choice the answer may pick');
-  const Qx = firstId(F.sup(['ask', '--question', TEXTS[1], '--choices', YN, '--recommendation', rec, ...RATE]));
+  const Qx = firstId(F.sup(['ask', '--reasons', 'missing-info', '--question', TEXTS[1], '--choices', YN, '--recommendation', rec, ...RATE]));
 
   const port = await freePort();
   const B = `http://127.0.0.1:${port}`;
@@ -43,7 +43,7 @@ test('the owner presses a recommendation of 400+ characters on the dashboard, an
   assert.deepEqual([v.status, v.matched, v.label, v.in_words, v.agreed_by_owner], ['answered', true, rec, false, true], 'recorded as the owner picking the recommendation');
 
   // the terminal's pick of it is recorded the same way (answer --choice), the log taking the label whole
-  const Qc = firstId(F.sup(['ask', '--question', TEXTS[2], '--choices', YN, '--recommendation', rec, ...RATE]));
+  const Qc = firstId(F.sup(['ask', '--reasons', 'missing-info', '--question', TEXTS[2], '--choices', YN, '--recommendation', rec, ...RATE]));
   F.owner(['answer', Qc, 'from the terminal', `--choice=${rec}`]);
   assert.deepEqual([answerLine(Qc).choice, answerLine(Qc).answer], [rec, `${rec} — from the terminal`]);
   assert.deepEqual([view(Qc).matched, view(Qc).label], [true, rec]);
@@ -78,7 +78,7 @@ test('any recommendation ask takes can be picked with a note: the bound, in ASCI
   const answerLine = (q) => lines().filter((l) => l.id === q && l.op === 'set' && l.by === 'owner' && l.answer !== undefined).pop();
   const view = (q) => JSON.parse(F.owner(['questions', '--id', q, '--json']))[0];
   let n = 3;
-  const ask = (rec) => F.run(F.old, ['ask', '--question', TEXTS[n++], '--choices', YN, '--recommendation', rec, ...RATE], SUP);
+  const ask = (rec) => F.run(F.old, ['ask', '--reasons', 'missing-info', '--question', TEXTS[n++], '--choices', YN, '--recommendation', rec, ...RATE], SUP);
   const sentence = 'Move the invoices to the new ledger after the audit closes, and keep the old ledger readable for a year. ';
   const ascii = (bytes) => sentence.repeat(Math.ceil(bytes / sentence.length)).slice(0, bytes).trimEnd().padEnd(bytes, '.');
   // the bound, as ask says it

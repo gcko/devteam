@@ -28,6 +28,13 @@ export type Box = {
   level: 'full' | 'view' | null;
 };
 
+// project-ids@1 (cloud/gateway.mjs): the id the gateway gave a row, on a box whose projects have hosts; else null,
+// as on a laptop, where a row's id would be the hub's word alone
+export function projectId(row: unknown, v: unknown): string | null {
+  const id = v === 2 && row && typeof row === 'object' ? (row as { id?: unknown }).id : null;
+  return typeof id === 'string' && /^p-[a-z2-7]{8}$/.test(id) ? id : null;
+}
+
 type Loc = { protocol: string; href: string; origin: string };
 
 // findBox's reading of box.json: the box, or null where findBox returns before setting it.

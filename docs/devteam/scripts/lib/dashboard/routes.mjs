@@ -53,7 +53,6 @@ import { fingerprint } from '../artifacts.mjs';
 import { firstLine } from '../reviews.mjs';
 import { frameProblem } from '../artifacts.mjs';
 import { git } from '../base.mjs';
-import { grantEnv } from './data.mjs';
 import { hubTurnTooLong } from './data.mjs';
 import { isObj } from '../canvas-command.mjs';
 import { loadSettings } from '../settings.mjs';
@@ -901,7 +900,7 @@ export async function dashRoutesOwner(D, req, res, q) {
     return false;
   };
   // The owner's own process, with the body on its stdin (never in argv or the server's output).
-  const ownerChild = (args, input, person) => runAction(args, { input, person }).then((r) => { failed.ran = true; if (!r.ok && !isSecret) failed.stderr = r.stderr; return r; }).then((r) => send(res, r.ok ? 200 : 400, 'application/json', JSON.stringify(r.ok ? { ok: true, out: r.stdout.trim() } : { error: r.stderr.split('\n').filter((l) => l && !l.startsWith('devteam: warning:')).join(' ').replace(/^devteam: /, '') || 'failed', out: r.stdout.trim() })));
+  const ownerChild = (args, input, person) => runAction(args, { req, input, person, grant }).then((r) => { failed.ran = true; if (!r.ok && !isSecret) failed.stderr = r.stderr; return r; }).then((r) => send(res, r.ok ? 200 : 400, 'application/json', JSON.stringify(r.ok ? { ok: true, out: r.stdout.trim() } : { error: r.stderr.split('\n').filter((l) => l && !l.startsWith('devteam: warning:')).join(' ').replace(/^devteam: /, '') || 'failed', out: r.stdout.trim() })));
   // Check now (kit-251): fleet status after a fetch from origin. A POST, as every other request that
   // changes refs is: the body is read to its end (the cap above holds) and nothing in it is used.
   // A failure the page saw (pageFailure): kept beside the server's own, at most 30 a minute
@@ -951,7 +950,7 @@ export async function dashRoutesOwner(D, req, res, q) {
       const person = personOr400();
       if (person === false) return;
       D.paneAnswering = true;
-      paneAnswer({ digest: parsed.digest, option: parsed.option, escape: parsed.escape === true, proof, person }).then((a) => a, (e) => ({ status: 500, body: { error: `nothing more was done: ${e?.message ?? e}` } })).then((a) => { D.paneAnswering = false; if (!res.headersSent) send(res, a.status, 'application/json', JSON.stringify(a.body)); });
+      paneAnswer({ req, digest: parsed.digest, option: parsed.option, escape: parsed.escape === true, proof, person }).then((a) => a, (e) => ({ status: 500, body: { error: `nothing more was done: ${e?.message ?? e}` } })).then((a) => { D.paneAnswering = false; if (!res.headersSent) send(res, a.status, 'application/json', JSON.stringify(a.body)); });
     }));
   }
   // The owner's Save on the Settings page: exactly { key, value }, an askable key, and on a box the
@@ -1058,10 +1057,10 @@ export async function dashRoutesOwner(D, req, res, q) {
     const gw = (k) => { const v = req.headers[`x-devteam-gateway-${k}`]; return typeof v === 'string' ? v : null; };
     const turnProof = ['thread-say', 'thread-new', 'thread-reopen'].includes(name) && threadsNeedGateway() && gw('ts') && gw('nonce') && gw('sig') ? { port: D.port, ts: gw('ts'), nonce: gw('nonce'), sig: gw('sig'), body: Buffer.from(body, 'utf8').toString('base64') } : null;
     // the two never meet: words on stdin are answer and goal-decide's, a turn's proof thread say and new's
-    // and the computer's mark (kit-74), on that child's env alone, as the person is
-    const env = grantEnv(turnProof ? { DEVTEAM_TURN_PROOF: 'stdin' } : {}, grant);
+    // the person and the computer's mark (kit-74) are never in this env: runAction hands them over
+    const env = turnProof ? { DEVTEAM_TURN_PROOF: 'stdin' } : {};
     failed.ran = true;
-    const r = await runAction(args, { timeout: ACTION_MS[name] ?? 0, person, env, ...(turnProof ? { input: JSON.stringify({ proof: turnProof }) } : { input }) });
+    const r = await runAction(args, { timeout: ACTION_MS[name] ?? 0, req, person, grant, env, ...(turnProof ? { input: JSON.stringify({ proof: turnProof }) } : { input }) });
     if (!r.ok) failed.stderr = r.stderr;
     // what the hub lists (the Inbox count, the fleet's mode) follows an owner action at once
     if (r.ok) refreshHello();

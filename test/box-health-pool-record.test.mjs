@@ -195,7 +195,7 @@ test('pool: the workers holding a slot, their tokens apart from their reviewers\
 test('pool: a failed write costs metrics nothing (A5)', () => {
   const P = project('pool-record-fail');
   try {
-    const base = P.run(['metrics', '--json'], { DEVTEAM_ROLE: 'worker' });
+    const base = (fs.rmSync(path.join(path.dirname(P.poolFile), 'saves.jsonl'), { force: true }), P.run(['metrics', '--json'], { DEVTEAM_ROLE: 'worker' })); // without the save timings, which go with run/cache below
     // run/cache is a file: the write throws
     const cache = path.dirname(P.poolFile);
     fs.rmSync(cache, { recursive: true, force: true });

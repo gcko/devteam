@@ -58,7 +58,7 @@ test('threads: delivery, thread ask and ready', async (t) => {
 
   await t.test("thread ask asks an Inbox question exactly as ask does, plus its thread, and a turn naming it", () => {
     const T = F.owner(['thread', 'new', 'Should we narrow this?', '--title', 'Launch checkout', '--subject', JSON.stringify({ kind: 'item', ref: 'ticket:thread-ask' })]).split('\n')[0];
-    const ask = ['--question', 'Narrow the goal to EU orders?', '--choices', JSON.stringify([{ label: 'Yes' }, { label: 'Not yet' }]), '--recommendation', 'Yes', '--goal', F.goal, '--stake', '2', '--urgency', '1'];
+    const ask = ['--reasons', 'missing-info', '--question', 'Narrow the goal to EU orders?', '--choices', JSON.stringify([{ label: 'Yes' }, { label: 'Not yet' }]), '--recommendation', 'Yes', '--goal', F.goal, '--stake', '2', '--urgency', '1'];
     const Q1 = F.sup(['thread', 'ask', T, ...ask]);
     const Q2 = F.sup(['ask', ...ask]);
     assert.match(Q1, /^q-\d{8}-\d{9}-supervisor$/, 'the question id alone, as ask prints it');
@@ -76,7 +76,7 @@ test('threads: delivery, thread ask and ready', async (t) => {
     // a question whose turn the log could not hold is refused before the question is written
     const qs = () => JSON.parse(F.owner(['questions', '--all', '--json'])).length;
     const nq = qs();
-    assert.match(F.fails(['thread', 'ask', T, ...ask.slice(2), '--question', `${'\\'.repeat(1950)}?`], F.SUP), /too many quotation marks, backslashes or control characters/);
+    assert.match(F.fails(['thread', 'ask', T, ...ask.slice(2), '--reasons', 'missing-info', '--question', `${'\\'.repeat(1950)}?`], F.SUP), /too many quotation marks, backslashes or control characters/);
     assert.deepEqual([qs(), show(T).turns.length], [nq, turns], 'no question and no turn');
     assert.match(F.fails(['thread', 'ask', T, ...ask], { DEVTEAM_ROLE: 'worker', DEVTEAM_TICKET: 'demo-01-x' }), /the supervisor does this/);
     assert.equal(show(T).turns.length, turns);
@@ -104,7 +104,7 @@ test('threads: delivery, thread ask and ready', async (t) => {
     F.owner(['thread', 'say', T, 'Not yet']);
     assert.equal(show(T).ready, null, "the owner's newer turn clears it");
     F.sup(['thread', 'ready', T, '--outcome', 'EU only, US next quarter']);
-    const Q = F.sup(['thread', 'ask', T, '--question', 'Tell the US team?', '--goal', F.goal, '--stake', '1', '--urgency', '1']);
+    const Q = F.sup(['thread', 'ask', T, '--reasons', 'missing-info', '--question', 'Tell the US team?', '--goal', F.goal, '--stake', '1', '--urgency', '1']);
     // accepting the proposal the owner saw: an older one is refused, the one standing is taken
     assert.notEqual(show(T).ready.at, firstAt);
     assert.match(F.fails(['thread', 'resolve', T, '--accept', '--at', firstAt]), /The supervisor changed its proposal; read it again\./);
@@ -138,7 +138,7 @@ test('threads: delivery, thread ask and ready', async (t) => {
     // a resolved thread takes no question either
     const R2 = F.owner(['thread', 'new', 'Another']).split('\n')[0];
     F.owner(['thread', 'resolve', R2]);
-    assert.match(F.fails(['thread', 'ask', R2, '--question', 'Still there?', '--goal', F.goal, '--stake', '1', '--urgency', '1'], F.SUP), /resolved: the owner closed it/);
+    assert.match(F.fails(['thread', 'ask', R2, '--reasons', 'missing-info', '--question', 'Still there?', '--goal', F.goal, '--stake', '1', '--urgency', '1'], F.SUP), /resolved: the owner closed it/);
     F.sup(['withdraw', Q, '--reason', 'test']);
   });
 });
@@ -153,7 +153,7 @@ test('threads: answers from a turn, the tick and thread show', async (t) => {
     const T = F.owner(['thread', 'new', 'Narrow this?', '--title', 'Launch checkout', '--subject', JSON.stringify({ kind: 'item', ref: 'ticket:from-turn' })]).split('\n')[0];
     const T2 = F.owner(['thread', 'new', 'Something else']).split('\n')[0];
     const before = show(T).turns[0].id;
-    const Q = F.sup(['thread', 'ask', T, '--question', 'Narrow the goal to EU orders?', '--recommendation', 'Yes', '--goal', F.goal, '--stake', '2', '--urgency', '1']);
+    const Q = F.sup(['thread', 'ask', T, '--reasons', 'missing-info', '--question', 'Narrow the goal to EU orders?', '--recommendation', 'Yes', '--goal', F.goal, '--stake', '2', '--urgency', '1']);
     const U = F.owner(['thread', 'say', T, 'yes, go ahead']).split('\n')[0];
     const S = F.sup(['thread', 'reply', T, 'On it.']);
     const SR = F.owner(['thread', 'reply', T, 'Still on it.', '--refs', `question:${Q}`]);
@@ -171,13 +171,13 @@ test('threads: answers from a turn, the tick and thread show', async (t) => {
     assert.deepEqual([q.status, q.answered_by, q.channel, q.said, q.turn, q.matched], ['answered', 'owner', 'thread', 'yes, go ahead', U, true]);
     assert.equal(show(T).questions[0].status, 'answered');
     // one turn settles one question
-    const Q3 = F.sup(['thread', 'ask', T, '--question', 'And tell the US team?', '--goal', F.goal, '--stake', '1', '--urgency', '1', '--off-subject', 'a second question on the goal the first one served']);
+    const Q3 = F.sup(['thread', 'ask', T, '--reasons', 'missing-info', '--question', 'And tell the US team?', '--goal', F.goal, '--stake', '1', '--urgency', '1', '--off-subject', 'a second question on the goal the first one served']);
     const later = F.owner(['thread', 'say', T, 'yes to that too']).split('\n')[0];
     assert.match(F.fails(['answer', Q3, 'yes', '--from-turn', U], F.SUP), new RegExp(`already settled ${Q}`));
     F.sup(['answer', Q3, 'yes', '--from-turn', later]);
     // a decision raised in the Inbox, settled in a thread: the turn must be newer than the question
     const UO = F.owner(['thread', 'say', T2, 'said before the question']).split('\n')[0];
-    const QI = F.sup(['ask', '--question', 'Ship the EU banner?', '--goal', F.goal, '--stake', '1', '--urgency', '1']);
+    const QI = F.sup(['ask', '--reasons', 'missing-info', '--question', 'Ship the EU banner?', '--goal', F.goal, '--stake', '1', '--urgency', '1']);
     assert.match(F.fails(['answer', QI, 'yes', '--from-turn', UO], F.SUP), /older than/);
     // and the supervisor named it in that thread first, so the owner's words were said to it: a yes
     // in a thread that never heard of the question (it may have said yes to another) settles nothing
@@ -200,9 +200,9 @@ test('threads: answers from a turn, the tick and thread show', async (t) => {
     const unbound = () => JSON.parse(F.owner(['metrics', '--json'])).findings.filter((f) => f.kind === 'thread-answer-unbound');
     assert.deepEqual(unbound(), []);
     const set = (id, o) => ['owner', { type: 'question', op: 'set', id, answer: 'yes', channel: 'thread', ...o }];
-    const Q4 = F.sup(['thread', 'ask', T, '--question', 'Tell the UK team?', '--goal', F.goal, '--stake', '1', '--urgency', '1']);
+    const Q4 = F.sup(['thread', 'ask', T, '--reasons', 'missing-info', '--question', 'Tell the UK team?', '--goal', F.goal, '--stake', '1', '--urgency', '1']);
     const U4 = F.owner(['thread', 'say', T, 'tell them']).split('\n')[0];
-    const Q5 = F.sup(['thread', 'ask', T, '--question', 'And the AU team?', '--goal', F.goal, '--stake', '1', '--urgency', '1']);
+    const Q5 = F.sup(['thread', 'ask', T, '--reasons', 'missing-info', '--question', 'And the AU team?', '--goal', F.goal, '--stake', '1', '--urgency', '1']);
     const U5 = F.owner(['thread', 'say', T, 'them too']).split('\n')[0];
     F.sup(['answer', Q5, 'yes', '--from-turn', U5]);
     const cases = [
@@ -227,7 +227,7 @@ test('threads: answers from a turn, the tick and thread show', async (t) => {
     {
       const snap = F.snapLog();
       try {
-        const QN = F.sup(['ask', '--question', 'Pause the UK launch?', '--goal', F.goal, '--stake', '1', '--urgency', '1']);
+        const QN = F.sup(['ask', '--reasons', 'missing-info', '--question', 'Pause the UK launch?', '--goal', F.goal, '--stake', '1', '--urgency', '1']);
         const UN = F.owner(['thread', 'say', T2, 'yes, do it']).split('\n')[0];
         F.hand(...set(QN, { turn: UN, said: 'yes, do it' }), 0);
         const found = unbound();

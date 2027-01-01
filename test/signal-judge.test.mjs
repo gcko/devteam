@@ -4,7 +4,8 @@
 // signal. Each test is named by its check in the spec. Lines are written with times a set distance
 // before the time the file starts (after it for a clock that was ahead), minutes inside or outside
 // each window, or at the time they are written (J4's later sensor lines), so no test asserts a
-// real-clock window: a run would have to take minutes to cross one. No tmux, no Chrome.
+// real-clock window: a run would have to take minutes to cross one. J3's questions after a line dated
+// ahead run with the clock held (lib/freeze-clock.mjs): the log's file is the month's. No tmux, no Chrome.
 // Run: env -u TMUX node --test --test-concurrency=2 test/signal-judge.test.mjs
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -20,6 +21,7 @@ after(() => F.done());
 const NOW = Date.now();
 const MIN = 60000, HOUR = 60 * MIN;
 const iso = (t) => new Date(t).toISOString();
+const FREEZE = `--import=${new URL('./lib/freeze-clock.mjs', import.meta.url).href}`;
 const SETTINGS = path.join(F.old, 'docs/devteam/project/settings.md');
 const settingsText = cliRead(fs.readFileSync, fs, SETTINGS, 'utf8');
 // settings.md with these keys over init's block, landed on main for the calls fn makes, and init's put
@@ -79,6 +81,11 @@ function world(name) {
     act: (o, t) => W.put('supervisor', 'act', { class: 'design-detail', what: 'looked into it', refs: [], reversible: true, ...o }, t),
     run: (args) => F.run(F.old, args, W.env),
     ok: (args) => F.ok(F.old, args, W.env),
+    // run with the clock held at t, in a process of its own: F.run's is already started, so it reads no --import
+    runAt(t, args) {
+      const r = spawnSync(process.execPath, [FREEZE, path.join(F.old, 'docs/devteam/scripts/devteam.mjs'), ...args], { cwd: F.old, env: { ...F.env(W.env), DEVTEAM_TEST_FREEZE_AT: iso(t) }, encoding: 'utf8' });
+      return { status: r.status, out: r.stdout.trim(), err: r.stderr.trim() };
+    },
     lines: () => fs.readdirSync(path.join(run, 'log')).flatMap((f) => cliRead(fs.readFileSync, fs, path.join(run, 'log', f), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l))),
     // signal judge, printing "<d-id>: <key> at <S>: <route>"; the route and the decision it wrote
     judge(key, o = {}) {
@@ -93,7 +100,7 @@ function world(name) {
 }
 const refused = (r, re, what) => { assert.notEqual(r.status, 0, `${what}: not refused: ${r.out}`); assert.match(r.err, re, what); };
 const act = (cls, refs, ...f) => ['act', '--class', cls, ...(refs ? ['--refs', refs] : []), ...f, '--', 'did it'];
-const ASK = (...f) => ['ask', '--question', 'Should the form keep its one page?', '--recommendation', 'Keep one page', '--stake', '1', '--urgency', '1', ...f];
+const ASK = (...f) => ['ask', '--reasons', 'missing-info', '--question', 'Should the form keep its one page?', '--recommendation', 'Keep one page', '--stake', '1', '--urgency', '1', ...f];
 
 // the arguments a shell gives the printed command: what a paste of it would run with
 const argsOf = (out) => spawnSync('sh', ['-c', `set -- ${out.split('\n  next: ')[1]}; for a; do printf '%s\\0' "$a"; done`], { encoding: 'utf8', cwd: F.old }).stdout.split('\0').slice(0, -1);
@@ -469,15 +476,21 @@ test('salience J3: act and ask naming a signal are refused past each limit, nami
   W.ask('a');
   W.put('supervisor', 'decision', { class: 'signal-judgment', what: 'judged a: fix it; act', authority: 'constitution', reversible: true, confidence: 0.9, signals: ['a'], judgment: { action: 'fix it', class: 'rung-three', target: 'kit-9', undoable: true, route: 'act', s: 0.67, inputs: [] } }, NOW + 2 * HOUR);
   throttle({}, () => refused(W.run(act('design-detail', 'kit-9')), /judged: d-\S+ judged "a" for "kit-9" \d+ minutes ahead of the clock/, 'the judged target, ahead'));
-  // one supervisor line ahead, and the log stamps the questions after it ahead too
-  W = world('j3-ahead-questions');
-  W.ask('a');
-  W.note('supervisor', 'other', {}, NOW + 2 * HOUR);
-  throttle({ questions_per_day: 1 }, () => {
-    const q = W.ok(ASK('--signal', 'a')).match(/q-\d{8}-\d{9}-supervisor/)[0];
-    assert.ok(Date.parse(W.lines().find((l) => l.id === q && l.op === 'new').at) > NOW + HOUR, 'the question is dated ahead');
-    refused(W.run(ASK('--signal', 'a', '--new-because', 'asked again')), /questions_per_day: 1 questions/, 'the questions, ahead');
-  });
+  // one supervisor line 2 hours ahead, and the log stamps the questions after it in its file ahead too. The
+  // supervisor's file is the month's, so in a month's last 2 hours that line is in the next month's file and
+  // the question after it is dated as of now: it counts all the same. The clock is held at each time
+  for (const [name, at, ahead] of [['mid-month', Date.UTC(2100, 0, 15, 12), 2 * HOUR + 1], ['month-end', Date.UTC(2100, 0, 31, 23), 0]]) {
+    W = world(`j3-ahead-questions-${name}`);
+    W.ask('a', {}, at - MIN);
+    W.note('supervisor', 'other', {}, at + 2 * HOUR);
+    throttle({ questions_per_day: 1 }, () => {
+      const first = W.runAt(at, ASK('--signal', 'a'));
+      assert.equal(first.status, 0, `${name}: ${first.err || first.out}`);
+      const q = first.out.match(/q-\d{8}-\d{9}-supervisor/)[0];
+      assert.equal(Date.parse(W.lines().find((l) => l.id === q && l.op === 'new').at) - at, ahead, `${name}: how far ahead the question is dated`);
+      refused(W.runAt(at, ASK('--signal', 'a', '--new-because', 'asked again')), /questions_per_day: 1 questions/, `the questions, ahead, ${name}`);
+    });
+  }
   // hand-written lines no reader can use hold nothing and stop nothing
   W = world('j3-odd');
   W.ask('odd');

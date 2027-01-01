@@ -55,7 +55,7 @@ test('search on a project: what it reads, what it never shows, and how it prints
   const { old, ok, run, g } = F;
   const SUP = { DEVTEAM_ROLE: 'supervisor' };
   try {
-    const q = ok(old, ['ask', '--question', 'Which database should payouts use?', '--context', 'payouts read invoices nightly'], SUP).trim();
+    const q = ok(old, ['ask', '--reasons', 'missing-info', '--question', 'Which database should payouts use?', '--context', 'payouts read invoices nightly'], SUP).trim();
     // a set line no owner wrote, carrying an answer: never the owner's
     const sf = fs.readdirSync(path.join(old, 'docs/devteam/run/log')).find((f) => f.startsWith('supervisor-'));
     fs.appendFileSync(path.join(old, 'docs/devteam/run/log', sf), `${JSON.stringify({ v: 1, id: q, type: 'question', op: 'set', at: '2099-01-01T00:00:00.000Z', by: 'supervisor', answer: 'FORGEDANSWER' })}\n`);
@@ -121,7 +121,7 @@ test('search reads answers and notes as the kit does: a rewritten question has n
   const { old, ok } = F;
   const SUP = { DEVTEAM_ROLE: 'supervisor' };
   try {
-    const q = ok(old, ['ask', '--question', 'Which colour for the alarm?'], SUP).trim();
+    const q = ok(old, ['ask', '--reasons', 'missing-info', '--question', 'Which colour for the alarm?'], SUP).trim();
     ok(old, ['answer', q, 'VERMILION']);
     const k = ok(old, ['knowledge', 'add', '--kind', 'fact', '--statement', 'Alarms ring twice', '--owner']).trim();
     ok(old, ['knowledge', 'set', k, '--status', 'retired', '--owner']);
@@ -154,9 +154,9 @@ test("ask: rules and earlier answers that look like the question, as warnings th
     const reask = run(old, ['ask', '--question', 'Adopt the new devteam releases without asking each time?', '--class', 'governance-edit'], SUP);
     assert.notEqual(reask.status, 0, 'a decision the owner made is not asked again');
     assert.match(reask.err, new RegExp(`the owner already decided this: ${q1} "Should we adopt new devteam releases without asking\\?" \\(answered "Yes" on \\d{4}-\\d{2}-\\d{2}\\)\\. .*cite the answer instead, and only if it allows what you are asking \\(--approved ${q1} on decide or act\\)\\. .*--new-because`));
-    assert.match(run(old, ['ask', '--question', 'x?', '--new-because', '  '], SUP).err, /--new-because .*can't be blank/);
+    assert.match(run(old, ['ask', '--reasons', 'missing-info', '--question', 'x?', '--new-because', '  '], SUP).err, /--new-because .*can't be blank/);
     // nothing the owner answered is like it: no "Asked again because" on a first question
-    const first = run(old, ['ask', '--question', 'Which colour should the alarm light be?', '--new-because', 'it changed'], SUP);
+    const first = run(old, ['ask', '--reasons', 'missing-info', '--question', 'Which colour should the alarm light be?', '--new-because', 'it changed'], SUP);
     assert.equal(first.status, 0, first.err);
     assert.match(first.err, /--new-because is for asking again a decision the owner made; nothing they answered is that decision, so it is left off/);
     assert.equal(JSON.parse(ok(old, ['questions', '--id', first.out.trim(), '--json']))[0].new_because, null);
@@ -168,7 +168,7 @@ test("ask: rules and earlier answers that look like the question, as warnings th
     assert.match(near.out.trim(), /^q-\S+$/, 'stdout is still the id alone');
     assert.match(near.err, /a standing rule may settle this: k-\S+ "Always adopt/, near.err);
     assert.match(near.err, new RegExp(`answered a similar question before: ${q1} .*otherwise it approves nothing here`));
-    const far = run(old, ['ask', '--question', 'Which colour should the login button be?'], SUP);
+    const far = run(old, ['ask', '--reasons', 'missing-info', '--question', 'Which colour should the login button be?'], SUP);
     assert.doesNotMatch(far.err, /standing rule|answered a similar|may bear/, far.err);
     // asked in another class, the earlier answer can't be cited for it (the kit refuses it), so it is asked
     const other = run(old, ['ask', '--question', 'Adopt the new devteam releases without asking each time?', '--class', 'new-dependency'], SUP);
@@ -184,8 +184,8 @@ test('ask refuses only a decision the owner answered: not a defaulted or open on
   const SUP = { DEVTEAM_ROLE: 'supervisor' };
   try {
     // open, then defaulted: the supervisor's own status line, never the owner's answer
-    const qo = ok(old, ['ask', '--question', 'Should the nightly export include archived invoices?', '--recommendation', 'yes'], SUP).trim();
-    const qd = ok(old, ['ask', '--question', 'Should the weekly digest list every failed payment retry?', '--recommendation', 'yes', '--default', 'yes'], SUP).trim();
+    const qo = ok(old, ['ask', '--reasons', 'missing-info', '--question', 'Should the nightly export include archived invoices?', '--recommendation', 'yes'], SUP).trim();
+    const qd = ok(old, ['ask', '--reasons', 'missing-info', '--question', 'Should the weekly digest list every failed payment retry?', '--recommendation', 'yes', '--default', 'yes'], SUP).trim();
     const log = path.join(old, 'docs/devteam/run/log');
     const sf = path.join(log, fs.readdirSync(log).find((f) => f.startsWith('supervisor-')));
     fs.appendFileSync(sf, `${JSON.stringify({ v: 1, id: qd, type: 'question', op: 'set', at: '2099-01-01T00:00:00.000Z', by: 'supervisor', status: 'defaulted' })}\n`);
@@ -194,16 +194,16 @@ test('ask refuses only a decision the owner answered: not a defaulted or open on
     const qc = ok(old, ['ask', '--kind', 'clarification', '--question', 'Do refunds go back to the original card?', '--no-default', 'the test waits for the owner'], SUP).trim();
     ok(old, ['answer', qc, 'yes']);
     for (const [q, near, kind] of [[qo, 'Should the nightly export include the archived invoices too?'], [qd, 'Should the weekly digest list each failed payment retry?'], [qc, 'Do refunds go back to the original card?', 'clarification']]) {
-      const r = run(old, ['ask', '--question', near, '--recommendation', 'yes', ...(kind ? ['--kind', kind, '--no-default', 'the test waits for the owner'] : [])], SUP);
+      const r = run(old, ['ask', '--reasons', 'missing-info', '--question', near, '--recommendation', 'yes', ...(kind ? ['--kind', kind, '--no-default', 'the test waits for the owner'] : [])], SUP);
       assert.equal(r.status, 0, `${q}: ${r.err}`);
       assert.doesNotMatch(r.err, /already decided/);
     }
     // answered, about one goal: the same words about another goal are another decision
     const g1 = ok(old, ['goal', 'add', '--title', 'Exports', '--from', qo], SUP).trim();
     const g2 = ok(old, ['goal', 'add', '--title', 'Imports', '--from', qo], SUP).trim();
-    const qa = ok(old, ['ask', '--goal', g1, '--question', 'Should files be written as UTF-8 CSV with a header row?', '--recommendation', 'yes'], SUP).trim();
+    const qa = ok(old, ['ask', '--goal', g1, '--reasons', 'missing-info', '--question', 'Should files be written as UTF-8 CSV with a header row?', '--recommendation', 'yes'], SUP).trim();
     ok(old, ['answer', qa, 'yes']);
-    const same = ['ask', '--question', 'Should the files be written as UTF-8 CSV with a header row?', '--recommendation', 'yes'];
+    const same = ['ask', '--reasons', 'missing-info', '--question', 'Should the files be written as UTF-8 CSV with a header row?', '--recommendation', 'yes'];
     assert.match(run(old, [...same, '--goal', g1], SUP).err, new RegExp(`already decided this: ${qa} `), 'the same goal: refused');
     const r2 = run(old, [...same, '--goal', g2], SUP);
     assert.equal(r2.status, 0, r2.err);
@@ -216,14 +216,14 @@ test('an answer under a class ask now refuses (a supervisor\'s own word, as lice
   const { old, ok, run } = F;
   const SUP = { DEVTEAM_ROLE: 'supervisor' };
   try {
-    const q = ok(old, ['ask', '--question', 'Should we publish the kit under the MIT licence?', '--recommendation', 'yes'], SUP).trim();
+    const q = ok(old, ['ask', '--reasons', 'missing-info', '--question', 'Should we publish the kit under the MIT licence?', '--recommendation', 'yes'], SUP).trim();
     // as an older kit wrote it, when ask took any word as a class
     const log = path.join(old, 'docs/devteam/run/log');
     const sf = path.join(log, fs.readdirSync(log).find((f) => f.startsWith('supervisor-')));
     fs.writeFileSync(sf, cliRead(fs.readFileSync, fs, sf, 'utf8').split('\n').map((l) => { if (!l.trim()) return l; const o = JSON.parse(l); return o.id === q && o.type === 'question' && o.op !== 'set' ? JSON.stringify({ ...o, class: 'licence' }) : l; }).join('\n'));
     ok(old, ['answer', q, 'yes']);
     assert.equal(JSON.parse(ok(old, ['questions', '--id', q, '--json']))[0].class, 'licence', 'the answer is under the old class');
-    const again = ['ask', '--question', 'Should we publish the kit under the MIT licence now?', '--recommendation', 'yes'];
+    const again = ['ask', '--reasons', 'missing-info', '--question', 'Should we publish the kit under the MIT licence now?', '--recommendation', 'yes'];
     const refused = run(old, [...again, '--class', 'licence'], SUP);
     assert.equal(refused.status, 1, 'the old class itself is refused now');
     assert.match(refused.err, /is no class the constitution or the kit knows/);

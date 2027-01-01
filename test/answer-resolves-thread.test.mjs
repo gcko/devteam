@@ -54,7 +54,7 @@ function fixture(t, name) {
   const dashboard = (args) => { const d = startDashboard(F.old, F.env({}), args); stops.push(() => d.stop()); return d; };
   let n = 0;
   // a plain Inbox question, its words distinct (the kit refuses a re-ask)
-  const ask = (extra = []) => firstId(F.sup(['ask', '--question', `${TEXTS[n++]} (${name} ${n})`, '--choices', YN, '--recommendation', 'Yes', ...RATE, ...extra]));
+  const ask = (extra = []) => firstId(F.sup(['ask', '--reasons', 'missing-info', '--question', `${TEXTS[n++]} (${name} ${n})`, '--choices', YN, '--recommendation', 'Yes', ...RATE, ...extra]));
   // the owner's "Ask about this": a thread whose subject is the question
   const about = (q, words = 'Tell me more about this') => F.owner(['thread', 'new', words, '--subject', JSON.stringify({ kind: 'item', ref: `question:${q}` })]).split('\n')[0];
   const show = (id) => JSON.parse(F.owner(['thread', 'show', id, '--json']));

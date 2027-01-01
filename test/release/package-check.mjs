@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// The check .github/workflows/release.yml runs before it publishes the kit to npm (kit-954), and that
+// The check .github/workflows/release.yml runs before it signs the kit's package (kit-954), and that
 // its pull_request run shows. Node 18 or later, built-ins only.
 //
 //   node test/release/package-check.mjs --tag vX.Y.Z --out <dir> [--tree <rev>] [--apps <dir>] [--min-npm x.y.z]

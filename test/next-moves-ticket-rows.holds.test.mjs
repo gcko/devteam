@@ -39,7 +39,7 @@ test('next-moves: a hold ends when what it waits on does (release) or its date g
   readyGoal(P, 'Hold ends', 'holdends');
   await t.test('held for a question, then answered: release, the supervisor\'s, owed at once', () => {
     addTicket(P, 'ch-71-asked', 'holdends');
-    const Q = P.ask(['--question', 'Which vendor for ch-71?', '--recommendation', 'the first']);
+    const Q = P.ask(['--reasons', 'missing-info', '--question', 'Which vendor for ch-71?', '--recommendation', 'the first']);
     P.sup(['ticket', 'hold', 'ch-71-asked', '--reason', 'waits on the vendor pick', '--for', Q, '--whole', 'every part needs the vendor']);
     const before = P.raw('ticket:ch-71-asked');
     assert.equal(before.move, 'answer-question', 'the question is open: the owner\'s answer (T3)');

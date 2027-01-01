@@ -1,31 +1,14 @@
 {
   "module": "goals.mjs",
   "functions": {
-    "archiveOnMet": {
-      "kind": "decides",
-      "reads": "which of the goal's artifacts the owner archived or restored",
-      "lock": "artifact-archive",
-      "tickets": [
-        "kit-1561"
-      ]
-    },
-    "goalMetApply": {
-      "kind": "decides",
-      "reads": "whether the goal is running, and its measure read before",
-      "tickets": [
-        "kit-1561"
-      ]
-    },
     "runMeasureCheck": {
       "kind": "plain",
       "why": "It records something this command has just done or seen, and that stays true."
     },
     "cmdGoal": {
       "kind": "decides",
-      "reads": "the goal's status, hold, order and open question, and the answer a change cites",
-      "tickets": [
-        "kit-1561"
-      ]
+      "reads": "the goal's status, hold, order, open question and latest verdict, the answer a change cites, and, when it is met, what the owner archived or restored",
+      "lock": "artifact-archive"
     },
     "choreRecord": {
       "kind": "passes",

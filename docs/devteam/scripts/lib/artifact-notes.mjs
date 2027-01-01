@@ -115,10 +115,11 @@ export function archiveRecords() {
 // is now), every scope in their for a goal:, feature: or ticket: scope resolving to met goals, at
 // least one of them g. A feature resolves to the goals it serves when every one is met; a ticket
 // through its feature. An all, project, component: or link: scope, an unknown id, a running goal, a
-// draft and an empty for are never archivable. The one rule kit-935 and kit-936 read.
-export function archivableArtifacts(goalId, at = null) {
+// draft and an empty for are never archivable. The one rule kit-935 and kit-936 read. marking: goalId is being marked
+// met by lines not yet written, so it counts as met here.
+export function archivableArtifacts(goalId, at = null, marking = false) {
   const goals = new Map(logObjects('goal').map((g) => [g.id, g]));
-  const met = (id) => goals.get(id)?.status === 'met';
+  const met = (id) => (marking && id === goalId) || goals.get(id)?.status === 'met';
   if (!met(goalId)) return [];
   const served = (fid) => { const gs = features().get(fid)?.goals ?? []; return gs.length && gs.every(met) ? gs : null; };
   const resolve = (s) => {

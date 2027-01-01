@@ -143,71 +143,90 @@ export function strayCd(lex, input) {
 export function strayMerge(lex, bare, input) {
   if (process.env.DEVTEAM_ROLE !== 'supervisor' || ['DEVTEAM_TICKET', 'DEVTEAM_FEATURE', 'DEVTEAM_THREAD'].some((k) => process.env[k])) return null;
   const { command } = input.tool_input;
-  if (!/\bgh\b/.test(command) || !/\bmerge\b/.test(command) || command.length > 20000) return null;
+  const GH = /(?:\b|\\n)g(?:\\\n|[\\'"$])*h\b/; // gh as the raw text may spell it: g''h, "g"h, g\h. lex takes the quoting off
+  if (!GH.test(command) || command.length > 20000) return null;
   const VALUE = /^--(?:author-email|body|body-file|match-head-commit|subject|repo)$/;
-  const found = [];
   const CD = /^(?:cd|pushd|popd)$/;
-  let dir = typeof input.cwd === 'string' && path.isAbsolute(input.cwd) ? input.cwd : null; // null: not known
   const ghRepo = /\bGH_(?:REPO|HOST)=/.test(command); // a repo set in the line itself: -R has to say it
-  // the folder is followed only through the cds a line opens with (after set, export or an assignment), each
-  // run in the shell itself; after a cd anywhere else it is not known, and the PR's repo has to be said
-  const { toks } = lex(command);
-  const cds = new Set();
-  for (let n = 0; n < toks.length; n++) {
-    const t = toks[n];
-    if (!Array.isArray(t)) { if (t === ';' || t === '\n') continue; if (t === toks[n + 1] && (t === '&' || t === '|')) { n++; continue; } break; }
-    const w = t[0].text;
-    if (w === 'exit' || w === 'set' || w === 'export' || (t.every((x) => /^[A-Za-z_]\w*=/.test(x.text)) && !t.some((x) => /\bgh\b/.test(x.text)))) continue;
-    const after = toks[n + 1];
-    if (w !== 'cd' || (toks[n - 1] === '|' && toks[n - 2] === '|') || !(after === undefined || after === ';' || after === '\n' || (after !== undefined && after === toks[n + 2]))) break;
-    cds.add(t.map((x) => x.text).join(' '));
-    const to = t.slice(1).find((x) => !/^-./.test(x.text));
-    const text = to?.text.replace(/^~(?=\/|$)/, process.env.HOME ?? '~');
-    dir = !to || to.expands || text === '-' ? null : path.isAbsolute(text) ? text : dir && path.resolve(dir, text);
-  }
-  let seen = 0;
-  const read = (src, depth) => {
-    if (depth > 3) return;
-    const { cmds, subs } = lex(src);
-    for (const words of cmds) {
-      const i = bare(words);
-      const name = words[i]?.text;
-      const tail = words.slice(i + 1);
-      if (CD.test(name ?? '')) seen++;
-      else if (/^(?:\S*\/)?(?:ba|z|da)?sh$/.test(name ?? '')) {
-        const k = tail.findIndex((x) => /^-\w*c\w*$/.test(x.text));
-        if (k >= 0 && tail[k + 1]) read(tail[k + 1].text, depth + 1);
-      } else if (name === 'eval') read(tail.map((x) => x.text).join(' '), depth + 1);
-      else if (/^(?:\S*\/)?gh$/.test(name ?? '')) {
-        const plain = []; // the words that are no flag or flag's value
-        let inRepo = null;
-        let off = false;
-        for (let k = 0; k < tail.length; k++) {
-          const w = tail[k];
-          const eq = /^--repo=(.+)$/s.exec(w.text);
-          const short = /^-([dhmrs]*)([AbFtR])(=?)(.*)$/s.exec(w.text); // -dR acme/x, -Racme/x, -sb text
-          if (eq) inRepo = { text: eq[1], expands: w.expands };
-          else if (short) {
-            if (short[1].includes('h')) off = true;
-            const v = short[4] ? { text: short[4], expands: w.expands } : tail[++k];
-            if (short[2] === 'R') inRepo = v ?? null;
-          } else if (VALUE.test(w.text)) { k++; if (w.text === '--repo') inRepo = tail[k] ?? null; }
-          else if (/^(?:-[dmrs]*h[dmrs]*|--help|--disable-auto)$/.test(w.text)) off = true;
-          else if (!/^-/.test(w.text)) plain.push(w);
-        }
-        if (!off && plain[0]?.text === 'pr' && plain[1]?.text === 'merge') found.push({ words, pr: plain[2] ?? null, inRepo });
-      }
+  // the merges in one reading of the line, each with the folder it runs in (null: not known)
+  const merges = (before) => {
+    const found = [];
+    // the folders the shell may be in, more than one after a cd to a folder the line itself may make. null: not known
+    let dirs = [typeof input.cwd === 'string' && path.isAbsolute(input.cwd) ? input.cwd : null];
+    let made = false; // a $(…) has run, which may have made a folder that isn't there yet: A=$(mkdir x); cd x
+    // the folder is followed only through the cds a line opens with (after set, export or an assignment), each
+    // run in the shell itself; after a cd anywhere else it is not known, and the PR's repo has to be said
+    const { toks } = lex(command, before);
+    let opening = 0;
+    for (let n = 0; n < toks.length; n++) {
+      const t = toks[n];
+      if (!Array.isArray(t)) { if (t === ';' || t === '\n') continue; if (t === toks[n + 1] && (t === '&' || t === '|')) { n++; continue; } break; }
+      const w = t[0].text;
+      if (t.some((x) => x.expands && /\$\(|`/.test(x.text))) made = true;
+      if (w === 'exit' || w === 'set' || w === 'export' || (t.every((x) => /^[A-Za-z_]\w*=/.test(x.text)) && !t.some((x) => GH.test(x.text)))) continue;
+      const after = toks[n + 1];
+      if (w !== 'cd' || (toks[n - 1] === '|' && toks[n - 2] === '|') || !(after === undefined || after === ';' || after === '\n' || (after !== undefined && after === toks[n + 2]))) break;
+      opening++;
+      const to = t.slice(1).find((x) => !/^-./.test(x.text));
+      const text = to?.text.replace(/^~(?=\/|$)/, process.env.HOME ?? '~');
+      dirs = [...new Set(dirs.flatMap((dir) => {
+        const next = !to || to.expands || text === '-' ? null : path.isAbsolute(text) ? text : dir && path.resolve(dir, text);
+        if (!next || fs.existsSync(next)) return [next];
+        return made ? [dir, next] : [dir]; // a cd to no folder fails, and the shell stays: cd sub; cd sub
+      }))];
+      if (dirs.length > 8) dirs = [null]; // more than any real line has
     }
-    for (const sub of subs) read(sub, depth + 1);
+    let seen = 0;
+    const read = (src, depth) => {
+      if (depth > 3) return;
+      const { cmds, subs } = lex(src, before);
+      for (const words of cmds) {
+        const i = bare(words);
+        const name = words[i]?.text;
+        const tail = words.slice(i + 1);
+        if (CD.test(name ?? '')) seen++;
+        else if (/^(?:\S*\/)?(?:ba|z|da)?sh$/.test(name ?? '')) {
+          const k = tail.findIndex((x) => /^-\w*c\w*$/.test(x.text));
+          if (k >= 0 && tail[k + 1]) read(tail[k + 1].text, depth + 1);
+        } else if (name === 'eval') read(tail.map((x) => x.text).join(' '), depth + 1);
+        else if (/^(?:\S*\/)?gh$/.test(name ?? '')) {
+          const plain = []; // the words that are no flag or flag's value
+          let inRepo = null;
+          let off = false;
+          for (let k = 0; k < tail.length; k++) {
+            const w = tail[k];
+            const eq = /^--repo=(.+)$/s.exec(w.text);
+            const short = /^-([dhmrs]*)([AbFtR])(=?)(.*)$/s.exec(w.text); // -dR acme/x, -Racme/x, -sb text
+            if (eq) inRepo = { text: eq[1], expands: w.expands };
+            else if (short) {
+              if (short[1].includes('h')) off = true;
+              const v = short[4] ? { text: short[4], expands: w.expands } : tail[++k];
+              if (short[2] === 'R') inRepo = v ?? null;
+            } else if (VALUE.test(w.text)) { k++; if (w.text === '--repo') inRepo = tail[k] ?? null; }
+            else if (/^(?:-[dmrs]*h[dmrs]*|--help|--disable-auto)$/.test(w.text)) off = true;
+            else if (!/^-/.test(w.text)) plain.push(w);
+          }
+          if (!off && plain[0]?.text === 'pr' && plain[1]?.text === 'merge') found.push({ words, pr: plain[2] ?? null, inRepo });
+        }
+      }
+      for (const sub of subs) read(sub, depth + 1);
+    };
+    read(command, 0);
+    // a folder not made yet is in the checkout its nearest folder is in
+    const near = (p) => { while (!fs.existsSync(p)) p = path.dirname(p); return p; };
+    const ats = seen > opening || dirs.includes(null) ? [null] : [...new Set(dirs.map(near))];
+    return found.flatMap((f) => ats.map((at) => ({ ...f, at })));
   };
-  read(command, 0);
-  if (seen > cds.size) dir = null;
+  // both readings (see lex); one they agree on is not asked about twice
+  const found = merges(false);
+  const key = (f) => JSON.stringify([f.at, f.words]);
+  const have = new Set(found.map(key));
+  found.push(...merges(true).filter((f) => !have.has(key(f))));
   const main = path.resolve(path.dirname(process.argv[1]), '..', '..', '..');
   const run = (cmd, args, cwd, timeout) => { const r = spawnSync(cmd, args, { cwd, encoding: 'utf8', timeout, killSignal: 'SIGKILL', stdio: ['ignore', 'pipe', 'ignore'] }); return r.status === 0 ? r.stdout : null; };
   const ownerRepo = (url) => /([^/:]+\/[^/:]+?)(?:\.git)?\/?$/.exec(url.trim())?.[1].toLowerCase() ?? null;
   const until = Date.now() + 15000; // with the short git reads after it, inside the 30 s the hook is killed at
-  const at = dir;
-  for (const { words, pr, inRepo } of found) {
+  for (const { words, pr, inRepo, at } of found) {
     const said = `devteam: not run: \`${words.map((w) => w.text).join(' ').slice(0, 160)}\``;
     const byUrl = /^https?:\/\//.test(pr?.text ?? '');
     const unclear = pr?.expands || inRepo?.expands || (!inRepo && !byUrl && (ghRepo || !at));

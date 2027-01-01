@@ -58,6 +58,9 @@ const { decideAndAppend } = await mod('engine/guard.mjs');
 const { answerNotPlain, decideOnRead, partOfLog } = await mod('engine/answer.mjs');
 assert.equal(liveLogDir(), live, 'the kit reads this project and no other');
 
+// CI promises the index on Node 22.5 and later, the first with node:sqlite; an older one can't have it
+const [MAJOR, MINOR] = process.versions.node.split('.').map(Number);
+const PROMISED = !!process.env.CI && (MAJOR > 22 || (MAJOR === 22 && MINOR >= 5));
 const NO_INDEX = loadSqlite() && sqliteHasFix(process.versions.sqlite) ? false : 'this Node has no node:sqlite with the fix the index needs';
 const YN = [{ label: 'Yes' }, { label: 'No' }];
 const SUP = 'supervisor', PLAN = 'plan-pricing';
@@ -135,7 +138,7 @@ const file = path.join(uploadsRoot(), '2026-12-01-0123456789abcdef01234567', 'pl
 put(file, 'a file');
 const now = (id) => { dropLogCache(); return readLog().objects.get(id); };
 
-test('CI runs the tests below by the index, and not only without it', { skip: process.env.CI ? false : 'only CI promises a Node with the index' }, () => assert.equal(NO_INDEX, false));
+test('CI runs the tests below by the index, and not only without it', { skip: PROMISED ? false : 'only CI, on Node 22.5 or later, promises the index' }, () => assert.equal(NO_INDEX, false));
 
 test('a plain answer: no full replay before its reply, and the same lines as with one', async (t) => {
   warm();

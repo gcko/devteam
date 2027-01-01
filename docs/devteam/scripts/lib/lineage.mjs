@@ -855,6 +855,8 @@ export function linkIndex() {
       else edge(t, o.id, k !== 'knowledge' ? why : o.type === 'act' ? 'given' : restsOnHolds(logGet(t)) ? why : 'cites');
     }
     if (known(o.approved_by)) edge(o.approved_by, o.id, approvalHolds(o) ? 'approved' : 'cites');
+    // the rules it rests on besides that one, each judged by itself: never on the first, nor on a decision the act carries out
+    for (const t of Array.isArray(o.approved_by_also) ? o.approved_by_also : []) if (known(t)) edge(t, o.id, approvalHolds({ ...o, decision: undefined, approved_by: t }) ? 'approved' : 'cites');
     if (known(o.decision)) edge(o.decision, o.id, 'carried out');
   }
   // An incident holds what its fingerprints raise while it is open, not only what it cited when it
@@ -1142,7 +1144,7 @@ export function peekView(kind, id) {
   } else {
     const o = logGet(id) ?? die(`no record ${id}`);
     v.history = historyOf([id]);
-    v.cited = cited([...(o.refs ?? []), ...(o.evidence ?? []), ...(o.approved_by ? [o.approved_by] : []), ...(Array.isArray(o.knowledge) ? o.knowledge : [])]);
+    v.cited = cited([...(o.refs ?? []), ...(o.evidence ?? []), ...(o.approved_by ? [o.approved_by] : []), ...(Array.isArray(o.approved_by_also) ? o.approved_by_also : []), ...(Array.isArray(o.knowledge) ? o.knowledge : [])]);
     // a week's learning record: its figures recomputed from the log as it stood at the week's end,
     // every record each counts (the line's refs are capped), and what each lesson given did since
     if (o.type === 'observation' && o.kind === 'learning' && /^\d{4}-W\d{2}$/.test(o.week ?? '')) { const r = learningFigures(o.week); v.learning = { week: r.week, from: r.from, cut: r.cut, figures: r.figures, lists: r.lists, efficacy: lessonEfficacy(r.cut) }; }

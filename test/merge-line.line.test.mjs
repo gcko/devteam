@@ -74,7 +74,7 @@ test('a detail question on a ticket in line leaves it in line (PR #961 round 24,
   assert.doesNotMatch(statusOf(X), /WAITING ON SUPERVISOR/);
   // the control: an ordinary question on its ticket still takes it out
   world(two);
-  sup(['ask', '--question', 'Which colour?', '--recommendation', 'Blue', '--ticket', X]);
+  sup(['ask', '--reasons', 'missing-info', '--question', 'Which colour?', '--recommendation', 'Blue', '--ticket', X]);
   assert.ok(!inLine(X), 'an ordinary question about it holds it');
 });
 

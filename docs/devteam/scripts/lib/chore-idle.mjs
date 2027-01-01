@@ -52,6 +52,7 @@ import { isFollowUp } from './next-moves.mjs';
 import { isObj } from './canvas-command.mjs';
 import { kitRel } from './state.mjs';
 import { loadSettings } from './settings.mjs';
+import { logGet } from './log-sync.mjs';
 import { logNamesChecked } from './self-model.mjs';
 import { logObjects } from './log-sync.mjs';
 import { mainRef } from './log.mjs';
@@ -76,6 +77,7 @@ import { recurringFailures } from './chores.mjs';
 import { repo } from './repos.mjs';
 import { repoRoot } from './state.mjs';
 import { reviewMemo } from './reviews.mjs';
+import { reviewStats } from './reviews.mjs';
 import { roadmapText } from './goals.mjs';
 import { runDir } from './state.mjs';
 import { setLogCache } from './log-sync.mjs';
@@ -382,13 +384,25 @@ export function retroNumbers(m) {
     phase_hours: m.phase_hours, phase_usd: m.phase_usd, first_pass_rejection: Object.fromEntries(Object.entries(m.reviews.by_stage).map(([k, v]) => [k, v.rejection_rate])),
     escaped_defects: m.escaped_defects, owner_answer_rate_14d: m.owner_questions.answer_rate_14d ?? null, median_answer_hours: m.owner_questions.median_answer_hours,
     flaky_tests: m.gates.flaky_tests.length, slowest_gate: m.gates.gates[0] ? `${m.gates.gates[0].gate} ${m.gates.gates[0].median_seconds}s` : null,
+    // what the numbers above leave out. efficiency has none of its three with no merge, spend or incident
+    usd_all: m.cost.usd_all, usd_all_per_merged: m.efficiency.usd_all_per_merged ?? null, merged_without_cost: m.efficiency.merged_without_cost ?? 0,
+    incidents: m.efficiency.incidents ?? { count: 0, ids: [] }, flaky_gates: Object.fromEntries(m.gates.flaky_gates.map((g) => [g.gate, g.commits])),
+    // the part of phase_hours spent on hold: only when some was
+    ...(m.efficiency.held_hours ? { held_hours: m.efficiency.held_hours } : {}),
   };
 }
 // The trials still open: improvement-trial acts no outcome observation names in its refs. The retro
 // lists them; past retro_every_days each is the supervisor's move (L2, dutyMoves).
+// A trial-extended observation of the supervisor's or the owner's, the trial in its refs, says the trial
+// goes on: it stays open, extended_at its newest one, and its created_at here is that time too, so the
+// move is timed from there. Anyone else's is ignored: each one puts the supervisor's duty off.
 export const openTrialsOf = () => {
-  const named = new Set(logObjects('observation').filter((o) => o.kind === 'outcome').flatMap((o) => o.refs ?? []));
-  return logObjects('act').filter((a) => a.class === 'improvement-trial' && !named.has(a.id));
+  const seen = logObjects('observation');
+  const named = new Set(seen.filter((o) => o.kind === 'outcome').flatMap((o) => o.refs ?? []));
+  const extended = new Map();
+  for (const o of seen) if (o.kind === 'trial-extended' && ['supervisor', 'owner'].includes(o.created_by)) for (const id of o.refs ?? []) if (!(extended.get(id) >= o.created_at)) extended.set(id, o.created_at);
+  return logObjects('act').filter((a) => a.class === 'improvement-trial' && !named.has(a.id))
+    .map((a) => (extended.has(a.id) ? { ...a, created_at: extended.get(a.id), extended_at: extended.get(a.id) } : a));
 };
 // Read at one sha (readsAtOneSha), as metrics reads: which merge landed each ticket comes from one
 // walk of main's history (mainLandings), not an ancestor check per ticket and merge, which on a big
@@ -408,10 +422,19 @@ export function retroDraft() {
   const ts = tickets();
   const merged = [...ts.keys()].filter((id) => mergedAt(id) && mergedAt(id) > sinceMs);
   const rejected = [];
+  // first passes with no date the kit can read, on tickets merged since the last retro, by stage
+  const undated = {};
   // first passes dated after the last retro (their Date line), as metrics --since reads them: an
   // undated record is left out once there is a retro to be since (reviewStats)
   const reviewedSince = (r) => !last || (r.date !== null && r.date > sinceMs);
-  for (const id of ts.keys()) { const b = ticketBranchRef(id); for (const r of ticketReviews(id, b && !mergeShaFor(id) ? { ref: b } : WORKTREE)) if (r.pass === 1 && !r.variant && r.verdict === 'CHANGES' && reviewedSince(r)) rejected.push(`${id} ${r.stage}`); }
+  for (const id of ts.keys()) { const b = ticketBranchRef(id); for (const r of ticketReviews(id, b && !mergeShaFor(id) ? { ref: b } : WORKTREE)) if (r.pass === 1 && !r.variant) {
+    if (r.verdict === 'CHANGES' && reviewedSince(r)) rejected.push(`${id} ${r.stage}`);
+    if (r.verdict && r.date === null && merged.includes(id)) undated[r.stage] = (undated[r.stage] ?? 0) + 1;
+  } }
+  // the rate of all time has the window's own beside it. A design or graph review is on no ticket, so it has no undated count
+  if (last) nums.first_pass_rejection_since_last_retro = Object.fromEntries(Object.entries(reviewStats(sinceMs).by_stage)
+    .map(([k, v]) => [k, { rate: v.rejection_rate, of: v.first_passes, ...(['design', 'graph'].includes(k) ? {} : { undated: undated[k] ?? 0 }) }])
+    .filter(([, v]) => v.of || v.undated));
   const acts = logObjects('act');
   const corrections = calls().map((a) => ({ a, c: correctionOf(a) })).filter((x) => x.c && after(x.c.at));
   const trials = acts.filter((a) => a.class === 'improvement-trial' && after(a.created_at));
@@ -421,12 +444,21 @@ export function retroDraft() {
   const goals = logObjects('goal').filter((g) => g.status === 'ready');
   const readingDue = goals.filter((g) => !goalReadings(g.id).some((r) => after(r.created_at)));
   const today = dateOnly(nowIso());
-  const rows = ['tickets_merged', 'median_cycle_hours', 'usd_total', 'usd_per_merged_ticket', 'escaped_defects', 'owner_answer_rate_14d', 'median_answer_hours', 'flaky_tests', 'slowest_gate', 'first_pass_rejection', 'phase_hours', 'phase_usd'];
+  // an incident's title, or the start of an observation's detail (it has no title), on one line of a table cell
+  const named = (id) => { const x = logGet(id); const said = String(x?.title ?? x?.detail ?? '').replace(/\s+/g, ' ').trim(); return `${id} ${x?.title || said.length <= 80 ? said : `${said.slice(0, 80)}…`}`.trim().replace(/\\?\|/g, '\\|'); };
+  const incidents = (v) => (v ? [v.count, ...(v.ids?.length ? [v.ids.map(named).join('; ')] : [])].join(': ') : '-');
+  const flips = (v) => (v ? Object.entries(v).map(([g, n]) => `${g} at ${n} commit${n === 1 ? '' : 's'}`).join(', ') || '0' : '-');
+  const rates = (v) => Object.entries(v ?? {}).map(([k, x]) => `${k} ${x.rate ?? '-'} of ${x.of}${x.undated === undefined ? '' : ` (${x.undated} undated on merged tickets)`}`).join(', ') || '-';
+  const phases = (v, of) => Object.entries(v ?? {}).map(([k, x]) => `${k} ${x}${of.held_hours?.[k] ? ` (${of.held_hours[k]} on hold)` : ''}`).join(', ') || '-';
+  // each number, what it leaves out right after it: [key, label (the key's words when none), how it reads]
+  const rows = [['tickets_merged'], ['median_cycle_hours'], ['usd_per_merged_ticket'], ['usd_all_per_merged', 'all usd per merge'], ['usd_total'], ['usd_all', 'all usd'], ['merged_without_cost', 'merged with no spend recorded'],
+    ['escaped_defects'], ['incidents', 'incidents recorded', incidents], ['owner_answer_rate_14d'], ['median_answer_hours'], ['flaky_tests'], ['flaky_gates', null, flips], ['slowest_gate'],
+    ['first_pass_rejection', 'first pass rejection, all time'], ...(last ? [['first_pass_rejection_since_last_retro', 'first pass rejection since the last retro', rates]] : []), ['phase_hours', null, phases], ['phase_usd']];
   return [
     `# Retro ${today}`, '', `Since: ${last ? last.created_at.slice(0, 16).replace('T', ' ') : 'the start'}`, '',
     '## Summary for the owner', '', '<Two lines: what went well, what changes. This becomes the retro line on the dashboard.>', '',
     '## Numbers', '', '| | Now | Previous retro |', '|---|---|---|',
-    ...rows.map((k) => `| ${k.replace(/_/g, ' ')} | ${fmt(nums[k])} | ${prev ? fmt(prev[k]) : '-'} |`),
+    ...rows.map(([k, label, say = fmt]) => `| ${label ?? k.replace(/_/g, ' ')} | ${say(nums[k], nums)} | ${prev ? say(prev[k], prev) : '-'} |`),
     '', '```json devteam-retro', JSON.stringify(nums), '```', '',
     '## Since the last retro', '',
     `- **Merged:** ${merged.join(', ') || 'none'}`,
@@ -434,7 +466,9 @@ export function retroDraft() {
     `- **Rejected at first review:** ${rejected.join('; ') || 'none'}`,
     `- **Corrections:** ${corrections.map(({ a, c }) => `${a.id} (${a.class}): ${c.reason}`).join('; ') || 'none'}`,
     `- **Trials started:** ${trials.map((a) => `${a.id} ${a.what}`).join('; ') || 'none'}`,
-    `- **Trials without an outcome:** ${openTrials.map((a) => `${a.id} ${a.what}`).join('; ') || 'none'}`,
+    `- **Trials without an outcome:** ${openTrials.map((a) => `${a.id} ${a.what}${a.extended_at ? ` (last extended ${dateOnly(a.extended_at)})` : ''}`).join('; ') || 'none'}`,
+    // the trial is the subject too: a signal's key is kind and subject, so extending several trials is no recurring signal
+    ...(openTrials.length ? ['  - An outcome naming a trial ends it. A trial-extended observation keeps it open, and says why: `observe --kind trial-extended --subject <trial id> --refs <trial id> --detail "<why it goes on>"`'] : []),
     `- **Problems:** ${problems.filter((p) => after(p.created_at)).length} opened, ${problems.filter((p) => p.status === 'resolved' && p.updates.some((u) => u.status === 'resolved' && after(u.at))).length} resolved, ${problems.filter((p) => p.status !== 'resolved').length} open`,
     `- **Production:** ${(() => { const inc = incidentList(); const ob = logObjects('observation').filter((o) => o.detector === 'sensor' && after(o.created_at)); return `${inc.filter((p) => after(p.created_at)).length} incident(s) opened, ${ob.filter((o) => o.kind === 'outcome' && o.valence > 0).length} fix(es) verified, ${ob.filter((o) => o.kind === 'outcome' && o.valence === 0).length} resolved unverified, ${ob.filter((o) => o.kind === 'fix-regressed').length} regressed, ${ob.filter((o) => o.kind === 'suspected-escaped-defect').length} suspected escape(s); spend: checks and probes cost nothing, triage is a supervisor turn per tick that found something, fixes are tickets`; })()}`,
     `- **Goal readings due:** ${readingDue.map((g) => `${g.id} (${g.title})`).join(', ') || 'none'}`,

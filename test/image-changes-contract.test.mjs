@@ -104,7 +104,7 @@ test('the document states --smoke and the stamp rule', () => {
     ...SMOKE_COMMANDS.map((c) => `\`${c} --in <parent>\``),
     '`init`',
     '`git add -A` then `git commit -m fixture`',
-    "`ask --question 'Smoke question?' --stake 1 --urgency 1`",
+    "`ask --question 'Smoke question?' --reasons missing-info --stake 1 --urgency 1`",
     "`knowledge add --owner --kind fact --statement 'Smoke fact.'`",
     'remove `docs/devteam/run/supervisor-up.json`',
     'the `--since` tree',

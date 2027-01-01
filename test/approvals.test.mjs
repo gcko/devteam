@@ -23,7 +23,7 @@ function choreOf(F, slug, files) {
   return (...extra) => { const r = run(old, ['merge', '--chore', slug, '--dry-run', ...extra], SUP); return { status: r.status, text: r.out + r.err }; };
 }
 const answered = (F, opts, answer, role) => { const q = F.ok(F.old, ['ask', ...opts], SUP); F.ok(F.old, ['answer', q, answer, ...(role ?? [])], role ? SUP : undefined); return q; };
-const asked = (question, cls) => ['--question', question, '--recommendation', 'yes', ...(cls ? ['--class', cls, ...(cls === 'release-scope' ? ['--reasons', 'below-rung', '--no-default', 'the test waits for the owner'] : ['--reasons', 'owner-only'])] : [])];
+const asked = (question, cls) => ['--question', question, '--recommendation', 'yes', ...(cls ? ['--class', cls, ...(cls === 'release-scope' ? ['--reasons', 'below-rung', '--no-default', 'the test waits for the owner'] : ['--reasons', 'owner-only'])] : ['--reasons', 'missing-info'])];
 
 test('a chore that changes a real kit file needs a kit-class answer; outside the kit, the chore rule is as it was', () => {
   const F = fleetFixture('kit-answers');

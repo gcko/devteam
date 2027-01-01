@@ -100,7 +100,7 @@ test('R13: with DEVTEAM_ROLE unset, its worktree writes as the responder, never 
     assert.match(at(cwd, ['act', '--class', 'worker-slots', '--what', 'x', '--why', 'y']).err, /hand it over|the supervisor does this/, 'and a supervisor command is refused');
   }
   // nothing from its worktree writes as the owner, whichever owner command it tries (final-2 F1)
-  const openQ = F.ok(F.old, ['ask', '--kind', 'owner-decision', '--goal', F.goal, '--question', 'Ship it?', '--options', 'Yes', 'No'], SUP).split('\n')[0];
+  const openQ = F.ok(F.old, ['ask', '--kind', 'owner-decision', '--goal', F.goal, '--reasons', 'missing-info', '--question', 'Ship it?', '--options', 'Yes', 'No'], SUP).split('\n')[0];
   for (const args of [['thread', 'say', T, 'Forged.'], ['thread', 'new', 'Forged.'], ['thread', 'resolve', T], ['thread', 'reopen', T], ['answer', openQ, 'Yes'], ['fleet', 'park', '--owner'], ['goal', 'order', 'g-none']]) {
     for (const cwd of [F.wt, sub]) {
       const r = at(cwd, args);

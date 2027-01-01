@@ -38,7 +38,7 @@ async function openThreadsPage(t, name) {
   const later = cleanup(t);
   const F = threadsFixture(name);
   later(() => F.done());
-  const Q0 = F.sup(['ask', '--question', 'Which way?', '--choices', '[{"label":"Left"},{"label":"Right"}]', '--goal', F.goal, '--stake', '1', '--urgency', '1']);
+  const Q0 = F.sup(['ask', '--reasons', 'missing-info', '--question', 'Which way?', '--choices', '[{"label":"Left"},{"label":"Right"}]', '--goal', F.goal, '--stake', '1', '--urgency', '1']);
   const { dash, port } = await dashboardOnFreePort(F.old, F.env({}));
   later(() => dash.stop());
   const chrome = await openChrome();
@@ -113,7 +113,7 @@ test("threads on the dashboard page: Shift and point, the card, the pins and the
   await t.test("a question asked in the thread: the Inbox's card in the card (t-q-), one pick in both, answered there once, answered in the Inbox too", async () => {
     await click(`[data-tl-pin="${T}"]`);
     await soon(`document.getElementById('tl-card').dataset.key === '${T}'`, 'its card');
-    const Q = F.sup(['thread', 'ask', T, '--question', 'Narrow the goal to EU orders?', '--choices', '[{"label":"Yes"},{"label":"Not yet"}]', '--recommendation', 'Yes', '--goal', F.goal, '--stake', '2', '--urgency', '1']);
+    const Q = F.sup(['thread', 'ask', T, '--reasons', 'missing-info', '--question', 'Narrow the goal to EU orders?', '--choices', '[{"label":"Yes"},{"label":"Not yet"}]', '--recommendation', 'Yes', '--goal', F.goal, '--stake', '2', '--urgency', '1']);
     await soon(`!!document.querySelector('#tl-c-bar #t-qa-${Q}') && !!document.getElementById('q-${Q}')`, 'both copies');
     assert.equal(await p.ev(`document.querySelector('#tl-c-bar #t-qa-${Q}').querySelector('input[data-pick]').name`), `t-pick-${Q}`, 'its own radio group');
     // the Inbox is another section: its copy is clicked as a script would
@@ -163,8 +163,8 @@ test("threads on the dashboard page: Shift and point, the card, the pins and the
     const qOf = (id) => JSON.parse(F.owner(['questions', '--id', id, '--json']))[0];
     const box = (sel) => p.ev(`document.querySelector('${sel} textarea[data-q]').value`);
     const asks = () => p.ev(`document.querySelectorAll('[data-which-for]').length`);
-    const Qa = F.sup(['ask', '--question', 'Ship on Friday?', '--choices', '[{"label":"Yes"},{"label":"No"}]', '--recommendation', 'Yes', '--goal', F.goal, '--stake', '1', '--urgency', '1']);
-    const Qb = F.sup(['ask', '--question', 'Ship on Monday?', '--choices', '[{"label":"Yes"},{"label":"No"}]', '--recommendation', 'Yes', '--goal', F.goal, '--stake', '1', '--urgency', '1']);
+    const Qa = F.sup(['ask', '--reasons', 'missing-info', '--question', 'Ship on Friday?', '--choices', '[{"label":"Yes"},{"label":"No"}]', '--recommendation', 'Yes', '--goal', F.goal, '--stake', '1', '--urgency', '1']);
+    const Qb = F.sup(['ask', '--reasons', 'missing-info', '--question', 'Ship on Monday?', '--choices', '[{"label":"Yes"},{"label":"No"}]', '--recommendation', 'Yes', '--goal', F.goal, '--stake', '1', '--urgency', '1']);
     await p.ev(`location.hash = '#inbox'`);
     await soon(`!!document.querySelector('#q-${Qa} textarea[data-q]') && !!document.querySelector('#q-${Qb} textarea[data-q]')`, 'their cards in the Inbox');
     await showCard(p, soon, `q:${Qa}`, `q-${Qa}`);
@@ -221,7 +221,7 @@ test("threads on the dashboard page: Shift and point, the card, the pins and the
     await soon(`!!document.querySelector('${goalSel}') && !!document.querySelector('[data-tl-pin="${T}"]')`, 'the goal and its pin');
     await click(`[data-tl-pin="${T}"]`);
     await soon(`document.getElementById('tl-card').dataset.key === '${T}'`, 'its card');
-    const Qt = F.sup(['thread', 'ask', T, '--question', 'Tell the team?', '--choices', '[{"label":"Yes"},{"label":"No"}]', '--goal', F.goal, '--stake', '1', '--urgency', '1']);
+    const Qt = F.sup(['thread', 'ask', T, '--reasons', 'missing-info', '--question', 'Tell the team?', '--choices', '[{"label":"Yes"},{"label":"No"}]', '--goal', F.goal, '--stake', '1', '--urgency', '1']);
     await soon(`!!document.querySelector('#tl-c-bar #t-qa-${Qt} textarea[data-q]')`, 'the thread copy');
     await click(`#tl-c-bar #t-qa-${Qt} input[data-pick="${Qt}"][value="No"]`);
     await p.ev(`document.querySelector('#tl-c-bar #t-qa-${Qt} textarea[data-q]').focus()`);

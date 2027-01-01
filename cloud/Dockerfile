@@ -238,10 +238,10 @@ EOF
 
 # OpenCode. Its program is the build's, put in place as its install script would.
 # Its own update check is off (it couldn't write here anyway), as Claude Code's and Codex's are.
-ARG OPENCODE_VERSION=2.6.7
-ARG OPENCODE_SHA512=sha512-T+EDqxKaa84+A3nfkIGPg6V6GTpHe8lCbeSGCMDELCbX3D9B+IzOW4+i9diM8sOx45HVUWwgrtdYBTQQz3cTkA==
-ARG OPENCODE_SHA512_X86_64=sha512-4pfpm0qmYurFPWJe30ev/hw6BTub0mgdLkBgqukTsQxwOh/DIF0erJsB0mSbT6VSMJS8i/ZyHlMOQVAvSfbvRA==
-ARG OPENCODE_SHA512_AARCH64=sha512-AorHS/AjYMOe28JI/EWBVpNLf7eQSMpU8sGf8rK8SENixtiKGtYxPRGdwPvNUVtyf+5tuVgiwmmOiZdiS4K1Ug==
+ARG OPENCODE_VERSION=2.7.0
+ARG OPENCODE_SHA512=sha512-tPsF4X3FBAcdcfKIanxLFDG8xv7N+zbMDErWo1/U+EqgKrwxbj5bF9km0MY4Rhe+RvUk26TBXRtGe/D4vq2AEA==
+ARG OPENCODE_SHA512_X86_64=sha512-BHQKQLSCXRDZwDoc1A1UpOoV/G1bvv8K0RZC9pOqJHyQ6P+O2qnbSdr7UyVRCDfpTS8MO8+KgfdbZYcgvjscZA==
+ARG OPENCODE_SHA512_AARCH64=sha512-eBvKcAnEAWRGr+ZSanx7tPklWrtmvP5qjhWLMGrUeLm3uh11WUHJyjyXf7m2CU2VS4WwH9zIRpyzyU46khqnJw==
 RUN npm-agent @opencode/cli "$OPENCODE_VERSION" "$OPENCODE_SHA512" "$OPENCODE_SHA512_X86_64" "$OPENCODE_SHA512_AARCH64" \
  && cd /usr/local/lib/node_modules/@opencode/cli && mv -f node_modules/@opencode/cli-linux-*/bin/opencode bin/opencode.exe && rm -r node_modules \
  && chmod 755 bin/opencode.exe && ln -s ../lib/node_modules/@opencode/cli/bin/opencode.exe /usr/local/bin/opencode && ln -s opencode /usr/local/bin/opencode2
@@ -1291,7 +1291,7 @@ ENV CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1
 # What this image is, for the gateway's /box.json and box-status: the kit release it was cut at (the
 # release-prep PR sets it, and box-pins verify checks it) and the tools' pins above. Late, so a new
 # stamp rebuilds only what follows: the package's install for that release.
-ARG DEVTEAM_RELEASE=v0.131.0
+ARG DEVTEAM_RELEASE=v0.132.0
 ENV DEVTEAM_KIT_RELEASE=$DEVTEAM_RELEASE \
     DEVTEAM_BOX_TOOLS="claude-code=$CLAUDE_CODE_VERSION claude-swap=$CLAUDE_SWAP_VERSION ccswap=$CCSWAP_VERSION codex=$CODEX_VERSION opencode=$OPENCODE_VERSION gh=$GH_VERSION ttyd=$TTYD_VERSION mise=$MISE_VERSION uv=$UV_VERSION"
 
@@ -1339,9 +1339,8 @@ EOF
 # and upstream are the kit's own. Then root's and readable by all, gw included; a folder that can't be made so
 # is removed. After the stamp, so each stamp installs its own release (a redeploy of the same stamp may reuse
 # this layer: clear the build cache). The install runs npm, whose cache goes in the same layer.
-# --source github (kit-install@2): until npm is set up, the package and its signed provenance come from the
-# release's GitHub files, checked by the kit as it checks npm's (the owner's one-way door names the box);
-# there is no fallback to npm. kit-1059 takes the flag out once npm has a release.
+# The package and its signed provenance come from the release's GitHub files (kit-install@2), the only source
+# (kit-2284); --source github says so and changes nothing.
 RUN node /opt/devteam/kit/scripts/devteam.mjs package install --version "$DEVTEAM_RELEASE" --into /opt/devteam/package --source github \
  || echo "package: not installed; the box runs the image's kit"; \
  if [ -d /opt/devteam/package ]; then { chown -R root:root /opt/devteam/package && chmod -R u=rwX,go=rX /opt/devteam/package; } || rm -rf /opt/devteam/package; fi; \

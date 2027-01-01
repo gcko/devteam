@@ -1,6 +1,6 @@
 // Every harness in the table (harness@1) is one the kit's other checks know: its process, by the five
-// that tell an agent from other programs, and its recorded screens, by the pane patterns. And a worker
-// on one whose tokens nothing reads says so.
+// that tell an agent from other programs, and its recorded screens, by the pane patterns and by what
+// says whether a line may be typed there. And a worker on one whose tokens nothing reads says so.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -12,8 +12,9 @@ import { OTHER_AGENTS } from '../docs/devteam/scripts/lib/accounts.mjs';
 import { MEMORY_AGENTS } from '../docs/devteam/scripts/lib/hub/memory.mjs';
 import { pruneIsAgent } from '../docs/devteam/scripts/lib/machine-prune-findings.mjs';
 import { PANE_CODE, PANE_TRUST, PANE_WAITS } from '../docs/devteam/scripts/lib/graph.mjs';
-import { PANE_BUSY } from '../docs/devteam/scripts/lib/panes.mjs';
-import { threadsFixture } from './lib/kit.mjs';
+import { PANE_BUSY, paneDraftIn } from '../docs/devteam/scripts/lib/panes.mjs';
+import { hasTmux, threadsFixture } from './lib/kit.mjs';
+import { agent, box, machine, prompt, shown } from './lib/machine-fixture.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const FIX = path.join(root, 'test', 'fixtures');
@@ -73,12 +74,57 @@ function misreadIn(dir) {
 }
 // The recorded screens the patterns misread today. Each is fixed in a ticket of its own, which takes
 // it off this list.
-const MISREAD = {
-  'codex/question-approval': 'reads as busy',
-  'codex/trust': 'reads as idle',
-};
+const MISREAD = {};
 test('every recorded screen reads as what it shows, but for those listed as misread', () => {
   assert.deepEqual(misreadIn(RECORDED), MISREAD);
+});
+const screensOf = (harness) => fs.readdirSync(path.join(RECORDED, harness, 'screens')).map((f) => f.replace(/\.txt$/, '')).sort();
+const recorded = (harness, screen, dir = 'screens') => fs.readFileSync(path.join(RECORDED, harness, dir, `${screen}.txt`), 'utf8');
+test('Claude Code has a recorded screen of every kind, a limit among them', () => {
+  assert.deepEqual([...new Set(screensOf('claude-code').map((s) => s.split('-')[0]))].sort(), Object.keys(SHOWS).sort());
+});
+test('esc to cancel is work, but under a dialog or a limit the kit has seen', () => {
+  for (const l of ['✦ Thinking (esc to cancel, 4s)', 'Esc to cancel', 'Enter to select · ↑/↓ to navigate · Esc to cancel', 'press s to skip or esc to cancel']) assert.equal(readScreen(l), 'busy', l);
+  // the footers of the two approval prompts say one is up, whatever was asked above them
+  for (const l of ['Press enter to confirm or esc to cancel', 'tab to amend · esc to cancel']) assert.equal(readScreen(`Something new is asked here\n${l}`), 'prompt', l);
+  assert.equal(readScreen('Continuing automatically at 2:04pm · esc to cancel'), 'idle', 'a wait, which its banner explains');
+  assert.equal(readScreen('Would you like to run the following command?'), 'prompt', 'the question by itself');
+});
+test("a dialog's words in what an agent wrote are no dialog", () => {
+  for (const l of ['• It asks "Trust this folder?" at its first start', '• It said: Would you like to run the following command? and waited', '• Its footer is: Press enter to confirm or esc to cancel, as recorded']) assert.notEqual(readScreen(l).includes('prompt'), true, l);
+});
+const HINT = 'Ask Codex to do anything';
+test('what the owner said to Codex, shown over its box, is no question', () => {
+  const said = recorded('codex', 'idle').replace(/› Run this exact .*/, '› 1. Yes, and then the tests');
+  assert.match(said, /^› 1\. Yes/m);
+  assert.equal(readScreen(said.replace(/\n{3,}/g, '\n\n')), 'idle');
+});
+test('the hint in an empty Codex box is no draft, and what is typed there is one', () => {
+  const boxes = screensOf('codex').filter((s) => recorded('codex', s).includes(HINT));
+  assert.deepEqual(boxes, ['busy-command', 'busy-starting', 'idle', 'idle-resumed', 'start']);
+  for (const s of boxes) assert.equal(paneDraftIn(recorded('codex', s).split('\n')), '', s);
+  const typed = (words, mark = '›') => paneDraftIn(recorded('codex', 'idle').replace(`› ${HINT}`, `${mark} ${words}`).split('\n'));
+  assert.equal(typed('fix the'), 'fix the');
+  assert.equal(typed(`${HINT} now`), `${HINT} now`, 'words that begin like the hint');
+  assert.equal(typed(HINT, '❯'), HINT, "the same words in another agent's box");
+});
+test('what a pane is at, by every row of its box: Codex', { skip: !hasTmux }, async () => {
+  const [empty, typed, below] = ['box-empty', 'box-typed', 'box-typed-below'].map((s) => recorded('codex', s, 'colours'));
+  const at = async (screen, until, want, why) => {
+    const a = agent({ screens: [screen] });
+    try { await shown(a.pane, until); assert.equal(machine(['machine', 'pane-state', a.pane]).stdout.trim(), want, why); } finally { a.kill(); }
+  };
+  await at(empty, 'to view', 'ready', 'its dim hint is not typing');
+  await at(typed, 'to view', 'typing', 'words in its box');
+  await at(below, '/scratch/work', 'typing', 'words under a blank first row');
+  await at(typed.replace('fix the', 'cut at ❯'), 'to view', 'typing', "another agent's mark among them");
+  await at(`◦ Working (4s • esc to interrupt)\n${empty}`, 'to view', 'busy');
+  await at(`› 1. do this first\n${empty}`, 'to view', 'ready', 'what the owner said, over its box');
+  await at(recorded('codex', 'question-approval').trimEnd(), 'esc to cancel', 'dialog', 'its approval prompt');
+  await at(recorded('codex', 'trust').trimEnd(), '^c quit', 'dialog', 'its trust dialog');
+  // the same rows of Claude Code's box
+  await at(box(`${prompt}\n  fix the`), 'status', 'typing', "words under a blank first row of Claude Code's");
+  await at(box(`${prompt}\x1b[2ma suggestion on\n  two rows\x1b[0m`), 'status', 'ready', 'a dim suggestion on two rows');
 });
 
 // --- its tokens ------------------------------------------------------------------------------------

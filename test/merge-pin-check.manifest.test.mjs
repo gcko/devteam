@@ -10,35 +10,29 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
-import { setup } from './lib/kit-1204-merge-pin-check.mjs';
+import { setup } from './lib/kit-1204-merge-pin-check-github.mjs';
 
-const { scratch, g, instance, sync } = await setup();
+const { g, instance, sync, craft, ghPairOf } = await setup();
 
-test('M2 a pin the registry answers differently is refused, with and without --approved, sync or not (the manifest and npm\'s answers)', async () => {
+test('M2 a pin the release answers differently is refused, with and without --approved, sync or not (the pack\'s own manifest)', async () => {
   const I = await instance('m2-manifest');
-  const bin = scratch('view-npm');
-  fs.writeFileSync(path.join(bin, 'npm'), `#!${process.execPath}\nconst a = process.argv.slice(2);\nconst r = require('node:child_process').spawnSync(${JSON.stringify(path.join(I.reg.bin, 'npm'))}, a, { encoding: 'utf8' });\nlet out = r.stdout ?? '';\nconst how = process.env.DT_VIEW;\nif (a[0] === 'view' && r.status === 0 && how) {\n  if (/^E[A-Z0-9_]+$/.test(how)) { process.stderr.write('npm error code ' + how + '\\nnpm error request failed\\n'); process.exit(1); }\n  const m = JSON.parse(out);\n  if (how === 'empty') process.exit(0);\n  if (how === 'dependencies') m.dependencies = { 'left-pad': '1.3.0' };\n  if (how === 'name') m.name = '@someone/devteam';\n  if (how === 'no-layout') delete m.devteam;\n  if (how === 'layout-2') m.devteam = { layout: 2 };\n  out = JSON.stringify(m);\n}\nprocess.stdout.write(out); process.stderr.write(r.stderr ?? ''); process.exit(r.status ?? 1);\n`, { mode: 0o755 });
   const q = I.answered();
-  for (const [how, why] of [['dependencies', /differs from the registry: the package has dependencies \(dependencies\)/], ['name', /differs from the registry: its manifest names @someone\/devteam@0\.101\.0/], ['no-layout', /differs from the registry: its manifest has no devteam\.layout of 1 or 2/], ['layout-2', /differs from the registry: its manifest says layout 2, but v0\.101\.0 lacks the launcher's marker/], ['E401', /differs from the registry: npm view @sanctuarycomputer\/devteam@0\.101\.0 failed \(E401\)/]]) {
-    const C = I.pr(`pin-${how.toLowerCase()}`, { pin: '0.101.0', set: 'v0.101.0' });
-    const r = I.dt([...C.args, '--approved', q, '--dry-run'], { PATH: `${bin}${path.delimiter}${I.env.PATH}`, DT_VIEW: how });
+  // packs of the test's own at the release, each rightly signed and rightly pinned, so only the manifest is wrong
+  for (const [how, edit, why] of [
+    ['dependencies', (m) => ({ ...m, dependencies: { a: '1.0.0' } }), /differs from its GitHub release \([^)]*\): the package has dependencies \(dependencies\)/],
+    ['name', (m) => ({ ...m, name: '@someone/devteam' }), /differs from its GitHub release \([^)]*\): its package\.json names @someone\/devteam@0\.101\.0/],
+    ['no-layout', ({ devteam, ...m }) => m, /differs from its GitHub release \([^)]*\): its package\.json has no devteam\.layout of 1 or 2/],
+    ['layout-2', (m) => ({ ...m, devteam: { layout: 2 } }), /differs from its GitHub release \([^)]*\): its package\.json says layout 2, but v0\.101\.0 lacks the launcher's marker/],
+  ]) {
+    const bytes = craft(edit);
+    await I.reg.githubPack('0.101.0', bytes);
+    const C = I.pr(`pin-${how}`, { pin: ghPairOf('0.101.0', { bytes }), set: 'v0.101.0' });
+    const r = I.dt([...C.args, '--approved', q, '--dry-run']);
     assert.notEqual(r.status, 0, `M2 ${how}: refused (${r.out})`);
     assert.match(r.out, why, `M2 ${how}: refused naming why`);
   }
-  // npm view answers nothing for a version the package doesn't list (task-1 T1-5): unpublished, not refused
-  const E = I.pr('pin-empty', { pin: '0.101.0', set: 'v0.101.0' });
-  const er = I.dt([...E.args, '--approved', q, '--dry-run'], { PATH: `${bin}${path.delimiter}${I.env.PATH}`, DT_VIEW: 'empty' });
-  assert.equal(er.status, 0, `M2 empty answer: a layout-1 skip (${er.out})`);
-  assert.match(er.stderr, /pin: can't verify @sanctuarycomputer\/devteam@0\.101\.0 \(unpublished\)/, 'M2 empty answer: unpublished');
+  await I.reg.githubPack('0.101.0', null);
   assert.equal(g(['for-each-ref', 'refs/devteam-pin'], I.root), '', 'M2 the tag refs are removed after each check');
-  // a socket fault npm names (EPROTO, ENETDOWN): no answer came, so a layout-1 pin goes on, never refused
-  for (const how of ['EPROTO', 'ENETDOWN']) {
-    const C = I.pr(`pin-${how.toLowerCase()}`, { pin: '0.101.0', set: 'v0.101.0' });
-    const r = I.dt([...C.args, '--approved', q, '--dry-run'], { PATH: `${bin}${path.delimiter}${I.env.PATH}`, DT_VIEW: how });
-    assert.equal(r.status, 0, `M2 ${how}: unreachable, not refused (${r.out})`);
-    assert.match(r.stderr, /pin: can't verify @sanctuarycomputer\/devteam@0\.101\.0 \(unreachable\)/, `M2 ${how}: said unreachable`);
-  }
 });
 
 test('M7 the pair is exempt from the sync checks and only the pair: another change still needs the answer', async () => {

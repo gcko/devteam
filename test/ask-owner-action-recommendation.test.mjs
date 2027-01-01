@@ -52,7 +52,7 @@ test('ask: an owner-action with --recommendation is refused, names the rule and 
     const n = asked();
     const a = run(old, ['ask', '--kind', 'owner-action', '--question', 'Please renew the certificate', '--context', 'It expires next week.', ...RATE], SUP);
     assert.equal(a.status, 0, a.err);
-    const d = run(old, ['ask', '--kind', 'owner-decision', '--question', 'May the box reserve the page name next?', '--recommendation', 'Yes', '--choices', JSON.stringify([{ label: 'Yes' }, { label: 'Rename first' }]), ...RATE], SUP);
+    const d = run(old, ['ask', '--kind', 'owner-decision', '--reasons', 'missing-info', '--question', 'May the box reserve the page name next?', '--recommendation', 'Yes', '--choices', JSON.stringify([{ label: 'Yes' }, { label: 'Rename first' }]), ...RATE], SUP);
     assert.equal(d.status, 0, d.err);
     assert.equal(asked(), n + 2);
   });

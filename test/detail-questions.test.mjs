@@ -92,7 +92,7 @@ test('detail questions: never a wait, merged with the recommendation, and follow
     // the same question asked without --detail is a wait: the contrast the move reads
     const T0 = 'console-00-plain';
     F.ticket(T0);
-    const q0 = asked(['--ticket', T0, '--question', 'Should the cancel button read "Cancel" or "Back"?', '--recommendation', 'Cancel'], 'a plain question about a ticket');
+    const q0 = asked(['--ticket', T0, '--reasons', 'missing-info', '--question', 'Should the cancel button read "Cancel" or "Back"?', '--recommendation', 'Cancel'], 'a plain question about a ticket');
     assert.equal(moveOf(T0).holder, 'owner', 'a plain question on a ticket is the owner\'s move');
     assert.equal(moveOf(T0).ref?.id, q0);
     assert.ok(json(okIn(old, ['ready', '--json'], SUP)).ready.some((r) => r.id === T), 'ready lists the ticket with its detail question open');

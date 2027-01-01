@@ -670,16 +670,19 @@ export function paneState(pane, cmd = (sh('tmux', ['list-panes', '-a', '-F', '#{
   if (ui.some((l) => /^❯ *\d+\. /.test(l))) return 'dialog';
   const rules = raw.map((l, i) => (/^ *─+ *$/.test(plainText(l)) ? i : -1)).filter((i) => i !== -1);
   const [a, b] = rules.slice(-2);
-  const input = rules.length >= 2 ? raw.slice(a + 1, b).find((l) => l.includes('❯')) ?? null : null;
+  // Claude Code's mark is ❯; Codex's is ›, at the start of its line
+  const at = rules.length >= 2 ? raw.findIndex((l, i) => i > a && i < b && (l.includes('❯') || /^\s*›/.test(plainText(l)))) : -1;
+  const input = at === -1 ? null : raw[at];
   // With an input box up, the words of a dialog above it are only something the agent said.
-  if (!input && ui.some((l) => PANE_DIALOG.test(l))) return 'dialog';
+  // Codex marks what the owner said with the › of its menus, so that counts only with no box up.
+  if (!input && ui.some((l) => PANE_DIALOG.test(l) || /^› *\d+\. /.test(l))) return 'dialog';
   const busy = ui.some((l) => PANE_BUSY.test(l));
   if (!busy && ui.some((l) => LIMIT_BANNER.test(l) || PANE_LIMIT_LINE.test(l))) return 'limit';
   if (input === null) return 'unknown';
-  // up to any dim text: what was really typed, if anything
-  const text = input.slice(input.lastIndexOf('❯') + 1);
-  const dim = text.indexOf('\x1b[2m');
-  if (plainText(dim === -1 ? text : text.slice(0, dim)).trim()) return 'typing';
+  // every row of the box after its mark, less any dim text: what was really typed, if anything
+  const first = input.slice((/^\s*›/.test(plainText(input)) ? input.indexOf('›') : input.lastIndexOf('❯')) + 1);
+  const typed = [first, ...raw.slice(at + 1, b)].join('\n').replace(/\x1b\[2m[^]*?(?=\x1b\[(?:0|22)?m|$)/g, '');
+  if (plainText(typed).trim()) return 'typing';
   return busy ? 'busy' : 'ready';
 }
 // The owner's floor (kit-618, terminal@1 §11): the keys route records `<ms> done|open` on the
@@ -691,14 +694,14 @@ export function paneState(pane, cmd = (sh('tmux', ['list-panes', '-a', '-F', '#{
 // holds. After: on a prompt read readable, ready or busy release it, and so do a dialog or a limit
 // a done floor; on one never read, a done floor is released and an open one holds. A release unsets
 // it, or the kit's own half-typed line would later read typing and hold its next write.
-export function ownerLineOpen(pane, { release = true } = {}) {
+export function ownerLineOpen(pane, { release = true, unread = false } = {}) {
   const SETTLE_MS = 3000;
   // the pane's command in the same read: a pane this read found is never gone by a second call failing
   const got = sh('tmux', ['display', '-p', '-t', pane, '#{pane_id}\tD#{pane_dead}\tC#{pane_current_command}\tR#{@devteam-prompt-readable}\tF#{@devteam-owner-floor}']);
   const c = got?.indexOf('\tC') ?? -1;
   const r = c === -1 ? -1 : got.indexOf('\tR', c + 2);
   const f = r === -1 ? -1 : got.indexOf('\tF', r + 2);
-  if (f === -1) return false;
+  if (f === -1) return unread;
   const floor = got.slice(f + 2);
   if (!floor) return false;
   const [id, dead] = got.slice(0, c).split('\tD');

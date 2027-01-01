@@ -3,9 +3,8 @@
 // as in the ticket's spec (P1 to P16). The function has no command of its own (kit-956's install and
 // kit-957's merge call it), so each fixture instance's kit copy gains a probe subcommand,
 // `package __provenance '<json>'`, that prints its result: the real function, in a real instance, run
-// by the real CLI. The registry is test/lib/fake-registry.mjs (its bundles signed by its own test CA),
-// or, for dev-951's recorded bundle (test/fixtures/npm-attestation/), a loopback server of this file's.
-// G1 to G5 (kit-1052) check the GitHub form (kit-install@2): resolved is the pin's release URL, the bundle
+// by the real CLI. The release is test/lib/fake-registry.mjs's (its bundles signed by its own test CA).
+// G1 to G5 (kit-1052) check what kit-install@2 says: resolved is the pin's release URL, the bundle
 // the <pack>.sigstore.json asset from the fake GitHub, and the inclusion guard, also on cli/cli's recorded
 // real bundle (test/fixtures/github-attestation/) under the production Rekor key.
 // kit-1204: the module-level code of test/package-provenance.test.mjs, moved as written into setup(): each part
@@ -30,21 +29,6 @@ export function setup() {
   const scratch = (name) => { const d = path.join(tmp, `${++n}-${name}`); fs.mkdirSync(d, { recursive: true }); return d; };
   const g = (args, cwd) => execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', '-c', 'commit.gpgsign=false', '-c', 'tag.gpgsign=false', ...args], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 
-  const REC = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..', 'fixtures', 'npm-attestation', 'bundle.json');
-  // dev-951's recorded bundle: @sigstore/protobuf-specs@0.5.2, its manifest's integrity, and the five
-  // facts its findings table gives (docs/devteam/project/tickets/dev-951-npm-first-publish-spike/findings.md)
-  const RECORDED = {
-    name: '@sigstore/protobuf-specs',
-    version: '0.5.2',
-    integrity: 'sha512-SQqvFMt4V78fdjcDdYX6HbiVSOR4QK3ZgwCa2KOsopAgPIHy1rU5UDUmzLl02r5oyyaYcYHR1hpwDRk/yUe+Mw==',
-    read: {
-      digest: '490aaf14cb7857bf1f7637037585fa1db89548e47840add983009ad8a3aca290203c81f2d6b539503526ccb974dabe68cb26987181d1d61a700d193fc947be33',
-      repo: 'sigstore/protobuf-specs',
-      workflow: '.github/workflows/typescript-publish.yml',
-      ref: 'refs/tags/release/typescript/v0.5.2',
-      commit: '0342fe5797edd558c58098033220fb27a2542a28',
-    },
-  };
   const integrityOf = (version) => `sha512-${crypto.createHash('sha512').update(cliRead(fs.readFileSync, fs, path.join(FIXTURES, 'registry', `devteam-${version}.tgz`))).digest('base64')}`;
 
   // upstream: a repo whose main holds v0.101.0's commit and whose side branch holds v0.100.0's; v1.0.0 is
@@ -104,9 +88,9 @@ export function setup() {
   function gitconfig(home, map) {
     fs.writeFileSync(path.join(home, '.gitconfig'), Object.entries(map).map(([url, dir]) => `[url "${dir}"]\n\tinsteadOf = ${url}\n`).join(''));
   }
-  // a loopback registry of this file's that serves one bundle at the attestations path and logs each ask;
+  // a loopback server of this file's that serves one bundle at the path want and logs each ask;
   // in a process of its own, since the test blocks on spawnSync while the kit asks it
-  async function bundleServer(body, want = `/-/npm/v1/attestations/${RECORDED.name.replace('/', '%2f')}@${RECORDED.version}`) {
+  async function bundleServer(body, want) {
     const d = scratch('bundle-server');
     fs.writeFileSync(path.join(d, 'body'), body);
     const code = `const http = require('node:http'); const fs = require('node:fs'); const [body, log, want] = process.argv.slice(1);
@@ -125,14 +109,14 @@ export function setup() {
       close: () => new Promise((resolve) => { child.once('exit', resolve); child.stdin.end(); }),
     };
   }
-  // one fixture, one upstream and one fake registry, shared by the registry checks
+  // one fixture, one upstream and one fake registry, shared by a test's checks
   async function setup(name, opts = {}) {
     const U = upstream();
     const I = instance(name);
     const reg = await startFakeRegistry({ commits: U.commits, ...opts });
     gitconfig(reg.home, { 'https://github.com/sanctuarycomputer/devteam.git': U.dir });
     const env = reg.env(I.clean);
-    return { U, I, reg, env, good: (version = '0.101.0', extra = {}) => I.prov({ name: NAME, version, integrity: integrityOf(version), ...extra }, env) };
+    return { U, I, reg, env, good: (version = '0.101.0', extra = {}) => I.prov(ghArgs(version, extra), env) };
   }
   // <pack>.sigstore.json asset beside it, fetched through githubAsset from the fake GitHub, and the inclusion
   // guard. Checks G1 to G5, as in the ticket's spec.
@@ -148,5 +132,5 @@ export function setup() {
     assert.equal(r.refused, guard, `${label}: refused by ${guard} (${JSON.stringify(r)})`);
     if (why) assert.match(r.why, why, `${label}: the reason named`);
   };
-  return { tmp, scratch, g, REC, RECORDED, integrityOf, upstream, instance, gitconfig, bundleServer, setupRegistry: setup, ghUrl, tgzPath, ghArgs, askedSince, refusedBy };
+  return { tmp, scratch, g, integrityOf, upstream, instance, gitconfig, bundleServer, setupRegistry: setup, ghUrl, tgzPath, ghArgs, askedSince, refusedBy };
 }

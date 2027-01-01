@@ -224,6 +224,11 @@ gitleaks scans the history, run from the repository root, and the history holds 
 
 Allowlist nothing else for the log. A finding there is a secret until shown otherwise.
 
+**Evidence.** Allowlist nothing else for evidence either. A red run's evidence file, a test proof's `.tap` and `.json` (`reviews/proofs/`) and any output a record quotes are scanned like every other file.
+
+- No raw command, test or log output is committed verbatim as evidence. Commit only a summary or the lines that prove the point, read for secrets first.
+- The one exception is a test proof's `.tap`, the whole output by design. It is read before it is committed, and deleted with its `.json` if it holds a secret (`worker.md` §6, No secrets in evidence).
+
 ### Modes
 
 | Mode | A gate in this mode fails when |
@@ -285,6 +290,7 @@ Adversarial review is the main defect filter between an agent's first pass and `
 - **Against the rules, not taste.** A finding cites a Law id, a spec line, a contract clause, a gate, or a value or refusal of the project (`V<n>`, `R<n>` in `project/strategy.md`). A finding that cites nothing is a suggestion and never blocks.
 - **Scoped.** Read the diff and what it cites. Where a test can't prove a property, mutate the code in a scratch copy and check a test fails.
 - **Re-runs a red check (spec reviewer).** Re-run at least one `red seen` cell and see its line fail. Its evidence file (`worker.md` §4) holds the mutation to apply in a scratch copy and the command to run. An empty cell (not `deferred: plan task N`) is a `weak-check` finding.
+- **Keeps secrets out of records.** A reviewer quoting output in a record trims it to the lines that prove the point, and reads its own proof files for secrets before handing them over, as a worker does (`worker.md` §6, No secrets in evidence). A reviewer can't change the test, so for a proof that holds a secret it reports the leak and hands over no proof.
 
 ### At an exact head: when a verdict still holds
 
@@ -688,7 +694,7 @@ It also refuses a head that deletes a test file. Those changes take a ticket, or
 
 ### Settings the owner owns
 
-A ticket, plan or chore PR that changes a setting the owner owns needs `--approved <qid>`, an answered question of that setting's class:
+A ticket, plan or chore PR that changes a setting the owner owns needs `--approved <qid>`, an answered question of that setting's class. `gates` has two exceptions, adding a gate and moving a gate's ceiling or floor, both below the table.
 
 | Class | Settings |
 |---|---|
@@ -709,7 +715,13 @@ A chore PR that only adds gates needs no `gate-change` answer for them. It is cl
 
 `merge` runs the new gates at the PR's head, and records them as their own `gate-add` act. A failing new gate is refused unless it is in ratchet mode.
 
-A plan PR's gate is the owner's. `worktree_setup` and `worktree_files` have no such exception, since both act on the checkout before every gate runs.
+A plan PR's gate is the owner's.
+
+**Moving a gate's ceiling or floor**
+
+A gate's ceiling or floor can also move with no `gate-change` answer, under the owner's rule scoped `gate:<name>`, by at most 2, or 5% of the old value when that is more.
+
+Neither exception, adding a gate or moving its ceiling or floor, covers `worktree_setup` or `worktree_files`, since both act on the checkout before every gate runs.
 
 **Trialling `worker_compact_window`**
 
@@ -758,7 +770,7 @@ The first act must have replaced exactly the entry main has, and the last must h
 
 **`link land`** carries an entry into the chore on the same terms, and refuses one main changed since its act: "main's links.<id> changed since <act>; re-run link set".
 
-**What this check is worth.** Only `merge` checks these acts, never `check-pr` (the forge's check can't read the supervisor's live log). It is a process check inside the supervisor's own class, not an authority boundary: `registry-edit` is constitutional, so the supervisor could write a matching act by hand. What it guarantees is that a url link lands through `link add|set|rm` and its logged act, not by a stray edit to `settings.md`.
+**What this check is worth.** Only `merge` checks these acts, never `check-pr` (the forge's check can't read the supervisor's live log). It is a process check, not an authority boundary (`registry-edit` is constitutional): a url link lands through `link add|set|rm` and its act, not a stray edit.
 
 ### The jobs file
 

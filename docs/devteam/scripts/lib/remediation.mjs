@@ -80,6 +80,7 @@ import { logObjects } from './log-sync.mjs';
 import { mainRef } from './log.mjs';
 import { mainRoot } from './state.mjs';
 import { memo } from './graph.mjs';
+import { moveFlag } from './next-moves.mjs';
 import { moveSetting } from './next-moves.mjs';
 import { nowIso } from './base.mjs';
 import { out } from './base.mjs';
@@ -111,6 +112,7 @@ import { recurringRunDue } from './chores.mjs';
 import { repo } from './repos.mjs';
 import { repoReadable } from './repos.mjs';
 import { report } from './log-rules.mjs';
+import { rootStuck } from './next-moves.mjs';
 import { runDir } from './state.mjs';
 import { runPath } from './state.mjs';
 import { runSensorProbe } from './probes.mjs';
@@ -150,6 +152,7 @@ import { undeliveredTurns } from './threads.mjs';
 import { untrusted } from './probes.mjs';
 import { upkeepAllows } from './chore-idle.mjs';
 import { verifyIncidents } from './probes.mjs';
+import { waitMove } from './next-moves.mjs';
 import { warn } from './base.mjs';
 import { writeDiscoveryCache } from './scores.mjs';
 import { writeJsonAtomic } from './probes.mjs';
@@ -1356,9 +1359,27 @@ export function hubGoalMoves(c, goals) {
   if (!c) return { next: null, owed: [] };
   const byId = new Map(goals.filter((g) => ['draft', 'ready'].includes(g.status) && goalMode(g) !== 'park').map((g) => [g.id, g]));
   const rank = (g) => (Number.isFinite(g.priority) ? g.priority : Infinity);
+  // the cache's flag is the one read, but a move set aside by an ack is as a fresh read has it once the
+  // ack ends: its flag (moveFlag) and its own words again. A line with such a root is made again from its
+  // roots (waitMove); the cached command and covers are the first root's, so they go when another leads. A
+  // line with a merge-held root past its until (over) is made again too: that root is stuck, as moveFlag has it.
+  // Any other move cached as waiting is aged by moveFlag alone: a goal's own merge hold or merge line can have run out
+  const ended = (x) => isObj(x?.set_aside) && moveFlag({ ...x, quiet: null, flag: 'waiting', set_aside: { ...x.set_aside, held: false } }).flag !== 'waiting';
+  const over = (r) => r?.move === 'merge-held' && Date.now() > Date.parse(r.until ?? '');
+  const again = ({ set_aside: a, ...x }) => ({ ...x, words: a.words });
+  const fresh = (m) => {
+    if (ended(m)) return { ...again(m), ...moveFlag(m) };
+    const roots = Array.isArray(m.chain?.roots) ? m.chain.roots : [];
+    if (!roots.some((r) => ended(r) || over(r))) return m.flag === 'waiting' ? { ...m, ...moveFlag(m) } : m;
+    // the roots are cached stuck first, then oldest, and carry no since: their place stands in for it, so
+    // one already stuck when cached leads one whose ack has ended since, even an older one
+    const now = roots.map((r) => (ended(r) ? { ...again(r), stuck: r.stuck || rootStuck({ ...r, flag: moveFlag({ ...r, flag: 'waiting' }).flag }) } : over(r) ? { ...r, stuck: true } : r));
+    const w = waitMove(m.subject, m.title, { ahead: { size: m.chain.ahead }, depth: m.chain.depth, roots: new Map(now.map((r, i) => [r.id, { id: r.id, stuck: r.stuck, m: { ...r, since: String(i).padStart(6, '0') } }])) }, {});
+    return { ...m, flag: w.flag, rung: w.rung, words: w.words, holder: w.holder, chain: w.chain, ...(w.chain.roots[0].id === roots[0].id ? {} : { command: null, covered_by: [] }) };
+  };
   const ms = c.moves
     .filter((m) => isObj(m) && typeof m.subject === 'string' && byId.has(m.subject.replace(/^goal:/, '')) && typeof m.words === 'string' && m.words.trim() && Number.isFinite(Date.parse(m.since)))
-    .map((m) => ({ m, g: byId.get(m.subject.replace(/^goal:/, '')) }))
+    .map((m) => ({ m: fresh(m), g: byId.get(m.subject.replace(/^goal:/, '')) }))
     .sort((a, b) => rank(a.g) - rank(b.g) || (a.g.status === 'ready' ? 0 : 1) - (b.g.status === 'ready' ? 0 : 1) || String(a.g.id).localeCompare(String(b.g.id)));
   const top = ms.find((x) => HUB_FLAGGED.includes(x.m.flag)) ?? ms[0] ?? null;
   return { next: top ? top.m : null, owed: ms.filter((x) => ['owed', 'none'].includes(x.m.flag)) };

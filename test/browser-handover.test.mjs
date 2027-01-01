@@ -44,7 +44,7 @@ const logLines = () => {
   if (!fs.existsSync(dir)) return 0;
   return fs.readdirSync(dir).filter((f) => f.endsWith('.jsonl')).reduce((n, f) => n + cliRead(fs.readFileSync, fs, path.join(dir, f), 'utf8').split('\n').filter((l) => l.trim()).length, 0);
 };
-const ask = (...extra) => fx().run(fx().old, ['ask', '--question', 'Log in to the fixture site, then press Done', '--stake', '2', '--urgency', '2', ...extra], SUP);
+const ask = (...extra) => fx().run(fx().old, ['ask', '--reasons', 'missing-info', '--question', 'Log in to the fixture site, then press Done', '--stake', '2', '--urgency', '2', ...extra], SUP);
 const refused = (r, re, n0, why) => {
   assert.equal(r.status, 1, `${why}: exit ${r.status}: ${r.err || r.out}`);
   assert.match(r.err, re, why);

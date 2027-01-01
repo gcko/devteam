@@ -13,7 +13,7 @@ test('an owner answer stays unread, is in the opening prompt and raises owner-un
   const F = threadsFixture('owner-unread');
   try {
     const AWAY = { DEVTEAM_SUPERVISOR: 'no-such-session:0' };
-    const ask = (q) => F.sup(['ask', '--kind', 'owner-decision', '--goal', F.goal, '--question', q, '--recommendation', 'Yes', '--options', 'Yes', 'No']).trim().split('\n')[0];
+    const ask = (q) => F.sup(['ask', '--kind', 'owner-decision', '--goal', F.goal, '--reasons', 'missing-info', '--question', q, '--recommendation', 'Yes', '--options', 'Yes', 'No']).trim().split('\n')[0];
     const unread = () => JSON.parse(F.sup(['unread', '--json'])).unread;
     const ackListed = () => { const u = unread(); return u.length ? F.sup(['unread', 'ack', ...u.map((x) => x.ref)]) : 'nothing unread'; };
     const finding = () => JSON.parse(F.sup(['metrics', '--json'])).findings.find((f) => f.kind === 'owner-unread');

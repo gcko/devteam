@@ -33,7 +33,7 @@ export function setup() {
     const a = SRC.indexOf('\nfunction packagePinPair(');
     return vm.runInContext(`${SRC.slice(a, SRC.indexOf('\n}\n', a) + 2)}\npackagePinPair`, vm.createContext({}));
   })();
-  const pairOf = (version, layout = LAYOUT[version]) => packagePinPair({ name: NAME, version, integrity: integrityOf(version), resolved: `https://registry.npmjs.org/${NAME}/-/devteam-${version}.tgz`, layout });
+  const pairOf = (version, layout = LAYOUT[version]) => packagePinPair({ name: NAME, version, integrity: integrityOf(version), resolved: `https://github.com/sanctuarycomputer/devteam/releases/download/v${version}/sanctuarycomputer-devteam-${version}.tgz`, layout });
 
   // upstream: the kit at v0.100.0, v0.101.0 (governance/quality.md changed) and v1.0.0 (the launcher's
   // marker as devteam.mjs's second line, and quality.md again), each tagged on its main

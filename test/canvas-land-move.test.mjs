@@ -25,6 +25,9 @@ function project(name, { forge = 'github', from = null } = {}) {
   const F = from ? copyOf(from, name) : fleetFixture(name);
   const { old, g } = F;
   if (!from) {
+    // no background maintenance in either repository from here on: it would drop its lock while copyOf reads the
+    // folder (kit-2326). A copy has the same config
+    for (const d of [F.org, old]) for (const [k, v] of [['maintenance.auto', 'false'], ['gc.auto', '0']]) g(['config', k, v], d);
     const sf = path.join(old, 'docs/devteam/project/settings.md');
     fs.writeFileSync(sf, cliRead(fs.readFileSync, fs, sf, 'utf8').replace('"forge": "git"', `"forge": "${forge}"`));
     g(['add', '-A'], old);
@@ -68,14 +71,15 @@ function project(name, { forge = 'github', from = null } = {}) {
 // pointed at the copy, written as git writes them (git worktree repair, run from a copy, rewrites the original's
 // links instead), and its indexes refreshed; each is asserted, so a copy that isn't a project of its own fails
 // before its case runs, and is removed. T's commands run it, with T's env: its Claude and Codex folders and its tmux
-// folder (CLAUDE_CONFIG_DIR, CODEX_HOME, TMUX_TMPDIR); done removes it
+// folder (CLAUDE_CONFIG_DIR, CODEX_HOME, TMUX_TMPDIR); done removes it. A maintenance.lock is left out: the
+// maintenance fleetFixture's own push started, before project() turned it off, can drop it mid-copy (kit-2326)
 function copyOf(T, name) {
   const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'devteam-' + name + '-')));
   const drop = () => { if (!process.env.DEVTEAM_TEST_KEEP) fs.rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); };
   const { home, env, run, ok, g } = T.fleet;
   const F = { base, org: path.join(base, 'origin.git'), old: path.join(base, 'old'), neu: path.join(base, 'new'), home, env, run, ok, g, done: drop };
   try {
-    fs.cpSync(T.base, base, { recursive: true, preserveTimestamps: true, verbatimSymlinks: true });
+    fs.cpSync(T.base, base, { recursive: true, preserveTimestamps: true, verbatimSymlinks: true, filter: (p) => path.basename(p) !== 'maintenance.lock' });
     F.g(['remote', 'set-url', 'origin', F.org], F.old);
     assert.equal(F.g(['config', '--get', 'remote.origin.url'], F.old), F.org, "the copy's origin is its own");
     // the worktree's .git names its admin folder, whose gitdir names it back
@@ -143,6 +147,27 @@ test('C13: after the push, the worktree is read again right before the move, whi
   t.after(() => T.done());
   T.make();
   T.sessionEdit(1);
+  // the copy itself (kit-2326): a maintenance.lock in origin's objects as the copy lists them, gone by the time the
+  // copy would read it, as a git maintenance that ends mid-copy leaves it. The copy is made, without the lock, and
+  // neither of its repositories starts a maintenance of its own
+  const lock = path.join(T.org, 'objects', 'maintenance.lock');
+  fs.writeFileSync(lock, '');
+  const { cpSync } = fs;
+  let listed = false;
+  const cp = t.mock.method(fs, 'cpSync', (src, dest, opts) => cpSync(src, dest, { ...opts, filter: (p, d) => {
+    const take = opts.filter ? opts.filter(p, d) : true;
+    if (p === lock) { listed = true; fs.rmSync(lock); }
+    return take;
+  } }));
+  let C;
+  try { C = copyOf(T, 'canvas-land-lock'); } catch (e) { assert.fail(`the copy outlives a maintenance.lock dropped as it is made: ${e.message}`); } finally { cp.mock.restore(); }
+  try {
+    assert.ok(listed && !fs.existsSync(lock), 'the lock was there when the copy listed it, and gone after');
+    assert.ok(!fs.existsSync(path.join(C.org, 'objects', 'maintenance.lock')), 'the copy has no lock');
+    for (const d of [C.org, C.old]) {
+      assert.deepEqual(['maintenance.auto', 'gc.auto'].map((k) => spawnSync('git', ['config', '--local', '--get', k], { cwd: d, encoding: 'utf8' }).stdout.trim()), ['false', '0'], `${path.basename(d)}: no background maintenance in the copy`);
+    }
+  } finally { C.done(); }
   const afterPush = (label, setup, act, re, kept, headStays = true, on = 'push', landed = false) => {
     const Q = project(`canvas-land-${label}`, { from: T });
     try {

@@ -20,22 +20,24 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import crypto from 'node:crypto';
 import { setup } from './lib/kit-1204-package-sync-e2e.mjs';
+import { cliRead } from './lib/cli-source.mjs';
 
-const { reg, within, NAME, UP, integrityOf, folderOf, pairOf, H, strip, pairAt, copyKit, start, pr, dashboard } = await setup();
+const { reg, regDir, within, NAME, UP, integrityOf, folderOf, pairOf, H, strip, pairAt, copyKit, start, pr, dashboard } = await setup();
 let D = null;
 
 test('E1 v1.0.1: chore start pins it, the copy, merge --chore lands the pin, installs it verified in .kit, package status says so, and the act holds the version and integrity', { timeout: 240000 }, async () => {
   const S = start('v1.0.1');
   assert.match(S.said, /package pin v1\.0\.1: pinned @sanctuarycomputer\/devteam@1\.0\.1 \(layout 1, sha512-/, 'E1 chore start pinned the release it syncs');
-  assert.deepEqual(pairAt(S.w), pairOf('1.0.1'), "E1 the worktree's pair is packagePinPair's for 1.0.1, the registry's integrity");
+  assert.deepEqual(pairAt(S.w), pairOf('1.0.1'), "E1 the worktree's pair is packagePinPair's for 1.0.1, the release's integrity");
   copyKit(S.w, 'v1.0.1');
   pr('v1.0.1');
   const r = H.dt(H.mergeArgs('v1.0.1'));
   assert.equal(r.status, 0, `E1 the sync merges: ${r.out}`);
   H.catchUp();
-  assert.match(r.stdout, /pin: @sanctuarycomputer\/devteam@1\.0\.1 \(layout 1\) is the registry's, with its provenance; it installs after the merge/, 'E1 merge checked the pin');
+  assert.match(r.stdout, /pin: @sanctuarycomputer\/devteam@1\.0\.1 \(layout 1\) is its GitHub release's, with its provenance; it installs after the merge/, 'E1 merge checked the pin');
   assert.equal(H.atMain('package.json'), strip(pairOf('1.0.1')['package.json']), "E1 the pin landed: main's package.json");
   assert.equal(H.atMain('package-lock.json'), strip(pairOf('1.0.1')['package-lock.json']), "E1 the pin landed: main's package-lock.json");
   assert.equal(H.current(), folderOf('1.0.1'), 'E1 .kit/current names 1.0.1');
@@ -83,7 +85,7 @@ test('E3 v1.0.3 with a tampered integrity is refused, with and without --approve
   const forged = `sha512-${crypto.createHash('sha512').update('another tarball').digest('base64')}`;
   for (const [f, text] of Object.entries(pairOf('1.0.3', forged))) fs.writeFileSync(path.join(S.w, 'docs/devteam', f), text);
   pr('v1.0.3');
-  const why = /the pin @sanctuarycomputer\/devteam@1\.0\.3 differs from the registry: its integrity is [^\n]*it is never merged \(a tampering signal\)/;
+  const why = /the pin @sanctuarycomputer\/devteam@1\.0\.3 differs from its GitHub release \([^)]*\): its sha512 is [^\n]*it is never merged \(a tampering signal\)/;
   const r = H.dt(H.mergeArgs('v1.0.3'));
   assert.notEqual(r.status, 0, `E3 refused: ${r.out}`);
   assert.match(r.out, why, 'E3 refused, naming the integrity');
@@ -91,18 +93,19 @@ test('E3 v1.0.3 with a tampered integrity is refused, with and without --approve
   const a = H.dt([...H.mergeArgs('v1.0.3'), '--approved', q]);
   assert.notEqual(a.status, 0, `E3 refused even with --approved: ${a.out}`);
   assert.match(a.out, why, 'E3 --approved skips nothing');
-  // the registry tampered instead: it serves other bytes and a manifest that says so, so the pin
-  // package pin writes from it agrees with the manifest, and the signed statement refuses it
-  await reg.fail('integrity');
+  // the release tampered instead: its pack has other bytes than the signed ones, so the pin package pin writes
+  // from it agrees with them, and the signed statement refuses it
+  await reg.githubPack('1.0.3', zlib.gzipSync(zlib.gunzipSync(cliRead(fs.readFileSync, fs, path.join(regDir, 'devteam-1.0.3.tgz'))), { level: 1 }));
+  await reg.githubFail('digest');
   let t, ta;
   try {
     H.ok(['package', 'pin', 'v1.0.3'], { cwd: S.w });
-    assert.notEqual(pairAt(S.w)['package-lock.json'], pairOf('1.0.3')['package-lock.json'], "E3 the pin now holds the tampered registry's integrity");
+    assert.notEqual(pairAt(S.w)['package-lock.json'], pairOf('1.0.3')['package-lock.json'], "E3 the pin now holds the tampered release's integrity");
     pr('v1.0.3');
     t = H.dt(H.mergeArgs('v1.0.3'));
     ta = H.dt([...H.mergeArgs('v1.0.3'), '--approved', q]);
-  } finally { await reg.fail(null); }
-  const why2 = /the pin @sanctuarycomputer\/devteam@1\.0\.3 differs from the registry: its provenance is refused \(digest\)[^\n]*it is never merged \(a tampering signal\)/;
+  } finally { await reg.githubPack('1.0.3', null); await reg.githubFail(null); }
+  const why2 = /the pin @sanctuarycomputer\/devteam@1\.0\.3 differs from its GitHub release \([^)]*\): its provenance is refused \(digest\)[^\n]*it is never merged \(a tampering signal\)/;
   assert.notEqual(t.status, 0, `E3 a tampered tarball is refused: ${t.out}`);
   assert.match(t.out, why2, "E3 refused by the statement's digest");
   assert.notEqual(ta.status, 0, `E3 a tampered tarball is refused with --approved: ${ta.out}`);

@@ -15,7 +15,7 @@ export const lineOf = (F, id) => logLines(F).find((o) => o.id === id && o.op ===
 export const subjectOf = (ref) => JSON.stringify({ kind: 'item', ref });
 export const view = (F, t) => JSON.parse(F.owner(['thread', 'show', t, '--json']));
 // a question asked by the supervisor, outside any thread
-export const askQ = (F, words) => F.sup(['ask', '--question', words, '--goal', F.goal, '--stake', '1', '--urgency', '1']);
+export const askQ = (F, words) => F.sup(['ask', '--reasons', 'missing-info', '--question', words, '--goal', F.goal, '--stake', '1', '--urgency', '1']);
 // a supervisor-started thread about a question, its id
 export const supThread = (F, q, words = 'I recorded your answer; nothing more is needed.') => F.sup(['thread', 'new', '--subject', subjectOf(`question:${q}`), '--title', 'Your answer', '--', words]).split('\n')[0];
 // an owner's thread about the goal, answered once by the supervisor, so nothing in it waits on the supervisor

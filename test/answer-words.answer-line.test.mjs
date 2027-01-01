@@ -165,7 +165,7 @@ test('the answer line records the pick beside the words, and words alone wait fo
   const refused = (args, re, role = {}) => { const r = run(args, role); assert.notEqual(r.status, 0, `${args.join(' ')} should fail: ${r.out}`); assert.match(`${r.err}\n${r.out}`, re, args.join(' ')); };
   let n = 0;
   const text = () => TEXTS[n++];
-  const plain = (...more) => firstId(F.sup(['ask', '--question', text(), '--recommendation', 'Yes', '--choices', YN, ...RATE, ...more]));
+  const plain = (...more) => firstId(F.sup(['ask', '--reasons', 'missing-info', '--question', text(), '--recommendation', 'Yes', '--choices', YN, ...RATE, ...more]));
   const view = (q) => json(F.owner(['questions', '--id', q, '--json']))[0];
   const lines = () => fs.readdirSync(F.logDir).filter((f) => f.endsWith('.jsonl')).flatMap((f) => cliRead(fs.readFileSync, fs, path.join(F.logDir, f), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l))).sort((a, b) => a.at.localeCompare(b.at));
   const answerLine = (q) => lines().filter((l) => l.id === q && l.by === 'owner' && l.answer !== undefined).pop();

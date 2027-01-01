@@ -60,12 +60,12 @@ test('every item the dashboard draws says what it is; a question asked in a thre
   const later = cleanup(t);
   later(() => F.done());
   const T = F.owner(['thread', 'new', 'Narrow this to the EU launch', '--title', 'Launch checkout', '--subject', JSON.stringify({ kind: 'item', ref: `goal:${F.goal}` })]).split('\n')[0];
-  const Q = F.sup(['thread', 'ask', T, '--question', 'Narrow the goal to EU orders?', '--goal', F.goal, '--stake', '2', '--urgency', '1']);
-  const Qa = F.sup(['thread', 'ask', T, '--question', 'Keep the US for later?', '--goal', F.goal, '--stake', '1', '--urgency', '1']);
+  const Q = F.sup(['thread', 'ask', T, '--reasons', 'missing-info', '--question', 'Narrow the goal to EU orders?', '--goal', F.goal, '--stake', '2', '--urgency', '1']);
+  const Qa = F.sup(['thread', 'ask', T, '--reasons', 'missing-info', '--question', 'Keep the US for later?', '--goal', F.goal, '--stake', '1', '--urgency', '1']);
   const U = F.owner(['thread', 'say', T, 'yes, keep the US for later']).split('\n')[0];
   F.sup(['answer', Qa, 'yes', '--from-turn', U]);
   // an Inbox question settled in a thread: the card quotes the turn and links to its thread
-  const Qi = F.sup(['ask', '--question', 'Ship the EU banner?', '--goal', F.goal, '--stake', '1', '--urgency', '1']);
+  const Qi = F.sup(['ask', '--reasons', 'missing-info', '--question', 'Ship the EU banner?', '--goal', F.goal, '--stake', '1', '--urgency', '1']);
   F.sup(['thread', 'reply', T, 'From the Inbox: ship the EU banner?', '--refs', `question:${Qi}`]);
   const Ui = F.owner(['thread', 'say', T, 'ship it <b>now</b>']).split('\n')[0];
   F.sup(['answer', Qi, 'yes', '--from-turn', Ui]);
@@ -598,7 +598,7 @@ test('the Library\'s Open and a question\'s [[name]] open the artifact\'s viewer
   const F = threadsFixture('viewer-links');
   later(() => F.done());
   landArtifact(F, 'viewer-mock', VIEWER_MOCK);
-  F.sup(['ask', '--question', 'Does [[mock]] read right?', '--choices', '[{"label":"Yes"},{"label":"No"}]', '--links', JSON.stringify([{ name: 'mock', title: 'The mock', artifact: 'viewer-mock' }]), '--stake', '1', '--urgency', '1']);
+  F.sup(['ask', '--reasons', 'missing-info', '--question', 'Does [[mock]] read right?', '--choices', '[{"label":"Yes"},{"label":"No"}]', '--links', JSON.stringify([{ name: 'mock', title: 'The mock', artifact: 'viewer-mock' }]), '--stake', '1', '--urgency', '1']);
   const { dash, port } = await dashboardOnFreePort(F.old, F.env({}));
   later(() => dash.stop());
   const chrome = await openChrome();

@@ -65,13 +65,13 @@ export function setup() {
     // ask about file k's draft on chore-<slug>: self-change and exterior-change name the chore, as ask requires
     let n = 0, O = null;
     const askRun = (k, slug, { approves = k === 'strategy' ? null : `chore-${slug}`, links, cls = FILES[k].cls, more = [] } = {}) => run(old, ['ask', '--question', `Approve this draft (${++n})?`, '--recommendation', 'yes', '--stake', '3', '--urgency', '2', '--new-because', 'the test asks again',
-      ...(cls ? ['--class', cls, '--reasons', 'owner-only'] : []),
+      ...(cls ? ['--class', cls, '--reasons', 'owner-only'] : ['--reasons', 'missing-info']),
       ...(links === null ? [] : ['--links', JSON.stringify(links ?? [link(k, `chore-${slug}`)])]),
       ...(approves ? ['--approves', approves] : []), '--from', (O ??= ok(old, ['observe', '--subject', 'project', '--kind', 'note', '--detail', 'where the test asks came from'], SUP).split('\n')[0].trim()), ...more], SUP);
     const ask = (k, slug, o) => { const r = askRun(k, slug, o); assert.equal(r.status, 0, r.err); return r.out.trim(); };
     const answered = (k, slug, o, answer = 'yes') => { const q = ask(k, slug, o); ok(old, ['answer', q, answer]); return q; };
     // a release-scope or classless question, answered yes
-    const other = (cls) => { const q = ok(old, ['ask', '--question', `Something else (${++n})?`, '--recommendation', 'yes', '--stake', '1', '--urgency', '1', '--new-because', 'the test asks again', ...(cls ? ['--class', cls, '--reasons', 'below-rung', '--no-default', 'the test waits'] : [])], SUP).trim(); ok(old, ['answer', q, 'yes']); return q; };
+    const other = (cls) => { const q = ok(old, ['ask', '--question', `Something else (${++n})?`, '--recommendation', 'yes', '--stake', '1', '--urgency', '1', '--new-because', 'the test asks again', ...(cls ? ['--class', cls, '--reasons', 'below-rung', '--no-default', 'the test waits'] : ['--reasons', 'missing-info'])], SUP).trim(); ok(old, ['answer', q, 'yes']); return q; };
     const onMain = (rel, text) => { write(path.join(old, rel), text); g(['add', '-A'], old); g(['commit', '-qm', `main: ${rel}`], old); g(['push', '-q', 'origin', 'main'], old); };
     // a minimal valid self.md on main (the exterior track runs beside one, as a project would)
     if (selfOnMain) onMain(FILES.self.rel, draft('self', 'The approved self.', 'approved self'));

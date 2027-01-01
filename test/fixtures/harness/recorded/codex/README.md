@@ -5,6 +5,7 @@ What the `codex` entry in `docs/devteam/scripts/lib/harness.mjs` is built from: 
 - `session.jsonl`: the session's own record, `sessions/<y>/<m>/<d>/rollout-<time>-<id>.jsonl` in Codex's home.
 - `processes.txt`: the processes in its pane while a shell command ran, started with `--no-daemon`.
 - `screens/`: `start` (before the folder-trust dialog), `trust` (that dialog), `busy-starting`, `busy-command`, `idle`, `idle-resumed` (the same session, resumed and answered), `question-approval` (an approval prompt, from a session started without the no-approvals flag).
+- `colours/`: its input box with tmux's colour codes, taken on 2026-12-30 from the same version with no login: `box-empty`, whose hint is dim, and two with words typed in it, which are not: `box-typed`, and `box-typed-below`, whose first row is blank.
 
 ## Not recorded
 

@@ -16,40 +16,23 @@ import { setup } from './lib/kit-1204-merge-pin-check-github.mjs';
 
 const { ghPairOf, instance, sync, asked, mark } = await setup();
 
-test('H5 an unchanged pin on a launcher sync is checked by its own form, whatever main\'s package_source', async () => {
-  // main npm, main pins the GitHub form of 1.0.0: checked against the release
-  const I = await instance('h5-gh', { source: 'npm', mainPin: ghPairOf('1.0.0'), mainBase: 'v0.101.0' });
+test('H5 an unchanged pin on a launcher sync is checked against its GitHub release, whatever main\'s package_source', async () => {
+  // main says npm (read as github), and pins 1.0.0 already: checked against the release
+  const I = await instance('h5-gh', { source: 'npm', mainPin: '1.0.0', mainBase: 'v0.101.0' });
   const P = sync(I, 'v1.0.0', { pin: undefined });
   let at = mark(I);
   const p = I.dt([...P.args, '--approved', I.answered(), '--dry-run']);
-  assert.equal(p.status, 0, `H5 GitHub form, main npm: checked (${p.out})`);
-  assert.match(p.stdout, /pin: @sanctuarycomputer\/devteam@1\.0\.0 \(layout 2\) is the registry's, with its provenance; it installs before the merge/, 'H5 GitHub form, main npm: verified, strict');
-  assert.equal(asked(I, at).pack('1.0.0'), 1, 'H5 GitHub form, main npm: fetched from the release');
-  assert.equal(asked(I, at).views, 0, 'H5 GitHub form, main npm: npm view never asked');
+  assert.equal(p.status, 0, `H5 checked (${p.out})`);
+  assert.match(p.stdout, /pin: @sanctuarycomputer\/devteam@1\.0\.0 \(layout 2\) is its GitHub release's, with its provenance; it installs before the merge/, 'H5 verified, strict');
+  assert.equal(asked(I, at).pack('1.0.0'), 1, 'H5 fetched from the release');
+  assert.equal(asked(I, at).views, 0, 'H5 npm view never asked');
   await I.reg.githubFail('digest');
   const d = I.dt([...P.args, '--approved', I.answered(), '--dry-run']);
-  assert.notEqual(d.status, 0, 'H5 GitHub form, main npm, another digest: refused');
-  assert.match(d.out, /its provenance is refused \(digest\)/, 'H5 GitHub form, main npm, another digest: named');
-  // main github, main pins the npm form of 1.0.0: checked against the registry
-  const J = await instance('h5-npm', { source: 'github', mainPin: '1.0.0', mainBase: 'v0.101.0' });
-  const Q = sync(J, 'v1.0.0', { pin: undefined });
-  at = mark(J);
-  const r = J.dt([...Q.args, '--approved', J.answered(), '--dry-run']);
-  assert.equal(r.status, 0, `H5 npm form, main github: checked (${r.out})`);
-  assert.equal(asked(J, at).github, 0, 'H5 npm form, main github: nothing fetched from GitHub');
-  assert.ok(asked(J, at).views >= 1, 'H5 npm form, main github: npm view asked');
-  // main sets no package_source, main pins the npm form of 1.0.0: only a changed pin is held to its GitHub
-  // release (kit-1975), so this one is checked against the registry alone
-  const U = await instance('h5-unset', { mainPin: '1.0.0', mainBase: 'v0.101.0' });
-  const V = sync(U, 'v1.0.0', { pin: undefined });
-  at = mark(U);
-  const u = U.dt([...V.args, '--approved', U.answered(), '--dry-run']);
-  assert.equal(u.status, 0, `H5 npm form, main unset: checked (${u.out})`);
-  assert.equal(asked(U, at).github, 0, 'H5 npm form, main unset: nothing fetched from GitHub');
-  assert.ok(asked(U, at).views >= 1, 'H5 npm form, main unset: npm view asked');
-  // main pins the GitHub form of another repository's release (its upstream_repo changed since): refused
-  // naming main's upstream_repo, with nothing fetched from GitHub, though the pin is unchanged
-  const K = await instance('h5-repo', { source: 'npm', mainPin: ghPairOf('1.0.0', { repo: 'someone-else/devteam' }), mainBase: 'v0.101.0' });
+  assert.notEqual(d.status, 0, 'H5 another digest: refused');
+  assert.match(d.out, /its provenance is refused \(digest\)/, 'H5 another digest: named');
+  // main pins another repository's release (its upstream_repo changed since): refused naming main's
+  // upstream_repo, with nothing fetched from GitHub, though the pin is unchanged
+  const K = await instance('h5-repo', { mainPin: ghPairOf('1.0.0', { repo: 'someone-else/devteam' }), mainBase: 'v0.101.0' });
   const R = sync(K, 'v1.0.0', { pin: undefined });
   at = mark(K);
   const k = K.dt([...R.args, '--approved', K.answered(), '--dry-run']);

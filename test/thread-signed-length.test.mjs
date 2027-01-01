@@ -122,12 +122,12 @@ test('signed length S2: the kept signature still verifies and binds the turn\'s 
   assert.ok(Buffer.byteLength(kept) < Buffer.byteLength(W) / 2, `the proof is ${Buffer.byteLength(kept)} bytes beside ${Buffer.byteLength(W)} of words`);
   // it verifies against the gateway key and binds these words: thread ask --turn --paths takes only a turn the
   // gateway signed for its words (signedTurnProblem)
-  const q = F.run(F.old, ['thread', 'ask', T, '--turn', U, '--paths', 'CODEOWNERS', '--question', 'Change CODEOWNERS as you asked?', '--goal', F.goal, ...RATE], { ...BOX, ...F.SUP });
+  const q = F.run(F.old, ['thread', 'ask', T, '--turn', U, '--paths', 'CODEOWNERS', '--reasons', 'missing-info', '--question', 'Change CODEOWNERS as you asked?', '--goal', F.goal, ...RATE], { ...BOX, ...F.SUP });
   assert.equal(q.status, 0, `the kept signature binds: ${q.err}`);
 });
 
 // the ask a turn binds only when the gateway signed it for its words (thread ask --turn --paths runs signedTurnProblem)
-const ask = (F, BOX, T, U, seen = U) => F.run(F.old, ['thread', 'ask', T, '--turn', U, '--seen-turn', seen, '--paths', 'CODEOWNERS', '--question', 'Change CODEOWNERS as you asked?', '--goal', F.goal, ...RATE], { ...BOX, ...F.SUP });
+const ask = (F, BOX, T, U, seen = U) => F.run(F.old, ['thread', 'ask', T, '--turn', U, '--seen-turn', seen, '--paths', 'CODEOWNERS', '--reasons', 'missing-info', '--question', 'Change CODEOWNERS as you asked?', '--goal', F.goal, ...RATE], { ...BOX, ...F.SUP });
 
 test('signed length S3: a turn whose words were changed after signing fails the check', (t) => {
   const { F, BOX, signed, line } = world(t, 'kit1611-s3');

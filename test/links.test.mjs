@@ -88,7 +88,7 @@ test('a kind, scope or link id that names a built-in (constructor, toString, __p
     assert.doesNotMatch(p.out, /Everywhere|Protos/, 'a toString: or __proto__ scope matches no prompt');
     // an id that is a built-in name is not in the registry until someone adds it
     assert.match(run(old, ['validate']).out, /web-01-a: links "constructor" is not in settings links/);
-    assert.match(run(old, ['ask', '--question', 'x?', '--links', JSON.stringify([{ title: 'y', link: 'constructor' }])], SUP).err, /--links: link "constructor" is not in settings links/);
+    assert.match(run(old, ['ask', '--reasons', 'missing-info', '--question', 'x?', '--links', JSON.stringify([{ title: 'y', link: 'constructor' }])], SUP).err, /--links: link "constructor" is not in settings links/);
     assert.match(run(old, ['link', 'set', 'constructor', 'title', 'x'], SUP).err, /no link constructor/);
     edit((j) => { j.links = {}; j.components = { web: { owns: ['web/**'], link: 'constructor' }, rest: { owns: ['**'] } }; });
     const v2 = run(old, ['validate']);
@@ -108,11 +108,11 @@ test('a question links a registry link by id; the inbox resolves it', () => {
   const SUP = { DEVTEAM_ROLE: 'supervisor' };
   try {
     edit((j) => { j.links = { figma: { kind: 'url', title: 'Designs', url: 'https://figma.test/a' } }; });
-    const q = ok(old, ['ask', '--question', 'Which spacing?', '--links', JSON.stringify([{ title: 'The designs', link: 'figma' }, { title: 'x', url: 'https://x.test' }])], SUP);
+    const q = ok(old, ['ask', '--reasons', 'missing-info', '--question', 'Which spacing?', '--links', JSON.stringify([{ title: 'The designs', link: 'figma' }, { title: 'x', url: 'https://x.test' }])], SUP);
     const v = json(ok(old, ['questions', '--id', q, '--json']))[0];
     assert.deepEqual(v.links[0], { title: 'The designs', link: 'figma', url: 'https://figma.test/a' });
     assert.match(ok(old, ['questions', '--id', q]), /see: The designs \(https:\/\/figma\.test\/a\)/);
-    assert.match(run(old, ['ask', '--question', 'x?', '--links', JSON.stringify([{ title: 'y', link: 'nope' }])], SUP).err, /--links: link "nope" is not in settings links/);
+    assert.match(run(old, ['ask', '--reasons', 'missing-info', '--question', 'x?', '--links', JSON.stringify([{ title: 'y', link: 'nope' }])], SUP).err, /--links: link "nope" is not in settings links/);
   } finally { F.done(); }
 });
 
@@ -215,5 +215,28 @@ test('observe-link records a resource; orient proposes adds, edits and source-of
     assert.match(ok(old, ['orient']), /dismiss one: decide --class registry-edit --refs <observation>/);
     ok(old, ['decide', '--class', 'registry-edit', '--refs', o3, '--', 'figma.test/b is a scratch copy; the registry stays as it is'], SUP);
     assert.ok(!json(ok(old, ['orient', '--json'])).some((x) => x.observation === o3), 'a dismissed proposal stays dismissed');
+  } finally { F.done(); }
+});
+
+test('gate:<name> scopes: a gate keeps its settings spelling, reach where gate changes are the subject, and only there', () => {
+  const F = monoFixture('gate-scopes');
+  const { old, ok, run, lines } = F;
+  const SUP = { DEVTEAM_ROLE: 'supervisor' };
+  try {
+    lines(F.STD);
+    ok(old, ['ticket', 'add', 'web-01-a', '--json', JSON.stringify({ title: 'a', feature: 'chores', component: 'web', kind: 'chore', size: 'S', risk: 'normal', serves: [], depends_on: [], touches: ['web/**'], done_when: ['the web suite passes'], notes: 'n' })], SUP);
+    const K = (scope, statement) => ok(old, ['knowledge', 'add', '--kind', 'fact', '--statement', statement, '--scope', scope, '--owner']);
+    // the matcher: hyphen, underscore and camelCase names alike
+    K('gate:dead-code', 'g-hyphen'); K('gate:model_size', 'g-under'); K('gate:deadCode', 'g-camel');
+    const forGates = ok(old, ['knowledge', '--for', 'gate-change']);
+    for (const s of ['g-hyphen', 'g-under', 'g-camel']) assert.match(forGates, new RegExp(s));
+    const forTicket = ok(old, ['knowledge', '--for', 'web-01-a']);
+    for (const s of ['g-hyphen', 'g-under', 'g-camel']) assert.doesNotMatch(forTicket, new RegExp(s), 'a gate rule is no lesson for a ticket');
+    assert.doesNotMatch(ok(old, ['knowledge', '--for', 'merge-word']), /g-hyphen/, 'nor for another class');
+    // mixed case is a gate's alone; a name a scope can't hold is refused
+    for (const bad of ['component:Web', 'class:Gate-change', 'gate:dead.code', 'gate:-x', 'gate:', 'gate:dead code']) {
+      const r = run(old, ['knowledge', 'add', '--kind', 'fact', '--statement', `bad ${bad}`, '--scope', bad, '--owner']);
+      assert.notEqual(r.status, 0, `${bad} is refused`);
+    }
   } finally { F.done(); }
 });

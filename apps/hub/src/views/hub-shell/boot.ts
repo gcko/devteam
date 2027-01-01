@@ -8,10 +8,10 @@ import { boxAlertNow, ownAlert, tlActive, tlFlushFailures, tlOpen, tlRefresh } f
 import { $, TERM, byRoot, dom, frameFor, getTerm, hexOf, installPanes, keyOf, lookUp, select, selectOverview, selectSettings, selectTerminal, setTerm, showOnly } from './panes';
 import { installFleet } from './fleet';
 import { countsOf, countsShaped, sameCounts } from './counts';
-import { hubFind, hubTab, hubTabId, installRoute, nav } from './route';
+import { boxKnown, here, hubChoose, hubFindId, hubLate, hubPlace, hubTab, hubTabId, hubWaits, idsLost, installRoute, nav } from './route';
 import { hubSettingsState } from '../hub-settings/state';
 import { boxFrom, perRoot as perRootOf } from '../../lib/hub-shell-box';
-import { hubHead, keptHead } from '../../lib/hub-shell-head';
+import { keptHead, pathHead } from '../../lib/hub-shell-head';
 import { PULSE_STATES } from '@shared/shell/shell';
 import { POLL_MS } from '@shared/poll';
 import { bindFlash, bindToasts, flash, flashState, toast, toastState, unflash } from '@shared/flash/flash';
@@ -29,8 +29,8 @@ export function notifyOk(): boolean {
   if (hs.NOTIFY_OK === null) hs.NOTIFY_OK = 'Notification' in window && window.isSecureContext;
   return hs.NOTIFY_OK;
 }
-// the key the address names: a project's, or overview, settings or terminal (hubHead reads the rest)
-const wanted = () => hubHead(location.hash).key;
+// the key the address names: a project's, or overview, settings or terminal (hubPlace reads the rest)
+const wanted = () => hubPlace().key;
 
 export function paintOvTab() {
   if (!hs.ovTab) return;
@@ -90,7 +90,13 @@ export async function pushControl() {
   const el = $('notify');
   const say = (t: string) => { el.replaceChildren(); el.textContent = t; };
   if (!('serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window && window.isSecureContext)) return say((navigator as Loose).standalone === false ? 'Add to Home Screen for notifications' : '');
-  navigator.serviceWorker.addEventListener('message', (e) => { if (typeof e.data?.hash === 'string') location.hash = e.data.hash; });
+  // a notification clicked: a choice of its project, by its id when that is listed, else by the hash
+  navigator.serviceWorker.addEventListener('message', (e) => {
+    const id = typeof e.data?.url === 'string' ? pathHead(e.data.url)?.key : null;
+    const it = id ? hubFindId(id) : null;
+    if (it) return hubChoose(it.x.root);
+    if (typeof e.data?.hash === 'string') location.hash = e.data.hash;
+  });
   let reg: ServiceWorkerRegistration;
   try { reg = await navigator.serviceWorker.register('/sw.js'); } catch { return say('Notifications are unavailable here'); }
   const paint = async (): Promise<void> => {
@@ -144,6 +150,8 @@ export async function draw() {
   const { tabsEl, empty } = dom;
   // the memory line asks on its own one-minute timer, never on this 10 s one
   memoryStart();
+  // at a project's path with no box: box.json failed, and only the box can say what the path is
+  if (nav.boxSettled && !boxKnown() && !boxAsking) askBox().then(() => { if (hs.box) return boxReady(); });
   let data: Loose;
   try {
     const r = await fetch('/instances.json', { cache: 'no-store' });
@@ -228,12 +236,13 @@ export async function draw() {
   }
   empty.hidden = items.size > 0 || Boolean(term) || hs.selected === OVERVIEW || hs.selected === SETTINGS;
   if (!items.size) empty.textContent = 'No projects running';
-  if (!hs.selected || (hs.selected !== TERM && hs.selected !== OVERVIEW && hs.selected !== SETTINGS && !items.has(hs.selected))) {
+  const none = !hs.selected || (hs.selected !== TERM && hs.selected !== OVERVIEW && hs.selected !== SETTINGS && !items.has(hs.selected));
+  // an address only the box can place waits for it, with nothing selected (dashboard-shell@12 §10)
+  if ((none && (boxKnown() || !hubWaits())) || hubLate()) {
     nav.hubChoosing = false;
-    const { key: want, head, ot } = hubHead(location.hash);
+    const { key: want, head, ot, it: pick } = hubPlace();
     // the address picks a tab, at the head it names; with none, the Overview (the terminal when the
     // address says so), at the operator thread it names
-    const pick = hubFind(want);
     if (pick && head) openAt(pick.x.root, head);
     else if (pick) select(pick.x.root);
     else if (term && want === 'terminal') selectTerminal();
@@ -245,6 +254,7 @@ export async function draw() {
   // the threads with the operator, on the same 10 s, and only while the Overview is what shows
   if (tlActive() && !firstDraw) tlRefresh();
   firstDraw = false;
+  if (boxKnown() && !idsLost() && hs.selected) nav.placed = true;
 }
 // the box alert's text draw last flashed (kit-736's draw.boxFlashed, a property of draw): declared here for the types
 draw.boxFlashed = undefined as string | null | undefined;
@@ -323,6 +333,14 @@ export async function findBox() {
     viewOnly();
   } catch {}
 }
+let boxAsking = false;
+// findBox, never two at once (each that finds the box adds its Terminal tab), and the note that it was asked
+async function askBox() {
+  boxAsking = true;
+  try { await findBox(); } finally { boxAsking = false; nav.boxSettled = true; }
+}
+// what waited for the box
+const boxReady = () => { notifyControl(); return draw(); };
 
 let booted = false;
 // hub.html's top level, once (a second call, as React's StrictMode makes in development, adds nothing)
@@ -355,6 +373,8 @@ export function bootHub() {
   installRoute();
   // 6. the plain tab switch, the arrows, the drop hint
   window.addEventListener('hashchange', () => {
+    // at a project's path the listener before this one has done it all: a name shaped like an id mustn't match here
+    if (here() !== location.hash) return;
     const want = wanted();
     if (want === 'terminal' && getTerm()) return void (hs.selected !== TERM && selectTerminal());
     if (want === 'overview') return void (hs.selected !== hs.OVERVIEW && selectOverview());
@@ -399,7 +419,7 @@ export function bootHub() {
   hs.ovTab = ovTab;
   tabsEl.append(ovTab);
   // 8, 9
-  findBox().then(() => { notifyControl(); return draw(); });
+  askBox().then(boxReady);
   setInterval(draw, POLL_MS);
   // A phone holds back a hidden page's timers, so the 10 s draw can be minutes late when the page comes back:
   // shown again, or restored from the back-forward cache, the hub draws at once (kit-286). Hidden, the counts the

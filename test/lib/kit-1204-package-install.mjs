@@ -153,7 +153,7 @@ export async function setup() {
     const folder = `${version}-${Buffer.from(integrity.slice(7), 'base64').toString('hex').slice(0, 12)}`;
     const dir = path.join(tree, folder);
     fs.mkdirSync(dir, { recursive: true });
-    const pair = packagePinPair({ name, version, integrity, resolved: `https://registry.npmjs.org/${name}/-/${name.slice(name.indexOf('/') + 1)}-${version}.tgz`, layout });
+    const pair = packagePinPair({ name, version, integrity, resolved: releaseUrl(REPO, version, packName(name, version)), layout });
     for (const f of Object.keys(pair)) fs.writeFileSync(path.join(dir, f), pair[f]);
     fs.writeFileSync(path.join(dir, 'verified.json'), `${JSON.stringify({ v: 1, name, version, layout, integrity, integrity_ok: true, provenance_ok: true, provenance: { repo: REPO, workflow: '.github/workflows/release.yml', ref: `refs/tags/v${version}`, commit: '0'.repeat(40) }, at: '2026-11-27T00:00:00.000Z' }, null, 2)}\n`);
     return folder;

@@ -62,7 +62,7 @@ export function fixture(root, env, parts = ALL) {
   const G = goal('Launch checkout');
   const RATE = ['--goal', G, '--stake', '1', '--urgency', '1'];
   const thread = (words) => id(own(['thread', 'new', words]), /t-\S+/);
-  const ask = (t, q, choices, rec, more = []) => id(dt(['thread', 'ask', t, '--question', q, '--choices', choices, '--recommendation', rec, ...RATE, '--off-subject', 'the thread settles it', ...more]), /q-\S+/);
+  const ask = (t, q, choices, rec, more = []) => id(dt(['thread', 'ask', t, '--reasons', 'missing-info', '--question', q, '--choices', choices, '--recommendation', rec, ...RATE, '--off-subject', 'the thread settles it', ...more]), /q-\S+/);
   let T3 = null, Q1 = null, Q2 = null, Q3 = null;
   if (want('T3')) {
     T3 = thread('Define the checkout goal');
@@ -85,7 +85,7 @@ export function fixture(root, env, parts = ALL) {
     TS = thread('Pick a processor in the thread');
     QS = ask(TS, 'Which processor?', CH3('Stripe', 'Adyen', 'Mollie'), 'Stripe', ['--confidence', '0.8']);
   }
-  const QI = want('QI') ? dt(['ask', '--question', 'Which processor?', '--choices', CH3('Stripe', 'Adyen', 'Mollie'), '--recommendation', 'Stripe', '--confidence', '0.8', ...RATE]) : null;
+  const QI = want('QI') ? dt(['ask', '--reasons', 'missing-info', '--question', 'Which processor?', '--choices', CH3('Stripe', 'Adyen', 'Mollie'), '--recommendation', 'Stripe', '--confidence', '0.8', ...RATE]) : null;
   const draft = (title) => { const g = goal(title, 5); dt(['goal', 'set', g, '--milestones', JSON.stringify([{ title: `${title}, mostly`, target: 0, preconditions: [1, 2], tickets: 2 }])]); return g; };
   const approval = (t, g, title) => id(dt(['thread', 'ask', t, '--kind', 'goal-approval', '--goal', g, '--question', `Approve the ${title} design?`, '--recommendation', 'Yes', '--links', JSON.stringify([{ title: 'The design', path: 'docs/devteam/project/designs/x.md' }]), '--stake', '1', '--urgency', '1', '--off-subject', 'the thread drafts it']), /q-\S+/);
   let GA = null, TG = null, QG = null;

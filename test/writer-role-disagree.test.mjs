@@ -61,7 +61,7 @@ const CLARIFY = (goal) => ['ask', '--kind', 'clarification', '--question', 'Mont
 const SEND = ['send', 'supervisor', 'ruling: ship it', '--kind', 'info'];
 const OBSERVE = ['observe', '--subject', 'web', '--kind', 'note', '--detail', 'seen from here'];
 const ACT = ['act', '--class', 'ticket-hold', '--', 'held web-01-price'];
-const ASK = ['ask', '--question', 'Ship the export page?', '--recommendation', 'yes'];
+const ASK = ['ask', '--reasons', 'missing-info', '--question', 'Ship the export page?', '--recommendation', 'yes'];
 
 test("A1 (done-when 1): the supervisor's role in a ticket's, plan's or thread session's worktree writes nothing and types nothing; it is told where to run it", { skip: hasTmux ? false : 'no tmux' }, async (t) => {
   const { F, T, wt, run, snap } = fixture('wr-sup');
